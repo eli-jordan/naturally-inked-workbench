@@ -95,9 +95,7 @@ def _batch(workspace: Workspace, batches: BatchStore, *names: str) -> Batch:
 
 
 def _states(batches: BatchStore, batch: Batch) -> list[str | None]:
-    loaded = batches.load(batch.id)
-    assert loaded is not None
-    return [row.ai for row in loaded.rows]
+    return [row.ai for row in batches.load(batch.id).rows]
 
 
 def _started(result: AiRun | Conflict) -> AiRun:
@@ -219,15 +217,13 @@ def test_start_returns_interrupted_rows_to_the_queue_and_drafts_them(
     batch = _batch(workspace, batches, "night-hike-club")
     with batches.lock(batch.id):
         loaded = batches.load(batch.id)
-        assert loaded is not None
         loaded.rows[0] = loaded.rows[0].model_copy(update={"ai": "running"})
         batches.save(loaded)
 
     ai.start()
 
     wait_for(lambda: _states(batches, batch) == ["done"])
-    record = ProposalStore(workspace).load("night-hike-club")
-    assert record is None
+    assert ProposalStore(workspace).load("night-hike-club") is None
     assert workspace.load_listing("night-hike-club").brief.strip()
 
 
@@ -297,42 +293,27 @@ def test_while_paused_a_manual_run_is_accepted_queued_and_starts_on_resume(
     ai: AiCoordinator, gate: JobGate, provider: ChainProvider, workspace_root: Path
 ) -> None:
     """Plan decision P4: a manual run never queued before, so a pause holds
-    it in a ``queued`` phase; resume starts every held run."""
+    it in a ``queued`` phase; resume starts every held run. AI Mode's timer
+    counts generating time, not the wait for a backup."""
     copy_listing(workspace_root, "second")
+    unheld = wait_until_finished(_started(ai.start_run(LISTING, draft_brief=False)))
+    assert unheld.started_at == unheld.created_at
+    provider.calls.clear()
     gate.pause()
 
-    first = _started(ai.start_run(LISTING, draft_brief=False))
-    second = _started(ai.start_run("second", draft_brief=False))
+    held = [_started(ai.start_run(name, draft_brief=False)) for name in (LISTING, "second")]
     time.sleep(0.2)
 
-    assert (first.phase, second.phase) == ("queued", "queued")
+    assert [(run.phase, run.started_at) for run in held] == [("queued", None)] * 2
     assert provider.calls == [], "a provider was called while the gate was paused"
-    assert ai.start_run(LISTING, draft_brief=False) == Conflict(active_run=first.id)
+    assert ai.start_run(LISTING, draft_brief=False) == Conflict(active_run=held[0].id)
 
     gate.resume()
 
-    assert wait_until_finished(first).phase == "done", first.events
-    assert wait_until_finished(second).phase == "done", second.events
-
-
-def test_a_run_starts_when_created_unless_a_backup_holds_it_until_resume(
-    ai: AiCoordinator, gate: JobGate, provider: ChainProvider, workspace_root: Path
-) -> None:
-    """AI Mode's timer counts generating time, not the wait for a backup."""
-    copy_listing(workspace_root, "second")
-    unheld = _started(ai.start_run("second", draft_brief=False))
-    gate.pause()
-    held = _started(ai.start_run(LISTING, draft_brief=False))
-    time.sleep(0.05)
-
-    assert unheld.started_at == unheld.created_at
-    assert held.started_at is None
-
-    gate.resume()
-    wait_until_finished(held)
-
-    assert held.started_at is not None
-    assert held.started_at > held.created_at
+    for run in held:
+        assert wait_until_finished(run).phase == "done", run.events
+        assert run.started_at is not None
+        assert run.started_at > run.created_at
 
 
 def test_a_held_run_cancelled_ends_without_starting(

@@ -4,10 +4,9 @@ it, what `pilot --approve` saves, and how drift and assemble read it back."""
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
-import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -16,7 +15,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-SCRIPT = Path(__file__).parents[1] / ".claude/skills/create-mockup-template-cc1717/recolour.py"
+from tests.support.scripts import SKILLS, load_script
+
 SHIRT = (slice(600, 1500), slice(500, 1550))
 BACKGROUND_RGB = (70, 110, 60)
 SHIRT_RGB = (200, 40, 50)
@@ -25,13 +25,7 @@ PILOT_NOTE = "## Pilot review\n\nThe left sleeve stops at the wrist."
 
 @pytest.fixture(scope="module")
 def recolour() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("recolour", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["recolour"] = module  # dataclasses resolve their module by name
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "create-mockup-template-cc1717/recolour.py")
 
 
 def scene(shirt_rgb: tuple[int, int, int] = SHIRT_RGB) -> np.ndarray:
@@ -74,14 +68,18 @@ def mask_png(path: Path, size: int, box: tuple[int, int, int, int]) -> Path:
     return path
 
 
-def pilot(module: ModuleType, run_dir: Path, *, approve: bool, reference: Path | None) -> None:
-    module.pilot(
-        argparse.Namespace(
-            run_dir=str(run_dir),
-            approve=approve,
-            reference=None if reference is None else reference,
-        )
-    )
+Pilot = Callable[..., None]
+
+
+@pytest.fixture
+def pilot(recolour: ModuleType, run_dir: Path) -> Pilot:
+    """``pilot`` over the run: a review, or its approval."""
+
+    def run(*, approve: bool = False, reference: Path | None = None) -> None:
+        args = argparse.Namespace(run_dir=str(run_dir), approve=approve, reference=reference)
+        recolour.pilot(args)
+
+    return run
 
 
 def saved_reference(module: ModuleType, run_dir: Path) -> np.ndarray:
@@ -104,15 +102,11 @@ def test_outline_finds_the_shirt_and_repeats_exactly(recolour: ModuleType) -> No
     assert np.array_equal(first, recolour.shirt_outline(source, far, near))
 
 
-def test_a_pilot_that_changed_nothing_leaves_no_outline(recolour: ModuleType) -> None:
+def test_no_change_or_no_definite_background_leaves_no_outline(recolour: ModuleType) -> None:
     source = scene()
     assert recolour.shirt_outline(source, source, source) is None
-
-
-def test_a_seed_filling_the_frame_has_no_definite_background(recolour: ModuleType) -> None:
-    source = np.full((2048, 2048, 3), 200, np.uint8)
-    far = np.full((2048, 2048, 3), 10, np.uint8)
-    assert recolour.shirt_outline(source, far, source) is None
+    filled = np.full((2048, 2048, 3), 200, np.uint8)
+    assert recolour.shirt_outline(filled, np.full_like(filled, 10), filled) is None
 
 
 def test_a_near_pilot_that_barely_differs_from_the_source_still_outlines(
@@ -144,38 +138,35 @@ def test_empty_seed_falls_back_to_the_changed_pixel_outline_and_says_so(
 def test_review_refuses_a_pilot_that_changed_nothing(recolour: ModuleType, tmp_path: Path) -> None:
     source = scene()
     run = write_run(tmp_path / "run", source, source, source)
+    args = argparse.Namespace(run_dir=str(run), approve=False, reference=None)
     with pytest.raises(SystemExit, match="changed nothing"):
-        pilot(recolour, run, approve=False, reference=None)
+        recolour.pilot(args)
 
 
 def test_approve_saves_at_full_size_exactly_what_the_review_showed(
-    recolour: ModuleType, run_dir: Path
+    recolour: ModuleType, run_dir: Path, pilot: Pilot
 ) -> None:
-    pilot(recolour, run_dir, approve=False, reference=None)
+    pilot()
     with Image.open(run_dir / "review" / "pilot" / recolour.REVIEWED_MASK) as image:
         reviewed = np.asarray(image.convert("L")) > 0
     assert (run_dir / "review" / "pilot" / "outline.jpg").is_file()
-    pilot(recolour, run_dir, approve=True, reference=None)
+    pilot(approve=True)
     assert saved_reference(recolour, run_dir).shape == (2048, 2048)
     assert np.array_equal(saved_reference(recolour, run_dir), reviewed)
     assert recorded_outline(run_dir) == "automatic"
 
 
-def test_approve_needs_a_review(recolour: ModuleType, run_dir: Path) -> None:
-    with pytest.raises(SystemExit, match="Run `pilot` first"):
-        pilot(recolour, run_dir, approve=True, reference=None)
-
-
-def test_approve_refuses_a_review_older_than_the_pilots(
-    recolour: ModuleType, run_dir: Path
+def test_approve_needs_a_review_newer_than_the_pilots(
+    recolour: ModuleType, run_dir: Path, pilot: Pilot
 ) -> None:
-    pilot(recolour, run_dir, approve=False, reference=None)
+    with pytest.raises(SystemExit, match="Run `pilot` first"):
+        pilot(approve=True)
+    pilot()
     reviewed = run_dir / "review" / "pilot" / recolour.REVIEWED_MASK
-    photo = run_dir / "out" / "black.png"
     later = reviewed.stat().st_mtime + 60
-    os.utime(photo, (later, later))
+    os.utime(run_dir / "out" / "black.png", (later, later))
     with pytest.raises(SystemExit, match="changed since"):
-        pilot(recolour, run_dir, approve=True, reference=None)
+        pilot(approve=True)
 
 
 def test_a_full_size_reference_loads_for_scoring_and_for_the_export(
@@ -229,17 +220,17 @@ def test_an_existing_512px_reference_drives_drift_and_assemble(
     assert (run_dir / "run.json").read_text(encoding="utf-8") == meta_before
 
 
-def test_pilot_refuses_a_photo_that_is_not_full_size(recolour: ModuleType, run_dir: Path) -> None:
+def test_pilot_refuses_a_photo_that_is_not_full_size(run_dir: Path, pilot: Pilot) -> None:
     Image.new("RGB", (1024, 1024)).save(run_dir / "out" / "white.png")
     with pytest.raises(SystemExit, match=r"white\.png is 1024x1024"):
-        recolour.pilot(argparse.Namespace(run_dir=str(run_dir), approve=False, reference=None))
+        pilot()
 
 
 def test_approve_with_a_reference_installs_it_and_records_it(
-    recolour: ModuleType, run_dir: Path, tmp_path: Path
+    recolour: ModuleType, run_dir: Path, tmp_path: Path, pilot: Pilot
 ) -> None:
     supplied = mask_png(tmp_path / "mask.png", 700, (170, 200, 530, 510))
-    pilot(recolour, run_dir, approve=True, reference=supplied)
+    pilot(approve=True, reference=supplied)
     installed = saved_reference(recolour, run_dir)
     assert installed.shape == (2048, 2048)
     assert installed[1000, 1000]
@@ -249,9 +240,11 @@ def test_approve_with_a_reference_installs_it_and_records_it(
     assert (run_dir / "review" / "pilot" / "outline-manual.jpg").is_file()
 
 
-def test_a_reference_can_be_the_installed_mask_itself(recolour: ModuleType, run_dir: Path) -> None:
+def test_a_reference_can_be_the_installed_mask_itself(
+    recolour: ModuleType, run_dir: Path, pilot: Pilot
+) -> None:
     path = mask_png(run_dir / recolour.REFERENCE_MASK, 512, (125, 150, 387, 375))
-    pilot(recolour, run_dir, approve=True, reference=path)
+    pilot(approve=True, reference=path)
     assert saved_reference(recolour, run_dir).shape == (2048, 2048)
     assert recorded_outline(run_dir) == "manual"
 
@@ -268,6 +261,8 @@ def test_a_supplied_mask_that_cannot_be_an_outline_is_refused(
     recolour: ModuleType,
     run_dir: Path,
     tmp_path: Path,
+    pilot: Pilot,
+    *,
     mask: tuple[tuple[int, int], tuple[int, int, int, int]],
     message: str,
 ) -> None:
@@ -277,42 +272,37 @@ def test_a_supplied_mask_that_cannot_be_an_outline_is_refused(
     image.paste(255, box)
     image.save(path)
     with pytest.raises(SystemExit, match=message):
-        pilot(recolour, run_dir, approve=True, reference=path)
+        pilot(approve=True, reference=path)
     assert not (run_dir / recolour.REFERENCE_MASK).exists()
     assert recorded_outline(run_dir) is None
 
 
-def test_a_missing_supplied_mask_is_refused(
-    recolour: ModuleType, run_dir: Path, tmp_path: Path
-) -> None:
+def test_a_supplied_mask_must_exist_and_needs_approve(tmp_path: Path, pilot: Pilot) -> None:
     with pytest.raises(SystemExit, match="not found"):
-        pilot(recolour, run_dir, approve=True, reference=tmp_path / "gone.png")
-
-
-def test_reference_needs_approve(recolour: ModuleType, run_dir: Path, tmp_path: Path) -> None:
+        pilot(approve=True, reference=tmp_path / "gone.png")
     with pytest.raises(SystemExit, match="--approve"):
-        pilot(recolour, run_dir, approve=False, reference=tmp_path / "mask.png")
+        pilot(reference=tmp_path / "mask.png")
 
 
 def test_approve_refuses_to_overwrite_a_manual_reference(
-    recolour: ModuleType, run_dir: Path, tmp_path: Path
+    recolour: ModuleType, run_dir: Path, tmp_path: Path, pilot: Pilot
 ) -> None:
-    pilot(recolour, run_dir, approve=False, reference=None)
+    pilot()
     supplied = mask_png(tmp_path / "mask.png", 512, (125, 150, 387, 375))
-    pilot(recolour, run_dir, approve=True, reference=supplied)
+    pilot(approve=True, reference=supplied)
     before = (run_dir / recolour.REFERENCE_MASK).read_bytes()
     with pytest.raises(SystemExit, match="manual"):
-        pilot(recolour, run_dir, approve=True, reference=None)
+        pilot(approve=True)
     assert (run_dir / recolour.REFERENCE_MASK).read_bytes() == before
     assert recorded_outline(run_dir) == "manual"
 
 
 def test_a_reference_with_no_record_counts_as_automatic(
-    recolour: ModuleType, run_dir: Path
+    recolour: ModuleType, run_dir: Path, pilot: Pilot
 ) -> None:
     mask_png(run_dir / recolour.REFERENCE_MASK, 512, (125, 150, 387, 375))
-    pilot(recolour, run_dir, approve=False, reference=None)
-    pilot(recolour, run_dir, approve=True, reference=None)
+    pilot()
+    pilot(approve=True)
     assert saved_reference(recolour, run_dir).shape == (2048, 2048)
     assert recorded_outline(run_dir) == "automatic"
 
@@ -333,10 +323,10 @@ def test_band_spill_needs_a_core_to_compare_with(recolour: ModuleType) -> None:
 
 
 def test_review_warns_about_band_spill_without_stopping(
-    recolour: ModuleType, run_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    recolour: ModuleType, run_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys, pilot: Pilot
 ) -> None:
     monkeypatch.setattr(recolour, "band_spill", lambda *_: 40.0)
-    pilot(recolour, run_dir, approve=False, reference=None)
+    pilot()
     assert "Band spill 40.0%" in capsys.readouterr().out
 
 

@@ -28,8 +28,9 @@ from tests.support.ai_runs import wait_for
 runner = CliRunner()
 
 
-def _capture_uvicorn(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Record what the command hands uvicorn, and block the GUI toolkit.
+@pytest.fixture
+def seen(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """What the command hands uvicorn, with the GUI toolkit blocked.
 
     A `None` entry makes any `import webview` raise ImportError, so a path
     that still reached for the toolkit fails here instead of opening a window
@@ -39,18 +40,15 @@ def _capture_uvicorn(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     seen: dict[str, Any] = {}
 
     def fake_run(served: object, **kwargs: Any) -> None:
-        seen["app"] = served
-        seen.update(kwargs)
+        seen.update(kwargs, app=served)
 
     monkeypatch.setattr("uvicorn.run", fake_run)
     return seen
 
 
 def test_bare_ui_serves_http_without_a_gui_toolkit(
-    monkeypatch: pytest.MonkeyPatch, workspace_root: Path
+    seen: dict[str, Any], workspace_root: Path
 ) -> None:
-    seen = _capture_uvicorn(monkeypatch)
-
     result = runner.invoke(app, ["ui", "--root", str(workspace_root)])
 
     assert result.exit_code == 0, result.output
@@ -65,11 +63,7 @@ def test_bare_ui_serves_http_without_a_gui_toolkit(
     assert PUSH_JOB in served.state.services.scheduler.job_names
 
 
-def test_ui_passes_host_and_port_to_the_server(
-    monkeypatch: pytest.MonkeyPatch, workspace_root: Path
-) -> None:
-    seen = _capture_uvicorn(monkeypatch)
-
+def test_ui_passes_host_and_port_to_the_server(seen: dict[str, Any], workspace_root: Path) -> None:
     result = runner.invoke(
         app, ["ui", "--host", "127.0.0.1", "--port", "9000", "--root", str(workspace_root)]
     )
@@ -80,9 +74,8 @@ def test_ui_passes_host_and_port_to_the_server(
 
 
 def test_the_served_app_runs_custom_orders_follow_ups_pinterest_and_push_timed_jobs(
-    monkeypatch: pytest.MonkeyPatch, workspace_root: Path
+    seen: dict[str, Any], workspace_root: Path
 ) -> None:
-    seen = _capture_uvicorn(monkeypatch)
     runner.invoke(app, ["ui", "--root", str(workspace_root)])
     scheduler = seen["app"].state.services.scheduler
 
@@ -111,10 +104,8 @@ def test_the_served_app_runs_custom_orders_follow_ups_pinterest_and_push_timed_j
 
 @pytest.mark.parametrize("flag", ["--browser", "--debug"])
 def test_removed_native_window_flags_are_rejected(
-    flag: str, monkeypatch: pytest.MonkeyPatch, workspace_root: Path
+    flag: str, seen: dict[str, Any], workspace_root: Path
 ) -> None:
-    seen = _capture_uvicorn(monkeypatch)
-
     result = runner.invoke(app, ["ui", flag, "--root", str(workspace_root)])
 
     assert result.exit_code == 2

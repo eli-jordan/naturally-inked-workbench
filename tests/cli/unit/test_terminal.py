@@ -18,13 +18,20 @@ from etsy_listings.cli.pickers import LOCAL_MARKER, LOCAL_MARKER_FALLBACK
 # --- the marker glyph
 
 
-def test_the_marker_falls_back_to_ascii_on_a_terminal_that_cannot_print_it() -> None:
-    assert terminal.choose(LOCAL_MARKER, LOCAL_MARKER_FALLBACK, stream=_Stream("cp1252")) == (
-        LOCAL_MARKER_FALLBACK
-    )
-    assert terminal.choose(LOCAL_MARKER, LOCAL_MARKER_FALLBACK, stream=_Stream("utf-8")) == (
-        LOCAL_MARKER
-    )
+@pytest.mark.parametrize(
+    ("encoding", "marker"),
+    [
+        ("utf-8", LOCAL_MARKER),
+        ("cp1252", LOCAL_MARKER_FALLBACK),
+        ("not-a-real-codec", LOCAL_MARKER_FALLBACK),
+    ],
+)
+def test_the_marker_falls_back_to_ascii_on_a_terminal_that_cannot_print_it(
+    encoding: str, marker: str
+) -> None:
+    stream = _Stream(encoding)
+
+    assert terminal.choose(LOCAL_MARKER, LOCAL_MARKER_FALLBACK, stream=stream) == marker
 
 
 def test_both_marker_forms_occupy_the_same_width() -> None:
@@ -33,10 +40,6 @@ def test_both_marker_forms_occupy_the_same_width() -> None:
     way."""
     assert len(LOCAL_MARKER_FALLBACK) == 2
     assert len(LOCAL_MARKER) == 1
-
-
-def test_an_unknown_encoding_is_treated_as_unable_to_print() -> None:
-    assert terminal.encodable("x", stream=_Stream("not-a-real-codec")) is False
 
 
 # --- believing the shell about its encoding ----------------------------------
@@ -65,36 +68,26 @@ def test_declared_utf8_reads_the_locale_the_shell_set(environ, *, expected: bool
     assert terminal.declared_utf8(environ) is expected
 
 
-def test_a_utf8_locale_re_encodes_the_output_streams(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("environ", "encodings"),
+    [
+        ({"LANG": "en_GB.UTF-8"}, ["utf-8", "utf-8"]),
+        ({"LANG": "C"}, []),
+        # Someone naming an encoding on purpose is exactly what this must not
+        # second-guess.
+        ({"LANG": "en_GB.UTF-8", "PYTHONIOENCODING": "cp1252"}, []),
+    ],
+)
+def test_a_utf8_locale_re_encodes_the_output_streams(
+    monkeypatch: pytest.MonkeyPatch, environ: dict[str, str], encodings: list[str]
+) -> None:
     seen: list[str] = []
     monkeypatch.setattr(terminal.sys, "stdout", _Reconfigurable(seen))
     monkeypatch.setattr(terminal.sys, "stderr", _Reconfigurable(seen))
 
-    terminal.adopt_declared_encoding({"LANG": "en_GB.UTF-8"})
+    terminal.adopt_declared_encoding(environ)
 
-    assert seen == ["utf-8", "utf-8"]
-
-
-def test_a_non_utf8_locale_leaves_the_streams_alone(monkeypatch) -> None:
-    seen: list[str] = []
-    monkeypatch.setattr(terminal.sys, "stdout", _Reconfigurable(seen))
-    monkeypatch.setattr(terminal.sys, "stderr", _Reconfigurable(seen))
-
-    terminal.adopt_declared_encoding({"LANG": "C"})
-
-    assert seen == []
-
-
-def test_an_explicit_pythonioencoding_wins(monkeypatch) -> None:
-    """Someone naming an encoding on purpose is exactly what this must not
-    second-guess."""
-    seen: list[str] = []
-    monkeypatch.setattr(terminal.sys, "stdout", _Reconfigurable(seen))
-    monkeypatch.setattr(terminal.sys, "stderr", _Reconfigurable(seen))
-
-    terminal.adopt_declared_encoding({"LANG": "en_GB.UTF-8", "PYTHONIOENCODING": "cp1252"})
-
-    assert seen == []
+    assert seen == encodings
 
 
 def test_a_stream_that_cannot_be_reconfigured_is_skipped(monkeypatch) -> None:

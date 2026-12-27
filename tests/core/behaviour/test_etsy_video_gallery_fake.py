@@ -71,119 +71,59 @@ class Probe:
     def attach(self, label: str) -> None:
         self.client.attach_listing_video(SHOP_ID, LISTING_ID, self.videos[label])
 
+    def videos_listed(self) -> list[tuple[str, str]]:
+        """Each video's label and state, in the order the listing reads back."""
+        listing = self.client.get_listing(LISTING_ID, include_videos=True)
+        assert listing is not None
+        labels = {video_id: label for label, video_id in self.videos.items()}
+        return [(labels[v.video_id], v.video_state) for v in listing.videos]
+
     def gallery(self) -> list[str]:
         names = {GallerySlot("image", i): label for label, i in self.images.items()}
         names |= {GallerySlot("video", i): label for label, i in self.videos.items()}
         return [names[slot] for slot in self.client.gallery(LISTING_ID)]
 
 
-def test_an_uploaded_video_is_active_on_the_listing_at_once() -> None:
-    probe = Probe.of("1")
-
-    probe.video("A")
-
-    listing = probe.client.get_listing(LISTING_ID, include_videos=True)
-    assert listing is not None
-    assert [(v.video_id, v.video_state) for v in listing.videos] == [(probe.videos["A"], "active")]
-
-
-def test_videos_are_listed_newest_upload_first() -> None:
-    probe = Probe.of("1", "A", "B")
-
-    listing = probe.client.get_listing(LISTING_ID, include_videos=True)
-
-    assert listing is not None
-    assert [v.video_id for v in listing.videos] == [probe.videos["B"], probe.videos["A"]]
-
-
-def test_videos_are_absent_unless_asked_for() -> None:
+def test_videos_are_active_at_once_listed_newest_first_and_absent_unless_asked_for() -> None:
     probe = Probe.of("1", "A")
+    assert probe.videos_listed() == [("A", "active")]
+    probe.video("B")
+    assert probe.videos_listed() == [("B", "active"), ("A", "active")]
 
     listing = probe.client.get_listing(LISTING_ID)
-
     assert listing is not None
     assert listing.videos == ()
 
 
 def test_the_only_video_is_featured_at_position_two() -> None:
-    probe = Probe()
-    for label in "123":
-        probe.image(label)
-
-    probe.video("A")
-
-    assert probe.gallery() == ["1", "A", "2", "3"]
+    assert Probe.of("1", "2", "3", "A").gallery() == ["1", "A", "2", "3"]
 
 
-# ------------------------------------------ decision 9, "Where a video appears"
+def test_each_row_of_decision_9_places_the_videos_as_measured() -> None:
+    probe = Probe.of("1", "2", "3", "4", "A", "B", "5")
+    # Row 1: the second video is anchored after the images it found.
+    assert probe.gallery() == ["1", "A", "2", "3", "4", "B", "5"]
 
-
-def _row_1() -> Probe:
-    """IMG 1-4, then VIDEO A, then VIDEO B, then IMG 5."""
-    probe = Probe()
-    for label in "1234":
-        probe.image(label)
-    probe.video("A")
-    probe.video("B")
-    probe.image("5")
-    return probe
-
-
-def _row_2() -> Probe:
-    """`image_ids` reversed to 5...1."""
-    probe = _row_1()
+    # Row 2: reordering images leaves the second video at its count.
     probe.image_ids("5", "4", "3", "2", "1")
-    return probe
+    assert probe.gallery() == ["5", "A", "4", "3", "2", "B", "1"]
 
-
-def _row_3() -> Probe:
-    """B deleted, `image_ids` cut to IMG 5 alone, B re-attached, all five
-    restored."""
-    probe = _row_2()
+    # Row 3: re-attaching anchors afresh, here while IMG 5 is the only image.
     probe.delete("B")
     probe.image_ids("5")
     probe.attach("B")
     probe.image_ids("5", "4", "3", "2", "1")
-    return probe
+    assert probe.gallery() == ["5", "A", "B", "4", "3", "2", "1"]
 
-
-def _row_4() -> Probe:
-    """A deleted."""
-    probe = _row_3()
+    # Row 4: deleting the featured video promotes the other.
     probe.delete("A")
-    return probe
+    assert probe.gallery() == ["5", "B", "4", "3", "2", "1"]
 
-
-def _row_5() -> Probe:
-    """A re-attached."""
-    probe = _row_4()
+    # Row 5: a re-attached video is no longer the one attached longest.
     probe.attach("A")
-    return probe
+    assert probe.gallery() == ["5", "B", "4", "3", "2", "1", "A"]
 
-
-def test_row_1_the_second_video_is_anchored_after_the_images_it_found() -> None:
-    assert _row_1().gallery() == ["1", "A", "2", "3", "4", "B", "5"]
-
-
-def test_row_2_reordering_images_leaves_the_second_video_at_its_count() -> None:
-    assert _row_2().gallery() == ["5", "A", "4", "3", "2", "B", "1"]
-
-
-def test_row_3_re_attaching_anchors_afresh() -> None:
-    assert _row_3().gallery() == ["5", "A", "B", "4", "3", "2", "1"]
-
-
-def test_row_4_deleting_the_featured_video_promotes_the_other() -> None:
-    assert _row_4().gallery() == ["5", "B", "4", "3", "2", "1"]
-
-
-def test_row_5_a_re_attached_video_is_no_longer_the_one_attached_longest() -> None:
-    assert _row_5().gallery() == ["5", "B", "4", "3", "2", "1", "A"]
-
-
-def test_a_move_by_re_attaching_sends_no_bytes() -> None:
-    probe = _row_5()
-
+    # A move by re-attaching sends no bytes.
     assert probe.client.video_uploads == [b"A", b"B"]
     assert probe.client.video_attaches == [probe.videos["B"], probe.videos["A"]]
 
@@ -193,8 +133,7 @@ def test_a_move_by_re_attaching_sends_no_bytes() -> None:
 
 def test_a_video_id_in_image_ids_is_refused_and_changes_nothing() -> None:
     """Measured: `400` "That ListingImage does not exist", nothing changed."""
-
-    probe = _row_1()
+    probe = Probe.of("1", "2", "3", "4", "A", "B", "5")
     ids = [probe.images["1"], probe.videos["B"], probe.images["2"]]
 
     with pytest.raises(EtsyApiError) as caught:
@@ -211,9 +150,7 @@ def test_detaching_an_image_deletes_its_swatch_link_for_good() -> None:
     """Measured on duke: cut `image_ids` to one image and restore all five,
     and only the survivor's link is left. Restoring an image restores nothing
     else -- which is why the stage re-asserts swatches after every cut."""
-    probe = Probe()
-    for label in "123":
-        probe.image(label)
+    probe = Probe.of("1", "2", "3")
     links = [
         VariationImageLink(property_id=513, value_id=value, image_id=probe.images[label])
         for value, label in ((1, "1"), (2, "2"), (3, "3"))
@@ -231,14 +168,6 @@ def test_detaching_an_image_deletes_its_swatch_link_for_good() -> None:
 # --------------------------------------------------------------- limits
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1_000_000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 def test_a_third_active_video_is_refused_with_409() -> None:
     probe = Probe.of("1", "A", "B")
 
@@ -249,42 +178,32 @@ def test_a_third_active_video_is_refused_with_409() -> None:
     assert probe.client.video_uploads == [b"A", b"B"]
 
 
-def test_the_eleventh_association_in_a_day_is_refused_with_400_on_an_empty_listing() -> None:
-    """Measured on duke: re-attaches count as uploads do, and the refusal
-    comes with no video on the listing at all."""
-
-    probe = Probe.of("1", "A", client=FakeEtsyListingClient(clock=Clock()))
+def test_the_eleventh_association_in_a_day_is_refused_on_that_listing_alone() -> None:
+    """Measured on duke: re-attaches count as uploads do, and the 400 comes with no
+    video on the listing at all."""
+    now = 1_000_000.0
+    probe = Probe.of("1", "A", client=FakeEtsyListingClient(clock=lambda: now))
     for _ in range(9):
+        now += 60
         probe.delete("A")
         probe.attach("A")
     probe.delete("A")
 
     with pytest.raises(VideoBudgetExhaustedError) as caught:
         probe.attach("A")
-
     assert caught.value.status_code == 400
     assert probe.gallery() == ["1"]
-
-
-def test_the_budget_is_per_listing_and_frees_up_after_24_hours() -> None:
-    clock = Clock()
-    probe = Probe.of("1", "A", client=FakeEtsyListingClient(clock=clock))
-    for _ in range(9):
-        clock.now += 60
-        probe.delete("A")
-        probe.attach("A")
-    probe.delete("A")
 
     other = 4582417671
     probe.client.seed_listing(other, shop_id=SHOP_ID)
     probe.client.upload_listing_video(SHOP_ID, other, file_name="x.mp4", contents=b"x")
 
-    clock.now += 24 * 60 * 60 - 9 * 60 - 1
+    # The first association was 24 hours ago, less a second.
+    now += 24 * 60 * 60 - 9 * 60 - 1
     with pytest.raises(VideoBudgetExhaustedError):
         probe.attach("A")
-    clock.now += 1
+    now += 1
     probe.attach("A")
-
     assert probe.gallery() == ["1", "A"]
 
 
@@ -296,43 +215,22 @@ def test_an_inactive_video_stays_listed_takes_no_slot_and_does_not_show() -> Non
     first = probe.client.seed_video(LISTING_ID, video_state="inactive")
     second = probe.client.seed_video(LISTING_ID, video_state="inactive")
     probe.videos |= {"X": first.video_id, "Y": second.video_id}
-
-    listing = probe.client.get_listing(LISTING_ID, include_videos=True)
-    assert listing is not None
-    assert [(v.video_id, v.video_state) for v in listing.videos] == [
-        (second.video_id, "inactive"),
-        (first.video_id, "inactive"),
-    ]
+    assert probe.videos_listed() == [("Y", "inactive"), ("X", "inactive")]
     assert probe.gallery() == ["1"]
 
     probe.attach("Y")
     probe.video("A")
-
     assert probe.gallery() == ["1", "Y", "A"]
-    listing = probe.client.get_listing(LISTING_ID, include_videos=True)
-    assert listing is not None
-    assert [(v.video_id, v.video_state) for v in listing.videos] == [
-        (probe.videos["A"], "active"),
-        (second.video_id, "active"),
-        (first.video_id, "inactive"),
-    ]
+    assert probe.videos_listed() == [("A", "active"), ("Y", "active"), ("X", "inactive")]
 
-
-def test_an_inactive_video_can_be_deleted() -> None:
-    probe = Probe.of("1")
-    stale = probe.client.seed_video(LISTING_ID, video_state="inactive")
-
-    probe.client.delete_listing_video(SHOP_ID, LISTING_ID, stale.video_id)
-
-    listing = probe.client.get_listing(LISTING_ID, include_videos=True)
-    assert listing is not None
-    assert listing.videos == ()
+    probe.delete("X")
+    assert probe.videos_listed() == [("A", "active"), ("Y", "active")]
 
 
 def test_a_seeded_active_video_is_placed_like_an_attach_without_spending_budget() -> None:
     """A foreign video already on the listing -- a seller's own, uploaded in
     Shop Manager -- for the stage's sweep to find."""
-    probe = Probe.of("1", "2", client=FakeEtsyListingClient(clock=Clock()))
+    probe = Probe.of("1", "2")
     foreign = probe.client.seed_video(LISTING_ID)
     probe.videos["F"] = foreign.video_id
     probe.video("A")

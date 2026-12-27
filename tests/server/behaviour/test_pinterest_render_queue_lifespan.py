@@ -4,37 +4,20 @@ is."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from etsy_listings.core.application.pinterest.renders import PinRenders
-from etsy_listings.core.pinterest.model import ArtworkSource, Pin, PinWeek
+from etsy_listings.core.pinterest.model import ArtworkSource, PinWeek
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
-from tests.support.builders import FIXTURE_LISTING
+from tests.support.pinterest import WEEK, make_pin, pin_id
 
-WEEK = date(2027, 1, 4)
-
-
-def _pin(store: PinterestStore, n: int) -> str:
-    pin = Pin(
-        id=f"{WEEK.isoformat()}-{n}",
-        week_id=WEEK,
-        slot_at=datetime(2027, 1, 4, 20, tzinfo=UTC),
-        listing_name=FIXTURE_LISTING,
-        status="pending",
-        pattern="artwork",
-        source=ArtworkSource(artwork="designs/take-a-hike.png", colour="#2f4f2f"),
-        title="Take a hike tee",
-        description="A retro hiking tee.",
-        board="Hiking shirts",
-    )
-    store.put_pin(pin)
-    return pin.id
+ARTWORK = ArtworkSource(artwork="designs/take-a-hike.png", colour="#2f4f2f")
 
 
 def test_the_render_queue_runs_while_the_server_does(workspace_root: Path) -> None:
@@ -44,12 +27,13 @@ def test_the_render_queue_runs_while_the_server_does(workspace_root: Path) -> No
     app = create_app(workspace)
     renders: PinRenders = app.state.services.pin_renders
 
+    for n in (1, 2):
+        store.put_pin(make_pin(n, pattern="artwork", source=ARTWORK))
+
     with TestClient(app):
-        during = _pin(store, 1)
-        renders.submit(during)
+        renders.submit(pin_id(1))
         assert renders.wait_idle(timeout=30)
-    after = _pin(store, 2)
-    renders.submit(after)
+    renders.submit(pin_id(2))
 
     assert renders.wait_idle(timeout=1)
     assert [p.media.render for p in store.pins(WEEK)] == ["done", "pending"]

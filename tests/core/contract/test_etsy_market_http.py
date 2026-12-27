@@ -42,9 +42,10 @@ def _results(*rows: dict, count: int | None = None) -> dict:
 
 
 def test_a_search_asks_for_the_listings_a_us_buyer_would_see_in_relevance_order() -> None:
-    seen = Recorder(_results(SEARCH_ROW))
+    second = {**SEARCH_ROW, "listing_id": 222, "shop_id": 9}
+    seen = Recorder(_results(SEARCH_ROW, second, count=4120))
 
-    _client(seen).search_active("retro sunset hiking shirt")
+    found = _client(seen).search_active("retro sunset hiking shirt")
 
     assert seen.path == "/v3/application/listings/active"
     assert dict(seen.params) == {
@@ -53,18 +54,9 @@ def test_a_search_asks_for_the_listings_a_us_buyer_would_see_in_relevance_order(
         "limit": "25",
         "buyer_country": "US",
     }
-
-
-def test_a_search_decodes_each_row_into_a_candidate_in_etsys_order() -> None:
-    second = {**SEARCH_ROW, "listing_id": 222, "shop_id": 9}
-
-    found = _client(Recorder(_results(SEARCH_ROW, second, count=4120))).search_active("shirt")
-
-    assert [c.listing_id for c in found] == [1406100023, 222]
+    assert [c.listing_id for c in found] == [1406100023, 222], "Etsy's order"
     first = found[0]
-    assert first.shop_id == 20025200
-    assert first.num_favorers == 6
-    assert first.views == 462
+    assert (first.shop_id, first.num_favorers, first.views) == (20025200, 6, 462)
     assert first.original_creation_timestamp == 1675076729
     assert first.url == "https://www.etsy.com/listing/1406100023/blue-ridge-mountains-sweatshirt"
 
@@ -91,24 +83,24 @@ OPTIONAL_FIELDS = (
 )
 
 
-@pytest.mark.parametrize("absence", ["missing", "null"])
-def test_a_row_without_its_optional_fields_still_decodes(absence: str) -> None:
+@pytest.mark.parametrize("absence", [{}, dict.fromkeys(OPTIONAL_FIELDS)], ids=["missing", "null"])
+def test_a_row_without_its_optional_fields_still_decodes(absence: dict[str, None]) -> None:
     """Etsy documents ``tags`` as defaulting to null, and a listing that was
     never viewed can carry no ``views``. One sparse row must not fail a whole
     search."""
-    sparse: dict[str, object] = {"listing_id": 7, "shop_id": 8}
-    if absence == "null":
-        sparse |= dict.fromkeys(OPTIONAL_FIELDS)
+    sparse = {"listing_id": 7, "shop_id": 8, **absence}
 
     [candidate] = _client(Recorder(_results(sparse))).search_active("hiking shirt")
 
-    assert candidate.title == ""
-    assert candidate.description == ""
-    assert candidate.tags == ()
-    assert candidate.num_favorers == 0
-    assert candidate.views == 0
-    assert candidate.original_creation_timestamp is None
-    assert candidate.url is None
+    assert candidate.model_dump(include=set(OPTIONAL_FIELDS)) == {
+        "title": "",
+        "description": "",
+        "tags": (),
+        "num_favorers": 0,
+        "views": 0,
+        "original_creation_timestamp": None,
+        "url": None,
+    }
 
 
 def test_the_creation_time_falls_back_to_the_listings_own_when_the_original_is_absent() -> None:
@@ -158,25 +150,18 @@ def _batch_ids(seen: Recorder) -> list[str]:
 
 
 def test_the_batch_asks_for_every_id_with_its_shop_and_images() -> None:
-    seen = Recorder(_batch_of(11, 12))
+    seen = Recorder(_batch_of(1406100023, 12))
 
-    _client(seen).listings_by_ids([11, 12])
+    listing, _ = _client(seen).listings_by_ids([1406100023, 12])
 
     assert seen.path == "/v3/application/listings/batch"
-    assert dict(seen.params) == {"listing_ids": "11,12", "includes": "Shop,Images"}
-
-
-def test_the_batch_decodes_views_shop_stats_and_the_first_images_thumbnail() -> None:
-    [listing] = _client(Recorder(_batch_of(1406100023))).listings_by_ids([1406100023])
-
-    assert listing.listing_id == 1406100023
-    assert listing.views == 462
+    assert dict(seen.params) == {"listing_ids": "1406100023,12", "includes": "Shop,Images"}
+    assert (listing.listing_id, listing.views) == (1406100023, 462)
     assert listing.title == "Blue Ridge Mountains Sweatshirt, Father's Day Gift"
-    assert listing.shop is not None
-    assert listing.shop.shop_name == "SoulangeDesigns"
-    assert listing.shop.transaction_sold_count == 5243
-    assert listing.shop.review_average == 4.92
-    assert listing.shop.review_count == 1852
+    shop = listing.shop
+    assert shop is not None
+    assert (shop.shop_name, shop.transaction_sold_count) == ("SoulangeDesigns", 5243)
+    assert (shop.review_average, shop.review_count) == (4.92, 1852)
     assert listing.thumbnail_url == THUMBNAIL
 
 
@@ -193,29 +178,21 @@ def test_a_listing_with_no_images_and_a_shop_with_no_reviews_still_decodes() -> 
     """A shop with no reviews in the past year sends ``review_average: null``
     -- which scoring must read as *lowest*, so it has to survive decoding as
     ``None`` rather than become a zero that looks like a real rating."""
-    row = {
-        "listing_id": 5,
-        "shop_id": 6,
-        "images": [],
-        "shop": {"shop_id": 6, "shop_name": "NewShop", "review_average": None},
-    }
+    unreviewed = {"shop_id": 6, "shop_name": "NewShop", "review_average": None}
+    seen = Recorder(
+        _results(
+            {"listing_id": 5, "shop_id": 6, "images": [], "shop": unreviewed},
+            {"listing_id": 7, "shop_id": 6, "images": None, "shop": None},
+        )
+    )
 
-    [listing] = _client(Recorder(_results(row))).listings_by_ids([5])
+    new, bare = _client(seen).listings_by_ids([5, 7])
 
-    assert listing.thumbnail_url is None
-    assert listing.shop is not None
-    assert listing.shop.review_average is None
-    assert listing.shop.review_count == 0
-    assert listing.shop.transaction_sold_count == 0
-
-
-def test_a_listing_without_its_shop_or_images_keys_still_decodes() -> None:
-    row = {"listing_id": 5, "shop_id": 6, "shop": None, "images": None}
-
-    [listing] = _client(Recorder(_results(row))).listings_by_ids([5])
-
-    assert listing.shop is None
-    assert listing.thumbnail_url is None
+    assert new.shop is not None
+    assert (new.shop.review_average, new.shop.review_count) == (None, 0)
+    assert new.shop.transaction_sold_count == 0
+    assert bare.shop is None
+    assert (new.thumbnail_url, bare.thumbnail_url) == (None, None)
 
 
 def test_more_than_a_hundred_ids_are_asked_for_in_chunks_of_a_hundred() -> None:
@@ -237,28 +214,23 @@ def test_no_ids_makes_no_request() -> None:
     assert seen.calls == 0, "an empty batch must not reach Etsy"
 
 
+def _missing(ids: str) -> httpx.Response:
+    error = f"Not all requested listings exist. Missing listing_ids: {ids}."
+    return httpx.Response(404, json={"error": error})
+
+
 def test_a_listing_gone_since_the_search_is_dropped_rather_than_failing_the_batch() -> None:
     """Measured: one id Etsy no longer has turns the *whole* batch into a
     ``404`` naming the missing ids. A listing deactivated between the search
     and this call is ordinary, so the batch is asked again without it, and the
     listing is simply absent from the answer."""
-    missing = {"error": "Not all requested listings exist. Missing listing_ids: 13."}
-    seen = Recorder(httpx.Response(404, json=missing), _answer_batch)
+    seen = Recorder(_missing("13"), _answer_batch)
 
     listings = _client(seen).listings_by_ids([11, 13, 12])
 
     assert _batch_ids(seen) == ["11,13,12", "11,12"]
     assert [listing.listing_id for listing in listings] == [11, 12]
-
-
-def test_a_batch_whose_every_id_is_gone_is_empty() -> None:
-    seen = Recorder(
-        httpx.Response(
-            404, json={"error": "Not all requested listings exist. Missing listing_ids: 1,2."}
-        )
-    )
-
-    assert _client(seen).listings_by_ids([1, 2]) == []
+    assert _client(Recorder(_missing("1,2"))).listings_by_ids([1, 2]) == []
 
 
 def test_a_404_that_names_no_missing_ids_is_raised() -> None:
@@ -325,31 +297,26 @@ def _retrying(seen: Recorder, slept: list[float]) -> EtsyMarketClient:
 
 
 EMPTY = httpx.Response(200, json=_results())
+_5XX = (500, 502, 503, 504)
 
 
-def test_a_429_waits_as_long_as_retry_after_asks_then_succeeds() -> None:
-    slow_down = httpx.Response(429, headers={"Retry-After": "3"}, json={"error": "slow down"})
-    seen, slept = Recorder(slow_down, EMPTY), []
+@pytest.mark.parametrize(
+    ("failure", "waits"),
+    [
+        (httpx.Response(429, headers={"Retry-After": "3"}, json={"error": "slow down"}), [3.0]),
+        *((httpx.Response(status, text="<html>busy</html>"), [0.5]) for status in _5XX),
+        (httpx.ConnectError("connection reset"), [0.5]),
+    ],
+    ids=["429, as long as Retry-After asks", *map(str, _5XX), "network"],
+)
+def test_a_transient_failure_is_retried(
+    failure: httpx.Response | Exception, waits: list[float]
+) -> None:
+    seen, slept = Recorder(failure, EMPTY), []
 
     assert _retrying(seen, slept).search_active("hiking shirt") == []
     assert seen.calls == 2
-    assert slept == [3.0]
-
-
-@pytest.mark.parametrize("status", [500, 502, 503, 504])
-def test_a_server_error_is_retried_with_backoff(status: int) -> None:
-    seen, slept = Recorder(httpx.Response(status, text="<html>busy</html>"), EMPTY), []
-
-    assert _retrying(seen, slept).listings_by_ids([1]) == []
-    assert seen.calls == 2
-    assert slept == [0.5]
-
-
-def test_a_network_error_is_retried() -> None:
-    seen = Recorder(httpx.ConnectError("connection reset"), EMPTY)
-
-    assert _retrying(seen, []).review_count(1) == 0
-    assert seen.calls == 2
+    assert slept == waits
 
 
 @pytest.mark.parametrize("status", [400, 409, 422])
@@ -384,22 +351,18 @@ def test_a_persistent_network_error_is_raised_after_four_attempts() -> None:
     assert seen.calls == 4
 
 
-def test_a_failing_batch_is_raised_not_read_as_missing_listings() -> None:
-    seen = Recorder(httpx.Response(500, json={"error": "internal"}))
-
+def test_a_failing_batch_or_review_count_is_raised_not_read_as_gone_or_zero() -> None:
+    """Only a vanished listing is dropped or counts zero. A refusal is a failure the run
+    reports, since zero would score the listing as having no sales."""
     with pytest.raises(EtsyApiError) as raised:
-        _retrying(seen, []).listings_by_ids([1, 2])
-
+        _retrying(Recorder(httpx.Response(500, json={"error": "internal"})), []).listings_by_ids(
+            [1]
+        )
     assert raised.value.status_code == 500
 
-
-def test_a_failing_review_count_is_raised_not_read_as_zero() -> None:
-    """Only a vanished listing counts zero. A refusal is a failure the run
-    reports, since zero would score the listing as having no sales."""
-    seen = Recorder(httpx.Response(400, json={"error": "limit is invalid"}))
-
+    refusal = Recorder(httpx.Response(400, json={"error": "limit is invalid"}))
     with pytest.raises(EtsyApiError):
-        _retrying(seen, []).review_count(1)
+        _retrying(refusal, []).review_count(1)
 
 
 def test_the_shop_s_active_listings_are_read_page_by_page() -> None:

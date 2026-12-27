@@ -12,14 +12,16 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
 from etsy_listings.core.ai import process
 from etsy_listings.core.ai.models import AiLimits, Deadline, RunBudget
+from etsy_listings.core.ai.process import ProcessResult
 
+from tests.support.ai_runs import wait_for
 from tests.support.gates import workers
 
 
@@ -55,117 +57,75 @@ spawning its own helper process takes, and exactly what a plain
 `proc.kill()` (the direct child only) would leave running."""
 
 
-def _wait_for_file_to_appear(path: Path, *, timeout: float) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.is_file() and path.stat().st_size > 0:
-            return
-        time.sleep(0.02)
-    raise AssertionError(f"{path} never appeared -- the process tree never started writing")
-
-
-def _assert_stopped_growing(path: Path, *, settle: float) -> None:
-    size_before = path.stat().st_size
-    time.sleep(settle)
-    size_after = path.stat().st_size
-    assert size_after == size_before, (
-        f"{path} grew from {size_before} to {size_after} bytes after the kill -- "
-        "the process that writes it is still alive"
-    )
-
-
 @dataclass(frozen=True)
-class _ExpiresOnceWritten(Deadline):
-    """A deadline that passes only once every marker has been written -- so
-    the tree it kills is known to be up -- or after a generous safety budget,
-    when the assertions below say what never started.
+class _Tree:
+    """The child and its grandchild, each heard from through the file it keeps writing."""
 
-    A fixed 1.5 s deadline raced the process tree's own start: under a
-    loaded full-suite run two interpreter start-ups (the child, then the
-    grandchild it spawns) can take longer than that, the kill landed before
-    the grandchild existed, and the test failed with "never appeared". The
-    cancellation test already waits for the grandchild; this is the timeout
-    path's equivalent."""
-
-    markers: tuple[Path, ...] = ()
-    safety_at: float = field(default_factory=lambda: time.monotonic() + 30.0)
+    folder: Path
 
     @property
-    def expired(self) -> bool:
-        if time.monotonic() > self.safety_at:
-            return True
+    def markers(self) -> list[Path]:
+        return [self.folder / "grandchild_alive.txt", self.folder / "child_alive.txt"]
+
+    @property
+    def up(self) -> bool:
         return all(m.is_file() and m.stat().st_size > 0 for m in self.markers)
 
+    def run(self, deadline: Deadline, cancel_event: threading.Event | None = None) -> ProcessResult:
+        return process.run_managed(
+            [sys.executable, "-c", _CHILD_SCRIPT, _GRANDCHILD_SCRIPT, *map(str, self.markers)],
+            cwd=self.folder,
+            input_text="",
+            deadline=deadline,
+            cancel_event=cancel_event,
+        )
 
-def test_run_managed_actually_kills_a_real_process_and_its_grandchild_on_timeout(
-    tmp_path: Path,
-) -> None:
-    grandchild_marker = tmp_path / "grandchild_alive.txt"
-    child_marker = tmp_path / "child_alive.txt"
-    argv = [
-        sys.executable,
-        "-c",
-        _CHILD_SCRIPT,
-        _GRANDCHILD_SCRIPT,
-        str(grandchild_marker),
-        str(child_marker),
-    ]
+    def assert_killed(self) -> None:
+        """Both scripts write every 0.05s until killed, so a marker that exists proves its
+        process was alive, and one that stopped growing that it no longer is."""
+        assert self.up, "the process tree never started writing"
+        before = [marker.stat().st_size for marker in self.markers]
+        time.sleep(0.5)
+        assert [marker.stat().st_size for marker in self.markers] == before, "still alive"
 
-    result = process.run_managed(
-        argv,
-        cwd=tmp_path,
-        input_text="",
-        deadline=_ExpiresOnceWritten(markers=(child_marker, grandchild_marker)),
-    )
+
+def test_a_spent_step_budget_kills_a_real_process_and_its_grandchild(tmp_path: Path) -> None:
+    """ADR-0057: the step deadline a `RunBudget` hands a provider is what
+    ``run_managed`` races. Its clock jumps a whole step once the tree is up:
+    a fixed 1.5 s deadline raced the tree's own start under a loaded full-suite
+    run, and killed it before the grandchild existed."""
+    tree = _Tree(tmp_path)
+    safety_at = time.monotonic() + 30.0
+
+    def clock() -> float:
+        return time.monotonic() + (60.0 if tree.up or time.monotonic() > safety_at else 0.0)
+
+    budget = RunBudget.starting_now(AiLimits(step_minutes=1, run_minutes=5), clock=clock)
+
+    result = tree.run(budget.step())
 
     assert result.timed_out is True
-
-    # Both scripts loop forever, writing every 0.05s, until killed -- so
-    # each marker file existing at all already proves the child and the
-    # grandchild it spawned were both alive at some point.
-    _wait_for_file_to_appear(child_marker, timeout=5.0)
-    _wait_for_file_to_appear(grandchild_marker, timeout=5.0)
-
-    # Both heartbeats must stop when the managed tree has been cleaned up.
-    _assert_stopped_growing(child_marker, settle=0.5)
-    _assert_stopped_growing(grandchild_marker, settle=0.5)
+    assert not budget.deadline.expired  # the step ran out, not the run
+    tree.assert_killed()
 
 
-def test_run_managed_actually_kills_a_real_process_tree_on_cancellation(
-    tmp_path: Path,
-) -> None:
-    grandchild_marker = tmp_path / "grandchild_alive.txt"
-    child_marker = tmp_path / "child_alive.txt"
-    argv = [
-        sys.executable,
-        "-c",
-        _CHILD_SCRIPT,
-        _GRANDCHILD_SCRIPT,
-        str(grandchild_marker),
-        str(child_marker),
-    ]
+def test_a_cancel_kills_a_real_process_and_its_grandchild(tmp_path: Path) -> None:
+    tree = _Tree(tmp_path)
     cancel_event = threading.Event()
 
-    def _cancel_once_up() -> None:
+    def cancel_once_up() -> None:
         try:
-            _wait_for_file_to_appear(grandchild_marker, timeout=30.0)
+            wait_for(lambda: tree.up, timeout=30.0)
         finally:
             cancel_event.set()  # never leave run_managed waiting on its deadline
 
     with workers() as start:
-        canceller = start("canceller", _cancel_once_up)
-        result = process.run_managed(
-            argv,
-            cwd=tmp_path,
-            input_text="",
-            deadline=Deadline.starting_now(seconds=60),
-            cancel_event=cancel_event,
-        )
-        canceller.result()  # the grandchild was up before the cancel
+        canceller = start("canceller", cancel_once_up)
+        result = tree.run(Deadline.starting_now(seconds=60), cancel_event)
+        canceller.result()  # the tree was up before the cancel
 
     assert result.cancelled is True
-    _assert_stopped_growing(child_marker, settle=0.5)
-    _assert_stopped_growing(grandchild_marker, settle=0.5)
+    tree.assert_killed()
 
 
 def test_run_managed_speaks_utf8_to_a_real_process_whatever_the_locale(tmp_path: Path) -> None:
@@ -185,39 +145,3 @@ def test_run_managed_speaks_utf8_to_a_real_process_whatever_the_locale(tmp_path:
 
     assert result.returncode == 0
     assert result.stdout == text
-
-
-def test_a_spent_step_budget_kills_the_real_process_tree(tmp_path: Path) -> None:
-    """ADR-0057: the step deadline a `RunBudget` hands a provider is what
-    ``run_managed`` races. Its clock jumps a whole step once the tree is up,
-    so the kill is the configured limit's, not a test-only deadline's."""
-    grandchild_marker = tmp_path / "grandchild_alive.txt"
-    child_marker = tmp_path / "child_alive.txt"
-    safety_at = time.monotonic() + 30.0
-
-    def clock() -> float:
-        up = all(m.is_file() and m.stat().st_size > 0 for m in (child_marker, grandchild_marker))
-        return time.monotonic() + (60.0 if up or time.monotonic() > safety_at else 0.0)
-
-    budget = RunBudget.starting_now(AiLimits(step_minutes=1, run_minutes=5), clock=clock)
-
-    result = process.run_managed(
-        [
-            sys.executable,
-            "-c",
-            _CHILD_SCRIPT,
-            _GRANDCHILD_SCRIPT,
-            str(grandchild_marker),
-            str(child_marker),
-        ],
-        cwd=tmp_path,
-        input_text="",
-        deadline=budget.step(),
-    )
-
-    assert result.timed_out is True
-    assert not budget.deadline.expired  # the step ran out, not the run
-    _wait_for_file_to_appear(child_marker, timeout=5.0)
-    _wait_for_file_to_appear(grandchild_marker, timeout=5.0)
-    _assert_stopped_growing(child_marker, settle=0.5)
-    _assert_stopped_growing(grandchild_marker, settle=0.5)

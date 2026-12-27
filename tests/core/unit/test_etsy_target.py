@@ -54,28 +54,20 @@ def test_an_unconfigured_shop_refuses_in_the_callers_terms(workspace_root: Path)
 # --------------------------------------------------------------- the listing
 
 
-def test_no_listing_id_before_publish_has_ever_run() -> None:
-    assert etsy_listing_id(a_lock()) is None
-
-
-def test_the_id_publish_minted_reads_back_as_an_int() -> None:
+@pytest.mark.parametrize("recorded", [str(LISTING_ID), LISTING_ID])
+def test_the_id_publish_minted_reads_back_as_an_int(recorded: str | int) -> None:
     """JSON round-trips it, and Etsy's own ids arrive as numbers in one call
     and strings in another -- so both readers coerce, in one place."""
-    assert etsy_listing_id(a_lock(remote={ETSY_LISTING_ID_KEY: str(LISTING_ID)})) == LISTING_ID
-    assert etsy_listing_id(a_lock(remote={ETSY_LISTING_ID_KEY: LISTING_ID})) == LISTING_ID
+    lock = a_lock(remote={ETSY_LISTING_ID_KEY: recorded})
+
+    assert etsy_listing_id(lock) == LISTING_ID
+    assert require_etsy_listing_id(lock, to="patch the listing") == LISTING_ID
 
 
 def test_requiring_an_absent_id_names_the_work_that_did_not_happen() -> None:
     """A wiring defect, not a configuration problem: `publish` runs first and
     either mints one or raises, so this is a traceback on purpose."""
-    with pytest.raises(EtsyListingNotMintedError) as caught:
+    assert etsy_listing_id(a_lock()) is None
+
+    with pytest.raises(EtsyListingNotMintedError, match=r"cannot sync media.*publish"):
         require_etsy_listing_id(a_lock(), to="sync media")
-
-    assert "cannot sync media" in str(caught.value)
-    assert "publish" in str(caught.value)
-
-
-def test_requiring_a_present_id_answers_it() -> None:
-    lock = a_lock(remote={ETSY_LISTING_ID_KEY: LISTING_ID})
-
-    assert require_etsy_listing_id(lock, to="patch the listing") == LISTING_ID

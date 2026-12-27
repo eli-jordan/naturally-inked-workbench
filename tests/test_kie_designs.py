@@ -3,10 +3,7 @@ the run's ledger and refused past the run's budget."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -15,37 +12,61 @@ from typing import Any
 import pytest
 from PIL import Image
 
-SCRIPT = Path(__file__).parents[1] / ".claude/skills/custom-order-design/kie_designs.py"
+from tests.support.scripts import SKILLS, load_script
+
 MAGENTA = (255, 0, 255)
+NANO, GPT = "nano-banana-2.1", "gpt-image-2"
+KITTL_FIRST, KIE_FIRST = ["kittl", "kie"], ["kie", "kittl"]
+NOW = "2026-12-03T12:00:00+00:00"
 
 
 @pytest.fixture(scope="module")
 def designs() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("kie_designs", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["kie_designs"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "custom-order-design/kie_designs.py")
 
 
 @dataclass
-class FakeKie:
-    """Stands in for Kie.ai: records each task and saves a design on magenta."""
+class Run:
+    """A design run's folder, with Kie.ai answered by a design on magenta."""
 
+    designs: ModuleType
+    folder: Path
+    photo: Path
+    capsys: pytest.CaptureFixture[str]
     tasks: list[dict[str, Any]] = field(default_factory=list)
     fail_with: Exception | None = None
 
-    def generate(
-        self,
-        urls: list[str],
-        brief: Path,
-        output: Path,
-        _key: str,
-        ratio: str,
-        *,
-        model: Any,
+    def budget(self, **changes: Any) -> None:
+        budget = {
+            "max_generations": 6,
+            "max_spend": 1.0,
+            "max_versions": 6,
+            "allowed_models": [NANO, GPT],
+        }
+        text = json.dumps({**budget, **changes})
+        (self.folder / "budget.json").write_text(text, encoding="utf-8")
+
+    def make(self, model: str = NANO, look: str = "A woodcut badge of the dog.") -> None:
+        prompt = self.designs.generate_prompt(look, text="REX")
+        output = self.folder / "out" / f"{model}.png"
+        self.designs.generate(self.folder, model, prompt, [self.photo], output)
+
+    def spent(self) -> tuple[int, float]:
+        totals = self.designs.Ledger(self.folder).totals()
+        return totals.generations, totals.spend
+
+    def ledger(self) -> list[dict[str, Any]]:
+        text = (self.folder / "ledger.jsonl").read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.splitlines()]
+
+    def printed(self, command: str, *args: str) -> dict[str, Any]:
+        self.capsys.readouterr()
+        self.designs.main([command, str(self.folder), *args])
+        answer: dict[str, Any] = json.loads(self.capsys.readouterr().out)
+        return answer
+
+    def kie_generate(
+        self, urls: list[str], brief: Path, output: Path, _key: str, ratio: str, *, model: Any
     ) -> None:
         if self.fail_with:
             raise self.fail_with
@@ -57,348 +78,216 @@ class FakeKie:
 
 
 @pytest.fixture
-def kie(designs: ModuleType, monkeypatch: pytest.MonkeyPatch) -> FakeKie:
-    fake = FakeKie()
-    monkeypatch.setattr(designs.kie, "generate", fake.generate)
+def run(
+    designs: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> Run:
+    """At NOW, with Kie's credits read as 1840."""
+    folder = tmp_path / ".state" / "orders" / "3301" / "runs" / "3301-1"
+    folder.mkdir(parents=True)
+    photo = tmp_path / "crop.png"
+    Image.new("RGB", (64, 64), (120, 90, 60)).save(photo)
+    run = Run(designs, folder, photo, capsys)
+    run.budget()
+    monkeypatch.setattr(designs.kie, "generate", run.kie_generate)
     monkeypatch.setattr(designs.kie, "upload", lambda path, _key: f"https://kie/{path.name}")
     monkeypatch.setattr(designs.kie, "api_key", lambda: "secret-key")
-    return fake
-
-
-def run_folder(tmp_path: Path, **budget: Any) -> Path:
-    run = tmp_path / ".state" / "orders" / "3301" / "runs" / "3301-1"
-    run.mkdir(parents=True)
-    defaults = {
-        "max_generations": 6,
-        "max_spend": 1.0,
-        "max_versions": 6,
-        "allowed_models": ["nano-banana-2.1", "gpt-image-2"],
-    }
-    (run / "budget.json").write_text(json.dumps({**defaults, **budget}), encoding="utf-8")
+    monkeypatch.setattr(designs.kie, "balance", lambda key: 1840 if key == "secret-key" else 0)
+    monkeypatch.setattr(designs, "now", lambda: designs.datetime.fromisoformat(NOW))
     return run
 
 
-@pytest.fixture
-def photo(tmp_path: Path) -> Path:
-    path = tmp_path / "crop.png"
-    Image.new("RGB", (64, 64), (120, 90, 60)).save(path)
-    return path
+def test_a_generation_saves_the_design_and_counts_it_in_the_ledger(run: Run) -> None:
+    run.make(GPT)
+
+    assert (run.folder / "out" / "gpt-image-2.png").is_file()
+    task = run.tasks[0]
+    assert task["model"] == "gpt-image-2-image-to-image"
+    assert task["field"] == "input_urls"
+    assert task["format"] is None  # Kie's GPT Image 2 task has no output_format
+    assert task["urls"] == ["https://kie/crop.png"]
+    assert run.spent() == (1, 0.05)
+
+    run.make(NANO)
+    assert run.printed("spend") == {"generations": 2, "spend": 0.08}
+    written = [p.read_bytes() for p in run.folder.rglob("*") if p.is_file() and p.suffix != ".png"]
+    assert written
+    assert all(b"secret-key" not in data for data in written)
 
 
-def make(designs: ModuleType, run: Path, photo: Path, model: str = "nano-banana-2.1") -> Any:
-    prompt = designs.generate_prompt("A woodcut badge of the dog.", text="REX")
-    return designs.generate(run, model, prompt, [photo], run / "out" / f"{model}.png")
-
-
-def ledger_lines(run: Path) -> list[dict[str, Any]]:
-    text = (run / "ledger.jsonl").read_text(encoding="utf-8")
-    return [json.loads(line) for line in text.splitlines()]
-
-
-def test_a_generation_saves_the_design_and_counts_it_in_the_ledger(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
+@pytest.mark.parametrize(
+    ("budget", "made", "refused", "message", "spent"),
+    [
+        ({"max_generations": 2}, [NANO, NANO], NANO, "2 generations", (2, 0.06)),
+        ({"max_spend": 0.07}, [GPT], NANO, r"\$0\.07", (1, 0.05)),
+        ({"allowed_models": [NANO]}, [], GPT, "gpt-image-2", (0, 0)),
+    ],
+)
+def test_a_generation_past_the_budget_is_refused_before_kie_is_asked(
+    run: Run,
+    *,
+    budget: dict[str, Any],
+    made: list[str],
+    refused: str,
+    message: str,
+    spent: tuple[int, float],
 ) -> None:
-    run = run_folder(tmp_path)
+    run.budget(**budget)
+    for model in made:
+        run.make(model)
 
-    make(designs, run, photo, "gpt-image-2")
+    with pytest.raises(run.designs.BudgetError, match=message):
+        run.make(refused)
 
-    assert (run / "out" / "gpt-image-2.png").is_file()
-    assert kie.tasks[0]["model"] == "gpt-image-2-image-to-image"
-    assert kie.tasks[0]["field"] == "input_urls"
-    assert kie.tasks[0]["format"] is None  # Kie's GPT Image 2 task has no output_format
-    assert kie.tasks[0]["urls"] == ["https://kie/crop.png"]
-    assert designs.Ledger(run).totals() == designs.Totals(generations=1, spend=0.05)
-
-
-def test_the_ledger_refuses_past_max_generations(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, max_generations=2)
-    make(designs, run, photo)
-    make(designs, run, photo)
-
-    with pytest.raises(designs.BudgetError, match="2 generations"):
-        make(designs, run, photo)
-
-    assert len(kie.tasks) == 2
-    assert designs.Ledger(run).totals().generations == 2
+    assert len(run.tasks) == len(made)
+    assert run.spent() == spent
+    assert (run.folder / "ledger.jsonl").exists() == bool(made)
 
 
-def test_the_ledger_refuses_past_max_spend(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, max_spend=0.07)
-    make(designs, run, photo, "gpt-image-2")
-
-    with pytest.raises(designs.BudgetError, match=r"\$0\.07"):
-        make(designs, run, photo, "nano-banana-2.1")
-
-    assert len(kie.tasks) == 1
-    assert designs.Ledger(run).totals().spend == pytest.approx(0.05)
+def test_a_generation_costs_the_budget_s_price_or_else_the_helper_s_own(run: Run) -> None:
+    run.budget(model_costs={NANO: 0.04})
+    run.make(NANO)
+    run.make(GPT)
+    assert [line["cost"] for line in run.ledger()] == [0.04, 0.05]
+    assert run.spent() == (2, 0.09)
 
 
-def test_a_generation_costs_what_the_app_priced_it_at_in_the_budget(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, model_costs={"nano-banana-2.1": 0.04})
+def test_a_failed_generation_costs_nothing(run: Run) -> None:
+    run.budget(max_generations=1)
+    run.fail_with = run.designs.kie.KieError("task t1: content policy")
+    with pytest.raises(run.designs.kie.KieError):
+        run.make()
+    assert run.spent() == (0, 0)
 
-    make(designs, run, photo)
-
-    assert designs.Ledger(run).totals().spend == pytest.approx(0.04)
-    assert ledger_lines(run)[0]["cost"] == pytest.approx(0.04)
-
-
-def test_a_budget_without_a_price_falls_back_to_the_helper_s_own(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, model_costs={"nano-banana-2.1": 0.04})
-
-    make(designs, run, photo, "gpt-image-2")
-
-    assert designs.Ledger(run).totals().spend == pytest.approx(0.05)
+    run.fail_with = None
+    run.make()
+    assert [line["state"] for line in run.ledger()] == ["reserved", "failed", "reserved"]
 
 
-def test_a_model_the_listing_does_not_allow_is_refused_before_spending(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, allowed_models=["nano-banana-2.1"])
+def test_a_rerun_collects_a_timed_out_task_once_unless_its_prompt_changed(run: Run) -> None:
+    run.budget(max_generations=1)
+    timed_out = run.designs.kie.TransientError("task t1 unfinished; rerun to collect it")
 
-    with pytest.raises(designs.BudgetError, match="gpt-image-2"):
-        make(designs, run, photo, "gpt-image-2")
+    def time_out() -> None:
+        run.fail_with = timed_out
+        with pytest.raises(run.designs.kie.TransientError):
+            run.make()
+        run.fail_with = None
 
-    assert kie.tasks == []
-    assert not (run / "ledger.jsonl").exists()
+    time_out()
+    assert run.spent()[0] == 1
+    run.make()
+    assert [line["state"] for line in run.ledger()] == ["reserved"]
+    assert not (run.folder / "out" / "nano-banana-2.1.entry").exists()
 
-
-def test_a_failed_generation_costs_nothing(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, max_generations=1)
-    kie.fail_with = designs.kie.KieError("task t1: content policy")
-
-    with pytest.raises(designs.kie.KieError):
-        make(designs, run, photo)
-
-    assert designs.Ledger(run).totals() == designs.Totals(generations=0, spend=0.0)
-    kie.fail_with = None
-    make(designs, run, photo)
-    assert [line["state"] for line in ledger_lines(run)] == ["reserved", "failed", "reserved"]
+    run.budget()
+    time_out()
+    run.make(look="A metal poster of the dog.")
+    assert run.spent()[0] == 3
 
 
-def test_a_rerun_that_collects_a_timed_out_task_counts_it_once(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path, max_generations=1)
-    kie.fail_with = designs.kie.TransientError("task t1 unfinished; rerun to collect it")
+def test_a_kittl_generation_is_counted_against_the_same_budget(run: Run) -> None:
+    run.budget(max_generations=1)
+    ledger = run.designs.Ledger(run.folder)
+    entry = ledger.reserve(NANO, provider="kittl")
 
-    with pytest.raises(designs.kie.TransientError):
-        make(designs, run, photo)
+    with pytest.raises(run.designs.BudgetError):
+        ledger.reserve(GPT, provider="kittl")
 
-    assert designs.Ledger(run).totals().generations == 1
-    kie.fail_with = None
-    make(designs, run, photo)
-    assert [line["state"] for line in ledger_lines(run)] == ["reserved"]
-    assert not (run / "out" / "nano-banana-2.1.entry").exists()
-
-
-def test_a_timed_out_task_with_another_prompt_stays_counted_beside_the_new_one(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path)
-    kie.fail_with = designs.kie.TransientError("task t1 unfinished; rerun to collect it")
-    with pytest.raises(designs.kie.TransientError):
-        make(designs, run, photo)
-    kie.fail_with = None
-
-    prompt = designs.generate_prompt("A metal poster of the dog.", text="REX")
-    output = run / "out" / "nano-banana-2.1.png"
-    designs.generate(run, "nano-banana-2.1", prompt, [photo], output)
-
-    assert designs.Ledger(run).totals().generations == 2
-
-
-def test_a_kittl_generation_is_counted_against_the_same_budget(
-    designs: ModuleType, tmp_path: Path
-) -> None:
-    run = run_folder(tmp_path, max_generations=1)
-    entry = designs.Ledger(run).reserve("nano-banana-2.1", provider="kittl")
-
-    with pytest.raises(designs.BudgetError):
-        designs.Ledger(run).reserve("gpt-image-2", provider="kittl")
-
-    designs.Ledger(run).refund(entry)
-    assert designs.Ledger(run).totals().generations == 0
-
-
-NOW = "2026-12-03T12:00:00+00:00"
-
-
-Order = Callable[..., dict[str, Any]]
-
-
-@pytest.fixture
-def order(
-    designs: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> Order:
-    """``kie_designs.py order RUN`` at NOW, with Kittl's monthly balance as the skill passes it
-    and Kie's credits read as 1840."""
-    monkeypatch.setattr(designs, "now", lambda: designs.datetime.fromisoformat(NOW))
-    monkeypatch.setattr(designs, "kie_credits", lambda: 1840.0)
-
-    def ordered(run: Path, *balance: str) -> dict[str, Any]:
-        capsys.readouterr()
-        designs.main(["order", str(run), *balance])
-        answer: dict[str, Any] = json.loads(capsys.readouterr().out)
-        return answer
-
-    return ordered
+    ledger.refund(entry)
+    assert run.spent()[0] == 0
 
 
 def kittl(remaining: int, expires: str) -> tuple[str, ...]:
     return ("--kittl-monthly-remaining", str(remaining), "--kittl-monthly-expires", expires)
 
 
+PLENTY = kittl(5500, "2026-12-11T14:42:28.000Z")
+SHORT = kittl(49, "2026-12-08T12:00:00.000Z")
+
+
 @pytest.mark.parametrize(
-    ("remaining", "expires", "providers"),
+    ("balance", "providers", "reason"),
     [
         # The real balance read on 2026-12-03: 5500 over 9 days (8 and a part) is 611 a day.
-        (5500, "2026-12-11T14:42:28.000Z", ["kittl", "kie"]),
-        (49, "2026-12-08T12:00:00.000Z", ["kie", "kittl"]),  # 9.8 a day over 5 days
-        (50, "2026-12-08T12:00:00.000Z", ["kittl", "kie"]),  # exactly 10 a day keeps Kittl
-        (55, "2026-12-08T13:00:00.000Z", ["kie", "kittl"]),  # a part day counts: 55 / 6 days
-        (5, "2026-12-03T14:00:00.000Z", ["kie", "kittl"]),  # two hours left count as a day
+        (PLENTY, KITTL_FIRST, "a day"),
+        (SHORT, KIE_FIRST, "9.8 a day"),  # over 5 days
+        # Exactly 10 a day keeps Kittl.
+        (kittl(50, "2026-12-08T12:00:00.000Z"), KITTL_FIRST, "10.0 a day"),
+        # A part day counts: 55 over 6 days.
+        (
+            kittl(55, "2026-12-08T13:00:00.000Z"),
+            KIE_FIRST,
+            "Kittl has 55 monthly credits for 6 days, 9.2 a day",
+        ),
+        # Two hours left count as a day.
+        (kittl(5, "2026-12-03T14:00:00.000Z"), KIE_FIRST, "5.0 a day"),
+        ((), KIE_FIRST, "couldn't be read, so Kie goes first"),
+        (kittl(5500, "2026-12-03T11:00:00.000Z"), KIE_FIRST, "out of date and Kie goes first"),
     ],
 )
 def test_kittl_goes_after_kie_when_its_credits_a_day_fall_below_the_reserve(
-    order: Order,
-    tmp_path: Path,
-    remaining: int,
-    expires: str,
-    providers: list[str],
+    run: Run, balance: tuple[str, ...], providers: list[str], reason: str
 ) -> None:
-    run = run_folder(tmp_path, providers=["kittl", "kie"], kittl_reserve_per_day=10)
-
-    answer = order(run, *kittl(remaining, expires))
-
-    assert answer["providers"] == providers
-    assert answer["reserve_per_day"] == 10
-    assert "a day" in answer["reason"]
-
-
-def test_kittl_s_balance_reads_as_its_credits_a_day(
-    order: Order,
-    tmp_path: Path,
-) -> None:
-    run = run_folder(tmp_path, providers=["kittl", "kie"], kittl_reserve_per_day=10)
-
-    answer = order(run, *kittl(55, "2026-12-08T13:00:00.000Z"))
-
-    assert answer["kittl_per_day"] == 9.2
-    assert answer["reason"].startswith("Kittl has 55 monthly credits for 6 days, 9.2 a day")
+    run.budget(providers=KITTL_FIRST, kittl_reserve_per_day=10)
+    answer = run.printed("order", *balance)
+    assert (answer["providers"], answer["reserve_per_day"]) == (providers, 10)
+    assert reason in answer["reason"]
 
 
 @pytest.mark.parametrize(
-    "balance",
-    [(), kittl(5500, "2026-12-03T11:00:00.000Z")],
-    ids=["unread", "expired"],
+    ("budget", "balance", "providers", "reason"),
+    [
+        ({"kittl_reserve_per_day": 0}, (), KITTL_FIRST, "check is off"),
+        ({"kittl_reserve_per_day": 0}, SHORT, KITTL_FIRST, "check is off"),
+        ({"providers": KIE_FIRST}, SHORT, KIE_FIRST, "doesn't apply"),
+        ({"providers": ["kie"]}, SHORT, ["kie"], "doesn't apply"),
+        ({"providers": ["kittl"]}, SHORT, ["kittl"], "doesn't apply"),
+        # A budget without an order or a reserve takes the app's defaults.
+        ({}, PLENTY, KITTL_FIRST, "the 10 a day"),
+        ({}, SHORT, KIE_FIRST, "the 10 a day"),
+    ],
 )
-def test_kie_goes_first_without_a_current_kittl_balance(
-    order: Order,
-    tmp_path: Path,
+def test_the_budget_s_order_and_reserve_decide_when_the_balance_counts(
+    run: Run,
+    budget: dict[str, Any],
     balance: tuple[str, ...],
+    providers: list[str],
+    reason: str,
 ) -> None:
-    run = run_folder(tmp_path, providers=["kittl", "kie"], kittl_reserve_per_day=10)
-
-    answer = order(run, *balance)
-
-    assert answer["providers"] == ["kie", "kittl"]
-    assert "Kie goes first" in answer["reason"]
-
-
-def test_a_reserve_of_zero_turns_the_check_off(
-    order: Order,
-    tmp_path: Path,
-) -> None:
-    run = run_folder(tmp_path, providers=["kittl", "kie"], kittl_reserve_per_day=0)
-
-    unread = order(run)
-    short = order(run, *kittl(1, "2026-12-11T14:42:28.000Z"))
-
-    assert unread["providers"] == short["providers"] == ["kittl", "kie"]
-    assert "check is off" in short["reason"]
+    run.budget(**budget)
+    answer = run.printed("order", *balance)
+    assert answer["providers"] == providers
+    assert answer["reserve_per_day"] == budget.get("kittl_reserve_per_day", 10)
+    assert reason in answer["reason"]
 
 
 def test_order_records_the_balances_it_saw_in_the_run_folder(
-    order: Order,
-    tmp_path: Path,
+    run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = run_folder(tmp_path, providers=["kittl", "kie"], kittl_reserve_per_day=10)
+    def recorded() -> dict[str, Any]:
+        seen: dict[str, Any] = json.loads((run.folder / "providers.json").read_bytes())
+        return seen
 
-    answer = order(run, *kittl(412, "2026-12-21T09:00:00.000Z"))
-
-    seen = json.loads((run / "providers.json").read_bytes())
-    assert seen["seen_at"] == NOW
-    assert seen["kittl"] == {"remaining": 412, "expires": "2026-12-21T09:00:00+00:00"}
-    assert seen["kie"] == {"credits": 1840}
-    assert (seen["providers"], seen["reason"]) == (answer["providers"], answer["reason"])
-
-
-def test_order_records_no_balance_it_couldn_t_read(
-    order: Order,
-    designs: ModuleType,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(designs, "kie_credits", lambda: None)
-    run = run_folder(tmp_path, providers=["kittl", "kie"], kittl_reserve_per_day=10)
-
-    order(run)
-
-    seen = json.loads((run / "providers.json").read_bytes())
-    assert (seen["kittl"], seen["kie"]) == (None, None)
-    assert seen["providers"] == ["kie", "kittl"]
-
-
-def test_kie_s_credits_are_read_with_the_run_s_key(
-    designs: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(designs.kie, "api_key", lambda: "secret-key")
-    monkeypatch.setattr(designs.kie, "balance", lambda key: 1840 if key == "secret-key" else 0)
-
-    assert designs.kie_credits() == 1840
+    answer = run.printed("order", *kittl(55, "2026-12-08T13:00:00.000Z"))
+    assert answer["kittl_per_day"] == 9.2
+    assert recorded() == {
+        "seen_at": NOW,
+        "kittl": {"remaining": 55, "expires": "2026-12-08T13:00:00+00:00"},
+        "kie": {"credits": 1840},
+        "providers": KIE_FIRST,
+        "reason": answer["reason"],
+    }
 
     def no_key() -> str:
         raise SystemExit("Set KIE_API_KEY")
 
-    monkeypatch.setattr(designs.kie, "api_key", no_key)
-    assert designs.kie_credits() is None
-
-
-@pytest.mark.parametrize("providers", [["kie", "kittl"], ["kie"], ["kittl"]])
-def test_the_reserve_leaves_an_order_without_kittl_before_kie_alone(
-    order: Order,
-    tmp_path: Path,
-    providers: list[str],
-) -> None:
-    run = run_folder(tmp_path, providers=providers, kittl_reserve_per_day=10)
-
-    answer = order(run, *kittl(1, "2026-12-11T14:42:28.000Z"))
-
-    assert answer["providers"] == providers
-    assert "doesn't apply" in answer["reason"]
-
-
-def test_a_budget_without_an_order_takes_the_app_s_defaults(
-    order: Order,
-    tmp_path: Path,
-) -> None:
-    run = run_folder(tmp_path)
-
-    plenty = order(run, *kittl(5500, "2026-12-11T14:42:28.000Z"))
-    short = order(run, *kittl(49, "2026-12-08T12:00:00.000Z"))
-
-    assert (plenty["providers"], plenty["reserve_per_day"]) == (["kittl", "kie"], 10)
-    assert short["providers"] == ["kie", "kittl"]
+    monkeypatch.setattr(run.designs.kie, "api_key", no_key)
+    run.printed("order")
+    seen = recorded()
+    assert (seen["kittl"], seen["kie"], seen["providers"]) == (None, None, KIE_FIRST)
 
 
 def test_the_generate_prompt_holds_the_rules_and_states_the_key_colour_twice(
@@ -406,84 +295,44 @@ def test_the_generate_prompt_holds_the_rules_and_states_the_key_colour_twice(
 ) -> None:
     prompt = designs.generate_prompt("A woodcut badge of the dog.", text="REX")
 
-    first, last = prompt.split("\n\n")[0], prompt.split("\n\n")[-1]
-    assert "#FF00FF" in first
-    assert "#FF00FF" in last
+    paragraphs = prompt.split("\n\n")
+    assert "#FF00FF" in paragraphs[0]
+    assert "#FF00FF" in paragraphs[-1]
     assert "A woodcut badge of the dog." in prompt
     assert '"REX"' in prompt
     assert "shirt colour" not in prompt.lower()
+    assert "second attached image is the style reference" in prompt
+    assert "no text" in designs.generate_prompt("A badge.", text=None).lower()
 
 
-def test_with_no_buyer_text_the_prompt_asks_for_no_lettering(designs: ModuleType) -> None:
-    prompt = designs.generate_prompt("A woodcut badge of the dog.", text=None)
-    assert "no text" in prompt.lower()
+def test_with_no_style_reference_the_prompt_names_only_the_photo(designs: ModuleType) -> None:
+    without = designs.generate_prompt("A badge.", text="REX", reference=False)
+
+    assert "second attached image" not in without
+    assert "attached image is the buyer's photo" in without
+    assert "\n\n\n" not in without
 
 
-def test_an_edit_sends_the_current_version_with_the_change(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path
-) -> None:
-    run = run_folder(tmp_path)
+def test_an_edit_sends_the_current_version_with_the_change(run: Run, tmp_path: Path) -> None:
     current = tmp_path / "versions" / "v1.png"
     current.parent.mkdir()
     version = Image.new("RGBA", (4500, 5400), (0, 0, 0, 0))
     version.paste((200, 30, 30, 255), (500, 150, 4000, 4800))
     version.save(current)
-    change = run / "change.txt"
+    change = run.folder / "change.txt"
     change.write_bytes(b"Make the collar red.")
 
-    designs.main(
-        [
-            "edit",
-            str(run),
-            "gpt-image-2",
-            *map(str, (current, run / "edit.png", "--change", change)),
-        ]
-    )
+    output = run.folder / "edit.png"
+    files = [str(current), str(output), "--change", str(change)]
+    run.designs.main(["edit", str(run.folder), GPT, *files])
 
-    assert kie.tasks[0]["urls"] == ["https://kie/v1-keyed.png"]
-    with Image.open(run / "v1-keyed.png") as sent:
+    assert run.tasks[0]["urls"] == ["https://kie/v1-keyed.png"]
+    with Image.open(run.folder / "v1-keyed.png") as sent:
         assert (sent.mode, sent.size) == ("RGB", (1536, 2048))
         assert sent.getpixel((8, 8)) == MAGENTA
         assert sent.getpixel((768, 1024)) == (200, 30, 30)
-    assert "Make the collar red." in kie.tasks[0]["prompt"]
-    assert "#FF00FF" in kie.tasks[0]["prompt"]
-
-
-def test_spend_prints_the_runs_total_for_the_output(
-    designs: ModuleType,
-    kie: FakeKie,
-    tmp_path: Path,
-    photo: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    run = run_folder(tmp_path)
-    make(designs, run, photo, "gpt-image-2")
-    make(designs, run, photo, "nano-banana-2.1")
-    capsys.readouterr()
-
-    designs.main(["spend", str(run)])
-
-    assert json.loads(capsys.readouterr().out) == {"generations": 2, "spend": 0.08}
-
-
-def test_the_api_key_never_reaches_the_ledger_or_the_prompt_file(
-    designs: ModuleType, kie: FakeKie, tmp_path: Path, photo: Path
-) -> None:
-    run = run_folder(tmp_path)
-    make(designs, run, photo)
-
-    written = [p.read_bytes() for p in run.rglob("*") if p.is_file() and p.suffix != ".png"]
-    assert all(b"secret-key" not in data for data in written)
-
-
-def test_with_no_style_reference_the_prompt_names_only_the_photo(designs: ModuleType) -> None:
-    with_reference = designs.generate_prompt("A badge.", text="REX", reference=True)
-    without = designs.generate_prompt("A badge.", text="REX", reference=False)
-
-    assert "second attached image is the style reference" in with_reference
-    assert "second attached image" not in without
-    assert "attached image is the buyer's photo" in without
-    assert "\n\n\n" not in without
+    assert "Make the collar red." in run.tasks[0]["prompt"]
+    assert "#FF00FF" in run.tasks[0]["prompt"]
 
 
 def test_a_crop_box_is_given_as_shares_of_the_photo(designs: ModuleType, tmp_path: Path) -> None:
@@ -498,25 +347,23 @@ def test_a_crop_box_is_given_as_shares_of_the_photo(designs: ModuleType, tmp_pat
         assert crop.size == (200, 150)
 
 
+@pytest.mark.parametrize(
+    ("base", "api", "upload"),
+    [
+        # The seam the real-T3 e2e run uses to reach its fake Kie server.
+        (
+            "http://127.0.0.1:8123/",
+            "http://127.0.0.1:8123/api/v1",
+            "http://127.0.0.1:8123/api/file-stream-upload",
+        ),
+        ("", "https://api.kie.ai/api/v1", "https://kieai.redpandaai.co/api/file-stream-upload"),
+    ],
+)
 def test_a_base_url_points_every_kie_call_at_another_host(
-    designs: ModuleType, monkeypatch: pytest.MonkeyPatch
+    designs: ModuleType, monkeypatch: pytest.MonkeyPatch, base: str, api: str, upload: str
 ) -> None:
-    """The seam the real-T3 e2e run uses to reach its fake Kie server."""
     monkeypatch.setattr(designs.kie, "API", designs.kie.API)
     monkeypatch.setattr(designs.kie, "UPLOAD", designs.kie.UPLOAD)
-    monkeypatch.setenv("KIE_BASE_URL", "http://127.0.0.1:8123/")
-
+    monkeypatch.setenv("KIE_BASE_URL", base)
     designs.use_base_url()
-
-    assert designs.kie.API == "http://127.0.0.1:8123/api/v1"
-    assert designs.kie.UPLOAD == "http://127.0.0.1:8123/api/file-stream-upload"
-
-
-def test_without_a_base_url_kie_calls_go_to_kie_ai(
-    designs: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("KIE_BASE_URL", raising=False)
-
-    designs.use_base_url()
-
-    assert designs.kie.API == "https://api.kie.ai/api/v1"
+    assert (api, upload) == (designs.kie.API, designs.kie.UPLOAD)

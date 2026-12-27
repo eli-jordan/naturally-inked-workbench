@@ -78,25 +78,11 @@ def test_an_order_is_read_from_the_shop() -> None:
 
     order = _client(seen).get_order(SHOP_ID, ORDER_ID)
 
-    assert (seen.method, seen.path) == ("GET", f"{ORDERS}/{ORDER_ID}.json")
+    assert seen.sent == [("GET", f"{ORDERS}/{ORDER_ID}.json")]
     assert order is not None
     assert (order.id, order.status, order.external_id) == (ORDER_ID, "pending", RECEIPT_ID)
-    [item] = order.line_items
-    assert (item.blueprint_id, item.print_provider_id, item.variant_id) == (706, 29, 73199)
-    assert (item.status, item.product_id) == ("on-hold", "6b0f4ef57486b201fc06c373")
-
-
-def test_an_unknown_order_reads_as_none() -> None:
-    client = _client(Recorder(httpx.Response(404, json={"error": "Not found"})))
-
-    assert client.get_order(SHOP_ID, "000000000000000000000000") is None
-
-
-def test_shipping_is_the_orders_total_not_the_line_items() -> None:
-    """The spike order charged 535 while its line item said 495."""
-    order = _client(Recorder(cassette("order-pending.json"))).get_order(SHOP_ID, ORDER_ID)
-
-    assert order is not None
+    assert order.line_items[0].product_id == "6b0f4ef57486b201fc06c373"
+    # Shipping is the order's total: it charged 535 while its line item said 495.
     assert (order.total_price, order.total_shipping) == (1304, 535)
 
 
@@ -110,23 +96,23 @@ def test_an_order_is_created_with_the_body_spike_3_sent() -> None:
     assert seen.body == cassette("order-request.json")
 
 
-def test_a_create_that_times_out_is_uncertain_and_not_sent_again() -> None:
+@pytest.mark.parametrize(
+    "answer",
+    [httpx.ReadTimeout("timed out"), httpx.Response(502, text="Bad Gateway")],
+    ids=["timed out", "server error"],
+)
+def test_a_create_that_may_have_landed_is_uncertain_and_not_sent_again(
+    answer: httpx.Response | Exception,
+) -> None:
     """Printify may have made the order: the caller looks it up by external id
     before trying again (technical design, *Idempotency*)."""
-    seen = Recorder(httpx.ReadTimeout("timed out"))
+    seen = Recorder(answer)
 
     with pytest.raises(OrderCreateUncertainError) as uncertain:
         _client(seen).create_order(SHOP_ID, SPEC)
 
     assert uncertain.value.external_id == RECEIPT_ID
     assert [r.method for r in seen.requests] == ["POST"]
-
-
-def test_a_server_error_on_create_is_uncertain_too() -> None:
-    client = _client(Recorder(httpx.Response(502, text="Bad Gateway")))
-
-    with pytest.raises(OrderCreateUncertainError):
-        client.create_order(SHOP_ID, SPEC)
 
 
 def test_a_refused_create_is_a_plain_api_error() -> None:
@@ -165,10 +151,6 @@ def test_orders_are_found_by_external_id_on_any_page() -> None:
     ]
 
 
-def test_an_external_id_no_order_has_finds_nothing() -> None:
-    assert _client(_pages).orders_by_external_id(SHOP_ID, RECEIPT_ID) == []
-
-
 def test_every_order_with_the_external_id_is_returned() -> None:
     """Two orders for one receipt is the duplicate the lookup exists to
     prevent; when it has happened anyway, the caller sees both."""
@@ -199,20 +181,20 @@ def test_shipments_come_one_per_line_item_repeating_the_tracking_number() -> Non
     [order] = _client(_pages).orders_by_external_id(SHOP_ID, "4200000001")
 
     assert [(s.carrier, s.number) for s in order.shipments] == [
-        ("UPS_MAIL_INNOVATIONS", "TEST00000000000001"),
-        ("UPS_MAIL_INNOVATIONS", "TEST00000000000001"),
-    ]
+        ("UPS_MAIL_INNOVATIONS", "TEST00000000000001")
+    ] * 2
     [package] = order.distinct_shipments
-    assert (package.number, package.etsy_carrier_name) == ("TEST00000000000001", "UPS")
     assert package.line_item_ids == ("6b0dc50268f254a2f4022d12", "6b0dc50268f254a2f4022d13")
+    assert order.delivered_at is None
 
 
-def test_a_delivered_shipment_carries_its_delivery_time() -> None:
+def test_a_delivered_shipment_carries_its_delivery_time_and_link() -> None:
     [order] = _client(_pages).orders_by_external_id(SHOP_ID, "4200000003")
 
     [package] = order.distinct_shipments
     assert package.delivered_at == "2026-11-25 18:20:00+00:00"
     assert package.url == "https://easyordertracking.aftership.com/TEST00000000000003"
+    assert order.delivered_at == datetime(2026, 11, 25, 18, 20, tzinfo=UTC)
 
 
 def test_recent_orders_stop_at_the_first_older_than_asked() -> None:
@@ -225,30 +207,16 @@ def test_recent_orders_stop_at_the_first_older_than_asked() -> None:
     assert [dict(r.url.params) for r in seen.requests] == [{"page": "1", "limit": "50"}]
 
 
-def test_recent_orders_read_on_while_every_order_is_new_enough() -> None:
-    found = _client(_pages).orders_since(SHOP_ID, datetime(2026, 11, 1, tzinfo=UTC))
-
-    assert [o.external_id for o in found] == [f"420000000{n}" for n in range(1, 6)]
-
-
-def test_an_order_is_delivered_once_every_package_is() -> None:
-    orders = {
-        o.external_id: o
-        for o in _client(_pages).orders_since(SHOP_ID, datetime(2026, 11, 1, tzinfo=UTC))
-    }
-
-    assert orders["4200000003"].delivered_at == datetime(2026, 11, 25, 18, 20, tzinfo=UTC)
-    assert orders["4200000001"].delivered_at is None
-
-
-@pytest.mark.parametrize("receipt", [f"420000000{n}" for n in range(1, 6)])
 def test_every_carrier_code_in_the_cassettes_has_an_etsy_name(
-    receipt: str, caplog: pytest.LogCaptureFixture
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    [order] = _client(_pages).orders_by_external_id(SHOP_ID, receipt)
+    orders = _client(_pages).orders_since(SHOP_ID, datetime(2026, 11, 1, tzinfo=UTC))
 
-    assert order.shipments
-    assert all(s.etsy_carrier_name != "other" for s in order.distinct_shipments)
+    # Every order is new enough, so both pages are read.
+    assert [o.external_id for o in orders] == [f"420000000{n}" for n in range(1, 6)]
+    for order in orders:
+        assert order.shipments
+        assert all(s.etsy_carrier_name != "other" for s in order.distinct_shipments)
     assert caplog.text == ""
 
 
@@ -336,18 +304,24 @@ def _fake(*, create_times_out: bool = False) -> PrintifyOrderClient:
     return fake
 
 
+MakeClient = Callable[..., PrintifyOrderClient]
+
+
 @pytest.fixture(params=[_http, _fake], ids=["http", "fake"])
-def make_client(request: pytest.FixtureRequest) -> Callable[..., PrintifyOrderClient]:
+def make_client(request: pytest.FixtureRequest) -> MakeClient:
     return request.param
 
 
-def test_a_created_order_is_held_with_its_external_id_provider_and_address(
-    make_client: Callable[..., PrintifyOrderClient],
+def test_a_created_order_is_held_and_found_by_its_external_id(
+    make_client: MakeClient,
 ) -> None:
+    """Spike 3: every API order adds an unpublished product to the shop,
+    which the app deletes later with ``delete_product``."""
     client = make_client()
 
-    order = client.get_order(SHOP_ID, client.create_order(SHOP_ID, SPEC))
+    order_id = client.create_order(SHOP_ID, SPEC)
 
+    order = client.get_order(SHOP_ID, order_id)
     assert order is not None
     assert order.status in ("pending", "on-hold")
     assert order.sent_to_production_at is None
@@ -355,34 +329,17 @@ def test_a_created_order_is_held_with_its_external_id_provider_and_address(
     [item] = order.line_items
     assert (item.blueprint_id, item.print_provider_id, item.variant_id) == (706, 29, 73199)
     assert item.status == "on-hold"
+    assert item.product_id
     assert order.address_to is not None
     assert (order.address_to.last_name, order.address_to.zip) == ("Buyer", "07000")
-
-
-def test_the_order_names_the_product_printify_made_for_it(
-    make_client: Callable[..., PrintifyOrderClient],
-) -> None:
-    """Spike 3: every API order adds an unpublished product to the shop,
-    which the app deletes later with ``delete_product``."""
-    client = make_client()
-
-    order = client.get_order(SHOP_ID, client.create_order(SHOP_ID, SPEC))
-
-    assert order is not None
-    assert all(item.product_id for item in order.line_items)
-
-
-def test_a_created_order_is_found_by_its_external_id(
-    make_client: Callable[..., PrintifyOrderClient],
-) -> None:
-    client = make_client()
-    order_id = client.create_order(SHOP_ID, SPEC)
-
     assert [o.id for o in client.orders_by_external_id(SHOP_ID, RECEIPT_ID)] == [order_id]
+
+    canceled = client.cancel_order(SHOP_ID, order_id)
+    assert (canceled.id, canceled.status) == (order_id, "canceled")
 
 
 def test_a_create_that_timed_out_is_found_by_its_external_id(
-    make_client: Callable[..., PrintifyOrderClient],
+    make_client: MakeClient,
 ) -> None:
     client = make_client(create_times_out=True)
 
@@ -394,7 +351,7 @@ def test_a_create_that_timed_out_is_found_by_its_external_id(
 
 
 def test_synced_etsy_orders_carry_their_shipments(
-    make_client: Callable[..., PrintifyOrderClient],
+    make_client: MakeClient,
 ) -> None:
     [order] = make_client().orders_by_external_id(SHOP_ID, "4200000001")
 
@@ -404,14 +361,7 @@ def test_synced_etsy_orders_carry_their_shipments(
     ]
 
 
-def test_an_unknown_order_is_none(make_client: Callable[..., PrintifyOrderClient]) -> None:
-    assert make_client().get_order(SHOP_ID, "000000000000000000000000") is None
-
-
-def test_an_order_on_hold_cancels(make_client: Callable[..., PrintifyOrderClient]) -> None:
+def test_an_unknown_order_or_external_id_finds_nothing(make_client: MakeClient) -> None:
     client = make_client()
-    order_id = client.create_order(SHOP_ID, SPEC)
-
-    order = client.cancel_order(SHOP_ID, order_id)
-
-    assert (order.id, order.status) == (order_id, "canceled")
+    assert client.get_order(SHOP_ID, "000000000000000000000000") is None
+    assert client.orders_by_external_id(SHOP_ID, "4999999999") == []

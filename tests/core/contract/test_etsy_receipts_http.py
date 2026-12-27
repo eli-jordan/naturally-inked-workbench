@@ -116,23 +116,26 @@ def test_a_receipt_pushed_onto_the_next_page_is_returned_once() -> None:
     assert [r.receipt_id for r in receipts] == [4259189705, 4259189704, RECEIPT_ID]
 
 
-def test_tracking_is_posted_as_the_json_body_spike_2_sent() -> None:
+@pytest.mark.parametrize(
+    ("shipment", "body"),
+    [
+        (SHIPMENT, cassette("receipt-shipment-request.json")),
+        # Without a note, none is sent.
+        (
+            ShipmentRequest(tracking_code="1Z999", carrier_name="ups"),
+            {"tracking_code": "1Z999", "carrier_name": "ups", "send_bcc": False},
+        ),
+    ],
+)
+def test_tracking_is_posted_as_the_json_body_spike_2_sent(
+    shipment: ShipmentRequest, body: dict
+) -> None:
     seen = Recorder(cassette("receipt-shipped.json"))
 
-    EtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(SHOP_ID, RECEIPT_ID, SHIPMENT)
+    EtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(SHOP_ID, RECEIPT_ID, shipment)
 
-    assert (seen.method, seen.path) == ("POST", f"{RECEIPTS}/{RECEIPT_ID}/tracking")
-    assert seen.body == cassette("receipt-shipment-request.json")
-
-
-def test_a_shipment_without_a_note_sends_none() -> None:
-    seen = Recorder(cassette("receipt-shipped.json"))
-
-    EtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(
-        SHOP_ID, RECEIPT_ID, ShipmentRequest(tracking_code="1Z999", carrier_name="ups")
-    )
-
-    assert seen.body == {"tracking_code": "1Z999", "carrier_name": "ups", "send_bcc": False}
+    assert seen.sent == [("POST", f"{RECEIPTS}/{RECEIPT_ID}/tracking")]
+    assert seen.body == body
 
 
 def test_one_receipt_is_read_by_its_id() -> None:
@@ -185,33 +188,27 @@ def test_each_photo_slot_is_its_own_answer_with_a_public_jpeg_url(
     client: EtsyReceiptClient,
 ) -> None:
     """Property 54, one variation per upload slot, sharing the question id.
-    The *Extra angle* upload was a PNG; Etsy re-encoded it as JPEG."""
+    The *Extra angle* upload was a PNG; Etsy re-encoded it as JPEG. A text
+    answer is a personalization answer without a photo."""
     [transaction] = _the_order(client).transactions
 
     photos = transaction.photo_answers
-    assert [p.formatted_name for p in photos] == ["Main photo", "Extra angle"]
-    assert {p.mime_type for p in photos} == {"image/jpeg"}
-    assert {p.question_id for p in photos} == {1463201270401}
-    assert all(urlsplit(p.photo_url or "").hostname == "i.etsystatic.com" for p in photos)
-    assert all(urlsplit(p.photo_url or "").path.endswith(".jpg") for p in photos)
+    assert [(p.formatted_name, p.mime_type, p.question_id) for p in photos] == [
+        ("Main photo", "image/jpeg", 1463201270401),
+        ("Extra angle", "image/jpeg", 1463201270401),
+    ]
+    for photo in photos:
+        url = urlsplit(photo.photo_url or "")
+        assert (url.hostname, url.path[-4:]) == ("i.etsystatic.com", ".jpg")
 
-
-def test_a_text_answer_is_a_personalization_answer_without_a_photo(
-    client: EtsyReceiptClient,
-) -> None:
-    [transaction] = _the_order(client).transactions
-
-    [text] = [a for a in transaction.personalization_answers if a.photo_url is None]
-    assert (text.question_id, text.formatted_name, text.formatted_value) == (
+    *asked, text = transaction.personalization_answers
+    assert asked == list(photos)
+    assert (text.question_id, text.formatted_name, text.formatted_value, text.photo_url) == (
         1463201270403,
         "Name to add (optional)",
         "Biscuit",
+        None,
     )
-    assert [a.formatted_name for a in transaction.personalization_answers] == [
-        "Main photo",
-        "Extra angle",
-        "Name to add (optional)",
-    ]
 
 
 def test_the_order_carries_the_full_address_and_no_buyer_email(
@@ -245,14 +242,14 @@ def test_posting_tracking_completes_the_receipt(client: EtsyReceiptClient) -> No
     ]
 
 
-def test_tracking_for_a_receipt_outside_the_shop_is_not_found(
-    client: EtsyReceiptClient,
-) -> None:
-    with pytest.raises(EtsyApiError) as refused:
+def test_a_receipt_outside_the_shop_is_not_found(client: EtsyReceiptClient) -> None:
+    with pytest.raises(EtsyApiError) as unread:
+        client.get_receipt(SHOP_ID, OUTSIDE_THE_SHOP)
+    with pytest.raises(EtsyApiError) as untracked:
         client.create_receipt_shipment(SHOP_ID, OUTSIDE_THE_SHOP, SHIPMENT)
 
-    assert refused.value.status_code == 404
-    assert "Could not find a Shop Receipt" in refused.value.error
+    assert (unread.value.status_code, untracked.value.status_code) == (404, 404)
+    assert "Could not find a Shop Receipt" in untracked.value.error
 
 
 def test_one_receipt_carries_the_address_the_printify_order_ships_to(
@@ -262,10 +259,3 @@ def test_one_receipt_carries_the_address_the_printify_order_ships_to(
 
     assert (receipt.name, receipt.zip, receipt.country_iso) == ("Test Buyer", "07000-0001", "US")
     assert receipt.shipments == ()
-
-
-def test_one_receipt_outside_the_shop_is_not_found(client: EtsyReceiptClient) -> None:
-    with pytest.raises(EtsyApiError) as refused:
-        client.get_receipt(SHOP_ID, OUTSIDE_THE_SHOP)
-
-    assert refused.value.status_code == 404

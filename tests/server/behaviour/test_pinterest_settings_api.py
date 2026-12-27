@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -72,38 +73,46 @@ def test_the_first_save_writes_the_seeded_occasions_and_the_design_agent(
 
 
 def test_a_save_keeps_the_files_comments(client: TestClient, workspace_root: Path) -> None:
-    (workspace_root / "pinterest.yaml").write_bytes(
-        b"# The shop's Pinterest settings.\n"
-        b"schedule:\n"
-        b"  pins_per_week: 7  # one a day\n"
-        b"  post_at: '20:00'\n"
-        b"occasions:\n"
-        b"  # Pi Day sells the geek shirts.\n"
-        b"  - id: pi-day\n"
-        b"    name: Pi Day\n"
-        b"    rule: {kind: fixed, month: 3, day: 14}\n"
-        b"    lead_days: 21  # three weeks\n"
+    before = (
+        "# The shop's Pinterest settings.\n"
+        "schedule:\n"
+        "  pins_per_week: 7  # one a day\n"
+        "  post_at: '20:00'\n"
+        "occasions:\n"
+        "  # Pi Day sells the geek shirts.\n"
+        "  - id: pi-day\n"
+        "    name: Pi Day\n"
+        "    rule: {kind: fixed, month: 3, day: 14}\n"
+        "    lead_days: 21  # three weeks\n"
     )
+    (workspace_root / "pinterest.yaml").write_bytes(before.encode())
 
     saved = _save(client, {"schedule": {"post_at": "12:00"}})
 
     assert saved.status_code == 200, saved.text
-    text = (workspace_root / "pinterest.yaml").read_text(encoding="utf-8")
-    assert "# The shop's Pinterest settings." in text
-    assert "pins_per_week: 7  # one a day" in text
-    assert "# Pi Day sells the geek shirts." in text
-    assert "lead_days: 21  # three weeks" in text
-    assert _yaml(workspace_root)["schedule"]["post_at"] == "12:00"
-    assert [o["id"] for o in _yaml(workspace_root)["occasions"]] == ["pi-day"]
+    after = (workspace_root / "pinterest.yaml").read_text(encoding="utf-8")
+    assert after == before.replace("20:00", "12:00")
 
 
-def test_shares_that_dont_total_100_save_nothing(client: TestClient, workspace_root: Path) -> None:
-    saved = _save(
-        client, {"balance": {"auto": False, "shares": {"seasonal": 70, "new": 20, "best": 20}}}
-    )
+@pytest.mark.parametrize(
+    ("changes", "field", "why"),
+    [
+        (
+            {"balance": {"auto": False, "shares": {"seasonal": 70, "new": 20, "best": 20}}},
+            "balance.shares",
+            "total 110%",
+        ),
+        # A second pin at the posting time.
+        ({"schedule": {"post_at": "12:00"}}, "schedule.second_pin_at", "own time"),
+    ],
+)
+def test_settings_that_don_t_fit_together_save_nothing(
+    client: TestClient, workspace_root: Path, changes: dict[str, object], field: str, why: str
+) -> None:
+    saved = _save(client, changes)
 
     assert saved.status_code == 422, saved.text
-    assert "total 110%" in saved.json()["field_errors"]["balance.shares"]
+    assert why in saved.json()["field_errors"][field]
     assert not (workspace_root / "pinterest.yaml").exists()
 
 
@@ -118,16 +127,6 @@ def test_a_save_against_an_old_revision_is_refused(client: TestClient) -> None:
 
     assert stale.status_code == 412, stale.text
     assert client.get("/api/pinterest/settings").json()["scenes"]["monthly_budget"] == 20
-
-
-def test_a_second_pin_at_the_posting_time_saves_nothing(
-    client: TestClient, workspace_root: Path
-) -> None:
-    saved = _save(client, {"schedule": {"post_at": "12:00"}})
-
-    assert saved.status_code == 422, saved.text
-    assert "own time" in saved.json()["field_errors"]["schedule.second_pin_at"]
-    assert not (workspace_root / "pinterest.yaml").exists()
 
 
 def test_the_settings_meter_the_month_s_ai_scenes(client: TestClient, workspace_root: Path) -> None:

@@ -41,11 +41,12 @@ class Waiting:
         except BaseException as exc:  # noqa: BLE001 -- the helper thread hands the redirect error back to the test
             self.error = exc
 
-    def get(self, query: str) -> httpx.Response:
+    def get(self, query: str, path: str = "/oauth/callback") -> httpx.Response:
         """Request the callback, retrying while the server is still binding."""
+        url = f"{self.uri.removesuffix('/oauth/callback')}{path}?{query}"
         for _ in range(50):
             try:
-                return httpx.get(f"{self.uri}?{query}", timeout=5.0)
+                return httpx.get(url, timeout=5.0)
             except httpx.ConnectError:
                 self._thread.join(0.05)
         raise AssertionError(f"nothing ever listened on {self.uri}")
@@ -60,25 +61,16 @@ def uri() -> str:
     return f"http://localhost:{_free_port()}/oauth/callback"
 
 
-def test_a_redirect_hands_back_the_code_and_state(uri: str) -> None:
+def test_a_redirect_hands_back_the_code_and_tells_the_browser_it_can_close(uri: str) -> None:
+    """The page is the last thing the user sees of this flow, and the only place the
+    handover back to the terminal is explained."""
     waiting = Waiting(uri)
 
     response = waiting.get("code=abc123&state=xyz")
     waiting.finish()
 
+    assert (waiting.result.code, waiting.result.state) == ("abc123", "xyz")
     assert response.status_code == 200
-    assert waiting.result.code == "abc123"
-    assert waiting.result.state == "xyz"
-
-
-def test_the_browser_is_told_it_can_close_the_tab(uri: str) -> None:
-    """The last thing the user sees of this flow, and the only place the
-    handover back to the terminal is explained."""
-    waiting = Waiting(uri)
-
-    response = waiting.get("code=abc&state=xyz")
-    waiting.finish()
-
     assert "close this tab" in response.text
     assert response.headers["content-type"].startswith("text/html")
 
@@ -89,17 +81,7 @@ def test_a_favicon_request_does_not_consume_the_wait(uri: str) -> None:
     for a redirect that had already happened."""
     waiting = Waiting(uri)
 
-    base = uri.rsplit("/oauth/callback", 1)[0]
-    for _ in range(50):
-        try:
-            noise = httpx.get(f"{base}/favicon.ico", timeout=5.0)
-            break
-        except httpx.ConnectError:
-            pass
-    else:  # pragma: no cover - the server always comes up
-        raise AssertionError("nothing ever listened")
-
-    assert noise.status_code == 404
+    assert waiting.get("", path="/favicon.ico").status_code == 404
     waiting.get("code=after-the-noise&state=xyz")
     waiting.finish()
 

@@ -4,6 +4,8 @@ listings get pinned*, *What a pin looks like*)."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -27,7 +29,7 @@ def test_the_common_occasions_are_seeded_with_new_year_s_eve_first() -> None:
     names = [occasion.name for occasion in PinterestSettings().occasions]
 
     assert names[0] == "New Year's Eve"
-    for name in (
+    assert set(names) >= {
         "Valentine's Day",
         "Black History Month",
         "St Patrick's Day",
@@ -42,8 +44,7 @@ def test_the_common_occasions_are_seeded_with_new_year_s_eve_first() -> None:
         "Teacher Appreciation Day",
         "Back to School",
         "Wedding and Bachelorette Season",
-    ):
-        assert name in names
+    }
     assert len(names) == len(set(names))
 
 
@@ -51,31 +52,24 @@ def test_occasions_written_empty_means_none() -> None:
     assert PinterestSettings.model_validate({"occasions": None}).occasions == ()
 
 
-def test_shares_that_dont_total_100_are_refused() -> None:
-    with pytest.raises(ValidationError, match="total 90%"):
-        PinterestSettings.model_validate(
-            {"balance": {"shares": {"seasonal": 50, "new": 20, "best": 20}}}
-        )
+def _on(month: int, day: int) -> dict[str, Any]:
+    rule = {"kind": "fixed", "month": month, "day": day}
+    return {"id": "pi-day", "name": "Pi Day", "rule": rule, "lead_days": 7}
 
 
-def test_two_occasions_with_one_id_are_refused() -> None:
-    row = {"id": "pi-day", "name": "Pi Day", "rule": {"kind": "fixed", "month": 3, "day": 14}}
-
-    with pytest.raises(ValidationError, match="unique: pi-day"):
-        PinterestSettings.model_validate({"occasions": [{**row, "lead_days": 7}] * 2})
-
-
-def test_a_date_the_month_doesnt_have_is_refused() -> None:
-    row = {"id": "x", "name": "X", "lead_days": 1, "rule": {"kind": "fixed", "month": 2, "day": 30}}
-
-    with pytest.raises(ValidationError, match="February has no day 30"):
-        PinterestSettings.model_validate({"occasions": [row]})
-
-
-def test_a_second_pin_at_the_posting_time_is_refused() -> None:
-    """Two slots at one time would post two pins at once (technical design, *Words*: a slot is
-    one posting time)."""
-    with pytest.raises(ValidationError, match="second pin needs its own time"):
-        PinterestSettings.model_validate(
-            {"schedule": {"post_at": "12:00", "second_pin_at": "12:00"}}
-        )
+@pytest.mark.parametrize(
+    ("document", "why"),
+    [
+        ({"balance": {"shares": {"seasonal": 50, "new": 20, "best": 20}}}, "total 90%"),
+        ({"occasions": [_on(3, 14), _on(3, 14)]}, "unique: pi-day"),
+        ({"occasions": [_on(2, 30)]}, "February has no day 30"),
+        # Two slots at one time would post two pins at once (technical design, *Words*).
+        (
+            {"schedule": {"post_at": "12:00", "second_pin_at": "12:00"}},
+            "second pin needs its own time",
+        ),
+    ],
+)
+def test_settings_that_don_t_fit_together_are_refused(document: dict[str, Any], why: str) -> None:
+    with pytest.raises(ValidationError, match=why):
+        PinterestSettings.model_validate(document)

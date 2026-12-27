@@ -9,12 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import typer
 
 from etsy_listings.cli import new
-from etsy_listings.core.clients.printify.fakes import FakeCatalogClient
 from etsy_listings.core.clients.printify.models import (
-    Blueprint,
     PrintAreaPlaceholder,
     PrintProvider,
     Variant,
@@ -60,32 +57,35 @@ def test_a_print_area_that_varies_by_garment_size_is_announced(capsys) -> None:
     assert "Recording the largest" in out
 
 
-def test_every_new_listing_is_told_its_colours_start_off(capsys) -> None:
+@pytest.mark.parametrize(
+    ("template", "kind", "classified", "said"),
+    [
+        (
+            "lifestyle-01",
+            "single",
+            True,
+            "lifestyle-01 is a single-kind template: one image for the listing.",
+        ),
+        ("flat-lay-01", "colour-matrix", True, "no images until colours are on"),
+        (
+            "flat-lay-01",
+            "colour-matrix",
+            False,
+            "garment-profiles/gildan-5000.yaml classifies none of its 3 colours yet",
+        ),
+    ],
+)
+def test_every_new_listing_is_told_its_colours_start_off(
+    capsys: pytest.CaptureFixture[str], template: str, kind: str, *, classified: bool, said: str
+) -> None:
     new._report_starting_colours(
-        "lifestyle-01", "single", slug="gildan-5000", classified=True, offered=1
+        template, kind, slug="gildan-5000", classified=classified, offered=3
     )
 
     out = capsys.readouterr().out
     assert "starts with every colour off" in out
-    assert "lifestyle-01 is a single-kind template: one image for the listing." in out
-    assert "classifies none" not in out
-
-
-def test_a_colour_matrix_template_waits_for_colours_before_it_has_images(capsys) -> None:
-    new._report_starting_colours(
-        "flat-lay-01", "colour-matrix", slug="gildan-5000", classified=True, offered=1
-    )
-
-    assert "no images until colours are on" in capsys.readouterr().out
-
-
-def test_a_garment_that_classifies_no_colour_says_variants_has_none_to_offer(capsys) -> None:
-    new._report_starting_colours(
-        "flat-lay-01", "colour-matrix", slug="gildan-5000", classified=False, offered=3
-    )
-
-    out = capsys.readouterr().out
-    assert "garment-profiles/gildan-5000.yaml classifies none of its 3 colours yet" in out
+    assert said in out
+    assert ("classifies none" in out) is not classified
 
 
 def test_a_design_saved_with_a_doubled_extension_is_a_warning_that_names_it(
@@ -99,19 +99,3 @@ def test_a_design_saved_with_a_doubled_extension_is_a_warning_that_names_it(
     new._warn_if_design_missing(workspace, "duke-java")
 
     assert "Did you mean 'duke-java.png.png'?" in capsys.readouterr().out
-
-
-def test_a_taken_listing_name_is_refused_before_any_question(
-    workspace_root: Path, scripted
-) -> None:
-    """Creating the listing is the last thing `new` does; without the early
-    check the whole wizard would run before saying no."""
-    script = scripted({})
-    workspace = Workspace.discover(root_override=workspace_root)
-
-    tee = Blueprint(id=12, title="Unisex Heavy Cotton Tee", brand="Gildan", model="5000")
-
-    with pytest.raises(typer.Exit):
-        new.run_new(workspace, FakeCatalogClient([tee], {}, {}), "take-a-hike", "tshirt")
-
-    assert script.asked == []

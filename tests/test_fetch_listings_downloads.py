@@ -3,26 +3,17 @@ download sample searched through the API rather than read from browser pages."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / ".claude/skills/etsy-research-proven-mockups/fetch_listings.py"
+from tests.support.scripts import SKILLS, load_script
 
 
 @pytest.fixture(scope="module")
 def fetch() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("fetch_listings", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["fetch_listings"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "etsy-research-proven-mockups/fetch_listings.py")
 
 
 class Response:

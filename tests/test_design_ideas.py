@@ -3,7 +3,6 @@ brief fills in, and the command that generates the seller's picks."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -12,19 +11,15 @@ from typing import Any
 
 import pytest
 
-SKILL = Path(__file__).parents[1] / ".claude/skills/etsy-research-design"
+from tests.support.scripts import SKILLS, load_script
+
+SKILL = SKILLS / "etsy-research-design"
 
 
 @pytest.fixture(scope="module")
 def ideas() -> ModuleType:
     sys.path.insert(0, str(SKILL))
-    spec = importlib.util.spec_from_file_location("design_ideas", SKILL / "design_ideas.py")
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["design_ideas"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILL / "design_ideas.py")
 
 
 def idea(**changes: Any) -> dict[str, Any]:
@@ -58,16 +53,12 @@ def test_the_prompt_is_filled_with_the_ideas_lines_and_shirt(ideas: ModuleType) 
     assert "pure green background (#00FF00)" in prompt
     assert "__" not in prompt
 
+    green = ideas.fill_brief(idea(palette="red, black and green"))
+    assert "magenta background (#FF00FF)" in green
 
-def test_a_green_palette_gets_a_magenta_key(ideas: ModuleType) -> None:
-    prompt = ideas.fill_brief(idea(palette="red, black and green"))
-    assert "magenta background (#FF00FF)" in prompt
-
-
-def test_an_image_only_idea_asks_for_no_text(ideas: ModuleType) -> None:
-    prompt = ideas.fill_brief(idea(text=None))
-    assert "The artwork has no text" in prompt
-    assert "exactly this text" not in prompt
+    wordless = ideas.fill_brief(idea(text=None))
+    assert "The artwork has no text" in wordless
+    assert "exactly this text" not in wordless
 
 
 def test_a_garment_with_no_known_colour_needs_a_hex(ideas: ModuleType) -> None:

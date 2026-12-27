@@ -1,6 +1,6 @@
 """``ai/orchestrator.py``: the Codex-then-Claude chain, one same-provider
 repair attempt, and the shared request deadline (AI SEO implementation
-plan, PR4, item 3).
+plan, PR4, item 3; ADR-0057 for the step and run limits).
 
 Exercised entirely against `FakeAiProvider` (PR3) -- never a real Codex or
 Claude adapter -- exactly as that double's own docstring says it exists for:
@@ -30,10 +30,7 @@ from etsy_listings.core.ai.errors import (
 )
 from etsy_listings.core.ai.models import (
     AiLimits,
-    Deadline,
     GarmentContext,
-    ProviderReadiness,
-    ProviderTask,
     RunBudget,
     SeoRequest,
 )
@@ -58,12 +55,6 @@ def _request() -> SeoRequest:
     )
 
 
-def _seo_task() -> ProviderTask:
-    """What `generate_proposal` hands a provider for `_request()` -- the
-    assertion subject wherever a test used to compare recorded `SeoRequest`s."""
-    return build_seo_task(_PROMPT, _request())
-
-
 def _valid_payload() -> str:
     return json.dumps(
         {
@@ -85,272 +76,6 @@ def _valid_payload() -> str:
     )
 
 
-def test_first_provider_success_returns_its_proposal_without_touching_the_second() -> None:
-    codex = FakeAiProvider(name="codex", responses=[_valid_payload()])
-    fallback = FakeAiProvider(name="claude", responses=[])
-
-    proposal = orchestrator.generate_proposal(_request(), _PROMPT, [codex, fallback])
-
-    assert proposal.titles[0] == "a" * 10
-    assert fallback.tasks == []
-
-
-def test_unavailable_first_provider_falls_through_to_the_second() -> None:
-    codex = FakeAiProvider(
-        name="codex", ready=ProviderReadiness(ready=False, reason="not authenticated")
-    )
-    codex.generate = _raise_unavailable("codex")  # type: ignore[method-assign]
-    claude = FakeAiProvider(name="claude", responses=[_valid_payload()])
-
-    proposal = orchestrator.generate_proposal(_request(), _PROMPT, [codex, claude])
-
-    assert proposal.titles[0] == "a" * 10
-    assert claude.tasks == [_seo_task()]
-
-
-def _raise_unavailable(provider: str):
-    def _generate(request, deadline, *, repair=None, cancel_event=None):
-        raise ProviderUnavailableError(provider, "not authenticated")
-
-    return _generate
-
-
-def test_all_providers_unavailable_raises_all_providers_unavailable() -> None:
-    codex = FakeAiProvider(name="codex")
-    codex.generate = _raise_unavailable("codex")  # type: ignore[method-assign]
-    claude = FakeAiProvider(name="claude")
-    claude.generate = _raise_unavailable("claude")  # type: ignore[method-assign]
-
-    with pytest.raises(SeoAllProvidersUnavailableError) as excinfo:
-        orchestrator.generate_proposal(_request(), _PROMPT, [codex, claude])
-
-    assert "codex" in str(excinfo.value)
-    assert "claude" in str(excinfo.value)
-
-
-def test_malformed_first_response_triggers_one_same_provider_repair() -> None:
-    codex = FakeAiProvider(name="codex", responses=["not json", _valid_payload()])
-
-    proposal = orchestrator.generate_proposal(_request(), _PROMPT, [codex])
-
-    assert proposal.titles[0] == "a" * 10
-    assert len(codex.tasks) == 2
-    assert codex.repairs[0] is None
-    assert codex.repairs[1] is not None
-    assert "not valid JSON" in " ".join(codex.repairs[1].reasons) or codex.repairs[1].reasons
-
-
-def test_repair_prompt_carries_the_prior_output_and_reasons() -> None:
-    codex = FakeAiProvider(name="codex", responses=['{"titles": []}', _valid_payload()])
-
-    orchestrator.generate_proposal(_request(), _PROMPT, [codex])
-
-    repair = codex.repairs[1]
-    assert repair is not None
-    assert repair.prior_raw_output == '{"titles": []}'
-    assert any("titles" in reason for reason in repair.reasons)
-
-
-def test_repair_still_malformed_surfaces_as_try_again_not_fallback() -> None:
-    codex = FakeAiProvider(name="codex", responses=["not json", "still not json"])
-    claude = FakeAiProvider(name="claude", responses=[_valid_payload()])
-
-    with pytest.raises(SeoTryAgainError):
-        orchestrator.generate_proposal(_request(), _PROMPT, [codex, claude])
-
-    assert claude.tasks == []  # no fallback after a failed repair
-
-
-def test_valid_first_response_never_requests_a_repair() -> None:
-    codex = FakeAiProvider(name="codex", responses=[_valid_payload()])
-
-    orchestrator.generate_proposal(_request(), _PROMPT, [codex])
-
-    assert codex.repairs == [None]
-
-
-def test_deadline_exceeded_before_any_provider_is_tried() -> None:
-    codex = FakeAiProvider(name="codex", responses=[_valid_payload()])
-    already_expired = RunBudget(AiLimits(), Deadline(deadline_at=time.monotonic() - 1))
-
-    with pytest.raises(SeoDeadlineExceededError):
-        orchestrator.generate_proposal(_request(), _PROMPT, [codex], budget=already_expired)
-
-    assert codex.tasks == []
-
-
-def test_default_limits_allow_a_slow_response_and_share_remaining_time_with_repair(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = 1_000.0
-    budget = RunBudget.starting_now(clock=lambda: now)
-    codex = FakeAiProvider(name="codex", responses=["not json", _valid_payload()])
-    original_generate = codex.generate
-    remaining: list[float] = []
-
-    def generate(task, deadline, *, repair=None, cancel_event=None):
-        nonlocal now
-        remaining.append(deadline.remaining_seconds())
-        now += 61.0
-        if deadline.expired:
-            raise SeoDeadlineExceededError("The provider exhausted its deadline")
-        return original_generate(task, deadline, repair=repair, cancel_event=cancel_event)
-
-    monkeypatch.setattr(codex, "generate", generate)
-
-    proposal = orchestrator.generate_proposal(_request(), _PROMPT, [codex], budget=budget)
-
-    assert proposal.titles[0] == "a" * 10
-    assert remaining == [300.0, 239.0]
-
-
-def test_cancelled_error_propagates_without_becoming_try_again() -> None:
-    codex = FakeAiProvider(name="codex")
-
-    def _generate(request, deadline, *, repair=None, cancel_event=None):
-        raise ProviderCancelledError("codex")
-
-    codex.generate = _generate  # type: ignore[method-assign]
-
-    with pytest.raises(ProviderCancelledError):
-        orchestrator.generate_proposal(_request(), _PROMPT, [codex])
-
-
-def test_cancel_event_is_forwarded_to_the_provider() -> None:
-    """`generate_proposal` is the "SEO service" the runtime design says owns
-    cancellation -- it must actually pass the one `threading.Event` PR5's
-    disconnect/Cancel handling will set down to the provider, not merely
-    accept it and drop it on the floor."""
-    codex = FakeAiProvider(name="codex", responses=[_valid_payload()])
-    cancel_event = threading.Event()
-
-    orchestrator.generate_proposal(_request(), _PROMPT, [codex], cancel_event=cancel_event)
-
-    assert codex.cancel_events == [cancel_event]
-
-
-def test_cancel_event_is_forwarded_to_a_repair_call_too() -> None:
-    codex = FakeAiProvider(name="codex", responses=["not json", _valid_payload()])
-    cancel_event = threading.Event()
-
-    orchestrator.generate_proposal(_request(), _PROMPT, [codex], cancel_event=cancel_event)
-
-    assert codex.cancel_events == [cancel_event, cancel_event]
-
-
-def test_no_cancel_event_means_generation_proceeds_uncancelled() -> None:
-    codex = FakeAiProvider(name="codex", responses=[_valid_payload()])
-
-    orchestrator.generate_proposal(_request(), _PROMPT, [codex])
-
-    assert codex.cancel_events == [None]
-
-
-def test_no_providers_configured_raises_all_providers_unavailable() -> None:
-    with pytest.raises(SeoAllProvidersUnavailableError):
-        orchestrator.generate_proposal(_request(), _PROMPT, [])
-
-
-def test_valid_json_that_is_not_an_object_is_treated_as_malformed() -> None:
-    codex = FakeAiProvider(name="codex", responses=["[1, 2, 3]", _valid_payload()])
-
-    proposal = orchestrator.generate_proposal(_request(), _PROMPT, [codex])
-
-    assert proposal.titles[0] == "a" * 10
-    repair = codex.repairs[1]
-    assert repair is not None
-    assert any("Input should be an object" in reason for reason in repair.reasons)
-
-
-def test_provider_becoming_unavailable_during_repair_surfaces_as_try_again() -> None:
-    codex = FakeAiProvider(name="codex", responses=["not json"])
-    calls = {"count": 0}
-    original_generate = codex.generate
-
-    def _generate(request, deadline, *, repair=None, cancel_event=None):
-        calls["count"] += 1
-        if repair is not None:
-            raise ProviderUnavailableError("codex", "quota exhausted mid-repair")
-        return original_generate(request, deadline, repair=repair, cancel_event=cancel_event)
-
-    codex.generate = _generate  # type: ignore[method-assign]
-    claude = FakeAiProvider(name="claude", responses=[_valid_payload()])
-
-    with pytest.raises(SeoTryAgainError):
-        orchestrator.generate_proposal(_request(), _PROMPT, [codex, claude])
-
-    assert claude.tasks == []  # still no fallback -- the chain already committed to codex
-
-
-# --------------------------------------------------------------- brief drafting
-#
-# `generate_brief` is the same `run_task` under a different decoder,
-# so these do not re-test fallback, repair or the deadline -- every case
-# above already covers those once. What is worth asserting is exactly what
-# differs: which task a provider is handed, and that a brief-shaped response
-# is what comes back.
-
-
-def _brief_request() -> BriefRequest:
-    return BriefRequest(design_image=Path("designs/front.png"))
-
-
-def test_generate_brief_hands_the_provider_the_brief_task_and_returns_its_text() -> None:
-    codex = FakeAiProvider(name="codex", responses=['{"brief": "Retro sunset mountains."}'])
-
-    drafted = orchestrator.generate_brief(_brief_request(), "Describe it.", [codex])
-
-    assert drafted.brief == "Retro sunset mountains."
-    assert codex.tasks == [build_brief_task("Describe it.", _brief_request())]
-
-
-def test_a_malformed_brief_gets_the_same_one_repair_attempt() -> None:
-    codex = FakeAiProvider(name="codex", responses=["not json", '{"brief": "Repaired."}'])
-
-    drafted = orchestrator.generate_brief(_brief_request(), "Describe it.", [codex])
-
-    assert drafted.brief == "Repaired."
-    assert codex.repairs[0] is None
-    assert codex.repairs[1] is not None
-
-
-def test_an_invalid_brief_that_survives_repair_surfaces_as_try_again() -> None:
-    """The validation reason reaches the repair prompt, which is the whole
-    point of `OutputValidationError` carrying reasons at all."""
-    codex = FakeAiProvider(name="codex", responses=['{"brief": ""}', '{"brief": "  "}'])
-
-    with pytest.raises(SeoTryAgainError):
-        orchestrator.generate_brief(_brief_request(), "Describe it.", [codex])
-
-    assert any("must not be empty" in reason for reason in codex.repairs[1].reasons)  # type: ignore[union-attr]
-
-
-def test_brief_drafting_falls_through_to_the_second_provider_too() -> None:
-    codex = FakeAiProvider(
-        name="codex",
-        ready=ProviderReadiness(ready=True),
-        responses=[],
-    )
-
-    def _unavailable(task, deadline, *, repair=None, cancel_event=None):
-        from etsy_listings.core.ai.errors import ProviderUnavailableError
-
-        raise ProviderUnavailableError("codex", "not signed in")
-
-    codex.generate = _unavailable  # type: ignore[method-assign]
-    claude = FakeAiProvider(name="claude", responses=['{"brief": "From Claude."}'])
-
-    drafted = orchestrator.generate_brief(_brief_request(), "Describe it.", [codex, claude])
-
-    assert drafted.brief == "From Claude."
-
-
-# ------------------------------------------------- ADR-0057 attempt budgets
-#
-# A `RunBudget` carries the run's captured limits and its whole-run deadline.
-# Every test here pins the clock, so "four minutes pass" is exact.
-
-
 class _Clock:
     def __init__(self) -> None:
         self.now = 1_000.0
@@ -363,7 +88,7 @@ class _Timed(FakeAiProvider):
     """A provider whose calls take scripted time, then answer or raise.
 
     ``script`` holds ``(minutes, outcome)`` per call; an outcome is a raw
-    response or an exception to raise. ``remaining`` records the step
+    response or a class of exception to raise. ``remaining`` records the step
     deadline's remaining seconds when each call began."""
 
     def __init__(self, name: str, clock: _Clock, script: list[tuple[float, object]]) -> None:
@@ -376,69 +101,152 @@ class _Timed(FakeAiProvider):
         self.remaining.append(deadline.remaining_seconds())
         minutes, outcome = self.script.pop(0)
         self.clock.now += minutes * 60
-        if isinstance(outcome, BaseException):
-            raise outcome
+        if outcome is ProviderUnavailableError:
+            raise ProviderUnavailableError(self.name, "usage limit reached")
+        if isinstance(outcome, type):
+            raise outcome(self.name)
         self.responses.append(str(outcome))
         return super().generate(task, deadline, repair=repair, cancel_event=cancel_event)
-
-
-def _unavailable(name: str) -> ProviderUnavailableError:
-    return ProviderUnavailableError(name, "usage limit reached")
 
 
 def _budget(clock: _Clock, step: int = 5, run: int = 20) -> RunBudget:
     return RunBudget.starting_now(AiLimits(step_minutes=step, run_minutes=run), clock=clock)
 
 
-def test_without_a_budget_a_task_gets_the_default_five_minute_step() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(0, _valid_payload())])
+VALID = _valid_payload()
+GONE = ProviderUnavailableError
+TIMEOUT = ProviderTimeoutError
+MINUTE = 60.0
 
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(time, "monotonic", clock)
-        orchestrator.generate_proposal(_request(), _PROMPT, [codex])
+
+@pytest.mark.parametrize(
+    ("scripts", "limits", "remaining"),
+    [
+        ([[(0, VALID)], []], (5, 20), [[5], []]),
+        ([[(0, GONE)], [(0, VALID)]], (5, 20), [[5], [5]]),
+        ([[(4, GONE)], [(4, GONE)], [(1, VALID)]], (5, 20), [[5], [5], [5]]),
+        ([[(4, GONE)], [(1, VALID)]], (5, 7), [[5], [3]]),
+        ([[(3, "not json"), (1, VALID)], []], (5, 20), [[5, 2], []]),
+    ],
+    ids=[
+        "the first answers",
+        "the second answers for an unavailable first",
+        "each fallback gets a fresh step",
+        "a fallback's step is clipped to the run",
+        "a repair spends what is left of its step",
+    ],
+)
+def test_the_chain_answers_from_the_first_provider_that_can(
+    scripts: list[list[tuple[float, object]]], limits: tuple[int, int], remaining: list[list[int]]
+) -> None:
+    clock = _Clock()
+    chain = [_Timed(f"provider {i}", clock, script) for i, script in enumerate(scripts)]
+
+    proposal = orchestrator.generate_proposal(
+        _request(), _PROMPT, chain, budget=_budget(clock, *limits)
+    )
+
+    assert proposal.titles[0] == "a" * 10
+    assert [[left / MINUTE for left in p.remaining] for p in chain] == remaining
+    given = [task for provider in chain for task in provider.tasks]
+    assert given == [build_seo_task(_PROMPT, _request())] * len(given)
+
+
+@pytest.mark.parametrize(
+    ("scripts", "limits", "error", "words"),
+    [
+        ([], (5, 20), SeoAllProvidersUnavailableError, "no provider was configured"),
+        (
+            [[(0, GONE)], [(0, GONE)]],
+            (5, 20),
+            SeoAllProvidersUnavailableError,
+            "provider 0: usage limit reached; provider 1: usage limit reached",
+        ),
+        (
+            [[(0, "not json"), (0, "still not json")], []],
+            (5, 20),
+            SeoTryAgainError,
+            "provider 0: the repaired response was still invalid",
+        ),
+        (
+            [[(0, "not json"), (0, GONE)], []],
+            (5, 20),
+            SeoTryAgainError,
+            "provider 0 became unavailable during its repair attempt",
+        ),
+        ([[(0, ProviderCancelledError)], []], (5, 20), ProviderCancelledError, "provider 0"),
+        ([[(3, TIMEOUT)], []], (3, 20), SeoDeadlineExceededError, "provider 0: .*3-minute step"),
+        ([[(2, "not json")], []], (2, 20), SeoDeadlineExceededError, "2-minute step limit"),
+        (
+            [[(1, "not json"), (1, TIMEOUT)], []],
+            (2, 20),
+            SeoDeadlineExceededError,
+            "the repair did not finish within the 2-minute step limit",
+        ),
+        ([[(7, GONE)], []], (5, 7), SeoDeadlineExceededError, "7-minute run limit"),
+        ([[(4, GONE)], [(1, TIMEOUT)]], (5, 5), SeoDeadlineExceededError, "5-minute run limit"),
+    ],
+    ids=[
+        "none configured",
+        "all unavailable",
+        "the repair is malformed too",
+        "unavailable during the repair",
+        "cancelled",
+        "out of its step",
+        "no time left for a repair",
+        "the repair runs out of the step",
+        "the run limit before the fallback",
+        "the run limit during the fallback",
+    ],
+)
+def test_a_chain_that_cannot_answer_says_why_and_tries_no_one_it_should_not(
+    scripts: list[list[tuple[float, object]]],
+    limits: tuple[int, int],
+    error: type[Exception],
+    words: str,
+) -> None:
+    """A provider whose script is empty must not be asked: only an unavailable one
+    falls through, never a malformed, timed out or cancelled answer."""
+    clock = _Clock()
+    asked = [len(script) for script in scripts]
+    chain = [_Timed(f"provider {i}", clock, script) for i, script in enumerate(scripts)]
+
+    with pytest.raises(error, match=words) as raised:
+        orchestrator.generate_proposal(_request(), _PROMPT, chain, budget=_budget(clock, *limits))
+
+    assert type(raised.value) is error
+    assert [len(provider.remaining) for provider in chain] == asked
+
+
+def test_no_provider_is_tried_once_the_run_limit_has_passed() -> None:
+    clock = _Clock()
+    budget = _budget(clock)
+    clock.now += 20 * MINUTE
+    codex = _Timed("codex", clock, [])
+
+    with pytest.raises(SeoDeadlineExceededError):
+        orchestrator.generate_proposal(_request(), _PROMPT, [codex], budget=budget)
+
+    assert codex.remaining == []
+
+
+def test_without_a_budget_a_task_gets_the_default_five_minute_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _Clock()
+    codex = _Timed("codex", clock, [(0, VALID)])
+    monkeypatch.setattr(time, "monotonic", clock)
+
+    orchestrator.generate_proposal(_request(), _PROMPT, [codex])
 
     assert codex.remaining == [300.0]
-
-
-def test_each_fallback_provider_gets_a_fresh_step_budget() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(4, _unavailable("codex"))])
-    claude = _Timed("claude", clock, [(4, _unavailable("claude"))])
-    grok = _Timed("grok", clock, [(1, _valid_payload())])
-
-    orchestrator.generate_proposal(
-        _request(), _PROMPT, [codex, claude, grok], budget=_budget(clock, step=5, run=20)
-    )
-
-    assert (codex.remaining, claude.remaining, grok.remaining) == ([300.0], [300.0], [300.0])
-
-
-def test_a_repair_shares_its_attempts_step_budget() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(3, "not json"), (1, _valid_payload())])
-
-    orchestrator.generate_proposal(_request(), _PROMPT, [codex], budget=_budget(clock, step=5))
-
-    assert codex.remaining == [300.0, 120.0]
-
-
-def test_a_fallback_budget_is_clipped_to_what_is_left_of_the_run() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(4, _unavailable("codex"))])
-    claude = _Timed("claude", clock, [(1, _valid_payload())])
-
-    orchestrator.generate_proposal(
-        _request(), _PROMPT, [codex, claude], budget=_budget(clock, step=5, run=7)
-    )
-
-    assert claude.remaining == [180.0]
+    assert (codex.repairs, codex.cancel_events) == ([None], [None])
 
 
 def test_a_later_task_in_the_same_run_starts_with_what_the_run_has_left() -> None:
     clock = _Clock()
     budget = _budget(clock, step=5, run=6)
-    codex = _Timed("codex", clock, [(4, '{"brief": "Drafted."}'), (0, _valid_payload())])
+    codex = _Timed("codex", clock, [(4, '{"brief": "Drafted."}'), (0, VALID)])
 
     orchestrator.generate_brief(_brief_request(), "Describe it.", [codex], budget=budget)
     orchestrator.generate_proposal(_request(), _PROMPT, [codex], budget=budget)
@@ -446,50 +254,39 @@ def test_a_later_task_in_the_same_run_starts_with_what_the_run_has_left() -> Non
     assert codex.remaining == [300.0, 120.0]
 
 
-def test_no_provider_starts_once_the_run_limit_is_reached_and_the_error_names_it() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(7, _unavailable("codex"))])
-    claude = _Timed("claude", clock, [])
+@pytest.mark.parametrize(
+    ("malformed", "reason"),
+    [
+        ("not json", "JSON"),
+        ("[1, 2, 3]", "Input should be an object"),
+        ('{"titles": []}', "titles"),
+    ],
+)
+def test_a_malformed_answer_gets_one_repair_told_what_was_wrong(
+    malformed: str, reason: str
+) -> None:
+    """Both calls get the run's one cancel event, so a Cancel stops either."""
+    codex = FakeAiProvider(name="codex", responses=[malformed, VALID])
+    cancel_event = threading.Event()
 
-    with pytest.raises(SeoDeadlineExceededError, match="7-minute run limit"):
-        orchestrator.generate_proposal(
-            _request(), _PROMPT, [codex, claude], budget=_budget(clock, step=5, run=7)
-        )
+    orchestrator.generate_proposal(_request(), _PROMPT, [codex], cancel_event=cancel_event)
 
-    assert claude.remaining == []
-
-
-def test_a_provider_that_runs_out_its_step_is_reported_with_the_configured_limit() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(3, ProviderTimeoutError("codex"))])
-    claude = _Timed("claude", clock, [])
-
-    with pytest.raises(SeoDeadlineExceededError, match=r"codex: .*3-minute step limit"):
-        orchestrator.generate_proposal(
-            _request(), _PROMPT, [codex, claude], budget=_budget(clock, step=3, run=20)
-        )
-
-    assert claude.remaining == []  # a timeout is not an availability failure
+    first, repair = codex.repairs
+    assert first is None
+    assert repair.prior_raw_output == malformed
+    assert any(reason in given for given in repair.reasons)
+    assert codex.cancel_events == [cancel_event, cancel_event]
 
 
-def test_an_attempt_that_spends_its_step_gets_no_repair_and_names_the_limit() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(2, "not json")])
-
-    with pytest.raises(SeoDeadlineExceededError, match="2-minute step limit"):
-        orchestrator.generate_proposal(
-            _request(), _PROMPT, [codex], budget=_budget(clock, step=2, run=20)
-        )
-
-    assert codex.remaining == [120.0]
+def _brief_request() -> BriefRequest:
+    return BriefRequest(design_image=Path("designs/front.png"))
 
 
-def test_a_step_cut_short_by_the_run_limit_names_the_run_limit() -> None:
-    clock = _Clock()
-    codex = _Timed("codex", clock, [(4, _unavailable("codex"))])
-    claude = _Timed("claude", clock, [(1, ProviderTimeoutError("claude"))])
+def test_a_brief_is_the_same_chain_with_its_own_task_and_rules() -> None:
+    codex = FakeAiProvider(name="codex", responses=['{"brief": ""}', '{"brief": "Mountains."}'])
 
-    with pytest.raises(SeoDeadlineExceededError, match="5-minute run limit"):
-        orchestrator.generate_proposal(
-            _request(), _PROMPT, [codex, claude], budget=_budget(clock, step=5, run=5)
-        )
+    drafted = orchestrator.generate_brief(_brief_request(), "Describe it.", [codex])
+
+    assert drafted.brief == "Mountains."
+    assert codex.tasks == [build_brief_task("Describe it.", _brief_request())] * 2
+    assert any("must not be empty" in reason for reason in codex.repairs[1].reasons)

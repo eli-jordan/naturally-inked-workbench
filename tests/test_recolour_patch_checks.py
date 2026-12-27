@@ -3,26 +3,17 @@ clean-up patch's grain matches the fabric around it."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
 from types import ModuleType
 
 import numpy as np
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / ".claude/skills/create-mockup-template-cc1717/recolour.py"
+from tests.support.scripts import SKILLS, load_script
 
 
 @pytest.fixture(scope="module")
 def recolour() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("recolour", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["recolour"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "create-mockup-template-cc1717/recolour.py")
 
 
 def noisy(size: int, sigma: float, seed: int = 1) -> np.ndarray:
@@ -31,52 +22,28 @@ def noisy(size: int, sigma: float, seed: int = 1) -> np.ndarray:
     return np.clip(120 + grain, 0, 255).repeat(3, axis=2).astype(np.uint8)
 
 
-def box(size: int) -> np.ndarray:
-    mask = np.zeros((size, size), bool)
-    mask[600:1400, 600:1400] = True
-    return mask
-
-
-def grain_problems(
-    recolour: ModuleType, original: np.ndarray, cleaned: np.ndarray, patch: np.ndarray
-) -> list[str]:
-    checks = recolour.patch_checks(original, cleaned, cleaned, patch)
-    return [problem for problem in recolour.patch_problems(0, checks) if "x the surr" in problem]
-
-
-def test_matching_grain_passes(recolour: ModuleType) -> None:
+@pytest.mark.parametrize(
+    ("around", "inside", "edges", "fails"),
+    [
+        (6, 6, False, False),
+        (2, 2, True, False),  # hard edges beside the patch
+        (6, None, False, True),  # too smooth
+        (3, 12, False, True),  # too grainy
+    ],
+)
+def test_only_a_patch_whose_grain_differs_from_its_surroundings_fails(
+    recolour: ModuleType, *, around: float, inside: float | None, edges: bool, fails: bool
+) -> None:
     size = recolour.SIZE
-    original = noisy(size, 6)
-    patch = box(size)
-    cleaned = np.where(patch[..., None], noisy(size, 6, 2), original)
-
-    assert not grain_problems(recolour, original, cleaned, patch)
-
-
-def test_hard_edges_beside_the_patch_do_not_fail_it(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    original = noisy(size, 2)
-    for row in range(1405, 1430, 6):
+    original = noisy(size, around)
+    for row in range(1405, 1430, 6) if edges else ():
         original[row : row + 3, 500:1500] = 255
-    patch = box(size)
-    cleaned = np.where(patch[..., None], noisy(size, 2, 2), original)
+    patch = np.zeros((size, size), bool)
+    patch[600:1400, 600:1400] = True
+    generated = np.uint8(120) if inside is None else noisy(size, inside, 2)
+    cleaned = np.where(patch[..., None], generated, original)
 
-    assert not grain_problems(recolour, original, cleaned, patch)
+    checks = recolour.patch_checks(original, cleaned, cleaned, patch)
 
-
-def test_a_smooth_patch_fails(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    original = noisy(size, 6)
-    patch = box(size)
-    cleaned = np.where(patch[..., None], np.uint8(120), original)
-
-    assert grain_problems(recolour, original, cleaned, patch)
-
-
-def test_a_too_grainy_patch_fails(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    original = noisy(size, 3)
-    patch = box(size)
-    cleaned = np.where(patch[..., None], noisy(size, 12, 2), original)
-
-    assert grain_problems(recolour, original, cleaned, patch)
+    problems = recolour.patch_problems(0, checks)
+    assert any("x the surr" in problem for problem in problems) == fails

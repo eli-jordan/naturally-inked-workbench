@@ -7,16 +7,25 @@ import json
 import re
 import sys
 from decimal import Decimal
+from importlib import import_module
 from pathlib import Path
+from typing import Any
 
 import pytest
 from PIL import Image
 
+from etsy_listings.core import connections
+from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
+from etsy_listings.core.clients.etsy.transport import EtsyApiError
+from etsy_listings.core.clients.printify import PrintifyApiError
+from etsy_listings.core.orders import OrderStore
+
 SKILL = Path(__file__).parents[1] / ".claude/skills/verify-etsy-listings"
 sys.path.insert(0, str(SKILL / "scripts"))
 
-import commands  # noqa: E402 -- the skill's scripts folder joins sys.path above
-import runs  # noqa: E402 -- as above
+cli_entry, commands, real, runs, seed = map(
+    import_module, ("cli_entry", "commands", "real", "runs", "seed")
+)
 
 FEATURES = SKILL / "features"
 SECTIONS = [
@@ -27,25 +36,20 @@ SECTIONS = [
 ]
 
 
-def a_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> runs.RunState:
+@pytest.fixture
+def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A run in progress."""
     monkeypatch.setattr(runs, "RUNS", tmp_path / "runs")
     return runs.new_run("unit")
 
 
-def test_the_live_workspace_and_anything_inside_it_are_refused() -> None:
+def test_only_a_run_s_own_workspace_passes(tmp_path: Path, state: Any) -> None:
+    runs.guard_root(Path(state.workspace))
     for root in (runs.LIVE_WORKSPACE, runs.LIVE_WORKSPACE / "listings"):
         with pytest.raises(runs.RefusedError, match="live workspace"):
             runs.guard_root(root)
-
-
-def test_a_root_outside_the_runs_folder_is_refused(tmp_path: Path) -> None:
     with pytest.raises(runs.RefusedError, match="not a throwaway copy"):
         runs.guard_root(tmp_path / "workspace")
-
-
-def test_a_run_s_own_workspace_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    state = a_run(tmp_path, monkeypatch)
-    runs.guard_root(Path(state.workspace))
 
 
 @pytest.mark.parametrize("port", [8000, 9000])
@@ -60,16 +64,15 @@ def test_an_inherited_workspace_root_is_refused(monkeypatch: pytest.MonkeyPatch)
         runs.refuse_inherited_root()
 
 
-def test_a_run_name_is_used_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    a_run(tmp_path, monkeypatch)
+@pytest.mark.usefixtures("state")
+def test_a_run_name_is_used_once() -> None:
     with pytest.raises(runs.RefusedError, match="already exists"):
         runs.new_run("unit")
 
 
 def test_children_get_the_throwaway_root_and_no_vendor_secrets(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    state: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    state = a_run(tmp_path, monkeypatch)
     for name in ("PRINTIFY_API_TOKEN", "ETSY_KEYSTRING", "KIE_API_KEY", "ETSY_LISTINGS_SERVER"):
         monkeypatch.setenv(name, "secret")
 
@@ -119,14 +122,10 @@ class Recorder:
 
 @pytest.fixture
 def ledger(tmp_path: Path):
-    import real
-
     return real.Ledger(tmp_path)
 
 
 def test_no_etsy_listing_is_made_active(ledger) -> None:
-    import real
-
     etsy = Recorder()
     guard = real.EtsyListingGuard(etsy, ledger)
     with pytest.raises(real.GuardRefusedError, match="'active'"):
@@ -136,8 +135,6 @@ def test_no_etsy_listing_is_made_active(ledger) -> None:
 
 
 def test_only_the_run_s_own_drafts_and_products_are_deleted(ledger) -> None:
-    import real
-
     etsy, printify = Recorder(), Recorder()
     with pytest.raises(real.GuardRefusedError, match="did not create"):
         real.EtsyListingGuard(etsy, ledger).delete_listing(99)
@@ -150,10 +147,6 @@ def test_only_the_run_s_own_drafts_and_products_are_deleted(ledger) -> None:
 
 
 def test_no_printify_order_is_created_and_the_refusal_blocks_like_printify_s_own(ledger) -> None:
-    import real
-
-    from etsy_listings.core.clients.printify import PrintifyApiError
-
     orders = Recorder()
     spec = type("Spec", (), {"external_id": "4271093397"})()
     with pytest.raises(PrintifyApiError, match="creating a Printify order") as refused:
@@ -164,8 +157,6 @@ def test_no_printify_order_is_created_and_the_refusal_blocks_like_printify_s_own
 
 
 def test_a_real_buyer_s_receipt_is_never_read_and_none_is_written(ledger) -> None:
-    import real
-
     receipts = Recorder()
     guard = real.ReceiptGuard(receipts, ledger)
     assert guard.receipts_changed_since(1, 0) == []
@@ -177,9 +168,6 @@ def test_a_real_buyer_s_receipt_is_never_read_and_none_is_written(ledger) -> Non
 
 
 def test_a_seeded_order_s_receipt_is_made_up_with_a_test_recipient(ledger) -> None:
-    import real
-    import seed
-
     receipt_id = seed.RECEIPTS["Blocked on its print file (supply)"]
     receipt = real.ReceiptGuard(Recorder(), ledger).get_receipt(1, receipt_id)
     assert receipt.receipt_id == receipt_id
@@ -187,15 +175,11 @@ def test_a_seeded_order_s_receipt_is_made_up_with_a_test_recipient(ledger) -> No
 
 
 def test_printify_uploads_are_recorded(ledger) -> None:
-    import real
-
     real.PrintifyGuard(Recorder(), ledger).upload_image("4271093397-print.png", b"png")
     assert ledger.ids("printify_upload") == ["p-1"]
 
 
 def test_spend_sums_every_run_s_reservations_less_refunds(tmp_path: Path) -> None:
-    import real
-
     run = tmp_path / ".state" / "orders" / "1" / "runs" / "1-1"
     run.mkdir(parents=True)
     lines = [
@@ -210,11 +194,6 @@ def test_spend_sums_every_run_s_reservations_less_refunds(tmp_path: Path) -> Non
 def test_the_sign_in_is_never_refreshed_only_recopied_from_the_live_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import real
-
-    from etsy_listings.core import connections
-    from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
-
     live = tmp_path / "live-tokens.json"
     monkeypatch.setattr(real, "LIVE_TOKENS", live)
     monkeypatch.setattr(connections, "etsy_token_store", connections.etsy_token_store)
@@ -239,10 +218,6 @@ def test_the_sign_in_is_never_refreshed_only_recopied_from_the_live_file(
 
 
 def test_the_seed_has_two_orders_blocked_on_their_print_file(tmp_path: Path) -> None:
-    import seed
-
-    from etsy_listings.core.orders import OrderStore
-
     workspace = seed.build_workspace(tmp_path / "workspace")
     store = OrderStore(workspace)
     for status in ("supply", "print anyway"):
@@ -265,8 +240,6 @@ def test_the_seed_has_two_orders_blocked_on_their_print_file(tmp_path: Path) -> 
     ],
 )
 def test_a_real_cli_run_refuses_what_would_reach_live_accounts(args, refused) -> None:
-    import cli_entry
-
     assert (cli_entry.refusal(args) is not None) is refused
 
 
@@ -279,8 +252,6 @@ class Transport:
 
 
 def test_only_recorded_uploads_are_archived_and_each_once(ledger, tmp_path: Path) -> None:
-    import real
-
     ledger.add("printify_upload", "u-1")
     ledger.add("printify_upload", "u-2")
     ledger.add("printify_product", "not-an-upload")
@@ -298,10 +269,6 @@ def test_only_recorded_uploads_are_archived_and_each_once(ledger, tmp_path: Path
 
 
 def test_a_listing_etsy_no_longer_has_reads_as_gone() -> None:
-    import real
-
-    from etsy_listings.core.clients.etsy.transport import EtsyApiError
-
     class Etsy:
         def listing_states(self, ids):
             raise EtsyApiError(404, error=f"Not all requested listings exist. Missing: {ids}")

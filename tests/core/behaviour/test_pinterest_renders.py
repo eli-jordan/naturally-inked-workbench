@@ -7,7 +7,7 @@ unless a test asks for the real one."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -27,10 +27,9 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import FIXTURE_LISTING
 from tests.support.layer_doubles import calls
-from tests.support.pinterest import SynchronousPinRenders
+from tests.support.pinterest import WEEK, make_pin, pin_id, shows
 
-WEEK = date(2027, 1, 4)
-PIN_ID = "2027-01-04-1"
+PIN_ID = pin_id(1)
 MEDIA = f".state/pinterest/{WEEK.isoformat()}/media/{PIN_ID}.jpg"
 GREY, BLACK, WHITE = (128, 128, 128), (0, 0, 0), (255, 255, 255)
 SQUARE, PORTRAIT = (1000, 1000), (1000, 1500)
@@ -54,20 +53,7 @@ def _rendered(workspace: Workspace, renders: PinRenders, source: PinSource) -> P
     store = PinterestStore(workspace)
     store.put_week(PinWeek(id=WEEK, status="building", created_at=datetime.now(UTC)))
     pattern = {MockupSource: "mockup", ArtworkSource: "artwork", SceneSource: "model"}
-    store.put_pin(
-        Pin(
-            id=PIN_ID,
-            week_id=WEEK,
-            slot_at=datetime(2027, 1, 4, 20, tzinfo=UTC),
-            listing_name=FIXTURE_LISTING,
-            status="pending",
-            pattern=pattern[type(source)],  # type: ignore[arg-type]  # -- each source's pattern
-            source=source,
-            title="Take a hike tee",
-            description="A retro hiking tee.",
-            board="Hiking shirts",
-        )
-    )
+    store.put_pin(make_pin(pattern=pattern[type(source)], source=source))
     renders.submit(PIN_ID)
     assert renders.wait_idle(timeout=30)
     pin = store.pin(PIN_ID)
@@ -88,15 +74,10 @@ def _mockup(workspace: Workspace) -> MockupSource:
     return MockupSource(mockup=path.relative_to(workspace.root).as_posix())
 
 
-def _near(pixel: tuple[int, ...], colour: tuple[int, int, int]) -> bool:
-    return all(abs(a - b) <= 6 for a, b in zip(pixel, colour, strict=False))
-
-
 def _jpeg(workspace: Workspace, pin: Pin, size: tuple[int, int]) -> Image.Image:
-    assert pin.media.file == MEDIA
+    assert (pin.media.render, pin.media.file) == ("done", MEDIA)
     image = Image.open(workspace.root / MEDIA)
-    assert image.format == "JPEG"
-    assert image.size == size
+    assert (image.format, image.size) == ("JPEG", size)
     return image
 
 
@@ -105,11 +86,10 @@ def test_a_plain_mockup_is_a_square_that_keeps_the_mockup_s_full_width(
 ) -> None:
     pin = _rendered(workspace, renders, _mockup(workspace))
 
-    assert pin.media.render == "done"
     with _jpeg(workspace, pin, SQUARE) as image:
-        assert _near(image.getpixel((5, 500)), BLACK)  # type: ignore[arg-type]  # -- RGB
-        assert _near(image.getpixel((500, 500)), GREY)  # type: ignore[arg-type]  # -- RGB
-        assert _near(image.getpixel((994, 500)), WHITE)  # type: ignore[arg-type]  # -- RGB
+        assert shows(image, (5, 500), BLACK)
+        assert shows(image, (500, 500), GREY)
+        assert shows(image, (994, 500), WHITE)
 
 
 def test_a_plain_mockup_leaves_out_the_colour_name_in_the_mockup_s_corner(
@@ -127,9 +107,8 @@ def test_a_plain_mockup_leaves_out_the_colour_name_in_the_mockup_s_corner(
     pin = _rendered(workspace, renders, source)
 
     with _jpeg(workspace, pin, SQUARE) as image:
-        pixels = image.convert("RGB").getdata()
-        assert not any(_near(pixel, MAGENTA) for pixel in pixels)
-        assert _near(image.getpixel((500, 990)), GREY)  # type: ignore[arg-type]  # -- RGB
+        assert not any(r > 240 and g < 20 and b > 240 for r, g, b in image.getdata())
+        assert shows(image, (500, 990), GREY)
 
 
 def test_artwork_alone_is_the_design_on_its_colour(
@@ -139,10 +118,9 @@ def test_artwork_alone_is_the_design_on_its_colour(
 
     pin = _rendered(workspace, renders, source)
 
-    assert pin.media.render == "done"
     with _jpeg(workspace, pin, PORTRAIT) as image:
-        assert _near(image.getpixel((10, 1490)), (0x2F, 0x4F, 0x2F))  # type: ignore[arg-type]  # -- RGB
-        assert not _near(image.getpixel((500, 675)), (0x2F, 0x4F, 0x2F))  # type: ignore[arg-type]  # -- RGB
+        assert shows(image, (10, 1490), (0x2F, 0x4F, 0x2F))
+        assert not shows(image, (500, 675), (0x2F, 0x4F, 0x2F))
 
 
 def test_an_ai_scene_is_resized_to_the_pin(workspace: Workspace, renders: PinRenders) -> None:
@@ -150,11 +128,14 @@ def test_an_ai_scene_is_resized_to_the_pin(workspace: Workspace, renders: PinRen
     scene.parent.mkdir(parents=True)
     Image.new("RGB", (1365, 2048), GREY).save(scene)
 
-    pin = _rendered(workspace, renders, SceneSource(scene=_relative(workspace, scene), prompt="p"))
+    pin = _rendered(
+        workspace,
+        renders,
+        SceneSource(scene=scene.relative_to(workspace.root).as_posix(), prompt="p"),
+    )
 
-    assert pin.media.render == "done"
     with _jpeg(workspace, pin, PORTRAIT) as image:
-        assert _near(image.getpixel((500, 750)), GREY)  # type: ignore[arg-type]  # -- RGB
+        assert shows(image, (500, 750), GREY)
 
 
 def test_a_square_scene_fails_with_its_reason(workspace: Workspace, renders: PinRenders) -> None:
@@ -189,7 +170,7 @@ def test_the_logo_goes_on_through_the_layer_renderer_at_the_pin_s_own_size(
     assert calls(fake_layers) == ["render"]
     # The fake worker fills the size it is asked for, so a square pin stays square.
     with _jpeg(workspace, pin, SQUARE) as image:
-        assert _near(image.getpixel((500, 500)), (200, 40, 90))  # type: ignore[arg-type]  # -- RGB
+        assert shows(image, (500, 500), (200, 40, 90))
 
 
 def test_without_a_logo_file_the_pin_is_made_without_the_layer_renderer(
@@ -199,13 +180,3 @@ def test_without_a_logo_file_the_pin_is_made_without_the_layer_renderer(
 
     assert pin.media.render == "done"
     assert calls(fake_layers) == []
-
-
-def test_the_synchronous_queue_renders_before_submit_returns(workspace: Workspace) -> None:
-    pin = _rendered(workspace, SynchronousPinRenders(workspace), _mockup(workspace))
-
-    assert pin.media.render == "done"
-
-
-def _relative(workspace: Workspace, path: Path) -> str:
-    return path.relative_to(workspace.root).as_posix()

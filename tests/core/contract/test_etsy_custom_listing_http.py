@@ -121,16 +121,12 @@ def test_a_draft_is_created_with_spike_8s_form_body() -> None:
     assert [p.production_partner_id for p in listing.production_partners] == [PARTNER]
 
 
-def _sent(seen: Recorder) -> list[tuple[str, str]]:
-    return [(r.method, r.url.path) for r in seen.requests]
-
-
 def test_inventory_is_put_as_json_then_read_back() -> None:
     seen = Recorder(cassette("inventory-read.json"))
 
     _client(seen).write_inventory(LISTING_ID, _inventory())
 
-    assert _sent(seen) == [("PUT", f"{LISTING}/inventory"), ("GET", f"{LISTING}/inventory")]
+    assert seen.sent == [("PUT", f"{LISTING}/inventory"), ("GET", f"{LISTING}/inventory")]
     body = request_body(seen.requests[0])
     assert body["products"][0] == {
         "sku": "SPIKE-S-Black",
@@ -146,23 +142,20 @@ def test_inventory_is_put_as_json_then_read_back() -> None:
     assert (body["quantity_on_property"], body["readiness_state_on_property"]) == ([], [])
 
 
-def test_an_attribute_is_put_as_json_to_its_shop_scoped_property() -> None:
+def test_attributes_are_put_as_json_to_and_read_from_their_shop_scoped_paths() -> None:
     """JSON rather than the documented form, so a value holding a comma stays one value."""
-    seen = Recorder(_property_row(MATERIAL.property_id))
+    seen = Recorder(_property_row(MATERIAL.property_id), cassette("properties-read.json"))
+    client = _client(seen)
 
-    written = _client(seen).update_listing_property(SHOP_ID, LISTING_ID, MATERIAL)
-
-    assert _sent(seen) == [("PUT", f"{SHOP_LISTING}/properties/148789511893")]
+    written = client.update_listing_property(SHOP_ID, LISTING_ID, MATERIAL)
     assert seen.body == {"value_ids": [102], "values": ["Cotton"]}
+    read = client.get_listing_properties(SHOP_ID, LISTING_ID)
+
+    assert seen.sent == [
+        ("PUT", f"{SHOP_LISTING}/properties/148789511893"),
+        ("GET", f"{SHOP_LISTING}/properties"),
+    ]
     assert (written.property_name, written.values) == ("Material multi", ("Cotton",))
-
-
-def test_a_listings_attributes_are_read_from_its_shop_scoped_path() -> None:
-    seen = Recorder(cassette("properties-read.json"))
-
-    read = _client(seen).get_listing_properties(SHOP_ID, LISTING_ID)
-
-    assert [r.url.path for r in seen.requests] == [f"{SHOP_LISTING}/properties"]
     assert {p.property_name: p.values for p in read} == {
         "Neckline": ("Crew",),
         "Material multi": ("Cotton",),
@@ -206,7 +199,7 @@ def test_deleting_a_listing_calls_etsy_and_a_gone_listing_is_no_error(status: in
 
     _client(seen).delete_listing(LISTING_ID)
 
-    assert _sent(seen) == [("DELETE", LISTING)]
+    assert seen.sent == [("DELETE", LISTING)]
 
 
 def test_the_listing_client_writes_personalization_through_the_same_transport() -> None:
@@ -218,7 +211,7 @@ def test_the_listing_client_writes_personalization_through_the_same_transport() 
     client.update_personalization(SHOP_ID, LISTING_ID, questions)
 
     assert questions
-    assert _sent(seen) == [
+    assert seen.sent == [
         ("GET", f"{LISTING}/personalization"),
         ("POST", f"{SHOP_LISTING}/personalization"),
     ]
@@ -286,21 +279,17 @@ def test_a_created_draft_names_its_production_partner(client: EtsyListingClient)
     assert (listing.processing_min, listing.processing_max) == (2, 5)
 
 
-def test_the_3_to_7_day_profile_is_created_when_the_shop_lacks_it(
+def test_the_3_to_7_day_profile_is_created_only_when_the_shop_lacks_it(
     client: EtsyListingClient,
 ) -> None:
     """The shop had only its 2 to 5 day profile (spike 8)."""
-    profile = ensure_processing_profile(client, SHOP_ID)
+    found = ensure_processing_profile(client, SHOP_ID, min_days=2, max_days=5)
+    created = ensure_processing_profile(client, SHOP_ID)
 
-    assert (profile.readiness_state, profile.min_processing_days) == ("made_to_order", 3)
-    assert profile.max_processing_days == 7
-    assert profile.readiness_state_id != READINESS
-
-
-def test_an_existing_profile_is_found_rather_than_created(client: EtsyListingClient) -> None:
-    profile = ensure_processing_profile(client, SHOP_ID, min_days=2, max_days=5)
-
-    assert profile.readiness_state_id == READINESS
+    assert found.readiness_state_id == READINESS
+    assert created.readiness_state_id != READINESS
+    assert created.readiness_state == "made_to_order"
+    assert (created.min_processing_days, created.max_processing_days) == (3, 7)
 
 
 def test_written_inventory_reads_back_with_etsys_own_value_ids(

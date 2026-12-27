@@ -30,29 +30,18 @@ from etsy_listings.core.ai.brief import (
 from etsy_listings.core.ai.errors import OutputValidationError
 from etsy_listings.core.ai.prompt import CONTEXT_BEGIN, CONTEXT_END, SCHEMA_BEGIN, SCHEMA_END
 
-
-def _request() -> BriefRequest:
-    return BriefRequest(design_image=Path("designs/take-a-hike.png"))
-
-
 # ------------------------------------------------------------ packaged prompt
 
 
-def test_the_packaged_prompt_is_plain_seller_editable_prose() -> None:
+def test_the_packaged_prompt_is_plain_prose_that_asks_for_the_design_s_text_verbatim() -> None:
+    """No placeholder syntax: the application *appends* delimited context, never
+    substitutes into the seller's own text. The verbatim text is the one thing this
+    brief exists to capture that OCR alone gets wrong."""
     text = default_brief_prompt_text()
 
-    assert text.strip()
-    # No placeholder syntax: the settled "Prompt" decision is that the
-    # application *appends* delimited context, never substitutes into the
-    # seller's own text.
+    assert "exactly" in text.lower()
     assert "{{" not in text
     assert CONTEXT_BEGIN not in text
-
-
-def test_the_packaged_prompt_asks_for_the_design_text_verbatim() -> None:
-    """The one thing this brief exists to capture that OCR alone gets wrong
-    -- `ai/models.py.SeoRequest` leans on the brief for exactly this."""
-    assert "exactly" in default_brief_prompt_text().lower()
 
 
 def test_the_packaged_prompt_is_read_fresh_each_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,27 +72,19 @@ def test_the_packaged_prompt_is_read_fresh_each_call(monkeypatch: pytest.MonkeyP
 # ---------------------------------------------------------------------- task
 
 
-def test_the_task_carries_the_seller_prompt_the_context_and_the_schema() -> None:
-    task = build_brief_task("My house style.", _request())
+def test_the_task_is_the_seller_prompt_the_schema_and_the_image_only() -> None:
+    """A brief describes the artwork, so nothing about the listing goes in with it.
+    There is no context block rather than an empty one: an empty delimited block is
+    one more thing for a model to decide means something."""
+    design = Path("designs/take-a-hike.png")
+    task = build_brief_task("My house style.", BriefRequest(design_image=design))
 
     assert task.prompt_text.startswith("My house style.")
     assert SCHEMA_BEGIN in task.prompt_text
     assert SCHEMA_END in task.prompt_text
-    assert task.response_schema == BRIEF_RESPONSE_SCHEMA
-    assert task.design_image == Path("designs/take-a-hike.png")
-
-
-def test_the_image_is_the_whole_input() -> None:
-    """A brief describes the artwork, so nothing about the listing -- not its
-    colours, not its category, and not its garment -- goes in with it. The
-    garment used to, and it made a garment profile a hard prerequisite for a
-    draft the prompt forbade from mentioning the garment at all. There is no
-    context block rather than an empty one: an empty delimited block is one
-    more thing for a model to decide means something."""
-    task = build_brief_task("prompt", _request())
-
     assert CONTEXT_BEGIN not in task.prompt_text
     assert CONTEXT_END not in task.prompt_text
+    assert (task.response_schema, task.design_image) == (BRIEF_RESPONSE_SCHEMA, design)
 
 
 # ---------------------------------------------------------------- validation
@@ -113,60 +94,36 @@ def validate_brief(answer: object) -> DesignBrief:
     return decode(DesignBrief, json.dumps(answer))
 
 
-def test_a_well_formed_response_becomes_a_design_brief() -> None:
-    brief = validate_brief({"brief": 'Retro sunset mountains reading "TAKE A HIKE".'})
-
-    assert brief == DesignBrief(brief='Retro sunset mountains reading "TAKE A HIKE".')
-
-
-def test_surrounding_and_internal_whitespace_is_normalised_away() -> None:
-    """A leading newline, or a model that wrapped its paragraph, is a
-    formatting difference -- not something worth spending the one repair
-    attempt on."""
-    brief = validate_brief({"brief": "\n  Retro sunset\n  mountains.  \n"})
-
-    assert brief.brief == "Retro sunset mountains."
-
-
-def test_quotes_around_a_brief_stay_because_they_may_be_the_designs_own_words() -> None:
-    text = '"TAKE A HIKE" in an arc over "EST. 1987"'
-
-    assert validate_brief({"brief": text}).brief == text
+@pytest.mark.parametrize(
+    ("answered", "kept"),
+    [
+        # A leading newline, or a model that wrapped its paragraph, is a formatting
+        # difference -- not something worth spending the one repair attempt on.
+        ("\n  Retro sunset\n  mountains.  \n", "Retro sunset mountains."),
+        # Quotes may be the design's own words.
+        ('"TAKE A HIKE" in an arc over "EST. 1987"', '"TAKE A HIKE" in an arc over "EST. 1987"'),
+        ("x" * MAX_BRIEF_LENGTH, "x" * MAX_BRIEF_LENGTH),
+    ],
+    ids=["whitespace", "quotes", "at the limit"],
+)
+def test_a_usable_answer_becomes_the_brief(answered: str, kept: str) -> None:
+    assert validate_brief({"brief": answered}) == DesignBrief(brief=kept)
 
 
-def test_a_non_object_response_is_refused() -> None:
-    with pytest.raises(OutputValidationError) as excinfo:
-        validate_brief(["brief"])
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (["brief"], "response: Input should be an object"),
+        ({"brief": 12}, "brief: Input should be a valid string"),
+        ({}, "brief: Field required"),
+        ({"brief": "   \n "}, "brief: must not be empty"),
+        # Cut short it would read as a complete one, and be silently wrong.
+        ({"brief": "x" * (MAX_BRIEF_LENGTH + 1)}, f"over the {MAX_BRIEF_LENGTH}"),
+    ],
+)
+def test_an_unusable_answer_is_refused_with_its_one_reason(answer: object, reason: str) -> None:
+    with pytest.raises(OutputValidationError) as refused:
+        validate_brief(answer)
 
-    assert excinfo.value.reasons == ("response: Input should be an object",)
-
-
-def test_a_missing_or_non_string_brief_is_refused() -> None:
-    with pytest.raises(OutputValidationError) as excinfo:
-        validate_brief({"brief": 12})
-
-    assert excinfo.value.reasons == ("brief: Input should be a valid string",)
-
-    with pytest.raises(OutputValidationError):
-        validate_brief({})
-
-
-def test_an_empty_brief_is_refused_rather_than_written_to_the_listing() -> None:
-    with pytest.raises(OutputValidationError) as excinfo:
-        validate_brief({"brief": "   \n "})
-
-    assert excinfo.value.reasons == ("brief: must not be empty",)
-
-
-def test_an_over_long_brief_is_refused_rather_than_truncated() -> None:
-    """A truncated brief reads as a complete one, and would be silently
-    wrong about the design."""
-    with pytest.raises(OutputValidationError) as excinfo:
-        validate_brief({"brief": "x" * (MAX_BRIEF_LENGTH + 1)})
-
-    assert "over the" in excinfo.value.reasons[0]
-    assert str(MAX_BRIEF_LENGTH) in excinfo.value.reasons[0]
-
-
-def test_a_brief_exactly_at_the_limit_is_accepted() -> None:
-    assert validate_brief({"brief": "x" * MAX_BRIEF_LENGTH}).brief == "x" * MAX_BRIEF_LENGTH
+    [given] = refused.value.reasons
+    assert reason in given

@@ -69,7 +69,7 @@ def test_the_commit_hook_is_not_turned_on_after_a_failed_install(fake_tools: Pat
     result, calls = run_setup(fake_tools, FAKE_EXIT_npm="1")
 
     assert result.returncode == 1
-    assert "git" not in [tool for tool, _, _ in calls]
+    assert [tool for tool, _, _ in calls] == ["uv", "npm"]
 
 
 def test_a_failed_sync_fails_setup_before_the_frontend(fake_tools: Path) -> None:
@@ -77,9 +77,3 @@ def test_a_failed_sync_fails_setup_before_the_frontend(fake_tools: Path) -> None
 
     assert result.returncode == 3
     assert [tool for tool, _, _ in calls] == ["uv"]
-
-
-def test_a_failed_npm_install_fails_setup(fake_tools: Path) -> None:
-    result, _ = run_setup(fake_tools, FAKE_EXIT_npm="1")
-
-    assert result.returncode == 1

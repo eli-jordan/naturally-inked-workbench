@@ -19,13 +19,11 @@ SHOP_ID = 28877318
 FRONT = {"front": "https://images.printify.com/print-file.png"}
 SPEC = OrderSpec(
     external_id="4259189703",
-    line_items=(
+    line_items=tuple(
         OrderLineItemSpec(
-            blueprint_id=706, print_provider_id=29, variant_id=73199, print_areas=FRONT
-        ),
-        OrderLineItemSpec(
-            blueprint_id=706, print_provider_id=29, variant_id=73200, print_areas=FRONT
-        ),
+            blueprint_id=706, print_provider_id=29, variant_id=variant, print_areas=FRONT
+        )
+        for variant in (73199, 73200)
     ),
     address_to=ShippingAddress(
         first_name="Test",
@@ -36,6 +34,22 @@ SPEC = OrderSpec(
         zip="07000",
     ),
 )
+
+
+@pytest.fixture
+def products() -> FakePrintifyClient:
+    return FakePrintifyClient()
+
+
+@pytest.fixture
+def fake(products: FakePrintifyClient) -> FakePrintifyOrderClient:
+    return FakePrintifyOrderClient(products=products)
+
+
+@pytest.fixture
+def order_id(fake: FakePrintifyOrderClient) -> str:
+    """An order on hold."""
+    return fake.create_order(SHOP_ID, SPEC)
 
 
 def test_a_create_lost_before_printify_made_it_leaves_nothing_to_find() -> None:
@@ -50,8 +64,9 @@ def test_a_create_lost_before_printify_made_it_leaves_nothing_to_find() -> None:
     assert [o.id for o in fake.orders_by_external_id(SHOP_ID, SPEC.external_id)] == [order_id]
 
 
-def test_creating_again_after_a_timeout_that_landed_is_the_duplicate_the_lookup_prevents() -> None:
-    fake = FakePrintifyOrderClient()
+def test_creating_again_after_a_timeout_that_landed_is_the_duplicate_the_lookup_prevents(
+    fake: FakePrintifyOrderClient,
+) -> None:
     fake.create_times_out = "landed"
     with pytest.raises(OrderCreateUncertainError):
         fake.create_order(SHOP_ID, SPEC)
@@ -64,66 +79,42 @@ def test_creating_again_after_a_timeout_that_landed_is_the_duplicate_the_lookup_
     assert len(fake.created) == 2
 
 
-def test_every_order_adds_a_product_titled_as_printify_titles_it() -> None:
-    products = FakePrintifyClient()
-    fake = FakePrintifyOrderClient(products=products)
-
-    order = fake.get_order(SHOP_ID, fake.create_order(SHOP_ID, SPEC))
-
-    assert order is not None
-    product_ids = [item.product_id for item in order.line_items]
-    assert [products.products[p].title for p in product_ids if p] == [
-        "API 4259189703 - Test Buyer",
-        "API 4259189703 - Test Buyer",
-    ]
-
-
-def test_deleting_the_orders_product_leaves_the_order() -> None:
-    """Unverified against Printify until the recheck of 2026-12-03 (spike
-    report, *Still open*); the fake assumes the order survives."""
-    products = FakePrintifyClient()
-    fake = FakePrintifyOrderClient(products=products)
-    order_id = fake.create_order(SHOP_ID, SPEC)
+def test_every_order_adds_products_titled_as_printify_does_and_outlives_them(
+    products: FakePrintifyClient, fake: FakePrintifyOrderClient, order_id: str
+) -> None:
+    """That the order survives its products is unverified against Printify until the
+    recheck of 2026-12-03 (spike report, *Still open*); the fake assumes it."""
     order = fake.get_order(SHOP_ID, order_id)
     assert order is not None
+    product_ids = [item.product_id for item in order.line_items if item.product_id]
+    titles = [products.products[p].title for p in product_ids]
+    assert titles == ["API 4259189703 - Test Buyer"] * 2
 
-    for item in order.line_items:
-        assert item.product_id is not None
-        products.delete_product(SHOP_ID, item.product_id)
+    for product_id in product_ids:
+        products.delete_product(SHOP_ID, product_id)
 
     assert products.products == {}
     assert fake.get_order(SHOP_ID, order_id) == order
 
 
-def test_an_order_stays_on_hold_until_the_seller_submits_it() -> None:
-    fake = FakePrintifyOrderClient()
-    order_id = fake.create_order(SHOP_ID, SPEC)
-
+def test_an_order_stays_on_hold_until_the_seller_submits_it_and_then_no_longer_cancels(
+    fake: FakePrintifyOrderClient, order_id: str
+) -> None:
     held = fake.get_order(SHOP_ID, order_id)
-    submitted = fake.submit(SHOP_ID, order_id)
-
     assert held is not None
     assert (held.status, held.sent_to_production_at) == ("on-hold", None)
+
+    submitted = fake.submit(SHOP_ID, order_id)
     assert submitted.status == "in-production"
     assert {item.status for item in submitted.line_items} == {"in-production"}
     assert submitted.sent_to_production_at is not None
 
-
-def test_a_submitted_order_no_longer_cancels() -> None:
-    fake = FakePrintifyOrderClient()
-    order_id = fake.create_order(SHOP_ID, SPEC)
-    fake.submit(SHOP_ID, order_id)
-
     with pytest.raises(PrintifyApiError):
         fake.cancel_order(SHOP_ID, order_id)
-
     assert fake.cancelled == []
 
 
-def test_a_cancelled_order_reads_cancelled() -> None:
-    fake = FakePrintifyOrderClient()
-    order_id = fake.create_order(SHOP_ID, SPEC)
-
+def test_a_cancelled_order_reads_cancelled(fake: FakePrintifyOrderClient, order_id: str) -> None:
     fake.cancel_order(SHOP_ID, order_id)
 
     order = fake.get_order(SHOP_ID, order_id)
@@ -132,9 +123,9 @@ def test_a_cancelled_order_reads_cancelled() -> None:
     assert fake.cancelled == [order_id]
 
 
-def test_shipping_repeats_the_tracking_number_per_line_item() -> None:
-    fake = FakePrintifyOrderClient()
-    order_id = fake.create_order(SHOP_ID, SPEC)
+def test_shipping_repeats_the_tracking_number_per_line_item(
+    fake: FakePrintifyOrderClient, order_id: str
+) -> None:
     fake.submit(SHOP_ID, order_id)
 
     shipped = fake.ship(SHOP_ID, order_id, carrier="UPS_MAIL_INNOVATIONS", number="TEST001")
@@ -145,16 +136,11 @@ def test_shipping_repeats_the_tracking_number_per_line_item() -> None:
     assert (package.etsy_carrier_name, len(package.line_item_ids)) == ("UPS", 2)
 
 
-def test_another_shops_orders_are_not_found() -> None:
-    fake = FakePrintifyOrderClient()
-    order_id = fake.create_order(SHOP_ID, SPEC)
-
+def test_another_shops_orders_and_unknown_ones_are_not_found(
+    fake: FakePrintifyOrderClient, order_id: str
+) -> None:
     assert fake.orders_by_external_id(SHOP_ID + 1, SPEC.external_id) == []
     assert fake.get_order(SHOP_ID + 1, order_id) is None
-
-
-def test_an_unknown_order_does_not_cancel() -> None:
     with pytest.raises(PrintifyApiError) as missing:
-        FakePrintifyOrderClient().cancel_order(SHOP_ID, "fake-order-404")
-
+        fake.cancel_order(SHOP_ID, "fake-order-404")
     assert missing.value.status_code == 404

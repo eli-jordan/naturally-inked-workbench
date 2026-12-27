@@ -5,7 +5,7 @@ for real on small fixture images through the render queue (plan, P4)."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import av
@@ -20,11 +20,10 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import FIXTURE_LISTING
 from tests.support.layer_doubles import calls
-from tests.support.pinterest import SynchronousPinRenders
+from tests.support.pinterest import WEEK, SynchronousPinRenders, make_pin, pin_id, shows
 
-WEEK = date(2027, 1, 4)
-PIN_ID = "2027-01-04-1"
-FOLDER = f".state/pinterest/{WEEK.isoformat()}/media"
+PIN_ID = pin_id(1)
+FOLDER = f".state/pinterest/{WEEK}/media"
 COLOURS = {
     "red": (200, 30, 30),
     "green": (30, 160, 60),
@@ -33,6 +32,7 @@ COLOURS = {
     "cyan": (40, 200, 220),
     "purple": (140, 40, 160),
 }
+FOUR = list(COLOURS)[:4]
 
 
 @pytest.fixture
@@ -59,32 +59,16 @@ def _slides(workspace: Workspace, names: list[str]) -> tuple[str, ...]:
 def _rendered(renders: PinRenders, workspace: Workspace, slides: tuple[str, ...]) -> Pin:
     store = PinterestStore(workspace)
     store.put_week(PinWeek(id=WEEK, status="building", created_at=datetime.now(UTC)))
-    store.put_pin(
-        Pin(
-            id=PIN_ID,
-            week_id=WEEK,
-            slot_at=datetime(2027, 1, 4, 20, tzinfo=UTC),
-            listing_name=FIXTURE_LISTING,
-            status="pending",
-            pattern="video",
-            source=SlidesSource(slides=slides),
-            title="Take a hike tee",
-            description="A retro hiking tee.",
-            board="Hiking shirts",
-        )
-    )
+    store.put_pin(make_pin(pattern="video", source=SlidesSource(slides=slides)))
     renders.submit(PIN_ID)
     pin = store.pin(PIN_ID)
     assert pin is not None
     return pin
 
 
-def _near(pixel: tuple[int, ...], colour: tuple[int, int, int], within: int = 12) -> bool:
-    return all(abs(a - b) <= within for a, b in zip(pixel, colour, strict=False))
-
-
-def _frames(path: Path) -> list[Image.Image]:
-    with av.open(str(path)) as container:
+def _frames(workspace: Workspace, pin: Pin) -> list[Image.Image]:
+    assert pin.media.file is not None
+    with av.open(str(workspace.root / pin.media.file)) as container:
         return [frame.to_image() for frame in container.decode(video=0)]
 
 
@@ -99,64 +83,43 @@ def test_the_slideshow_is_a_1000_by_1000_30_fps_h264_mp4_of_2_5_s_a_slide(
     video = workspace.root / pin.media.file
     facts = probe_video(video)
     assert isinstance(facts, VideoFacts), facts
-    assert (facts.width, facts.height) == (1000, 1000)
+    assert (facts.width, facts.height, facts.has_audio) == (1000, 1000, False)
     assert facts.duration_seconds == pytest.approx(seconds, abs=1 / 30)
-    assert not facts.has_audio
     with av.open(str(video)) as container:
         stream = container.streams.video[0]
-        assert stream.codec_context.name == "h264"
-        assert stream.codec_context.pix_fmt == "yuv420p"
-        assert stream.average_rate == 30
-        assert stream.frames == count * 75
+        codec = stream.codec_context
+        assert (codec.name, codec.pix_fmt) == ("h264", "yuv420p")
+        assert (stream.average_rate, stream.frames) == (30, count * 75)
 
 
-def test_each_slide_holds_then_fades_into_the_next(
+def test_each_slide_holds_then_fades_into_the_next_and_the_first_is_the_cover(
     workspace: Workspace, renders: PinRenders
 ) -> None:
-    pin = _rendered(renders, workspace, _slides(workspace, ["red", "green", "blue", "yellow"]))
-
-    assert pin.media.file is not None
-    frames = _frames(workspace.root / pin.media.file)
-    middle = (500, 500)
-    assert _near(frames[30].getpixel(middle), COLOURS["red"])  # type: ignore[arg-type]  # -- RGB
-    assert _near(frames[75 + 30].getpixel(middle), COLOURS["green"])  # type: ignore[arg-type]  # -- RGB
-    halfway = frames[75 - 6].getpixel(middle)  # in the 12-frame (0.4 s) cross-fade
-    assert not _near(halfway, COLOURS["red"])  # type: ignore[arg-type]  # -- RGB
-    assert not _near(halfway, COLOURS["green"])  # type: ignore[arg-type]  # -- RGB
-    assert _near(frames[-1].getpixel(middle), COLOURS["yellow"])  # type: ignore[arg-type]  # -- RGB
-
-
-def test_the_cover_is_the_first_slide_as_a_jpeg(workspace: Workspace, renders: PinRenders) -> None:
-    pin = _rendered(renders, workspace, _slides(workspace, ["blue", "red", "green", "yellow"]))
-
-    assert pin.media.cover == f"{FOLDER}/{PIN_ID}-cover.jpg"
-    with Image.open(workspace.root / pin.media.cover) as cover:
-        assert cover.format == "JPEG"
-        assert cover.size == (1000, 1000)
-        assert _near(cover.getpixel((500, 500)), COLOURS["blue"], within=6)  # type: ignore[arg-type]  # -- RGB
-
-
-def test_no_slide_shows_the_mockup_s_colour_name(workspace: Workspace, renders: PinRenders) -> None:
     """Each slide is cropped as a plain mockup, above the label band where every template photo
     draws its colour's name (``render.LABEL_BAND``)."""
-    refs = _slides(workspace, ["red", "green", "blue", "yellow"])
+    refs = _slides(workspace, FOUR)
     for ref in refs:
-        path = workspace.root / ref
-        with Image.open(path) as image:
+        with Image.open(workspace.root / ref) as image:
             labelled = image.copy()
         labelled.paste((0, 0, 0), (0, 576 - 57, 480, 576))  # the bottom 10%
-        labelled.save(path)
+        labelled.save(workspace.root / ref)
 
     pin = _rendered(renders, workspace, refs)
 
-    assert pin.media.file is not None
-    assert pin.media.cover is not None
-    frames = _frames(workspace.root / pin.media.file)
-    bottom = (500, 990)
-    for n, name in enumerate(["red", "green", "blue", "yellow"]):
-        assert _near(frames[n * 75 + 30].getpixel(bottom), COLOURS[name])  # type: ignore[arg-type]  # -- RGB
+    frames = _frames(workspace, pin)
+    middle, bottom = (500, 500), (500, 990)
+    for n, name in enumerate(FOUR):
+        assert shows(frames[n * 75 + 30], middle, COLOURS[name], 12)
+        assert shows(frames[n * 75 + 30], bottom, COLOURS[name], 12)
+    halfway = frames[75 - 6]  # in the 12-frame (0.4 s) cross-fade
+    assert not shows(halfway, middle, COLOURS["red"], 12)
+    assert not shows(halfway, middle, COLOURS["green"], 12)
+    assert shows(frames[-1], middle, COLOURS["yellow"], 12)
+    assert pin.media.cover == f"{FOLDER}/{PIN_ID}-cover.jpg"
     with Image.open(workspace.root / pin.media.cover) as cover:
-        assert _near(cover.getpixel(bottom), COLOURS["red"], within=6)  # type: ignore[arg-type]  # -- RGB
+        assert (cover.format, cover.size) == ("JPEG", (1000, 1000))
+        assert shows(cover, middle, COLOURS["red"])
+        assert shows(cover, bottom, COLOURS["red"])
 
 
 def test_every_slide_gets_the_logo_before_encoding(
@@ -166,21 +129,18 @@ def test_every_slide_gets_the_logo_before_encoding(
     logo.parent.mkdir(exist_ok=True)
     Image.new("RGBA", (300, 300), (255, 0, 0, 255)).save(logo)
 
-    pin = _rendered(renders, workspace, _slides(workspace, ["red", "green", "blue", "yellow"]))
+    pin = _rendered(renders, workspace, _slides(workspace, FOUR))
 
     assert calls(fake_layers) == ["render"] * 4
-    assert pin.media.file is not None
-    first = _frames(workspace.root / pin.media.file)[0]
     # The fake worker answers every render with one fill colour.
-    assert _near(first.getpixel((500, 500)), (200, 40, 90))  # type: ignore[arg-type]  # -- RGB
+    assert shows(_frames(workspace, pin)[0], (500, 500), (200, 40, 90), 12)
 
 
 def test_fewer_than_4_slides_fail_with_the_reason(
     workspace: Workspace, renders: PinRenders
 ) -> None:
-    pin = _rendered(renders, workspace, _slides(workspace, ["red", "green", "blue"]))
+    pin = _rendered(renders, workspace, _slides(workspace, FOUR[:3]))
 
-    assert pin.media.render == "failed"
+    assert (pin.media.render, pin.media.file) == ("failed", None)
     assert "at least 4" in (pin.media.render_error or "")
-    assert pin.media.file is None
     assert not list((workspace.root / FOLDER).glob("*"))

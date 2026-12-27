@@ -23,7 +23,7 @@ from etsy_listings.core.application.pinterest.jobs import (
 )
 from etsy_listings.core.application.pinterest.weeks import build_week
 from etsy_listings.core.application.simulator.pin_week import RecordingT3
-from etsy_listings.core.application.simulator.state import SimulatorState
+from etsy_listings.core.application.simulator.state import RecordedTurn, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
 from etsy_listings.core.pinterest.signals import refresh_signals
 from etsy_listings.core.push.devices import DeviceStore
@@ -36,12 +36,8 @@ from tests.support.builders import set_etsy_shop_id
 from tests.support.cli_host import ScriptedCliHost
 from tests.support.clients import FakeClients
 from tests.support.listings import applied
-from tests.support.pinterest import SynchronousPinRenders
+from tests.support.pinterest import HIKE, MOCKUP, PREPARE, SHOP_ID, SynchronousPinRenders
 
-SHOP_ID = 67961328
-HIKE = 4630158848
-MOCKUP = ".cache/renders/take-a-hike/flat-lay-01/moss.png"
-PREPARE = datetime(2026, 12, 26, 9, 0).astimezone()
 LABEL = (255, 0, 255)
 
 
@@ -71,16 +67,31 @@ def _simulator(workspace: Workspace, tmp_path: Path, **options: Any) -> TestClie
     return TestClient(app)
 
 
+def _seeded(client: TestClient) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The seeded week and its pins, a pin in every slot."""
+    week: dict[str, Any] = client.get("/api/pinterest/weeks").json()[0]
+    pins = [slot["pin"] for slot in week["slots"]]
+    assert None not in pins
+    return week, pins
+
+
+def _turns_at(workspace: Workspace, now: datetime) -> list[RecordedTurn]:
+    """The turns recorded once the turns job has run at ``now``."""
+    state = SimulatorState(workspace.root)
+    clients = FakeClients(cli_host=ScriptedCliHost(installed={})).factories()
+    pushes = PinterestPushes(DeviceStore(workspace), RecordingSender())
+    jobs = pin_week_jobs(workspace, clients, pushes, clock=lambda: now, t3=RecordingT3(state))
+    next(job.run for job in jobs if job.name == TURNS_JOB)()
+    return list(state.read().pinterest_turns)
+
+
 def test_the_simulator_starts_with_a_seeded_ready_week_rendered_for_real(
     workspace: Workspace, tmp_path: Path
 ) -> None:
     with _simulator(workspace, tmp_path) as client:
-        week = client.get("/api/pinterest/weeks").json()[0]
+        week, pins = _seeded(client)
 
-        assert week["status"] == "ready"
-        pins = [slot["pin"] for slot in week["slots"]]
-        assert len(pins) == 7
-        assert all(pin is not None for pin in pins)
+        assert (week["status"], len(pins)) == ("ready", 7)
         assert {"model", "flatlay", "mockup", "artwork"} <= {pin["pattern"] for pin in pins}
         assert sum(pin["new_board"] for pin in pins) == 1
         renders = [pin["media"]["render"] for pin in pins]
@@ -90,26 +101,19 @@ def test_the_simulator_starts_with_a_seeded_ready_week_rendered_for_real(
                 image = client.get(pin["media_url"])
                 assert image.status_code == 200
                 assert not _shows_label(image.content), pin["pattern"]
+        # Each takes one of its listing's seeded variants, so the Details tab's versions list
+        # has several to pick from (plan, PR 12).
+        variants = client.get(f"/api/pinterest/options/{pins[0]['id']}").json()["variants"]
+        assert len(variants) == 3
+        chosen = next(v for v in variants if v["id"] == pins[0]["variant_id"])
+        words = (pins[0]["title"], pins[0]["description"])
+        assert (chosen["title"], chosen["description"]) == words
 
 
 def _shows_label(jpeg: bytes) -> bool:
     with Image.open(io.BytesIO(jpeg)) as image:
         pixels = image.convert("RGB").getdata()
         return any(r > 200 and g < 60 and b > 200 for r, g, b in pixels)
-
-
-def test_each_seeded_pin_takes_one_of_its_listing_s_seeded_seo_variants(
-    workspace: Workspace, tmp_path: Path
-) -> None:
-    """So the Details tab's versions list has several to pick from (plan, PR 12)."""
-    with _simulator(workspace, tmp_path) as client:
-        week = client.get("/api/pinterest/weeks").json()[0]
-        pin = week["slots"][0]["pin"]
-        options = client.get(f"/api/pinterest/options/{pin['id']}").json()
-
-        assert len(options["variants"]) == 3
-        chosen = next(v for v in options["variants"] if v["id"] == pin["variant_id"])
-        assert (chosen["title"], chosen["description"]) == (pin["title"], pin["description"])
 
 
 def test_a_listing_with_4_gallery_images_seeds_a_slideshow_with_its_cover(
@@ -121,9 +125,7 @@ def test_a_listing_with_4_gallery_images_seeds_a_slideshow_with_its_cover(
         )
 
     with _simulator(workspace, tmp_path) as client:
-        week = client.get("/api/pinterest/weeks").json()[0]
-
-        [video] = [s["pin"] for s in week["slots"] if s["pin"]["pattern"] == "video"]
+        [video] = [pin for pin in _seeded(client)[1] if pin["pattern"] == "video"]
         assert video["media"]["render"] == "done", video["media"]["render_error"]
         assert client.get(video["media_url"]).headers["content-type"] == "video/mp4"
         assert client.get(video["cover_url"]).headers["content-type"] == "image/jpeg"
@@ -162,29 +164,21 @@ def test_the_seeded_read_back_is_done_so_monday_sends_none(
     """The seeded stats end last Sunday, as the Monday read-back before the seeded week leaves
     them: that read-back is recorded as done, so the turns job doesn't send another."""
     with _simulator(workspace, tmp_path) as client:
-        week = date.fromisoformat(client.get("/api/pinterest/weeks").json()[0]["id"])
-    state = SimulatorState(workspace.root)
+        week = date.fromisoformat(_seeded(client)[0]["id"])
     monday = datetime.combine(week - timedelta(weeks=1), time(10)).astimezone()
-    clients = FakeClients(cli_host=ScriptedCliHost(installed={})).factories()
-    pushes = PinterestPushes(DeviceStore(workspace), RecordingSender())
-    jobs = pin_week_jobs(workspace, clients, pushes, clock=lambda: monday, t3=RecordingT3(state))
 
-    next(job.run for job in jobs if job.name == TURNS_JOB)()
-
-    assert [t.message for t in state.read().pinterest_turns if "readback" in t.message] == []
+    assert not [turn for turn in _turns_at(workspace, monday) if "readback" in turn.message]
 
 
 def test_a_restart_keeps_the_seeded_week_as_it_is(workspace: Workspace, tmp_path: Path) -> None:
     with _simulator(workspace, tmp_path) as client:
-        first = client.get("/api/pinterest/weeks").json()[0]
-        pin = first["slots"][0]["pin"]["id"]
-        client.patch(f"/api/pinterest/pins/{pin}", json={"status": "skipped"})
+        first, pins = _seeded(client)
+        client.patch(f"/api/pinterest/pins/{pins[0]['id']}", json={"status": "skipped"})
 
     with _simulator(workspace, tmp_path) as client:
-        again = client.get("/api/pinterest/weeks").json()[0]
+        again, pins = _seeded(client)
 
-    assert again["id"] == first["id"]
-    assert again["slots"][0]["pin"]["status"] == "skipped"
+    assert (again["id"], pins[0]["status"]) == (first["id"], "skipped")
 
 
 def test_the_simulator_runs_the_pin_week_jobs(workspace: Workspace, tmp_path: Path) -> None:
@@ -219,20 +213,13 @@ def test_the_seeded_week_s_approved_pins_get_a_recorded_post_turn(
     workspace: Workspace, tmp_path: Path
 ) -> None:
     with _simulator(workspace, tmp_path) as client:
-        week = client.get("/api/pinterest/weeks").json()[0]
-        for slot in week["slots"]:
-            pin = slot["pin"]
-            ready = pin and pin["media"]["render"] == "done" and pin["remaking"] is None
+        week, pins = _seeded(client)
+        for pin in pins:
+            ready = pin["media"]["render"] == "done" and pin["remaking"] is None
             if ready and pin["status"] == "pending":
                 client.patch(f"/api/pinterest/pins/{pin['id']}", json={"status": "approved"})
-    state = SimulatorState(workspace.root)
-    later = datetime.now(UTC) + timedelta(minutes=11)
-    clients = FakeClients(cli_host=ScriptedCliHost(installed={})).factories()
-    pushes = PinterestPushes(DeviceStore(workspace), RecordingSender())
-    jobs = pin_week_jobs(workspace, clients, pushes, clock=lambda: later, t3=RecordingT3(state))
 
-    next(job.run for job in jobs if job.name == TURNS_JOB)()
+    [turn] = _turns_at(workspace, datetime.now(UTC) + timedelta(minutes=11))
 
-    [turn] = state.read().pinterest_turns
     assert turn.thread == week["thread_id"]
     assert "Turn: post" in turn.message

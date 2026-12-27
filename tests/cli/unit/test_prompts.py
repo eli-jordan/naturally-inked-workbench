@@ -84,16 +84,10 @@ def test_fzf_is_used_when_it_is_on_path() -> None:
     # fzf draws on stderr when it cannot open /dev/tty, so it stays attached.
     assert ran.capture_stderr is False
     assert ran.encoding == "utf-8"
-
-
-def test_fzf_is_not_asked_for_a_height() -> None:
-    """cygwin's fzf package is 0.12.1 -- the Ruby implementation -- and it
-    rejects `--height` as an illegal option rather than ignoring it. Only
-    flags every fzf since 2015 understands go on the command line."""
-    host, commands = _with_fzf(completed("row one\n"))
-    prompts.choose("Garment", ["row one"], host=host)
-
-    assert not any(arg.startswith("--height") for arg in commands.ran[-1])
+    # cygwin's fzf package is 0.12.1 -- the Ruby implementation -- and it
+    # rejects `--height` as an illegal option rather than ignoring it. Only
+    # flags every fzf since 2015 understands go on the command line.
+    assert not any(arg.startswith("--height") for arg in ran.argv)
 
 
 def test_cancelling_fzf_returns_none() -> None:
@@ -101,20 +95,19 @@ def test_cancelling_fzf_returns_none() -> None:
     assert prompts.choose("Garment", ["row one"], host=host) is None
 
 
-def test_an_fzf_that_cannot_run_falls_back_rather_than_looking_cancelled(capsys) -> None:
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [(completed(returncode=2), "status 2"), (OSError("no such file"), "could not run fzf")],
+)
+def test_an_fzf_that_cannot_run_falls_back_rather_than_looking_cancelled(
+    capsys: pytest.CaptureFixture[str], answer: RunAnswer, said: str
+) -> None:
     """Status 2 is fzf failing, not the user declining. Treating it as a
     cancel would exit `new` with nothing on screen to explain why."""
-    host, _ = _with_fzf(completed(returncode=2), "2")
+    host, _ = _with_fzf(answer, "2")
 
     assert prompts.choose("Garment", ["row one", "row two"], host=host) == "row two"
-    assert "status 2" in capsys.readouterr().out
-
-
-def test_an_fzf_that_will_not_launch_falls_back_too(capsys) -> None:
-    host, _ = _with_fzf(OSError("no such file"), "1")
-
-    assert prompts.choose("Garment", ["row one"], host=host) == "row one"
-    assert "could not run fzf" in capsys.readouterr().out
+    assert said in capsys.readouterr().out
 
 
 # --- finding fzf at all ------------------------------------------------------
@@ -156,19 +149,7 @@ def test_a_cygwin_fzf_script_is_run_through_cygwins_own_shell(tmp_path: Path) ->
     assert commands.ran == [[sh, "-c", "command -v fzf"]]
 
 
-def test_the_cygwin_fzf_is_what_choose_runs(tmp_path: Path) -> None:
-    host, _ = _cygwin(
-        tmp_path,
-        {
-            ("-c", "command -v fzf"): completed("/usr/bin/fzf\n"),
-            ("-c", 'exec fzf "$@"'): completed("row one\n"),
-        },
-    )
-
-    assert prompts.choose("Garment", ["row one"], host=host) == "row one"
-
-
-def test_a_question_reaches_cygwins_fzf_as_an_argument_never_as_script_text(
+def test_choose_runs_cygwins_fzf_with_the_question_as_an_argument_never_as_script_text(
     tmp_path: Path,
 ) -> None:
     host, commands = _cygwin(
@@ -180,7 +161,7 @@ def test_a_question_reaches_cygwins_fzf_as_an_argument_never_as_script_text(
     )
     question = 'Design "$(rm -rf ~)"'
 
-    prompts.choose(question, ["row one"], host=host)
+    assert prompts.choose(question, ["row one"], host=host) == "row one"
 
     script_argv = commands.run_calls[-1].argv
     assert script_argv[2] == 'exec fzf "$@"'
@@ -199,20 +180,19 @@ def test_a_cygwin_shell_without_a_usable_fzf_reports_no_fzf(
     assert prompts.fzf_command(host) is None
 
 
-def test_no_native_fzf_and_no_cygpath_means_no_fzf() -> None:
-    assert prompts.fzf_command(_machine(windows=True)) is None
+@pytest.mark.parametrize(
+    ("on_path", "shell", "windows"),
+    [((), False, True), (("cygpath",), False, True), (("cygpath",), True, False)],
+    ids=["no cygpath", "no shell beside cygpath", "not Windows"],
+)
+def test_cygwins_shell_is_asked_only_beside_cygpath_on_windows(
+    tmp_path: Path, *, on_path: tuple[str, ...], shell: bool, windows: bool
+) -> None:
+    if shell:
+        (tmp_path / "sh.exe").write_text("", encoding="utf-8")
+    commands = ScriptedCliHost(installed={name: str(tmp_path / f"{name}.exe") for name in on_path})
 
-
-def test_cygpath_without_a_shell_beside_it_means_no_fzf(tmp_path: Path) -> None:
-    commands = ScriptedCliHost(installed={"cygpath": str(tmp_path / "cygpath.exe")})
-    assert prompts.fzf_command(_machine(commands, windows=True)) is None
-    assert commands.run_calls == []
-
-
-def test_a_cygwin_shell_is_only_looked_for_on_windows(tmp_path: Path) -> None:
-    (tmp_path / "sh.exe").write_text("", encoding="utf-8")
-    commands = ScriptedCliHost(installed={"cygpath": str(tmp_path / "cygpath.exe")})
-    assert prompts.fzf_command(_machine(commands, windows=False)) is None
+    assert prompts.fzf_command(_machine(commands, windows=windows)) is None
     assert commands.run_calls == []
 
 
@@ -250,33 +230,36 @@ def test_without_fzf_prompt_toolkit_gets_a_plain_select_not_an_autocomplete(monk
 # --- the numbered selector ---------------------------------------------------
 
 
-def test_without_fzf_or_prompt_toolkit_the_numbered_selector_runs(capsys) -> None:
-    answer = prompts.choose("Garment", ["Gildan Tee", "Gildan Hoodie"], host=_plain("2"))
+@pytest.mark.parametrize(
+    ("typed", "chosen", "said"),
+    [
+        (["2"], "Gildan Hoodie", ["1  Gildan Tee", "2  Gildan Hoodie", "* = used here"]),
+        (["9", "1"], "Gildan Tee", ["no option 9"]),
+        # Only fzf filters: here text is not an answer.
+        (["hoodie", "2"], "Gildan Hoodie", ["not a number"]),
+        # Everything fits on one page, so `n` is no page command.
+        (["n", "1"], "Gildan Tee", ["not a number"]),
+        ([""], None, []),
+    ],
+    ids=["a number", "out of range", "text", "no second page", "blank cancels"],
+)
+def test_without_fzf_or_prompt_toolkit_the_numbered_selector_runs(
+    capsys: pytest.CaptureFixture[str], typed: list[str], chosen: str | None, said: list[str]
+) -> None:
+    rows = ["Gildan Tee", "Gildan Hoodie"]
 
-    assert answer == "Gildan Hoodie"
+    answer = prompts.choose("Garment", rows, marker_hint="* = used here", host=_plain(*typed))
+
+    assert answer == chosen
     out = capsys.readouterr().out
-    assert "1  Gildan Tee" in out
-    assert "2  Gildan Hoodie" in out
+    assert [text for text in said if text not in out] == []
+    assert "page" not in out
 
 
-def test_the_numbered_selector_shows_the_marker_hint(capsys) -> None:
-    prompts.choose("Garment", ["one"], marker_hint="* = used here", host=_plain("1"))
-    assert "* = used here" in capsys.readouterr().out
-
-
-def test_the_numbered_selector_rejects_an_out_of_range_number(capsys) -> None:
-    assert prompts.choose("Garment", ["one", "two"], host=_plain("9", "1")) == "one"
-    assert "no option 9" in capsys.readouterr().out
-
-
-def test_text_is_not_an_answer_now_that_only_fzf_filters(capsys) -> None:
-    assert prompts.choose("Garment", ["one", "two"], host=_plain("hoodie", "2")) == "two"
-    assert "not a number" in capsys.readouterr().out
-
-
-def test_a_long_list_pages_and_numbers_stay_absolute(capsys) -> None:
+def test_a_long_list_pages_and_numbers_stay_absolute(capsys: pytest.CaptureFixture[str]) -> None:
     """`n` moves a page; the numbers do not restart, so the number beside a
-    row means the same thing on whichever page it is read."""
+    row means the same thing on whichever page it is read. Paging back from the
+    first page wraps to the last."""
     rows = [f"row {n}" for n in range(1, prompts.PAGE_SIZE * 2 + 1)]
     host = _plain("n", str(prompts.PAGE_SIZE + 3))
 
@@ -286,23 +269,8 @@ def test_a_long_list_pages_and_numbers_stay_absolute(capsys) -> None:
     assert "page 2/2" in out
     assert f"row {prompts.PAGE_SIZE + 1}" in out
 
-
-def test_paging_back_from_the_first_page_wraps_to_the_last(capsys) -> None:
-    rows = [f"row {n}" for n in range(1, prompts.PAGE_SIZE * 2 + 1)]
-
     assert prompts.choose("Garment", rows, host=_plain("p", "1")) == "row 1"
     assert "page 2/2" in capsys.readouterr().out
-
-
-def test_n_is_not_a_page_command_when_everything_fits_on_one_page(capsys) -> None:
-    assert prompts.choose("Garment", ["one", "two"], host=_plain("n", "1")) == "one"
-    out = capsys.readouterr().out
-    assert "not a number" in out
-    assert "page" not in out
-
-
-def test_a_blank_answer_cancels() -> None:
-    assert prompts.choose("Garment", ["one"], host=_plain("")) is None
 
 
 def test_ctrl_c_cancels_rather_than_escaping() -> None:
@@ -346,27 +314,25 @@ def test_pick_offers_each_option_by_its_label_and_maps_the_answer_back() -> None
     )
 
 
-def test_declining_any_of_the_raising_prompts_is_cancellation() -> None:
-    host = _plain("", "", "")
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda host: prompts.ask_choice("Garment", ["one"], host=host),
+        lambda host: prompts.pick("Garment", ["one"], host=host),
+        # Most questions want a name and "" is not one.
+        lambda host: prompts.ask_text("Pricing plan name:", host=host),
+        lambda host: prompts.ask_confirm("Sure?", host=_machine(typed=_raising(EOFError))),
+    ],
+    ids=["ask_choice", "pick", "ask_text", "ask_confirm"],
+)
+def test_declining_any_of_the_raising_prompts_is_cancellation(
+    ask: Callable[[PromptHost], object],
+) -> None:
+    with pytest.raises(prompts.Cancelled):
+        ask(_plain(""))
 
-    with pytest.raises(prompts.Cancelled):
-        prompts.ask_choice("Garment", ["one"], host=host)
-    with pytest.raises(prompts.Cancelled):
-        prompts.pick("Garment", ["one"], host=host)
-    with pytest.raises(prompts.Cancelled):
-        prompts.ask_text("Name:", host=host)
-    with pytest.raises(prompts.Cancelled):
-        prompts.ask_confirm("Sure?", host=_machine(typed=_raising(EOFError)))
 
-
-def test_a_blank_text_answer_is_declining_unless_blank_was_offered() -> None:
-    """Most questions want a name and "" is not one. The exceptions say so --
-    "Preferred print provider (blank for none)" means it."""
-    with pytest.raises(prompts.Cancelled):
-        prompts.ask_text("Pricing plan name:", host=_plain(""))
-
+def test_a_blank_where_blank_was_offered_and_a_no_are_answers() -> None:
+    """ "Preferred print provider (blank for none)" means it."""
     assert prompts.ask_text("Print provider:", allow_blank=True, host=_plain("")) == ""
-
-
-def test_answering_no_is_an_answer_not_a_cancellation() -> None:
     assert prompts.ask_confirm("Sure?", default=True, host=_plain("n")) is False
