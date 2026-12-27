@@ -269,9 +269,7 @@ def prepare(
     left, top = int(lo[0]), int(lo[1])
     right, bottom = int(hi[0]), int(hi[1])
     region = (slice(top, bottom), slice(left, right))
-    material, valid = material_math.bake(
-        neutral, box, (right - left, bottom - top), origin=(left, top)
-    )
+    material, valid = material_math.bake_grid(mesh, box, (right - left, bottom - top), (left, top))
     material += material_math.sample(uv - neutral, material * (mesh - 1))
     valid *= mask[region]
     labels = (valid > 0).astype(np.int32)

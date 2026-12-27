@@ -91,9 +91,9 @@ than a larger crop in the first: the template's own maps must keep coming from
 its own crop, or preparing would change renders of listings that never moved
 anything. A CPU rebuild queues nothing, since it is not a request for inference.
 
-`POST /api/preparation/coverage` queues coverage for every prepared Marigold
-template at the seller's request, for templates prepared before this change or
-limits widened since. Saving a position still queues coverage when it falls
+A template prepared before this change, or before the limits were widened, is
+covered when the seller first adjusts it (`POST /api/templates/{name}/coverage`).
+Saving a position still queues coverage when it falls
 short, as the safety net for the cases preparation does not reach: limits
 widened over a template no listing positions, and geometry rebuilt from existing
 evidence. `plan` and apply still never queue inference.

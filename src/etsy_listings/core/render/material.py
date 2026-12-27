@@ -142,7 +142,8 @@ def filtered_sample(
 
 def prepare_material_artwork(artwork: RGBA) -> FloatMap:
     _validate_artwork(artwork)
-    return material_math.premultiply(artwork)
+    alpha = artwork[..., 3:].astype(np.float32) / 255
+    return np.concatenate([material_math.linear(artwork[..., :3]) * alpha, alpha], axis=2)
 
 
 def _validate_artwork(artwork: RGBA) -> None:

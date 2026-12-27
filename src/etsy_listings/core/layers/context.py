@@ -23,32 +23,38 @@ from etsy_listings.core.workspace.file_version import image_size
 from etsy_listings.core.workspace.listing_documents import Document, ListingDocuments
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.template_swatch import ColourHex
-from etsy_listings.core.workspace.workspace import InvalidRefError, Workspace
+from etsy_listings.core.workspace.workspace import Workspace
 
 
 def colour_name(colour: str) -> str:
     return colour.replace("-", " ").replace("_", " ").title()
 
 
-@dataclass(frozen=True)
 class SavedListing:
-    workspace: Workspace
-    name: str
-    raw: Document
-    """``listing.yaml`` as written, which ``{listing.raw.…}`` references read."""
-    config: Listing
+    """One listing's ``listing.yaml`` and what its images' references read, each read once, when
+    first needed. ``config`` is the saved listing, when the caller has loaded it."""
+
+    def __init__(self, workspace: Workspace, name: str, config: Listing | None = None) -> None:
+        self.workspace = workspace
+        self.name = name
+        if config is not None:
+            self.config = config
+
+    @cached_property
+    def source(self) -> tuple[Document, bytes]:
+        """``listing.yaml`` as written, which ``{listing.raw.…}`` references read."""
+        return ListingDocuments(self.workspace).read_source(self.name)
+
+    @cached_property
+    def config(self) -> Listing:
+        return ListingDocuments(self.workspace).validated(self.source[0])
 
     def picture(self, path: Path) -> str:
         return path.relative_to(self.workspace.root).as_posix()
 
     def file(self, ref: str) -> Path | None:
-        try:
-            path = self.workspace.resolve_ref(
-                ref, listing_dir=self.workspace.listing_dir(self.name)
-            )
-        except InvalidRefError:
-            return None
-        return path if path.is_file() else None
+        path = self.workspace.find_ref(ref, listing_dir=self.workspace.listing_dir(self.name))
+        return path if path is not None and path.is_file() else None
 
     @cached_property
     def tones(self) -> dict[str, Tone]:
@@ -79,10 +85,6 @@ class SavedListing:
         return tuple((sample, _sample_base(self, sample)) for sample in self.samples)
 
     @cached_property
-    def gallery_entries(self) -> tuple[TemplateMediaEntry, ...]:
-        return tuple(e for e in self.config.media if isinstance(e, TemplateMediaEntry))
-
-    @cached_property
     def fields_context(self) -> list[dict[str, Any]]:
         return [{"name": name, **f.model_dump()} for name, f in self.config.fields.items()]
 
@@ -108,11 +110,9 @@ def layer_context(
 ) -> dict[str, Any]:
     """The core's ``Context``: ``listing``, ``image`` and ``fields``. Its ``image`` also has the
     scene photo's ``width`` and ``height``, the editor's canvas in pixels, where it can be read."""
-    documents = ListingDocuments(workspace)
-    raw = documents.read(listing)
-    config = documents.validated(raw)
-    _, entry = find_entry(listing, config, entry_id)
-    context = entry_context(SavedListing(workspace, listing, raw, config), entry, colour_hex)
+    saved = SavedListing(workspace, listing)
+    _, entry = find_entry(listing, saved.config, entry_id)
+    context = entry_context(saved, entry, colour_hex)
     size = scene_size(workspace, entry)
     if size is not None:
         context["image"].update(width=size[0], height=size[1])
@@ -153,7 +153,7 @@ def _listing(reading: _Reading) -> dict[str, Any]:
         "lead": config.etsy.description.lead,
         "section": config.etsy.section,
         "designs": reading.saved.designs,
-        "raw": reading.saved.raw,
+        "raw": reading.saved.source[0],
     }
     design = _design(reading)
     if design is not None:

@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.application import scene_previews
 from etsy_listings.core.batches import Batch, BatchStore
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app as app_module
@@ -20,6 +19,7 @@ from tests.support.batch_review import LISTING_TEMPLATE, PLAIN, seed_review_batc
 from tests.support.batches import png
 from tests.support.builders import edit_listing
 from tests.support.clients import FakeClients
+from tests.support.scenes import refuse_to_draw
 
 
 @pytest.fixture
@@ -66,11 +66,7 @@ def _ask_for_every_picture(
     client: TestClient, names: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> int:
     """How many there were. Composing any of them now fails."""
-
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise AssertionError("composed a scene the warmer had not drawn")
-
-    monkeypatch.setattr(scene_previews, "compose_preview", refuse)
+    refuse_to_draw(monkeypatch)
     pictures = [
         (name, {**mockup, "scale": scale})
         for name in names
@@ -117,6 +113,7 @@ def drawn(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     """Each scene the warmer draws, by its listing, template and colour."""
     scenes: list[tuple[str, ...]] = []
     monkeypatch.setattr(app_module, "warm_scene", lambda _w, *scene: scenes.append(scene[:3]))
+    monkeypatch.setattr(app_module, "warm_rendered_webp", lambda *_shrunk: None)
     return scenes
 
 

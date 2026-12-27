@@ -35,8 +35,9 @@ from etsy_listings.core.render.config import (
     SingleTemplate,
     scene_layers,
 )
+from etsy_listings.core.render.maps import DerivedMaps
 from etsy_listings.core.render.pipeline import Layer, render_scene
-from etsy_listings.core.render.types import RGB, RGBA, FloatMap
+from etsy_listings.core.render.types import RGB, RGBA
 from etsy_listings.core.single_flight import SingleFlight
 from etsy_listings.core.wire import WIRE
 from etsy_listings.core.workspace import layout
@@ -536,19 +537,13 @@ def _scene(
     )
 
 
-@dataclass(frozen=True)
-class LazyMaps:
-    height: Callable[[], FloatMap]
-    luminance: Callable[[], FloatMap]
-
-
 def compose_preview(
     scene: PreviewScene,
     *,
     base: RGB,
     scale: float,
     design: Callable[[Path], RGBA],
-    maps: LazyMaps,
+    maps: DerivedMaps,
 ) -> Image.Image:
     painted = [
         (scaled(cfg, scale), path)

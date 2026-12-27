@@ -204,9 +204,10 @@ class LayerRenderer:
 
     def render(self, job: RenderJob, out: Path, *, tree: bool = False) -> Tree | None:
         """Writes the PNG to ``out``, and answers the drawn Konva ``tree`` when asked for it (the
-        parity test)."""
+        parity test). ``out`` is written whole or not at all."""
         width, height = job.size
         raw = out.with_name(f".{out.name}.{uuid.uuid4().hex}.rgba")
+        png = raw.with_suffix(".png")
         request = {
             "op": "render",
             "size": {"width": width, "height": height},
@@ -229,9 +230,11 @@ class LayerRenderer:
                 raise LayerRenderError(
                     f"The layer renderer wrote {len(pixels)} bytes, not {width} × {height} × 4."
                 )
-            Image.frombuffer("RGBA", job.size, pixels).save(out, format="PNG")
+            Image.frombuffer("RGBA", job.size, pixels).save(png, format="PNG")
+            png.replace(out)
         finally:
             raw.unlink(missing_ok=True)
+            png.unlink(missing_ok=True)
         return answer.get("tree")
 
     def inspect(self, scene: LayerScene) -> dict[str, Any]:

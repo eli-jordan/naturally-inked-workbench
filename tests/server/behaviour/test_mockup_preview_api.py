@@ -21,10 +21,11 @@ from etsy_listings.core.imaging.cutout import cut_out
 from etsy_listings.core.render.positions import Pose, compose
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api import scene_responses
+from etsy_listings.server.api import pictures
 from etsy_listings.server.api.imagecache import LIVE_ARTWORK_EDGE
+from etsy_listings.server.api.scene_responses import TILE_MAX_EDGE
 
-from tests.support.scenes import expected_scene, stored_design
+from tests.support.scenes import expected_scene, refuse_to_draw, stored_design
 
 URL = "/api/mockup-preview"
 VERSION = "orders/4271093384/versions/v1.png"
@@ -115,20 +116,16 @@ class TestComposesTheDesign:
         assert "etag" in first.headers
         assert first.headers["cache-control"] == "no-cache"
         with Image.open(BytesIO(first.content)) as tile:
-            assert max(tile.size) <= scene_responses.TILE_MAX_EDGE
+            assert max(tile.size) <= TILE_MAX_EDGE
 
-        def must_not_recompose(*args: object, **kwargs: object) -> object:
-            raise AssertionError("cached mockup preview must not re-compose")
-
-        monkeypatch.setattr(scene_responses, "remembered_scene", must_not_recompose)
-        monkeypatch.setattr(scene_responses, "saved_scene", must_not_recompose)
+        refuse_to_draw(monkeypatch)
 
         not_modified = client.get(
             URL, params=params, headers={"If-None-Match": first.headers["etag"]}
         )
         assert not_modified.status_code == 304
 
-        scene_responses._WEBP_CACHE.clear()
+        pictures._KEPT.clear()
         from_disk = client.get(URL, params={**params, "scale": "editor"})
         assert from_disk.status_code == 200
         assert from_disk.headers["content-type"] == "image/webp"
@@ -145,18 +142,14 @@ class TestComposesTheDesign:
         assert first.headers["content-type"] == "image/webp"
         assert "etag" in first.headers
 
-        def must_not_recompose(*args: object, **kwargs: object) -> object:
-            raise AssertionError("cached design-preview must not re-compose")
-
-        monkeypatch.setattr(scene_responses, "remembered_scene", must_not_recompose)
-        monkeypatch.setattr(scene_responses, "saved_scene", must_not_recompose)
+        refuse_to_draw(monkeypatch)
 
         not_modified = client.get(
             url, params=params, headers={"If-None-Match": first.headers["etag"]}
         )
         assert not_modified.status_code == 304
 
-        scene_responses._WEBP_CACHE.clear()
+        pictures._KEPT.clear()
         tile = client.get(url, params={**params, "scale": "tile"})
         assert tile.status_code == 200
         assert tile.headers["content-type"] == "image/webp"
@@ -317,11 +310,7 @@ class TestPrintArea:
         assert first.headers["content-type"] == "image/webp"
         assert "etag" in first.headers
 
-        def must_not_recompose(*args: object, **kwargs: object) -> object:
-            raise AssertionError("cached print-area must not re-compose")
-
-        monkeypatch.setattr(scene_responses, "remembered_scene", must_not_recompose)
-        monkeypatch.setattr(scene_responses, "saved_scene", must_not_recompose)
+        refuse_to_draw(monkeypatch)
 
         not_modified = client.get(
             f"{URL}/print-area", params=params, headers={"If-None-Match": first.headers["etag"]}

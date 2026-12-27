@@ -100,7 +100,7 @@ class IncompatibleDimensionsError(ArtifactError):
     reason: ClassVar[ReadinessReason] = "incompatible_dimensions"
 
 
-class Record(BaseModel, frozen=True, extra="forbid"):
+class Record(BaseModel, extra="forbid", frozen=True):
     pass
 
 
@@ -210,7 +210,7 @@ class MapPointer(Record):
     manifest_checksum: str
 
 
-class Provenance(BaseModel, frozen=True, extra="ignore"):
+class Provenance(BaseModel, extra="ignore", frozen=True):
     """Diagnostics only; unknown keys are ignored so one cannot invalidate sound maps."""
 
     job_id: str | None = None
@@ -391,107 +391,49 @@ def read_maps(
     *,
     known_maps: MaterialMaps | None = None,
 ) -> MaterialMaps:
+    """The archive's arrays, read-only; ``known_maps``, when frozen already, are the arrays it
+    was just written from and spare the reload."""
     if not _within(descriptor.extent, size):
         raise ArtifactError("Prepared map extent does not match main photo")
     if known_maps is not None and any(a.flags.writeable for a in arrays_of(known_maps).values()):
         known_maps = None
     try:
-        maps = _read_checked_maps(path, descriptor, size, known_maps)
+        _check_archive(path, descriptor.checksum)
+        maps = known_maps or _load_maps(path, descriptor, size)
+        validate_maps(maps, size)
+    except ArtifactError:
+        raise
     except (OSError, ValueError, zipfile.BadZipFile, EOFError, KeyError, TypeError) as exc:
-        if isinstance(exc, ArtifactError):
-            raise
         raise ArtifactError("Invalid prepared artifact; prepare the template again") from exc
-    else:
-        return maps
-
-
-def _read_checked_maps(
-    path: Path,
-    descriptor: PlacementArtifact,
-    size: tuple[int, int],
-    known_maps: MaterialMaps | None,
-) -> MaterialMaps:
-    # known_maps, once their written bytes are proven, stand in for a reload.
-    if path.stat().st_size > MAX_ARCHIVE_BYTES or file_checksum(path) != descriptor.checksum:
-        raise ArtifactError("Prepared archive size/checksum mismatch")
-    names = set(descriptor.arrays)
-    if names not in (set(BOUNDS) - {"patch_ids"}, set(BOUNDS)):
-        raise ArtifactError("Prepared array descriptor set is incomplete")
-    with zipfile.ZipFile(path) as archive:
-        _check_archive(archive, descriptor, names, verify_payload=known_maps is not None)
-    if known_maps is None:
-        with np.load(path, allow_pickle=False) as loaded:
-            arrays = {name: loaded[name] for name in names}
-        left, top, _, _ = descriptor.extent
-        maps = MaterialMaps(**arrays, origin=(left, top), photo_size=size)
-    else:
-        maps = known_maps
-        arrays = arrays_of(maps)
-    validate_maps(maps, size)
     if descriptors(maps) != descriptor.arrays:
         raise ArtifactError("Prepared numerical checksum mismatch")
-    for array in arrays.values():
+    for array in arrays_of(maps).values():
         array.flags.writeable = False
     return maps
 
 
-def _check_archive(
-    archive: zipfile.ZipFile,
-    descriptor: PlacementArtifact,
-    names: set[str],
-    *,
-    verify_payload: bool,
-) -> None:
-    members = archive.infolist()
-    if len(members) != len(names) or {m.filename for m in members} != {
-        name + ".npy" for name in names
-    }:
-        raise ArtifactError("Prepared archive has unexpected or duplicate members")
-    if sum(m.file_size for m in members) > MAX_ARCHIVE_BYTES:
-        raise ArtifactError("Prepared arrays exceed allocation budget")
-    for member in members:
-        _check_member(archive, member, descriptor, verify_payload=verify_payload)
+def _check_archive(path: Path, checksum: str) -> None:
+    if path.stat().st_size > MAX_ARCHIVE_BYTES or file_checksum(path) != checksum:
+        raise ArtifactError("Prepared archive size/checksum mismatch")
 
 
-def _check_member(
-    archive: zipfile.ZipFile,
-    member: zipfile.ZipInfo,
-    descriptor: PlacementArtifact,
-    *,
-    verify_payload: bool,
-) -> None:
-    name = member.filename[:-4]
-    expected = descriptor.arrays[name]
-    shape, dtype = _layout(name, descriptor.extent)
-    if expected.shape != shape or expected.dtype != str(dtype):
-        raise ArtifactError("Unsafe prepared array descriptor")
-    with archive.open(member) as stream:
-        read_header = NPY_HEADER_READERS.get(np.lib.format.read_magic(stream))
-        if read_header is None:
-            raise UnsupportedSchemaError("Unsupported prepared NPY format")
-        actual_shape, fortran, actual_dtype = read_header(stream)
-        header_size = stream.tell()
-    if (
-        actual_shape != shape
-        or actual_dtype != dtype
-        or fortran
-        or member.file_size != header_size + math.prod(shape) * dtype.itemsize
-    ):
-        raise ArtifactError("Prepared array header has unsafe shape, dtype or byte length")
-    if verify_payload:
-        _check_payload(archive, member, header_size, expected.checksum)
+def _check_headers(path: Path, extent: tuple[int, int, int, int]) -> None:
+    """``np.load`` allocates whatever a header declares, so this must come before it."""
+    with zipfile.ZipFile(path) as archive:
+        for member in archive.namelist():
+            with archive.open(member) as stream:
+                read_header = NPY_HEADER_READERS[np.lib.format.read_magic(stream)]
+                shape, _, dtype = read_header(stream)
+            if (shape, dtype) != _layout(member.removesuffix(".npy"), extent):
+                raise ArtifactError("Prepared array header has unsafe shape or dtype")
 
 
-def _check_payload(
-    archive: zipfile.ZipFile, member: zipfile.ZipInfo, header_size: int, checksum: str
-) -> None:
-    with archive.open(member) as stream:
-        stream.read(header_size)
-        payload = hashlib.sha256()
-        while chunk := stream.read(1024 * 1024):
-            payload.update(chunk)
-        if payload.hexdigest() != checksum:
-            raise ArtifactError("Prepared numerical checksum mismatch")
+def _load_maps(path: Path, descriptor: PlacementArtifact, size: tuple[int, int]) -> MaterialMaps:
+    _check_headers(path, descriptor.extent)
+    with np.load(path, allow_pickle=False) as loaded:
+        arrays = {name: loaded[name] for name in loaded.files}
+    left, top, _, _ = descriptor.extent
+    return MaterialMaps(**arrays, origin=(left, top), photo_size=size)
 
 
 _READERS: dict[tuple[str, str], int] = {}

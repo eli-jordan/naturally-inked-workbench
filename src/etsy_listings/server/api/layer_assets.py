@@ -25,11 +25,8 @@ from etsy_listings.core.layers.fonts import (
 )
 from etsy_listings.core.layers.pictures import MEDIA_TYPES, picture_file
 from etsy_listings.server.api.app_state import Shop
-from etsy_listings.server.api.files import (
-    IMMUTABLE_CACHE_CONTROL,
-    editor_file_response,
-    thumbnail_response,
-)
+from etsy_listings.server.api.files import editor_file_response, thumbnail_response
+from etsy_listings.server.api.pictures import IMMUTABLE_CACHE_CONTROL, Caching
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(tags=["layer-assets"])
@@ -172,6 +169,6 @@ def _etag(stat: os.stat_result, mode: str | None) -> str:
 def _resized(resize: _Resize, path: Path, cache_dir: Path) -> Response | None:
     """None for a file Pillow can't read, such as a sticker's SVG, which is small already."""
     try:
-        return resize(path, cache_dir=cache_dir)
+        return resize(path, caching=Caching(cache_dir=cache_dir))
     except (OSError, ValueError):
         return None

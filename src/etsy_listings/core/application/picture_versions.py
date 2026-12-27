@@ -93,7 +93,7 @@ def _layered_version(scene: str, image: ImageLayers) -> str | None:
             return digest({"scene": scene, **image.drawn()})
         case BrokenLayers(problems=problems):
             return digest({"scene": scene, "problems": problems})
-        case _:
+        case None:
             return None
 
 

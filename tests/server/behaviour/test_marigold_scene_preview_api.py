@@ -14,7 +14,7 @@ from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.server.api.app import create_app
 
 from tests.support.builders import FIXTURE_LISTING, a_context
-from tests.support.marigold import listing_with_marigold
+from tests.support.marigold import listing_with_marigold, material_maps
 
 URL = f"/api/listings/{FIXTURE_LISTING}/scene-preview"
 
@@ -125,7 +125,8 @@ def test_tile_scale_serves_small_webp_and_versioned_entry_sets_immutable_cache_c
 
     from PIL import Image
 
-    from etsy_listings.server.api.scene_responses import IMMUTABLE_CACHE_CONTROL, TILE_MAX_EDGE
+    from etsy_listings.server.api.pictures import IMMUTABLE_CACHE_CONTROL
+    from etsy_listings.server.api.scene_responses import TILE_MAX_EDGE
 
     workspace, _ = listing_with_marigold(workspace_root, prepare=True)
     client = TestClient(create_app(workspace))
@@ -211,6 +212,23 @@ def test_editor_and_tile_webps_are_served_after_the_full_scene_is_dropped(
             assert held.headers[name] == first.headers[name]
     assert renders == []
     assert not list(workspace.scene_cache_dir().glob("*.png"))
+
+
+def test_maps_prepared_again_are_in_the_next_preview(workspace_root: Path) -> None:
+    from etsy_listings.core.preparation.artifacts import Artifacts
+
+    workspace, _ = listing_with_marigold(workspace_root, prepare=True)
+    client = TestClient(create_app(workspace))
+    first = client.get(URL, params={"template": "shirt", "scale": "editor"})
+
+    artifacts = Artifacts(workspace)
+    inputs = artifacts.saved_inputs("shirt", evidence={None: "b" * 64})
+    maps = {None: material_maps((64, 64))}
+    published = artifacts.publish("shirt", inputs, maps, current_inputs=lambda: inputs)
+    second = client.get(URL, params={"template": "shirt", "scale": "editor"})
+
+    assert first.headers["x-map-generation"] != published.generation_id
+    assert second.headers["x-map-generation"] == published.generation_id
 
 
 def test_a_full_scene_dropped_from_the_cache_is_rendered_again(

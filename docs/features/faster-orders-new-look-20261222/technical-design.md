@@ -111,7 +111,7 @@ order)` in `colour_slug(...)`, at the size and scale the order page asks for. Or
 listings in its queue.
 
 An order is requested when a version is saved (`POST /api/design-runs/{run}/versions`), and when the
-seller changes the order's mockup. The drawing goes through the same `remembered_scene` call and cache
+seller changes the order's mockup. The drawing goes through the same `full_scene` call and cache
 key as `GET /api/mockup-preview`, so the later request finds it. A test compares the two, because a key
 that differs in one field would warm nothing and fail silently.
 

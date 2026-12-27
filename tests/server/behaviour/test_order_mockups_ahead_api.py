@@ -23,7 +23,7 @@ from etsy_listings.core.preparation.scene_cache import PIXEL_DIGESTS
 from etsy_listings.core.render.positions import Pose, compose
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api import scene_responses
+from etsy_listings.server.api import pictures
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.app_state import Services
 from etsy_listings.server.api.simulator import SimulatorMode
@@ -32,7 +32,7 @@ from tests.support import orders
 from tests.support.builders import FIXTURE_LISTING
 from tests.support.clients import FakeClients
 from tests.support.marigold import PreparationRuntime, marigold_template, prepare_template
-from tests.support.scenes import expected_scene
+from tests.support.scenes import expected_scene, refuse_to_draw
 from tests.support.simulator import deployed_custom_listing
 from tests.support.t3 import key_design
 
@@ -102,21 +102,13 @@ def _mockup_addresses(client: TestClient, receipt: int) -> list[dict[str, str]]:
     return found
 
 
-def _refuse_to_compose(patch: pytest.MonkeyPatch) -> None:
-    def refuse(*_args: object, **_options: object) -> None:
-        raise AssertionError("composed a mockup that should have been drawn ahead")
-
-    patch.setattr(scene_responses, "remembered_scene", refuse)
-    patch.setattr(scene_responses, "saved_scene", refuse)
-
-
 def _answered_as_drawn(
     client: TestClient, receipt: int, patch: pytest.MonkeyPatch
 ) -> dict[str, bytes]:
     """Each of the order's mockups at full size by its design, all answered from the cache."""
     full: dict[str, bytes] = {}
     with patch.context() as refusing:
-        _refuse_to_compose(refusing)
+        refuse_to_draw(refusing)
         for address in _mockup_addresses(client, receipt):
             response = client.get("/api/mockup-preview", params=address)
             assert response.status_code == 200, response.text
@@ -241,7 +233,7 @@ def test_a_moved_mockup_on_a_prepared_template_keeps_the_fit_it_was_drawn_with(
 def _restarted() -> None:
     """What a process forgets."""
     PIXEL_DIGESTS.clear()
-    scene_responses._WEBP_CACHE.clear()
+    pictures._KEPT.clear()
 
 
 def test_a_version_not_drawn_before_a_restart_is_drawn_after_it(

@@ -75,7 +75,7 @@ from etsy_listings.core.render.io import (
     load_design,
     load_template_base,
 )
-from etsy_listings.core.render.maps import DerivedMapCache
+from etsy_listings.core.render.maps import DerivedMaps
 from etsy_listings.core.render.pipeline import Layer, render_scene
 from etsy_listings.core.render.swatch import sample_swatch
 from etsy_listings.core.render.types import RGB, RGBA
@@ -849,14 +849,14 @@ class _Bench:
         )
 
         def compose() -> bytes:
-            map_cache = DerivedMapCache(self.workspace.template_derived_dir(work.template))
+            maps = DerivedMaps(
+                self.workspace.template_derived_dir(work.template), work.map_key, base
+            )
             image = render_scene(
                 base,
                 [Layer(design=design, cfg=cfg) for cfg, design, _ in layers],
-                height=map_cache.height(work.map_key, base) if render.wants_height else None,
-                luminance=(
-                    map_cache.luminance(work.map_key, base) if render.wants_luminance else None
-                ),
+                height=maps.height() if render.wants_height else None,
+                luminance=maps.luminance() if render.wants_luminance else None,
             )
             return encode_png(image, compression=PHOTO_WARP_PNG_COMPRESSION)
 

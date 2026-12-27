@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from etsy_listings.core.application.preparation.coordinator import Preparations
@@ -112,7 +112,7 @@ def position_readiness(preparations: Preparations, template: str) -> PositionRea
     if limits is None:
         return PositionReadiness(ready=True, preparing=False)
     short = needs_coverage(workspace, template, limits, verify_evidence=False)
-    return PositionReadiness(ready=not (short and _prepared(workspace)(template)), preparing=False)
+    return PositionReadiness(ready=not (short and _prepared(workspace, template)), preparing=False)
 
 
 def cover_template(preparations: Preparations, template: str) -> Job | None:
@@ -120,32 +120,21 @@ def cover_template(preparations: Preparations, template: str) -> Job | None:
     return None if limits is None else next(iter(_cover(preparations, [template], limits)), None)
 
 
-def cover_prepared_templates(preparations: Preparations) -> list[Job]:
-    workspace = preparations.workspace
-    limits = _limits(workspace, "covering prepared templates")
-    if limits is None:
-        return []
-    return _cover(preparations, filter(_prepared(workspace), workspace.template_names()), limits)
-
-
 def _limits(workspace: Workspace, skipping: str) -> PositionLimits | None:
     settings = workspace.settings_if_readable(skipping=skipping)
     return settings.template_positions if settings is not None else None
 
 
-def _prepared(workspace: Workspace) -> Callable[[str], bool]:
-    def prepared(template: str) -> bool:
-        try:
-            config = template_state(workspace, template).require()
-            return (
-                isinstance(config.renderer, MarigoldRenderer)
-                and template_readiness(workspace, template, config).can_render
-            )
-        except _SKIPPED as exc:
-            logger.debug("not reading %r's preparation: %s", template, exc)
-            return False
-
-    return prepared
+def _prepared(workspace: Workspace, template: str) -> bool:
+    try:
+        config = template_state(workspace, template).require()
+        return (
+            isinstance(config.renderer, MarigoldRenderer)
+            and template_readiness(workspace, template, config).can_render
+        )
+    except _SKIPPED as exc:
+        logger.debug("not reading %r's preparation: %s", template, exc)
+        return False
 
 
 def _cover(

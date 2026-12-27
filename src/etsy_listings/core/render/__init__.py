@@ -1,8 +1,8 @@
 """Turning a design and a blank mockup photo into a composite: arrays and frozen
 config in, an image out, with no I/O outside :mod:`~etsy_listings.core.render.io`
-and :class:`DerivedMapCache`.
+and :mod:`~etsy_listings.core.render.maps`.
 
-Withheld: ``positions``, imported directly."""
+Withheld: ``positions`` and ``maps``, imported directly."""
 
 from etsy_listings.core.render.config import (
     AnyRenderer,
@@ -37,9 +37,7 @@ from etsy_listings.core.render.io import (
     encode_png,
     load_design,
     load_template_base,
-    save_png,
 )
-from etsy_listings.core.render.maps import DerivedMapCache, height_map, luminance_map
 from etsy_listings.core.render.material import (
     MaterialLayer,
     MaterialMaps,
@@ -57,7 +55,6 @@ __all__ = [
     "AnyTemplate",
     "BoundingBox",
     "ColourMatrixTemplate",
-    "DerivedMapCache",
     "DesignValidationError",
     "DisplaceConfig",
     "FloatMap",
@@ -83,16 +80,13 @@ __all__ = [
     "TemplateConfig",
     "dump_template_config",
     "encode_png",
-    "height_map",
     "load_design",
     "load_template_base",
     "load_template_config",
-    "luminance_map",
     "prepare_material_artwork",
     "render_marigold_scene",
     "render_scene",
     "sample_swatch",
-    "save_png",
     "scene_colours",
     "scene_layers",
 ]

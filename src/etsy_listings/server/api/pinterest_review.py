@@ -32,6 +32,7 @@ from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.server.api import app_state
 from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.files import serve_file, thumbnail_response
+from etsy_listings.server.api.pictures import Caching
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/pinterest", tags=["pinterest"])
@@ -233,24 +234,20 @@ def pin_options(workspace: Shop, pin: str) -> PinOptionsView:
 
 
 @router.get("/listings/{listing}/mockup")
-def listing_mockup(request: Request, listing: str, path: str) -> Response:
+def listing_mockup(request: Request, workspace: Shop, listing: str, path: str) -> Response:
     """A thumbnail of one of the listing's gallery images."""
-    workspace = app_state.workspace(request)
     return thumbnail_response(
         review.mockup_file(workspace, listing, path),
-        if_none_match=request.headers.get("if-none-match"),
-        cache_dir=workspace.cache("thumbnails"),
+        caching=Caching.of(request, workspace, "thumbnails"),
     )
 
 
 @router.get("/listings/{listing}/thumbnail")
-def listing_thumbnail(request: Request, listing: str) -> Response:
+def listing_thumbnail(request: Request, workspace: Shop, listing: str) -> Response:
     """A thumbnail of the listing's first gallery image."""
-    workspace = app_state.workspace(request)
     return thumbnail_response(
         review.first_image(workspace, listing),
-        if_none_match=request.headers.get("if-none-match"),
-        cache_dir=workspace.cache("thumbnails"),
+        caching=Caching.of(request, workspace, "thumbnails"),
     )
 
 

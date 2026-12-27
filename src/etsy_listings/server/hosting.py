@@ -20,12 +20,7 @@ from etsy_listings.core.ai.host import LOCAL_CLI_HOST, CliHost
 from etsy_listings.core.application.follow_up_jobs import server_jobs
 from etsy_listings.core.application.listing_reads import listing_scenes
 from etsy_listings.core.application.orders.t3_project import SERVER_VAR
-from etsy_listings.core.application.scene_previews import (
-    SceneLayers,
-    peek_cached_scene,
-    photo_warp_preview_identity,
-    remembered_scene,
-)
+from etsy_listings.core.application.scene_previews import SceneLayers, full_scene
 from etsy_listings.core.application.simulator.clients import local_only_context, simulator_clients
 from etsy_listings.core.batches import BatchStore
 from etsy_listings.core.push.sender import NoSender, WebPushSender
@@ -34,11 +29,8 @@ from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import SIMULATOR_PAGE, create_app
 from etsy_listings.server.api.imagecache import PREVIEW_IMAGES
-from etsy_listings.server.api.scene_responses import (
-    cached_webp_response,
-    scene_response,
-    warm_cached_webp,
-)
+from etsy_listings.server.api.pictures import Caching
+from etsy_listings.server.api.scene_responses import SCENE_PREVIEWS, serve_scene
 from etsy_listings.server.api.simulator import SimulatorMode
 from etsy_listings.server.simulator_dev import serve_development
 
@@ -56,35 +48,24 @@ _WARM_HERO_PER_BATCH = 3
 logger = logging.getLogger(__name__)
 
 
-def _warm_hero_scene(workspace: Workspace, listing_name: str, preview_dir: Path) -> None:
+def _warm_hero_scene(workspace: Workspace, listing_name: str) -> None:
     ls = listing_scenes(workspace, listing_name)
     if not ls.entries:
         return
     entry = ls.entries[0]
     layers = SceneLayers(entry.colour, ls.artwork(entry.sample), ls.boxes(entry.template))
-    cached = peek_cached_scene(workspace, entry.template, layers, remembered=True)
-    if cached is not None:
-        warm_cached_webp(cached, preview_dir)
-        return
-    preview_id = photo_warp_preview_identity(workspace, entry.template, layers)
-    if preview_id is None:
-        return
-    if cached_webp_response(preview_id, scale="tile", cache_dir=preview_dir) is not None:
-        return
-    picture = remembered_scene(
-        workspace, entry.template, layers, size="editor", images=PREVIEW_IMAGES
-    )
-    scene_response(picture, scale="tile", cache_dir=preview_dir, frame_identity=preview_id)
+    scene = full_scene(workspace, entry.template, layers, images=PREVIEW_IMAGES, remembered=True)
+    if scene.cached or scene.editor is not None:
+        serve_scene(scene, "tile", Caching(cache_dir=workspace.cache(SCENE_PREVIEWS)))
 
 
 def _warm_recent_batch_heroes(workspace: Workspace) -> None:
     batches = sorted(BatchStore(workspace).all(), key=lambda b: b.created_at, reverse=True)
-    preview_dir = workspace.cache("scene-previews")
     for batch in batches[:_WARM_BATCH_LIMIT]:
         open_rows = [r for r in batch.rows if r.creation == "created" and not r.deleted]
         for row in open_rows[:_WARM_HERO_PER_BATCH]:
             try:
-                _warm_hero_scene(workspace, row.name, preview_dir)
+                _warm_hero_scene(workspace, row.name)
             except Exception:
                 logger.debug("background hero warmup failed for %s", row.name, exc_info=True)
 

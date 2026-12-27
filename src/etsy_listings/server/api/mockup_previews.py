@@ -26,8 +26,11 @@ from etsy_listings.core.imaging.cutout import made_once, printable
 from etsy_listings.core.render.config import LayerBoxes
 from etsy_listings.core.workspace.workspace import InvalidNameError, Workspace
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import Shop
 from etsy_listings.server.api.imagecache import LIVE_ARTWORK_EDGE, PREVIEW_IMAGES
+from etsy_listings.server.api.pictures import Caching
 from etsy_listings.server.api.scene_responses import (
+    SCENE_PREVIEWS,
     ScenePreviewScale,
     scene_response,
     serve_saved_scene,
@@ -38,10 +41,6 @@ router = APIRouter(prefix="/api/mockup-preview", tags=["mockup-preview"])
 _POSITION: TypeAdapter[BoxPosition | PlacementPositions] = TypeAdapter(
     BoxPosition | PlacementPositions
 )
-_DESIGN_REFUSALS = {
-    404: "No such design file, template or colour photo",
-    422: "A design that is not an order's picture or a listing's image, or a malformed position",
-}
 
 
 def _design_file(request: Request, design: Annotated[str, Query()]) -> Path:
@@ -91,12 +90,12 @@ def _boxes(position: str | None, template: str) -> LayerBoxes:
 @router.get("")
 def mockup_preview(
     request: Request,
+    workspace: Shop,
     design: Annotated[Path, Depends(_design_file)],
     template: str,
     query: Annotated[MockupPreviewQuery, Depends()],
 ) -> Response:
     """``design`` on every layer of ``template`` in ``colour``, at ``position``."""
-    workspace: Workspace = app_state.workspace(request)
     if template not in workspace.template_names():
         raise HTTPException(status_code=404, detail=f"no calibrated template {template!r}")
     boxes = _boxes(query.position, template)
@@ -104,9 +103,8 @@ def mockup_preview(
         workspace,
         template,
         SceneLayers(query.colour, lambda _colour: design, boxes),
+        Caching.of(request, workspace, SCENE_PREVIEWS),
         scale=query.scale,
-        if_none_match=request.headers.get("if-none-match"),
-        remembered=True,
     )
 
 
@@ -116,8 +114,9 @@ def draw_order_version(workspace: Workspace, receipt: int, version: str) -> None
     only for the rest of that drawing."""
     scene = version_scene(workspace, receipt, version)
     if scene is not None:
-        serve_saved_scene(workspace, *scene, scale="editor")
-        serve_saved_scene(workspace, *scene)
+        caching = Caching(cache_dir=workspace.cache(SCENE_PREVIEWS))
+        serve_saved_scene(workspace, *scene, caching, scale="editor")
+        serve_saved_scene(workspace, *scene, caching)
 
 
 @dataclass(frozen=True)
@@ -128,11 +127,10 @@ class PrintAreaQuery:
 
 @router.get("/print-area")
 def mockup_print_area(
-    request: Request, template: str, query: Annotated[PrintAreaQuery, Depends()]
+    request: Request, workspace: Shop, template: str, query: Annotated[PrintAreaQuery, Depends()]
 ) -> Response:
     """``template`` in ``colour`` with a dashed outline where a design prints, for a
     listing that designs per order before it has a sample to show."""
-    workspace: Workspace = app_state.workspace(request)
     if template not in workspace.template_names():
         raise HTTPException(status_code=404, detail=f"no calibrated template {template!r}")
     outline = _print_area_outline(workspace)
@@ -140,9 +138,8 @@ def mockup_print_area(
         workspace,
         template,
         SceneLayers(query.colour, lambda _colour: outline, {}),
+        Caching.of(request, workspace, SCENE_PREVIEWS),
         scale=query.scale,
-        if_none_match=request.headers.get("if-none-match"),
-        remembered=True,
     )
 
 

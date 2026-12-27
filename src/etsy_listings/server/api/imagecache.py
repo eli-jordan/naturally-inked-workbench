@@ -9,19 +9,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
 import numpy as np
 from PIL import Image
 
-from etsy_listings.core.application.mockup_templates import LazyMaps, PreviewScene
+from etsy_listings.core.application.mockup_templates import PreviewScene
 from etsy_listings.core.application.preparation.previews import EDITOR_ARTWORK_EDGE
 from etsy_listings.core.application.scene_previews import EditorCanvas
 from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.render import prepare_material_artwork
 from etsy_listings.core.render.io import DesignValidationError, load_design
-from etsy_listings.core.render.maps import DerivedMapCache
+from etsy_listings.core.render.maps import DerivedMaps
 from etsy_listings.core.render.types import RGB, RGBA, FloatMap
 from etsy_listings.core.workspace.file_version import file_version
 
@@ -91,7 +92,7 @@ class PreviewImages:
             budget_bytes, size=_nbytes
         )
 
-    def _get(self, key: object, compute: Callable[[], _Array]) -> _Array:
+    def remembered(self, key: object, compute: Callable[[], _Array]) -> _Array:
         def frozen() -> _Array:
             value = compute()
             value.flags.writeable = False
@@ -117,7 +118,7 @@ class PreviewImages:
                 array: RGB = np.array(rgb, dtype=np.uint8)
             return array
 
-        image = self._get(("base", str(path), stamp, target), decode)
+        image = self.remembered(("base", str(path), stamp, target), decode)
         return ScaledBase(
             image=image,
             size=true_size,
@@ -141,7 +142,7 @@ class PreviewImages:
                 array: RGBA = np.array(image, dtype=np.uint8)
                 return array
 
-        return self._get(("design", str(path), _stamp(path), max_edge), decode)
+        return self.remembered(("design", str(path), _stamp(path), max_edge), decode)
 
     def material_design(self, path: Path, max_edge: int) -> tuple[RGBA, FloatMap]:
         """Retain exact linear artwork samples under the same total byte budget."""
@@ -153,7 +154,7 @@ class PreviewImages:
                 break
         else:
             raise OSError("Artwork changed repeatedly while reading preview samples; retry")
-        packed = self._get(
+        packed = self.remembered(
             ("material-design", str(path), stamp, max_edge),
             lambda: prepare_material_artwork(design),
         )
@@ -164,37 +165,14 @@ class PreviewImages:
 
     def canvas(self, scene: PreviewScene) -> EditorCanvas:
         base = self.base(scene.photo.path, EDITOR_MAX_EDGE)
-        directory, key = scene.derived_dir, scene.photo.map_key
-        return EditorCanvas(
-            base.image,
-            base.scale,
-            LazyMaps(
-                height=lambda: self.height(directory, key, base),
-                luminance=lambda: self.luminance(directory, key, base),
-            ),
-        )
+        maps = self.maps(scene.derived_dir, scene.photo.map_key, base)
+        return EditorCanvas(base.image, base.scale, maps)
 
     def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
         return self.material_design(path, EDITOR_ARTWORK_EDGE)
 
-    def height(self, derived_dir: Path, map_key: str, base: ScaledBase) -> FloatMap:
-        cache = DerivedMapCache(derived_dir)
-        return self._map("height", map_key, base, lambda: cache.height(map_key, base.image))
-
-    def luminance(self, derived_dir: Path, map_key: str, base: ScaledBase) -> FloatMap:
-        cache = DerivedMapCache(derived_dir)
-        return self._map("luminance", map_key, base, lambda: cache.luminance(map_key, base.image))
-
-    def _map(
-        self,
-        kind: str,
-        map_key: str,
-        base: ScaledBase,
-        compute: Callable[[], FloatMap],
-    ) -> FloatMap:
-        """A derived map, memoised in front of the on-disk ``DerivedMapCache``,
-        whose hits still hash every pixel and load a photo-sized float map."""
-        return self._get(("map", kind, map_key, base.token), compute)
+    def maps(self, derived_dir: Path, map_key: str, base: ScaledBase) -> DerivedMaps:
+        return _MemoisedMaps(derived_dir, map_key, base.image, base.token, self)
 
     @property
     def held_bytes(self) -> int:
@@ -202,6 +180,19 @@ class PreviewImages:
 
     def clear(self) -> None:
         self._cache.clear()
+
+
+@dataclass(frozen=True)
+class _MemoisedMaps(DerivedMaps):
+    """Derived maps memoised in front of their files, whose hits still hash every pixel and
+    load a photo-sized float map."""
+
+    token: str
+    images: PreviewImages
+
+    def kept(self, kind: str, compute: Callable[[RGB], FloatMap], revision: str = "") -> FloatMap:
+        make = partial(super().kept, kind, compute, revision)
+        return self.images.remembered(("map", kind, self.colour, self.token), make)
 
 
 PREVIEW_IMAGES = PreviewImages()

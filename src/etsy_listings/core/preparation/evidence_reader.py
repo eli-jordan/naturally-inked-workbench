@@ -8,7 +8,7 @@ from typing import Any, Literal, Protocol
 from uuid import uuid4
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.preparation.artifacts import PreparationInputs
@@ -35,8 +35,8 @@ from etsy_listings.core.workspace.calibration import json_bytes
 from etsy_listings.core.workspace.file_version import file_version
 
 
-class Record(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class Record(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
 class Prediction(Record):

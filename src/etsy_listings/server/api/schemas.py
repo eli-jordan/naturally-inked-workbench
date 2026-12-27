@@ -53,7 +53,7 @@ from etsy_listings.core.orders.model import Status as OrderStatus
 from etsy_listings.core.orders.presentation import Group
 from etsy_listings.core.render.config import BoundingBox, Placement, Renderer, TemplateConfig
 from etsy_listings.core.wire import WIRE
-from etsy_listings.core.workspace.calibration import MaskEdit, Stroke
+from etsy_listings.core.workspace.calibration import BrushStroke, MaskEdit
 
 
 class ApiModel(BaseModel, use_attribute_docstrings=True, from_attributes=True):
@@ -783,11 +783,6 @@ class PreparationResponse(ApiModel):
     prepared_engine: str | None
 
 
-class PositionReadinessResponse(ApiModel):
-    ready: bool
-    preparing: bool
-
-
 class CreatePreparationRequest(ApiModel, extra="forbid"):
     template: str
     config_revision: str
@@ -797,15 +792,10 @@ class CreatePreparationRequest(ApiModel, extra="forbid"):
     reset_masks_for_photo: bool = False
 
 
-class MaskHistoryStroke(ApiModel):
-    before: str
-    operation: Stroke
-
-
 class MaskHistoryResponse(ApiModel):
     checksum: str
     undo_count: int
-    strokes: list[MaskHistoryStroke]
+    strokes: list[BrushStroke]
 
 
 class MarigoldRuntimeResponse(ApiModel):

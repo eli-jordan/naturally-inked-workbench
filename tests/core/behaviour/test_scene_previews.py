@@ -8,6 +8,7 @@ through the routes.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -15,7 +16,6 @@ from PIL import Image
 
 from etsy_listings.core.application.listing_reads import listing_scenes
 from etsy_listings.core.application.mockup_templates import (
-    LazyMaps,
     PreviewGeometry,
     PreviewScene,
 )
@@ -80,7 +80,9 @@ class FakeDecoder:
         full = self.photo(scene.photo.path)
         base = np.ascontiguousarray(full[::2, ::2])
         flat = np.zeros(base.shape[:2], np.float32)
-        return EditorCanvas(base, HALF, LazyMaps(height=lambda: flat, luminance=lambda: flat))
+        return EditorCanvas(
+            base, HALF, SimpleNamespace(height=lambda: flat, luminance=lambda: flat)
+        )
 
     def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
         design = self.design(path)

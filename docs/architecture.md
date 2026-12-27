@@ -2453,8 +2453,8 @@ possibly using what its text names
 
 `core/layers/images.py` is the one way from a listing to its drawn layers. `LayeredImages` opens a
 listing once: it reads `listing.yaml`, each layer file and each graphic component at most once.
-`image(entry_id)` answers `NoLayers`, `BrokenLayers` with the messages that say why, or
-`DrawableLayers`. They are three types so that a broken image can't be taken for one without layers.
+`image(entry_id)` answers `None` for an image without layers, `BrokenLayers` with the messages that
+say why, or `DrawableLayers`, so that a broken image can't be taken for one without layers.
 `DrawableLayers.drawn()` is the only description of what the layers add to a scene: the render
 stage's hash for the layered image and the preview's ETag are both made from it. `draw(base, target)` is the only
 drawing recipe. Validation and deploy ask `problems()`, the render stage and `scene-preview?layers=1`
@@ -2756,7 +2756,7 @@ photo's and design's pixel digest only while its `file_version` stamp is
 unchanged; preview responses carry the identity as their ETag. Those digests
 are also kept on disk (`RememberedDigests`, `.cache/pixel-digests/`, one JSON
 file per file and kind, with its stamp) so the first view after a restart need
-not decode. Only the Listing Images preview reads them (`remembered_scene`,
+not decode. Only the Listing Images preview reads them (`full_scene`,
 for `GET /api/listings/{name}/scene-preview` at full size), and the editor
 then calls `.../scene-preview/check`, which computes the digests, corrects the
 kept ones, and says whether the picture changed so the editor fetches it

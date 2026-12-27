@@ -12,7 +12,7 @@ from etsy_listings.core.errors import ConflictError
 UnitInterval = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
-class Point(BaseModel, frozen=True, extra="forbid"):
+class Point(BaseModel, extra="forbid", frozen=True):
     x: float = Field(allow_inf_nan=False)
     y: float = Field(allow_inf_nan=False)
 
@@ -33,12 +33,12 @@ ordered top-left, top-right, bottom-right, bottom-left (homography to a
 quad, not x/y/w/h, so angled and draped photos are representable)."""
 
 
-class DisplaceConfig(BaseModel, frozen=True, extra="forbid"):
+class DisplaceConfig(BaseModel, extra="forbid", frozen=True):
     enabled: bool = False
     strength: UnitInterval = 0.0
 
 
-class ShadeConfig(BaseModel, frozen=True, extra="forbid"):
+class ShadeConfig(BaseModel, extra="forbid", frozen=True):
     """Blends the base mockup photo's own greyscale lighting over the printed
     design. On by default: almost every mockup needs it."""
 
@@ -56,34 +56,34 @@ class RenderConfig(BaseModel, frozen=True):
         return json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
 
 
-class PhotoWarpConfig(BaseModel, frozen=True, extra="forbid"):
+class PhotoWarpConfig(BaseModel, extra="forbid", frozen=True):
     displace: DisplaceConfig = DisplaceConfig()
     shade: ShadeConfig = ShadeConfig()
 
 
-class MarigoldInference(BaseModel, frozen=True, extra="forbid"):
+class MarigoldInference(BaseModel, extra="forbid", frozen=True):
     num_inference_steps: int = Field(default=10, gt=0, strict=True)
     ensemble_size: int = Field(default=3, gt=0, strict=True)
 
 
-class MarigoldAppearance(BaseModel, frozen=True, extra="forbid"):
+class MarigoldAppearance(BaseModel, extra="forbid", frozen=True):
     lighting_source: Literal["estimated", "photo"] = "estimated"
     lighting_strength: UnitInterval = 1.0
     fabric_texture: UnitInterval = 0.25
     print_shine: UnitInterval = 0.0
 
 
-class MarigoldConfig(BaseModel, frozen=True, extra="forbid"):
+class MarigoldConfig(BaseModel, extra="forbid", frozen=True):
     inference: MarigoldInference = MarigoldInference()
     appearance: MarigoldAppearance = MarigoldAppearance()
 
 
-class PhotoWarpRenderer(BaseModel, frozen=True, extra="forbid"):
+class PhotoWarpRenderer(BaseModel, extra="forbid", frozen=True):
     type: Literal["photo-warp"]
     config: PhotoWarpConfig = PhotoWarpConfig()
 
 
-class MarigoldRenderer(BaseModel, frozen=True, extra="forbid"):
+class MarigoldRenderer(BaseModel, extra="forbid", frozen=True):
     type: Literal["marigold"]
     config: MarigoldConfig = MarigoldConfig()
 
@@ -126,7 +126,7 @@ def _path_segment_id(value: str) -> str:
 PlacementId = Annotated[str, AfterValidator(_path_segment_id)]
 
 
-class ColourMatrixTemplate(BaseModel, frozen=True, extra="forbid"):
+class ColourMatrixTemplate(BaseModel, extra="forbid", frozen=True):
     """One photo per colour, named by colour slug, with the design in the same position."""
 
     kind: Literal["colour-matrix"] = "colour-matrix"
@@ -138,13 +138,13 @@ class ColourMatrixTemplate(BaseModel, frozen=True, extra="forbid"):
         return photo_warp_config(self.renderer, self.bounding_box)
 
 
-class Placement(BaseModel, frozen=True, extra="forbid"):
+class Placement(BaseModel, extra="forbid", frozen=True):
     id: PlacementId
     colour: str
     bounding_box: BoundingBox
 
 
-class MultipleTemplate(BaseModel, frozen=True, extra="forbid", use_attribute_docstrings=True):
+class MultipleTemplate(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     kind: Literal["multiple"] = "multiple"
     placements: list[Placement]
     colour_coverage: Literal["exact", "subset"] = "exact"
@@ -166,7 +166,7 @@ class MultipleTemplate(BaseModel, frozen=True, extra="forbid", use_attribute_doc
         return photo_warp_config(self.renderer, placement.bounding_box)
 
 
-class SingleTemplate(BaseModel, frozen=True, extra="forbid", use_attribute_docstrings=True):
+class SingleTemplate(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     kind: Literal["single"] = "single"
     colour: str | None = None
     """Which garment colour this photo depicts, which a light/dark listing

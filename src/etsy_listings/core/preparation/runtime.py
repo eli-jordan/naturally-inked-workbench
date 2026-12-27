@@ -56,7 +56,7 @@ class Capability:
         return self.available and self.engine_version != self.required_engine
 
 
-class InstallationPointer(BaseModel, frozen=True, extra="forbid"):
+class InstallationPointer(BaseModel, extra="forbid", frozen=True):
     schema_version: Literal[1]
     engine_version: str
     installation_id: str

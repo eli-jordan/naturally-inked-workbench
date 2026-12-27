@@ -37,8 +37,3 @@ def encode_png(image: Image.Image, *, compression: int = 6) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=False, compress_level=compression, pnginfo=None)
     return buffer.getvalue()
-
-
-def save_png(image: Image.Image, path: Path, *, compression: int = 6) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(encode_png(image, compression=compression))

@@ -3,7 +3,6 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -22,7 +21,7 @@ from PIL import Image
 from etsy_listings.core.application.ai.registry import AiRunRegistry
 from etsy_listings.core.application.deleted_on_etsy import Relink, relink_deleted
 from etsy_listings.core.application.dependencies import EtsyStates
-from etsy_listings.core.application.layer_previews import layered_scene
+from etsy_listings.core.application.layer_previews import BlankCanvas
 from etsy_listings.core.application.listing_creation import create_listing as create
 from etsy_listings.core.application.listing_designs import save_listing_design
 from etsy_listings.core.application.listing_edits import edit_listing
@@ -50,13 +49,10 @@ from etsy_listings.core.application.refusals import (
     ListingMissingError,
 )
 from etsy_listings.core.application.scene_previews import (
-    RenderedScene,
     SceneFrame,
     SceneLayers,
+    full_scene,
     layer_artwork,
-    peek_scene_identity,
-    remembered_scene_was_wrong,
-    saved_scene,
 )
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError, EtsyRefreshBusyError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
@@ -68,10 +64,10 @@ from etsy_listings.core.config.media import CanvasMediaEntry
 from etsy_listings.core.config.secrets import MissingCredentialError
 from etsy_listings.core.engine.preview import lookup_preview
 from etsy_listings.core.engine.status import deploy_change
-from etsy_listings.core.layers.canvas import blank_png, canvas_identity
+from etsy_listings.core.layers.canvas import blank_png
 from etsy_listings.core.layers.context import find_entry
 from etsy_listings.core.layers.files import EntryMissingError
-from etsy_listings.core.layers.images import ImageLayers, LayeredImages, NoLayers
+from etsy_listings.core.layers.images import LayeredImages
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.common_copy import CommonCopyError
 from etsy_listings.core.workspace.facts import WorkspaceFacts
@@ -82,13 +78,15 @@ from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.editor_projections import editor_detail
 from etsy_listings.server.api.etsystate import CachedStates, etsy_states
 from etsy_listings.server.api.imagecache import LIVE_ARTWORK_EDGE, PREVIEW_IMAGES
+from etsy_listings.server.api.pictures import Caching
 from etsy_listings.server.api.scene_responses import (
+    SCENE_PREVIEWS,
     ScenePreviewQuery,
     ScenePreviewScale,
-    cached_png_response,
     layered_response,
+    png_file_response,
     scene_response,
-    serve_saved_scene,
+    serve_scene,
 )
 from etsy_listings.server.api.schemas import (
     ApiModel,
@@ -359,20 +357,12 @@ def _preview_response(  # noqa: PLR0913 -- route path parameters, scene hash and
     plan's file is served as it stands; without, the current hash is
     recomputed, which plans the whole listing again.
     """
-    cache_dir = target.workspace.cache("scene-previews")
-    if_none_match = request.headers.get("if-none-match")
     if scene_hash is not None:
         path = target.workspace.preview_file(target.name, template, colour, scene_hash)
         if not path.is_file():
             raise HTTPException(status_code=404, detail="no preview rendered yet for this scene")
-        return cached_png_response(
-            path,
-            scale=scale,
-            if_none_match=if_none_match,
-            cache_dir=cache_dir,
-            immutable=True,
-            identity=scene_hash,
-        )
+        caching = Caching.of(request, target.workspace, SCENE_PREVIEWS, immutable=True)
+        return png_file_response(path, caching, scale=scale, identity=scene_hash)
     factory = app_state.services(request).context_factory
     found = lookup_preview(factory(target.workspace, None), target.name, template, colour)
     if found.miss == "blocked":
@@ -382,9 +372,8 @@ def _preview_response(  # noqa: PLR0913 -- route path parameters, scene hash and
         raise HTTPException(status_code=404, detail=f"no scene for {where}")
     if found.path is None or not found.path.is_file():
         raise HTTPException(status_code=404, detail="no preview rendered yet for this scene")
-    return cached_png_response(
-        found.path, scale=scale, if_none_match=if_none_match, cache_dir=cache_dir
-    )
+    caching = Caching.of(request, target.workspace, SCENE_PREVIEWS)
+    return png_file_response(found.path, caching, scale=scale)
 
 
 @router.get("/{name}/previews/{template}")
@@ -429,14 +418,8 @@ def listing_layer_preview(
     path = target.workspace.layer_preview_file(target.name, entry, content_hash)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="no layer preview rendered yet for this image")
-    return cached_png_response(
-        path,
-        scale=scale,
-        if_none_match=request.headers.get("if-none-match"),
-        cache_dir=target.workspace.cache("scene-previews"),
-        immutable=True,
-        identity=content_hash,
-    )
+    caching = Caching.of(request, target.workspace, SCENE_PREVIEWS, immutable=True)
+    return png_file_response(path, caching, scale=scale, identity=content_hash)
 
 
 @router.get("/{name}/scene-preview")
@@ -467,37 +450,15 @@ def scene_preview(
     has an ETag, known without drawing it, and an unchanged one is drawn once.
     """
     workspace = target.workspace
-    if_none_match = request.headers.get("if-none-match")
     layers = _scene_layers(target, template, query.colour, query.entry)
-    cache_dir = workspace.cache("scene-previews")
     immutable = bool(query.v and query.entry is not None)
-    image: ImageLayers = NoLayers()
-    if query.layers and query.entry is not None:
-        image = LayeredImages(workspace, target.name).image(query.entry)
-    if not isinstance(image, NoLayers):
-        cached = peek_scene_identity(workspace, template, layers, remembered=True)
-        layered = layered_scene(
-            workspace,
-            image,
-            partial(saved_scene, workspace, template, layers, images=PREVIEW_IMAGES, size="full"),
-            cached_base=cached,
-        )
-        return layered_response(
-            layered,
-            query.scale,
-            if_none_match=if_none_match,
-            cache_dir=cache_dir,
-            immutable=immutable,
-        )
-    return serve_saved_scene(
-        workspace,
-        template,
-        layers,
-        scale=query.scale,
-        if_none_match=if_none_match,
-        immutable=immutable,
-        remembered=True,
-    )
+    caching = Caching.of(request, workspace, SCENE_PREVIEWS, immutable=immutable)
+    scene = full_scene(workspace, template, layers, images=PREVIEW_IMAGES, remembered=True)
+    entry = query.entry if query.layers else None
+    image = None if entry is None else LayeredImages(workspace, target.name).image(entry)
+    if image is None:
+        return serve_scene(scene, query.scale, caching)
+    return layered_response(workspace, image, scene, query.scale, caching)
 
 
 @router.get("/{name}/canvas-preview")
@@ -519,18 +480,10 @@ def canvas_preview(  # noqa: PLR0913 -- route path parameters, cache key and pre
     if not isinstance(found, CanvasMediaEntry):
         raise EntryMissingError(target.name, entry)
     image = LayeredImages(workspace, target.name).image(entry) if layers else None
-    if image is None or isinstance(image, NoLayers):
+    if image is None:
         return Response(blank_png(found.canvas), media_type="image/png")
-    blank = RenderedScene(
-        png=blank_png(found.canvas), render_identity=canvas_identity(found.canvas)
-    )
-    return layered_response(
-        layered_scene(workspace, image, lambda: blank),
-        scale,
-        if_none_match=request.headers.get("if-none-match"),
-        cache_dir=workspace.cache("scene-previews"),
-        immutable=True,
-    )
+    caching = Caching.of(request, workspace, SCENE_PREVIEWS, immutable=True)
+    return layered_response(workspace, image, BlankCanvas(found.canvas), scale, caching)
 
 
 @router.get("/{name}/scene-preview/check")
@@ -543,8 +496,8 @@ def check_scene_preview(
     digest that no longer names its file's pixels, so the editor should
     fetch the picture again. Computes the digests, which corrects them."""
     layers = _scene_layers(target, template, query.colour, query.entry)
-    changed = remembered_scene_was_wrong(target.workspace, template, layers, images=PREVIEW_IMAGES)
-    return SceneCheckResponse(changed=changed)
+    scene = full_scene(target.workspace, template, layers, images=PREVIEW_IMAGES, remembered=True)
+    return SceneCheckResponse(changed=scene.was_wrong())
 
 
 def _scene_layers(
@@ -734,11 +687,11 @@ def list_listing_designs(workspace: Shop) -> list[ListingDesignSummary]:
 
 
 @support_router.post("/api/listing-designs")
-async def upload_listing_design(request: Request, file: UploadFile) -> ListingDesignSummary:
+async def upload_listing_design(workspace: Shop, file: UploadFile) -> ListingDesignSummary:
     """A PNG dropped on the editor's design strip, added to ``designs/``.
     The answer names where it landed, which is not always its filename: a
     name already taken by other artwork gets a ``-2`` suffix rather than
     overwriting what another listing may print."""
     payload = await file.read()
-    name = save_listing_design(app_state.workspace(request), file.filename or "", payload)
+    name = save_listing_design(workspace, file.filename or "", payload)
     return ListingDesignSummary(name=name, file=f"designs/{name}.png")

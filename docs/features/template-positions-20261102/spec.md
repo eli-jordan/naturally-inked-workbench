@@ -148,9 +148,7 @@ from preparation evidence that covers every allowed pose.
 - **When coverage runs.** A completed preparation queues the template's
   coverage inference as a second job, so the template is ready for positions
   before a seller adjusts one (ADR-0058, amendment *coverage belongs to
-  preparation*). `POST /api/preparation/coverage` queues it for every prepared
-  Marigold template on request. Saving a position still queues it when evidence
-  falls short.
+  preparation*). Saving a position still queues it when evidence falls short.
 - **When fits run.** Saving a position queues its fit in the background. The
   preview route and `plan`/apply wait for a missing or running fit rather than
   render with the template's own maps; the editor shows its normal loading

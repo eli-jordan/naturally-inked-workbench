@@ -3645,28 +3645,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/preparation/coverage": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Cover Prepared
-     * @description Queue coverage for every prepared Marigold template that falls short:
-     *     the catch-up for templates prepared before preparation covered them
-     *     (ADR-0058, amendment *coverage belongs to preparation*).
-     */
-    post: operations["cover_prepared_api_preparation_coverage_post"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/preparation/jobs": {
     parameters: {
       query?: never;
@@ -6128,6 +6106,12 @@ export interface components {
         components["schemas"]["Point"],
         components["schemas"]["Point"],
       ];
+    };
+    /** BrushStroke */
+    BrushStroke: {
+      /** Before */
+      before: string;
+      operation: components["schemas"]["Stroke"];
     };
     /**
      * BuyerReading
@@ -9502,15 +9486,9 @@ export interface components {
       /** Checksum */
       checksum: string;
       /** Strokes */
-      strokes: components["schemas"]["MaskHistoryStroke"][];
+      strokes: components["schemas"]["BrushStroke"][];
       /** Undo Count */
       undo_count: number;
-    };
-    /** MaskHistoryStroke */
-    MaskHistoryStroke: {
-      /** Before */
-      before: string;
-      operation: components["schemas"]["Stroke"];
     };
     /** MatchedListing */
     MatchedListing: {
@@ -11554,8 +11532,8 @@ export interface components {
       /** Y */
       y: number;
     };
-    /** PositionReadinessResponse */
-    PositionReadinessResponse: {
+    /** PositionReadiness */
+    PositionReadiness: {
       /** Preparing */
       preparing: boolean;
       /** Ready */
@@ -21399,26 +21377,6 @@ export interface operations {
       };
     };
   };
-  cover_prepared_api_preparation_coverage_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["PreparationJobResponse"][];
-        };
-      };
-    };
-  };
   jobs_api_preparation_jobs_get: {
     parameters: {
       query?: {
@@ -22748,7 +22706,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PositionReadinessResponse"];
+          "application/json": components["schemas"]["PositionReadiness"];
         };
       };
       /** @description Validation Error */

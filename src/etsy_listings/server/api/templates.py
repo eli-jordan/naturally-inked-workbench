@@ -43,7 +43,9 @@ from etsy_listings.server.api import app_state
 from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.designs import resolve_design
 from etsy_listings.server.api.imagecache import PREVIEW_IMAGES
+from etsy_listings.server.api.pictures import Caching
 from etsy_listings.server.api.scene_responses import (
+    SCENE_PREVIEWS,
     PreviewQuery,
     PreviewScale,
     scene_response,
@@ -286,9 +288,8 @@ def design_preview(
         workspace,
         template.name,
         SceneLayers(colour, lambda _colour: design_resolved_once()),
+        Caching.of(request, workspace, SCENE_PREVIEWS),
         scale=scale,
-        if_none_match=request.headers.get("if-none-match"),
-        remembered=True,
     )
 
 

@@ -174,7 +174,7 @@ def integrate(
     cooperate: Callable[[], None] = lambda: None,
 ) -> tuple[Float, dict[str, Any]]:
     mesh = xy.shape[0]
-    a, b, _ = surface_math.graph(mesh)
+    a, b = surface_math.edges(mesh)
     p = xy.reshape(-1, 2).astype(np.float64)
     gradient, usable = slopes(evidence.normals)
     conf = (evidence.confidence * usable).ravel().astype(np.float64)
@@ -343,7 +343,7 @@ def flatten(
     cooperate: Callable[[], None] = lambda: None,
 ) -> tuple[Float, dict[str, Any]]:
     mesh = surface.shape[0]
-    a, b, _ = surface_math.graph(mesh)
+    a, b = surface_math.edges(mesh)
     p = surface.reshape(-1, 3).astype(np.float64)
     rest = np.maximum(np.linalg.norm(p[b] - p[a], axis=1), 1e-8)
     edge_weight = (
@@ -441,7 +441,7 @@ def lighting_fields(
     photo_luminance = np.sum(surface_math.linear(base) * [0.2126, 0.7152, 0.0722], -1).astype(
         np.float32
     )
-    broad = surface_math.blur(photo_luminance, LIGHTING_BLUR_SIGMA)
+    broad = cv2.GaussianBlur(photo_luminance, (0, 0), LIGHTING_BLUR_SIGMA)
     photo_exposure = max(float(np.percentile(broad[selected], 70)), 0.005)
     photographic = np.repeat(np.clip(broad / photo_exposure, 0.04, 1.7)[..., None], 3, -1)
     # Keep microtexture separate from broad shading and dyed wash. Opaque ink

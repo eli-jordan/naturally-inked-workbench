@@ -13,6 +13,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
+from etsy_listings.core.application import scene_previews
 from etsy_listings.core.render import (
     ColourMatrixTemplate,
     Layer,
@@ -20,11 +23,11 @@ from etsy_listings.core.render import (
     encode_png,
     load_design,
     load_template_base,
-    luminance_map,
     render_scene,
 )
 from etsy_listings.core.render.config import BoundingBox
 from etsy_listings.core.render.identity import PHOTO_WARP_PNG_COMPRESSION
+from etsy_listings.core.render.maps import luminance_map
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import ORDER_DESIGN_REF, Workspace
@@ -69,6 +72,16 @@ def expected_scene(
         render_scene(base, layers, luminance=luminance_map(base)),
         compression=PHOTO_WARP_PNG_COMPRESSION,
     )
+
+
+def refuse_to_draw(patch: pytest.MonkeyPatch) -> None:
+    """From here on a scene is answered from what is kept, or the test fails."""
+
+    def refuse(*_args: object, **_options: object) -> None:
+        raise AssertionError("drew a scene that should have been kept")
+
+    for draws in ("compose_preview", "lease_scene"):
+        patch.setattr(scene_previews, draws, refuse)
 
 
 def stored_design(root: Path, ref: str) -> Path:

@@ -7,7 +7,7 @@ export type PreparationJob = components["schemas"]["PreparationJobResponse"];
 export type MaskEdit = components["schemas"]["MaskEdit"];
 export type MaskOperation = MaskEdit["operations"][number];
 export type Runtime = components["schemas"]["MarigoldRuntimeResponse"];
-export type PositionReadiness = components["schemas"]["PositionReadinessResponse"];
+export type PositionReadiness = components["schemas"]["PositionReadiness"];
 export function getPreparation(name: string, signal?: AbortSignal): Promise<Preparation> {
   return dataOf(
     client.GET("/api/templates/{name}/preparation", {

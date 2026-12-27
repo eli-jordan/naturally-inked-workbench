@@ -95,7 +95,7 @@ from etsy_listings.server.api.refusal_status import (
 from etsy_listings.server.api.request_timing import EVENT_STREAM, RequestTiming, UnclaimedRequests
 from etsy_listings.server.api.runs import router as runs_router
 from etsy_listings.server.api.samples import router as samples_router
-from etsy_listings.server.api.scene_responses import warm_rendered_webp
+from etsy_listings.server.api.scene_responses import SCENE_PREVIEWS, warm_rendered_webp
 from etsy_listings.server.api.seo import router as seo_router
 from etsy_listings.server.api.shop import router as shop_router
 from etsy_listings.server.api.simulator import SimulatorMode, add_pages
@@ -126,8 +126,7 @@ def _warm_scene_with_webp(
     sample: SampleChoice | None,
 ) -> None:
     rendered = warm_scene(workspace, name, template, colour, sample)
-    if rendered is not None:
-        warm_rendered_webp(rendered, workspace.cache("scene-previews"))
+    warm_rendered_webp(rendered, workspace.cache(SCENE_PREVIEWS))
 
 
 class _Starts(Protocol):

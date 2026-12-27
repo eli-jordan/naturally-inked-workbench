@@ -3010,6 +3010,24 @@
         "title": "BoxPosition",
         "type": "object"
       },
+      "BrushStroke": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/Stroke"
+          }
+        },
+        "required": [
+          "before",
+          "operation"
+        ],
+        "title": "BrushStroke",
+        "type": "object"
+      },
       "BuyerReading": {
         "additionalProperties": false,
         "description": "How a buyer message reads now in the custom order's vocabulary: the seller's last\n*Not right?*, else the reading turn's.",
@@ -10719,7 +10737,7 @@
           },
           "strokes": {
             "items": {
-              "$ref": "#/components/schemas/MaskHistoryStroke"
+              "$ref": "#/components/schemas/BrushStroke"
             },
             "title": "Strokes",
             "type": "array"
@@ -10735,23 +10753,6 @@
           "strokes"
         ],
         "title": "MaskHistoryResponse",
-        "type": "object"
-      },
-      "MaskHistoryStroke": {
-        "properties": {
-          "before": {
-            "title": "Before",
-            "type": "string"
-          },
-          "operation": {
-            "$ref": "#/components/schemas/Stroke"
-          }
-        },
-        "required": [
-          "before",
-          "operation"
-        ],
-        "title": "MaskHistoryStroke",
         "type": "object"
       },
       "MatchedListing": {
@@ -15606,7 +15607,7 @@
         "title": "Point",
         "type": "object"
       },
-      "PositionReadinessResponse": {
+      "PositionReadiness": {
         "properties": {
           "preparing": {
             "title": "Preparing",
@@ -15621,7 +15622,7 @@
           "ready",
           "preparing"
         ],
-        "title": "PositionReadinessResponse",
+        "title": "PositionReadiness",
         "type": "object"
       },
       "PositionScaleLimits": {
@@ -33090,32 +33091,6 @@
         ]
       }
     },
-    "/api/preparation/coverage": {
-      "post": {
-        "description": "Queue coverage for every prepared Marigold template that falls short:\nthe catch-up for templates prepared before preparation covered them\n(ADR-0058, amendment *coverage belongs to preparation*).",
-        "operationId": "cover_prepared_api_preparation_coverage_post",
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PreparationJobResponse"
-                  },
-                  "title": "Response Cover Prepared Api Preparation Coverage Post",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Cover Prepared",
-        "tags": [
-          "preparation"
-        ]
-      }
-    },
     "/api/preparation/jobs": {
       "get": {
         "operationId": "jobs_api_preparation_jobs_get",
@@ -35124,7 +35099,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PositionReadinessResponse"
+                  "$ref": "#/components/schemas/PositionReadiness"
                 }
               }
             },

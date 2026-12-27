@@ -109,9 +109,9 @@ class TestMemo:
         derived = tmp_path / "_derived"
         base = images.base(photo, 200)
 
-        first = images.height(derived, "black", base)
-        assert images.height(derived, "black", base) is first
-        assert images.luminance(derived, "black", base) is not first
+        first = images.maps(derived, "black", base).height()
+        assert images.maps(derived, "black", base).height() is first
+        assert images.maps(derived, "black", base).luminance() is not first
         # Still goes through the same on-disk cache the render stage uses --
         # this only puts a memo in front of it.
         assert sorted(p.name.split("-")[1] for p in derived.glob("*.npy")) == [
@@ -124,8 +124,8 @@ class TestMemo:
     ) -> None:
         images = PreviewImages()
         derived = tmp_path / "_derived"
-        small = images.height(derived, "black", images.base(photo, 200))
-        full = images.height(derived, "black", images.base(photo))
+        small = images.maps(derived, "black", images.base(photo, 200)).height()
+        full = images.maps(derived, "black", images.base(photo)).height()
         assert small.shape != full.shape
 
     def test_a_missing_file_is_the_caller_s_error_not_a_stale_hit(self, tmp_path: Path) -> None:
