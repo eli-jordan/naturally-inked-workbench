@@ -7,14 +7,27 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from etsy_listings.core.follow_ups import Item
-from etsy_listings.core.push.needs import REASONS, needs_you
+from etsy_listings.core.push.needs import REASONS, Need, needs_you
 from etsy_listings.core.workspace.sqlite import KV_FOLLOW_UPS_SYNC, kv_set, state_db
 from etsy_listings.server.api.app import create_app
 
 from tests.support.push import ITEM, TITLE, Orders, push_workspace
+
+NOW = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
+
+
+@pytest.fixture
+def orders(workspace_root: Path) -> Orders:
+    return Orders(push_workspace(workspace_root), NOW)
+
+
+def _need(orders: Orders, receipt: int) -> Need:
+    [need] = [n for n in needs_you(orders.workspace, now=NOW) if n.receipt == receipt]
+    return need
 
 
 def test_the_notifier_and_the_orders_list_agree_on_what_needs_the_seller(
@@ -37,49 +50,29 @@ def test_the_notifier_and_the_orders_list_agree_on_what_needs_the_seller(
     assert {need.first_name for need in needs} == {"Sarah"}
 
 
-def test_a_need_carries_the_order_cards_colour_size_ship_by_and_picture(
-    workspace_root: Path,
-) -> None:
-    workspace = push_workspace(workspace_root)
-    now = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
-    orders = Orders(workspace, now)
+def test_a_need_carries_the_order_cards_colour_size_ship_by_and_picture(orders: Orders) -> None:
     regular = orders.follow_up(
-        ship_by=now + timedelta(days=5),
+        ship_by=NOW + timedelta(days=5),
         printify_approval_url="https://printify.example/o/1",
         items=[Item(transaction_id=1, listing_id=42, title=TITLE, variant="Crimson · M")],
     )
     custom = orders.add("proof_ready")
     image = "https://i.etsystatic.com/42/il_570xN.jpg"
-    with state_db(workspace).write() as conn:
+    with state_db(orders.workspace).write() as conn:
         kv_set(conn, KV_FOLLOW_UPS_SYNC, json.dumps({"listing_images": {"42": image}}))
 
-    needs = {need.receipt: need for need in needs_you(workspace, now=now)}
-
-    assert (needs[regular].variant, needs[regular].ship_by, needs[regular].image) == (
-        "Crimson · M",
-        "13 Dec",
-        image,
-    )
-    assert (needs[custom].variant, needs[custom].image) == ("Ivory · L", None)
+    need = _need(orders, regular)
+    assert (need.variant, need.ship_by, need.image) == ("Crimson · M", "13 Dec", image)
+    need = _need(orders, custom)
+    assert (need.variant, need.image) == ("Ivory · L", None)
 
 
-def test_a_shipped_order_names_no_ship_by_day(workspace_root: Path) -> None:
-    workspace = push_workspace(workspace_root)
-    now = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
-    orders = Orders(workspace, now)
-    shipped = orders.add("shipped")
-
-    [need] = [need for need in needs_you(workspace, now=now) if need.receipt == shipped]
-
-    assert need.ship_by == ""
+def test_a_shipped_order_names_no_ship_by_day(orders: Orders) -> None:
+    assert _need(orders, orders.add("shipped")).ship_by == ""
 
 
-def test_a_late_order_says_how_many_days_late_printify_expects_it(workspace_root: Path) -> None:
-    workspace = push_workspace(workspace_root)
-    now = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
-    late = Orders(workspace, now).late()
-
-    [need] = [need for need in needs_you(workspace, now=now) if need.receipt == late]
+def test_a_late_order_says_how_many_days_late_printify_expects_it(orders: Orders) -> None:
+    need = _need(orders, orders.late())
 
     assert (need.reason, need.days_late) == ("ship_by_risk", 6)
     assert need.detail == "Printify expects to ship it on 15 Dec"

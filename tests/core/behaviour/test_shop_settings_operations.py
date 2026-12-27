@@ -1,6 +1,6 @@
 """The Admin page's Shop operations, called directly against real files.
 
-Admin plan, PR 3: ``shop.yaml`` reads with a revision of its exact bytes,
+``shop.yaml`` reads with a revision of its exact bytes,
 revision-checked edits validated as a whole ``Defaults`` document, no-op
 edits that leave the file byte-identical, connection rows, and live lookups
 that fail without losing the saved choice. Etsy and Printify are fakes.
@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -66,6 +68,9 @@ etsy:
 """
 
 
+NO_RETURNS = {"accepts_returns": False, "accepts_exchanges": True, "within_days": 30}
+
+
 @pytest.fixture
 def workspace(workspace_root: Path) -> Workspace:
     (workspace_root / layout.SHOP_FILE).write_bytes(SHOP_YAML.replace("\n", "\r\n").encode())
@@ -76,23 +81,10 @@ def shop_bytes(workspace: Workspace) -> bytes:
     return (workspace.root / layout.SHOP_FILE).read_bytes()
 
 
-def tree_digest(root: Path) -> dict[str, str]:
-    return {
-        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
-    }
-
-
-# ------------------------------------------------------------------ reading
-
-
-def test_a_read_carries_the_exact_file_revision_and_its_values(workspace: Workspace) -> None:
-    view = shop_settings.read_shop(workspace)
-
-    assert view.revision == hashlib.sha256(shop_bytes(workspace)).hexdigest()
-    assert view.model.etsy.currency == "NOK"
-    assert view.model.etsy.listing_defaults.shipping_profile == "Printify standard"
+def save(workspace: Workspace, changes: dict[str, Any]) -> DocumentView[Defaults]:
+    """Edits the shop against the revision it has now."""
+    revision = shop_settings.read_shop(workspace).revision
+    return shop_settings.edit_shop(workspace, expected_revision=revision, changes=changes)
 
 
 # ------------------------------------------------------------------ editing
@@ -100,12 +92,11 @@ def test_a_read_carries_the_exact_file_revision_and_its_values(workspace: Worksp
 
 def test_an_edit_changes_only_its_value_and_keeps_the_sellers_text(workspace: Workspace) -> None:
     before = shop_settings.read_shop(workspace)
+    assert before.revision == hashlib.sha256(shop_bytes(workspace)).hexdigest()
+    assert before.model.etsy.currency == "NOK"
+    assert before.model.etsy.listing_defaults.shipping_profile == "Printify standard"
 
-    after = shop_settings.edit_shop(
-        workspace,
-        expected_revision=before.revision,
-        changes={"etsy.listing_defaults.renewal": "auto"},
-    )
+    after = save(workspace, {"etsy.listing_defaults.renewal": "auto"})
 
     expected = SHOP_YAML.replace("renewal: manual", "renewal: auto").replace("\n", "\r\n")
     assert shop_bytes(workspace) == expected.encode()
@@ -116,13 +107,8 @@ def test_an_edit_changes_only_its_value_and_keeps_the_sellers_text(workspace: Wo
 
 
 def test_print_on_demand_writes_its_three_values_in_one_save(workspace: Workspace) -> None:
-    revision = shop_settings.read_shop(workspace).revision
+    defaults = save(workspace, shop_settings.PRINT_ON_DEMAND).model.etsy.listing_defaults
 
-    after = shop_settings.edit_shop(
-        workspace, expected_revision=revision, changes=shop_settings.PRINT_ON_DEMAND
-    )
-
-    defaults = after.model.etsy.listing_defaults
     assert (defaults.who_made, defaults.when_made, defaults.is_supply) == (
         "someone_else",
         "made_to_order",
@@ -131,19 +117,22 @@ def test_print_on_demand_writes_its_three_values_in_one_save(workspace: Workspac
     assert b"who_made: someone_else\r\n" in shop_bytes(workspace)
 
 
-def test_a_return_policy_is_saved_by_its_terms(workspace: Workspace) -> None:
-    revision = shop_settings.read_shop(workspace).revision
-    terms = {"accepts_returns": False, "accepts_exchanges": True, "within_days": 30}
-
-    shop_settings.edit_shop(
+def test_a_return_policy_is_saved_by_its_terms_and_a_cleared_default_is_removed(
+    workspace: Workspace,
+) -> None:
+    after = save(
         workspace,
-        expected_revision=revision,
-        changes={"etsy.listing_defaults.return_policy": terms},
+        {
+            "etsy.listing_defaults.return_policy": NO_RETURNS,
+            "etsy.listing_defaults.shipping_profile": None,
+        },
     )
 
-    policy = Workspace.discover(root_override=workspace.root).defaults.etsy.listing_defaults
-    assert policy.return_policy is not None
-    assert policy.return_policy.model_dump() == terms
+    assert after.model.etsy.listing_defaults.shipping_profile is None
+    assert b"shipping_profile" not in shop_bytes(workspace)
+    reloaded = Workspace.discover(root_override=workspace.root).defaults.etsy.listing_defaults
+    assert reloaded.return_policy is not None
+    assert reloaded.return_policy.model_dump() == NO_RETURNS
 
 
 def test_a_save_against_a_stale_revision_never_overwrites(workspace: Workspace) -> None:
@@ -176,10 +165,9 @@ def test_an_invalid_value_is_refused_with_its_field_and_never_written(
     workspace: Workspace, key: str, value: object
 ) -> None:
     original = shop_bytes(workspace)
-    revision = shop_settings.read_shop(workspace).revision
 
     with pytest.raises(InvalidDocumentEditError) as refused:
-        shop_settings.edit_shop(workspace, expected_revision=revision, changes={key: value})
+        save(workspace, {key: value})
 
     assert set(refused.value.field_errors) == {key}
     assert shop_bytes(workspace) == original
@@ -189,25 +177,19 @@ def test_saving_the_value_already_there_leaves_the_file_byte_identical(
     workspace: Workspace,
 ) -> None:
     path = workspace.root / layout.SHOP_FILE
-    original = path.read_bytes()
-    stamp = path.stat().st_mtime_ns
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
     revision = shop_settings.read_shop(workspace).revision
 
-    after = shop_settings.edit_shop(
-        workspace,
-        expected_revision=revision,
-        changes={"etsy.currency": "NOK", "etsy.listing_defaults.is_supply": False},
-    )
+    after = save(workspace, {"etsy.currency": "NOK", "etsy.listing_defaults.is_supply": False})
 
-    assert path.read_bytes() == original
-    assert path.stat().st_mtime_ns == stamp
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
     assert after.revision == revision
 
 
 def test_successive_saves_publish_defaults_in_the_order_they_were_written(
     workspace_root: Path,
 ) -> None:
-    """Audit R1. Save B is made against the revision save A wrote, so B is
+    """Save B is made against the revision save A wrote, so B is
     the newer one; A pausing before it adopts its defaults must not let it
     publish EUR over B's GBP. The file, the next read, the server's
     workspace and the next run's snapshot agree, and a run already under
@@ -216,22 +198,13 @@ def test_successive_saves_publish_defaults_in_the_order_they_were_written(
     workspace = GatedWorkspace.discover(root_override=workspace_root)
     running = workspace.snapshot()
     published = workspace.arm()
-    start_revision = shop_settings.read_shop(workspace).revision
 
-    def save_b() -> DocumentView[Defaults]:
-        after_a = shop_settings.read_shop(workspace)
-        assert after_a.model.etsy.currency == "EUR"
-        return shop_settings.edit_shop(
-            workspace, expected_revision=after_a.revision, changes={"etsy.currency": "GBP"}
-        )
+    def save_b() -> None:
+        assert shop_settings.read_shop(workspace).model.etsy.currency == "EUR"
+        save(workspace, {"etsy.currency": "GBP"})
 
     with workers(published) as start:
-        a = start(
-            "save A",
-            lambda: shop_settings.edit_shop(
-                workspace, expected_revision=start_revision, changes={"etsy.currency": "EUR"}
-            ),
-        )
+        a = start("save A", lambda: save(workspace, {"etsy.currency": "EUR"}))
         published.wait_entered()
         b = start("save B", save_b)
         b.thread.join(STAYS_OUT)
@@ -254,29 +227,14 @@ def test_a_save_that_cannot_be_written_adopts_nothing(
     def refuse(*_: object) -> None:
         raise OSError("the disk is full")
 
-    monkeypatch.setattr("os.replace", refuse)
-    with pytest.raises(OSError, match="disk is full"):
-        shop_settings.edit_shop(
-            workspace, expected_revision=revision, changes={"etsy.currency": "EUR"}
-        )
-    monkeypatch.undo()
+    with monkeypatch.context() as patch:
+        patch.setattr("os.replace", refuse)
+        with pytest.raises(OSError, match="disk is full"):
+            save(workspace, {"etsy.currency": "EUR"})
 
     assert shop_bytes(workspace) == original
     assert workspace.defaults.etsy.currency == "NOK"
     assert shop_settings.read_shop(workspace).revision == revision
-
-
-def test_a_cleared_optional_default_is_removed(workspace: Workspace) -> None:
-    revision = shop_settings.read_shop(workspace).revision
-
-    after = shop_settings.edit_shop(
-        workspace,
-        expected_revision=revision,
-        changes={"etsy.listing_defaults.shipping_profile": None},
-    )
-
-    assert after.model.etsy.listing_defaults.shipping_profile is None
-    assert b"shipping_profile" not in shop_bytes(workspace)
 
 
 def test_defaults_and_currency_edits_leave_every_listing_file_alone(
@@ -285,15 +243,17 @@ def test_defaults_and_currency_edits_leave_every_listing_file_alone(
     """Shop defaults are inherited when a listing is planned; an edit copies
     nothing into existing listing files, lockfiles or prices (ADR-0006,
     ADR-0019: a saved explicit price keeps its currency)."""
-    listings = workspace.root / layout.LISTINGS_DIR
-    before = tree_digest(listings)
-    assert before, "the fixture workspace has listings to protect"
-    revision = shop_settings.read_shop(workspace).revision
 
-    shop_settings.edit_shop(
+    def listing_files() -> dict[Path, bytes]:
+        listings = workspace.root / layout.LISTINGS_DIR
+        return {path: path.read_bytes() for path in listings.rglob("*") if path.is_file()}
+
+    before = listing_files()
+    assert before, "the fixture workspace has listings to protect"
+
+    save(
         workspace,
-        expected_revision=revision,
-        changes={
+        {
             "etsy.currency": "EUR",
             **shop_settings.PRINT_ON_DEMAND,
             "etsy.listing_defaults.shipping_profile": "Printify express",
@@ -301,13 +261,13 @@ def test_defaults_and_currency_edits_leave_every_listing_file_alone(
         },
     )
 
-    assert tree_digest(listings) == before
+    assert listing_files() == before
 
 
 # ------------------------------------------------------------------ lookups
 
 
-def etsy_lists(**overrides: object) -> FakeEtsyListingClient:
+def etsy_lists() -> FakeEtsyListingClient:
     return FakeEtsyListingClient(
         shipping_profiles=[
             ShippingProfile(shipping_profile_id=1, title="Printify express"),
@@ -357,11 +317,7 @@ def test_lookups_offer_the_shops_lists_with_the_preferred_provider_first(
     assert lookups.etsy.shipping_profiles == ("Printify express",)
     assert lookups.etsy.production_partners == ("Printify",)
     (policy,) = lookups.etsy.return_policies
-    assert policy.terms.model_dump() == {
-        "accepts_returns": False,
-        "accepts_exchanges": True,
-        "within_days": 30,
-    }
+    assert policy.terms.model_dump() == NO_RETURNS
     assert policy.label == "exchanges within 30 days"
     assert lookups.printify.available
     assert lookups.printify.print_providers == ("Monster Digital", "SwiftPOD")
@@ -375,8 +331,7 @@ def test_an_etsy_lookup_failure_leaves_the_printify_list_and_writes_nothing(
     lookups = shop_settings.shop_lookups(workspace, etsy=FailingEtsy(), catalog=CATALOG)
 
     assert not lookups.etsy.available
-    assert lookups.etsy.problem is not None
-    assert "Etsy is down" in lookups.etsy.problem
+    assert "Etsy is down" in (lookups.etsy.problem or "")
     assert lookups.etsy.shipping_profiles == ()
     assert lookups.printify.available
     assert shop_bytes(workspace) == original
@@ -400,8 +355,7 @@ def test_etsy_lists_wait_for_a_configured_shop(workspace_root: Path) -> None:
     lookups = shop_settings.shop_lookups(workspace, etsy=etsy, catalog=CATALOG)
 
     assert not lookups.etsy.available
-    assert lookups.etsy.problem is not None
-    assert "etsy-listings setup" in lookups.etsy.problem
+    assert "etsy-listings setup" in (lookups.etsy.problem or "")
     assert etsy.shipping_profile_calls == 0
 
 
@@ -440,33 +394,25 @@ def connected(workspace_root: Path) -> Workspace:
     return Workspace.discover(root_override=workspace_root)
 
 
-def test_a_workspace_with_nothing_connected_says_what_to_run(workspace_root: Path) -> None:
+@pytest.mark.parametrize("signed_in", [False, True])
+def test_a_workspace_not_connected_says_what_to_run(
+    workspace_root: Path, *, signed_in: bool
+) -> None:
+    if signed_in:
+        sign_in(workspace_root)
     workspace = Workspace.discover(root_override=workspace_root)
 
     rows = shop_settings.shop_connections(
         workspace, etsy=FakeEtsyShopClient(), printify=FakePrintifyClient()
     )
 
-    assert rows.etsy.state == "not_connected"
-    assert rows.etsy.commands == ("etsy-listings auth etsy", "etsy-listings setup")
-    assert rows.printify.state == "not_connected"
-    assert rows.printify.commands == ("etsy-listings auth printify", "etsy-listings setup")
-
-
-def test_signed_in_without_shop_ids_asks_only_for_setup(workspace_root: Path) -> None:
-    sign_in(workspace_root)
-    workspace = Workspace.discover(root_override=workspace_root)
-
-    rows = shop_settings.shop_connections(
-        workspace, etsy=FakeEtsyShopClient(), printify=FakePrintifyClient()
-    )
-
-    assert rows.etsy.commands == ("etsy-listings setup",)
-    assert rows.printify.commands == ("etsy-listings setup",)
+    for row, vendor in ((rows.etsy, "etsy"), (rows.printify, "printify")):
+        auth = () if signed_in else (f"etsy-listings auth {vendor}",)
+        assert row.state == "not_connected"
+        assert row.commands == (*auth, "etsy-listings setup")
 
 
 def test_connected_shops_show_their_configured_identity(connected: Workspace) -> None:
-
     rows = shop_settings.shop_connections(
         connected,
         etsy=FakeEtsyShopClient(owned=ETSY_SHOP),
@@ -478,15 +424,15 @@ def test_connected_shops_show_their_configured_identity(connected: Workspace) ->
         "TakeAHikeTees",
         51007712,
     )
-    assert rows.etsy.signed_in_user_id == 81120455
-    assert rows.etsy.shop_currency == "NOK"
-    assert rows.printify.state == "connected"
-    assert rows.printify.shop_id == 28819281
-    assert rows.printify.sales_channel == "etsy"
+    assert (rows.etsy.signed_in_user_id, rows.etsy.shop_currency) == (81120455, "NOK")
+    assert (rows.printify.state, rows.printify.shop_id, rows.printify.sales_channel) == (
+        "connected",
+        28819281,
+        "etsy",
+    )
 
 
 def test_a_failed_lookup_keeps_the_configured_identity(connected: Workspace) -> None:
-
     class Unreachable(FakeEtsyShopClient):
         def shop_by_owner(self, user_id: int) -> EtsyShop | None:
             raise EtsyApiError(503, error="Etsy is down")
@@ -503,7 +449,6 @@ def test_a_failed_lookup_keeps_the_configured_identity(connected: Workspace) -> 
 
 
 def test_a_printify_shop_the_token_cannot_see_is_a_lookup_problem(connected: Workspace) -> None:
-
     rows = shop_settings.shop_connections(
         connected,
         etsy=FakeEtsyShopClient(owned=ETSY_SHOP),
@@ -511,8 +456,7 @@ def test_a_printify_shop_the_token_cannot_see_is_a_lookup_problem(connected: Wor
     )
 
     assert rows.printify.state == "lookup_failed"
-    assert rows.printify.problem is not None
-    assert "28819281" in rows.printify.problem
+    assert "28819281" in (rows.printify.problem or "")
 
 
 # ------------------------------------------------------------- concurrency
@@ -528,60 +472,41 @@ class Together:
         self._barrier = threading.Barrier(parties, timeout=5)
         self.seen: list[str] = []
 
-    def meet(self) -> None:
-        self.seen.append(REQUEST.get())
-        self._barrier.wait()
+    def answering(self, answer: object) -> Callable[..., object]:
+        def lookup(*_: object) -> object:
+            self.seen.append(REQUEST.get())
+            self._barrier.wait()
+            return answer
+
+        return lookup
 
 
-def test_lookups_ask_etsy_and_printify_at_once_within_the_request(workspace: Workspace) -> None:
+def test_lookups_ask_etsy_and_printify_at_once_within_the_request(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     together = Together(4)
-
-    class TogetherEtsy(FakeEtsyListingClient):
-        def shipping_profiles(self, shop_id: int) -> list[ShippingProfile]:
-            together.meet()
-            return []
-
-        def return_policies(self, shop_id: int) -> list[ReturnPolicy]:
-            together.meet()
-            return []
-
-        def production_partners(self, shop_id: int) -> list[ProductionPartner]:
-            together.meet()
-            return []
-
-    class TogetherCatalog(FakeCatalogClient):
-        def all_print_providers(self) -> list[PrintProvider]:
-            together.meet()
-            return []
+    etsy, catalog = etsy_lists(), FakeCatalogClient([], {}, {})
+    for lookup in ("shipping_profiles", "return_policies", "production_partners"):
+        monkeypatch.setattr(etsy, lookup, together.answering([]))
+    monkeypatch.setattr(catalog, "all_print_providers", together.answering([]))
 
     REQUEST.set("admin-shop")
-    lookups = shop_settings.shop_lookups(
-        workspace, etsy=TogetherEtsy(), catalog=TogetherCatalog([], {}, {})
-    )
+    lookups = shop_settings.shop_lookups(workspace, etsy=etsy, catalog=catalog)
 
     assert (lookups.etsy.available, lookups.printify.available) == (True, True)
     assert together.seen == ["admin-shop"] * 4
 
 
 def test_connections_ask_etsy_and_printify_at_once_within_the_request(
-    connected: Workspace,
+    connected: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     together = Together(2)
-
-    class TogetherEtsy(FakeEtsyShopClient):
-        def shop_by_owner(self, user_id: int) -> EtsyShop | None:
-            together.meet()
-            return ETSY_SHOP
-
-    class TogetherPrintify(FakePrintifyClient):
-        def shops(self) -> list[PrintifyShop]:
-            together.meet()
-            return [PRINTIFY_SHOP]
+    etsy, printify = FakeEtsyShopClient(), FakePrintifyClient()
+    monkeypatch.setattr(etsy, "shop_by_owner", together.answering(ETSY_SHOP))
+    monkeypatch.setattr(printify, "shops", together.answering([PRINTIFY_SHOP]))
 
     REQUEST.set("admin-connections")
-    rows = shop_settings.shop_connections(
-        connected, etsy=TogetherEtsy(), printify=TogetherPrintify()
-    )
+    rows = shop_settings.shop_connections(connected, etsy=etsy, printify=printify)
 
     assert (rows.etsy.state, rows.printify.state) == ("connected", "connected")
     assert together.seen == ["admin-connections"] * 2

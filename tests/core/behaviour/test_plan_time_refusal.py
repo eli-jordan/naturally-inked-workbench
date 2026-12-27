@@ -43,7 +43,6 @@ class _RefusingStage(Stage[Any, _Empty, Any]):
 
     name = "refuser"
     local = True
-    group: str | None = None
     applied_model = _Empty
 
     def desired(self, ctx, listing, applied):

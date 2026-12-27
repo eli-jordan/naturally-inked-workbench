@@ -1,126 +1,81 @@
 """The agent's slideshow pins (plan, PR 11; technical design, *The CLI*, *Media and rendering*):
 ``pin add --pattern video`` takes the listing's gallery images, an optional ``--mockup`` first,
-up to 6; it is refused under 4 and past ``mix.json``'s videos. The test plays the agent through
-``etsy-listings pinterest`` against the real API, and the slideshow renders for real (plan, P4).
-"""
+up to 6; it is refused under 4 and past ``mix.json``'s videos. The slideshow renders for real
+(:class:`~tests.support.pinterest.PinWorld`)."""
 
 from __future__ import annotations
 
-import json
-from typing import Any
+from pathlib import Path
 
-from tests.server.behaviour.test_pinterest_weeks import (
-    MOCKUP,
-    WEEK,
-    World,
-    _add,
-    _answer,
-    _built,
-    _mockup,
-    world,
-)
+import pytest
+
+from etsy_listings.core.application.pinterest.jobs import BUILD_JOB
+
 from tests.support.builders import edit_listing
+from tests.support.pinterest import MOCKUP, WEEK, PinWorld, missing, photo, pin_id, pin_shop
 
-__all__ = ["world"]  # the fixture, shared with the pin-week tests
-
-GALLERY = [
-    f".cache/renders/take-a-hike/flat-lay-01/{c}.png" for c in ("black", "blue-jean", "ivory")
-]
+COLOURS = ("black", "blue-jean", "ivory")
+GALLERY = [f".cache/renders/take-a-hike/flat-lay-01/{colour}.png" for colour in COLOURS]
 """With :data:`MOCKUP` (moss), the fixture listing's four gallery images, in its media order."""
-MEDIA = f".state/pinterest/{WEEK.isoformat()}/media"
+MEDIA = f".state/pinterest/{WEEK}/media/{pin_id(1)}"
 
 
-def _whole_gallery(world: World) -> None:
+@pytest.fixture
+def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
+    return pin_shop(workspace_root, monkeypatch)
+
+
+@pytest.fixture
+def gallery(world: PinWorld) -> PinWorld:
+    """The listing's four mockup photos on disk."""
     for ref in GALLERY:
-        _mockup(world.workspace.root / ref)
+        photo(world.workspace.root / ref)
+    return world
 
 
-def _video(*extra: str, slot: int = 1) -> Any:
-    """A video pin with no ``--mockup``."""
-    return _add("--new-board", *extra, slot=slot, pattern="video", mockup="")
+def test_a_video_pin_is_the_gallery_as_a_slideshow_and_the_mix_allows_one(
+    gallery: PinWorld,
+) -> None:
+    gallery.run(BUILD_JOB)
 
+    pin = gallery.add(pattern="video", mockup=MOCKUP)["pin"]
 
-def test_mix_json_has_the_week_s_videos(world: World) -> None:
-    _built(world)
-
-    run = world.workspace.pinterest_dir() / WEEK.isoformat() / "run"
-    mix = json.loads((run / "mix.json").read_text(encoding="utf-8"))
-    # At 7 a week, the default 2 AI scenes and 1 video; the rest app-made.
-    assert (mix["app_made"], mix["scenes"], mix["videos"]) == (4, 2, 1)
-
-
-def test_a_video_pin_is_the_gallery_as_a_slideshow_with_its_cover(world: World) -> None:
-    _whole_gallery(world)
-    _built(world)
-
-    result = _add("--new-board", pattern="video", mockup=MOCKUP)
-
-    assert result.exit_code == 0, result.output
-    pin = _answer(result)["pin"]
-    assert pin["pattern"] == "video"
     # --mockup starts the slideshow; the rest follow in the gallery's order.
-    assert pin["source"] == {"slides": [MOCKUP, *GALLERY]}
+    assert (pin["pattern"], pin["source"]) == ("video", {"slides": [MOCKUP, *GALLERY]})
     assert pin["media"] == {
-        "file": f"{MEDIA}/{pin['id']}.mp4",
-        "cover": f"{MEDIA}/{pin['id']}-cover.jpg",
+        "file": f"{MEDIA}.mp4",
+        "cover": f"{MEDIA}-cover.jpg",
         "render": "done",
         "render_error": None,
     }
-    assert (world.workspace.root / pin["media"]["file"]).is_file()
-    assert (world.workspace.root / pin["media"]["cover"]).is_file()
+    assert (gallery.workspace.root / f"{MEDIA}.mp4").is_file()
+    assert (gallery.workspace.root / f"{MEDIA}-cover.jpg").is_file()
+    [error] = gallery.add(ok=False, slot=2, pattern="video")["errors"]
+    assert error["field"] == "pattern"
+    assert "no more videos this week (1)" in error["message"]
 
 
-def test_without_mockup_the_slideshow_follows_the_gallery(world: World) -> None:
-    _whole_gallery(world)
-    _built(world)
-
-    pin = _answer(_video())["pin"]
-
-    assert pin["source"] == {"slides": [*GALLERY, MOCKUP]}
-
-
-def test_the_slideshow_leaves_out_the_gallery_s_cards(world: World) -> None:
+def test_without_mockup_the_slideshow_follows_the_gallery_without_its_cards(
+    gallery: PinWorld,
+) -> None:
     """A size guide or info card from common-media is not a mockup photo to crop."""
-    _whole_gallery(world)
     card = "common-media/size-guide.png"
-    _mockup(world.workspace.root / card)
-    edit_listing(
-        world.workspace.root,
-        media=[
-            card,
-            *(
-                {"template": "flat-lay-01", "colour": c}
-                for c in ("black", "blue-jean", "ivory", "moss")
-            ),
-        ],
-    )
-    _built(world)
+    photo(gallery.workspace.root / card)
+    photos = [{"template": "flat-lay-01", "colour": colour} for colour in (*COLOURS, "moss")]
+    edit_listing(gallery.workspace.root, media=[card, *photos])
+    gallery.run(BUILD_JOB)
 
-    pin = _answer(_video())["pin"]
+    pin = gallery.add(pattern="video", mockup="")["pin"]
 
     assert pin["source"] == {"slides": [*GALLERY, MOCKUP]}
 
 
 def test_a_listing_with_fewer_than_4_gallery_images_is_refused_with_the_reason(
-    world: World,
+    world: PinWorld,
 ) -> None:
-    _built(world)  # only the moss mockup is on disk
+    world.run(BUILD_JOB)  # only the moss mockup is on disk
 
-    answer = _answer(_add("--new-board", pattern="video"))
+    [error] = world.add(ok=False, pattern="video")["errors"]
 
-    assert answer["ok"] is False
-    [error] = answer["errors"]
     assert error["field"] == "pattern"
-    assert "at least 4 mockup photos" in error["message"]
-    assert "has 1" in error["message"]
-
-
-def test_a_second_video_is_refused_past_the_week_s_mix(world: World) -> None:
-    _whole_gallery(world)
-    _built(world)
-    assert _answer(_add("--new-board", pattern="video"))["ok"] is True
-
-    answer = _answer(_add("--new-board", slot=2, pattern="video"))
-
-    assert [error["field"] for error in answer["errors"]] == ["pattern"]
-    assert "no more videos this week (1)" in answer["errors"][0]["message"]
+    assert not missing(error["message"], "at least 4 mockup photos", "has 1")

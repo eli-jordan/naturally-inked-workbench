@@ -49,7 +49,7 @@ class TestDiscovery:
 
         session = staging.stage(("kittl-export.zip", archive))
 
-        rows = review(staging.workspace, session).rows
+        rows = review(staging.workspace, session)
         assert [(row.sources, row.name) for row in rows] == [
             (["Night Hike Club.png"], "night-hike-club"),
             (["exports/Mountain Sunrise (1).png"], "mountain-sunrise-1"),
@@ -80,7 +80,7 @@ class TestDiscovery:
 
         session = staging.stage(("kittl-export.zip", archive))
 
-        (row,) = review(staging.workspace, session).rows
+        (row,) = review(staging.workspace, session)
         assert (row.sources, row.name, row.state) == (
             ["exports/lake-loop.dat"],
             "lake-loop",
@@ -92,7 +92,7 @@ class TestDiscovery:
 
         session = staging.stage(("kittl-export.zip", archive))
 
-        (row,) = review(staging.workspace, session).rows
+        (row,) = review(staging.workspace, session)
         assert row.sources == ["cedar-trail.png", "exports/cedar-trail copy.png"]
 
     def test_the_zip_itself_is_not_kept(self, staging: Staging) -> None:

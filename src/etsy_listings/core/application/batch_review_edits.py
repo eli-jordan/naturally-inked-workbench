@@ -16,7 +16,6 @@ from etsy_listings.core.application.listing_reads import image_versions
 from etsy_listings.core.application.refusals import (
     BatchSetupNotOfferedError,
     InvalidDocumentEditError,
-    SharedImageFlagError,
     field_errors_of,
 )
 from etsy_listings.core.batches import Batch, BatchRow, BatchStore, SetupAnswer, SetupPart
@@ -28,7 +27,7 @@ from etsy_listings.core.batches.reviewing import (
     with_setup_fields,
 )
 from etsy_listings.core.config.errors import ConfigLoadError
-from etsy_listings.core.errors import MissingError
+from etsy_listings.core.errors import ConflictError, MissingError
 from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.listing_documents import Document, ListingDocuments
 from etsy_listings.core.workspace.workspace import Workspace
@@ -81,7 +80,10 @@ class ReviewedRow:
             if image not in versions:
                 raise MissingError("That image isn't in the gallery any more")
             if image in batch.template["media"]:
-                raise SharedImageFlagError
+                raise ConflictError(
+                    "Every listing in the batch has this image, "
+                    "so it can't be flagged on one of them"
+                )
             self.batches.flag(batch.id, row.id, image, versions[image])
 
     def unflag(self, image: str) -> None:

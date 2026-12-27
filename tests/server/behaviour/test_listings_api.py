@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -22,7 +22,6 @@ from etsy_listings.core.application.design_backdrops import wait_for_measuring
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient, FakeEtsyShopClient
 from etsy_listings.core.clients.etsy.models import ShopSection
 from etsy_listings.core.clients.etsy.tokens import EtsyRefreshBusyError
-from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.workspace import facts
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import etsystate
@@ -36,6 +35,7 @@ from tests.support.builders import (
     set_etsy_shop_id,
 )
 from tests.support.clients import FakeClients
+from tests.support.listings import applied
 
 VIDEOS = Path(__file__).parents[2] / "fixtures" / "video"
 LISTING = "/api/listings/take-a-hike"
@@ -61,72 +61,6 @@ def _no_remembered_etsy_states() -> Iterator[None]:
     etsystate.forget()
     yield
     etsystate.forget()
-
-
-def write_lock(
-    workspace_root: Path,
-    name: str = "take-a-hike",
-    *,
-    etsy_listing_id: int | None = None,
-    product_id: str | None = None,
-    applied: bool = True,
-    incomplete: bool = False,
-) -> Path:
-    """A lockfile for *name*, as an apply would have left it.
-
-    ``applied`` separates "this listing has been through the pipeline" from
-    "something wrote a lockfile carrying only ids": `stages_completed` records
-    the former, and `draft` vs `deployed` turns on it. ``incomplete`` stands in
-    for ADR-0037's marker, set the way a failed `apply` leaves it.
-    """
-    remote: dict[str, object] = {}
-    if etsy_listing_id is not None:
-        remote["etsy_listing_id"] = etsy_listing_id
-    if product_id is not None:
-        remote["printify_product_id"] = product_id
-    lock = Lockfile.empty(tool_version="test", applied_at="2024-01-01T00:00:00").model_copy(
-        update={"remote": remote, "stages_completed": ["render"] if applied else []}
-    )
-    if incomplete:
-        lock = lock.marked_incomplete("etsy_listing")
-    path = workspace_root / "listings" / name / "state.lock.json"
-    lock.write(path)
-    # `edited_since_apply` compares the two mtimes, and two files written in
-    # the same tick are not reliably ordered: age the listing rather than
-    # post-date the lockfile, leaving "now" free for a later PATCH.
-    touch(workspace_root / "listings" / name / "listing.yaml", offset=-10)
-    return path
-
-
-class CountingEtsyListingClient(FakeEtsyListingClient):
-    """The fake, plus how many batch reads it was asked for: opening the
-    table costs one round trip, and only a counter can hold that."""
-
-    def __init__(self, states: dict[int, str]) -> None:
-        super().__init__()
-        for listing_id, state in states.items():
-            self.seed_listing(listing_id, state=state)
-        self.batch_calls = 0
-
-    def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-        self.batch_calls += 1
-        return super().listing_states(listing_ids)
-
-
-EtsyStates = Callable[[dict[int, str]], CountingEtsyListingClient]
-
-
-@pytest.fixture
-def etsy_says(fake_clients: FakeClients) -> EtsyStates:
-    """Point the status endpoints at an in-memory Etsy reporting these states,
-    through the app's client factories."""
-
-    def install(states: dict[int, str]) -> CountingEtsyListingClient:
-        fake = CountingEtsyListingClient(states)
-        fake_clients.etsy_listing = fake
-        return fake
-
-    return install
 
 
 def touch(path: Path, *, offset: float) -> None:
@@ -172,9 +106,9 @@ def add_clip(workspace_root: Path, video: str) -> None:
     )
 
 
-def written_listing(workspace_root: Path) -> dict[str, Any]:
+def written_listing(workspace_root: Path, name: str = "take-a-hike") -> dict[str, Any]:
     document: dict[str, Any] = yaml.safe_load(
-        listing_file(workspace_root).read_text(encoding="utf-8")
+        listing_file(workspace_root, name).read_text(encoding="utf-8")
     )
     return document
 
@@ -215,14 +149,13 @@ class TestListListings:
         assert all(float(ms) >= 0 for ms in phases.values())
 
     def test_an_applied_row_and_its_detail_carry_its_ids_section_and_status(
-        self, client: TestClient, workspace_root: Path
+        self, client: TestClient, workspace: Workspace
     ) -> None:
         """ "Open on Etsy / Open on Printify" costs no extra request per row. No
         key pair is an ordinary state: nothing is live, the listing is deployed."""
-        edit_listing(
-            workspace_root, etsy={**written_listing(workspace_root)["etsy"], "section": "Outdoors"}
-        )
-        write_lock(workspace_root, etsy_listing_id=555, product_id="abc123")
+        etsy = written_listing(workspace.root)["etsy"]
+        edit_listing(workspace.root, etsy={**etsy, "section": "Outdoors"})
+        applied(workspace, etsy_listing_id=555, product_id="abc123")
         listed, body = row(client), detail(client)
         for shown in (listed, body):
             assert (shown["etsy_listing_id"], shown["printify_product_id"]) == (555, "abc123")
@@ -367,16 +300,26 @@ class TestListingTableCost:
 
 class TestPatchListing:
     def test_updating_the_title_clears_its_own_issue(self, client: TestClient) -> None:
-        response = client.patch(LISTING, json={"etsy": {"title": "Take A Hike Tee"}})
+        etsy = {"title": "Take A Hike Tee", "variation_images": "flat-lay-01"}
+        response = client.patch(LISTING, json={"etsy": etsy})
         assert response.status_code == 200
         body = response.json()
-        assert body["etsy"]["title"] == "Take A Hike Tee"
+        assert body["etsy"].items() >= etsy.items()
         assert not any(
             i["tab"] == "details" and "title" in i["message"].lower() for i in body["issues"]
         )
         # A listing does not own materials, but tells the editor what the
         # selected garment will send to Etsy.
         assert body["garment_materials"] == ["cotton"]
+
+    def test_picking_a_shirt_puts_no_colour_on_sale(
+        self, client: TestClient, workspace_root: Path
+    ) -> None:
+        edit_listing(workspace_root, garment_profile="", colors=[], media=[])
+
+        body = client.patch(LISTING, json={"garment_profile": "comfort-colors-1717"}).json()
+
+        assert body["colors"] == []
 
     def test_an_invalid_price_is_rejected_with_a_field_error_and_writes_nothing(
         self, client: TestClient, workspace_root: Path
@@ -397,7 +340,7 @@ class TestPatchListing:
         response = client.patch(LISTING, json={"media": [*media, {"template": "colour-chart-01"}]})
 
         assert response.json()["field_errors"] == {}
-        saved = written_listing_named(workspace_root, "take-a-hike")["media"]
+        saved = written_listing(workspace_root)["media"]
         assert [entry["id"] for entry in saved] == [
             "flat-lay-01-black",
             "flat-lay-01-blue-jean",
@@ -439,7 +382,7 @@ class TestCreateListing:
         assert body["name"] == "my-new-shirt"
         assert body["design"] == {"default": "designs/take-a-hike.png"}
         assert body["colors"] == ["black"]
-        assert written_listing_named(workspace_root, "my-new-shirt")["colors"] == ["black"]
+        assert written_listing(workspace_root, "my-new-shirt")["colors"] == ["black"]
 
     def test_a_structurally_broken_document_comes_back_as_field_errors(
         self, client: TestClient, workspace_root: Path
@@ -449,13 +392,6 @@ class TestCreateListing:
         assert response.status_code == 200
         assert response.json()["field_errors"] != {}
         assert not (workspace_root / "listings" / "bad-money").exists()
-
-
-def written_listing_named(workspace_root: Path, name: str) -> dict[str, Any]:
-    document: dict[str, Any] = yaml.safe_load(
-        (workspace_root / "listings" / name / "listing.yaml").read_text(encoding="utf-8")
-    )
-    return document
 
 
 class TestListingDraft:
@@ -493,48 +429,43 @@ class TestListingDraft:
 
 
 class TestRenameListing:
-    def rename(self, client: TestClient, new_name: str, name: str = "take-a-hike") -> Any:
-        return client.post(f"/api/listings/{name}/rename", json={"new_name": new_name})
-
     def test_moves_the_directory_and_its_lockfile(
-        self, client: TestClient, workspace_root: Path
+        self, client: TestClient, workspace: Workspace
     ) -> None:
-        write_lock(workspace_root, etsy_listing_id=12345, product_id="prod-1")
+        applied(workspace, etsy_listing_id=12345, product_id="prod-1")
 
-        response = self.rename(client, "hike-away")
+        response = client.post(f"{LISTING}/rename", json={"new_name": "hike-away"})
+
         assert response.status_code == 200
         assert response.json()["name"] == "hike-away"
         # The ids came from the lockfile, so reading them back proves it moved.
         assert response.json()["etsy_listing_id"] == 12345
-
-        moved = workspace_root / "listings" / "hike-away"
-        assert not (workspace_root / "listings" / "take-a-hike").exists()
-        assert (moved / "listing.yaml").is_file()
-        assert (moved / "state.lock.json").is_file()
+        assert workspace.listing_file("hike-away").is_file()
+        assert not workspace.listing_dir("take-a-hike").exists()
 
 
 class TestSupportingEndpoints:
     def test_lists_garment_profiles(self, client: TestClient, workspace_root: Path) -> None:
-        profile = by_name(client.get("/api/garment-profiles").json())["comfort-colors-1717"]
+        def listed() -> dict[str, Any]:
+            return by_name(client.get("/api/garment-profiles").json())["comfort-colors-1717"]
+
+        profile = listed()
         assert profile["sizes"] == ["S", "M", "L", "XL", "XXL", "XXXL"]
         # The Variants tab's colour preview is this template, not the first
         # colour-matrix in media:.
         assert profile["preview_template"] == "flat-lay-01"
-        # A profile without one reports null rather than a guess from media:.
-        edit_garment_profile(workspace_root, "comfort-colors-1717", preview_template=None)
-        profiles = by_name(client.get("/api/garment-profiles").json())
-        assert profiles["comfort-colors-1717"]["preview_template"] is None
+        assert profile["color_hex"] == {}
 
-    def test_lists_each_garment_colours_dye(self, client: TestClient, workspace_root: Path) -> None:
-        assert (
-            by_name(client.get("/api/garment-profiles").json())["comfort-colors-1717"]["color_hex"]
-            == {}
-        )
         colors = {"black": {"tone": "dark", "hex": "#000000"}, "ivory": "light"}
-        edit_garment_profile(workspace_root, "comfort-colors-1717", colors=colors)
-        profile = by_name(client.get("/api/garment-profiles").json())["comfort-colors-1717"]
+        edit_garment_profile(
+            workspace_root, "comfort-colors-1717", colors=colors, preview_template=None
+        )
+
+        profile = listed()
         assert profile["colors"] == {"black": "dark", "ivory": "light"}
         assert profile["color_hex"] == {"black": "#000000"}
+        # Null rather than a guess from media:.
+        assert profile["preview_template"] is None
 
     def test_garment_profiles_are_listed_without_walking_the_templates(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -652,25 +583,30 @@ class TestEtsySections:
     """Reading uses unscoped `EtsyShopClient.shop_sections`; creation uses the
     signed-in listing client because Etsy requires `shops_w`."""
 
+    @pytest.fixture
+    def shop_root(self, workspace_root: Path) -> Path:
+        return set_etsy_shop_id(workspace_root, 12345678)
+
+    def create(self, app: TestClient) -> Any:
+        return app.post("/api/etsy/sections", json={"title": "Trail Gear"})
+
+    def test_is_unavailable_without_a_shop_id(self, workspace_root: Path) -> None:
+        response = serve(workspace_root, FakeClients()).get("/api/etsy/sections")
+        assert response.status_code == 200
+        assert response.json() == {"available": False, "sections": []}
+
     @pytest.mark.parametrize(
-        ("shop_id", "clients"),
+        "clients",
         [
-            pytest.param(None, FakeClients, id="no-shop-id"),
             # The real clients: a workspace with no key pair.
-            pytest.param(12345678, None, id="no-app-key-pair"),
-            pytest.param(12345678, lambda: FakeClients(etsy_shop=BusyShop()), id="refresh-busy"),
+            pytest.param(lambda: None, id="no-app-key-pair"),
+            pytest.param(lambda: FakeClients(etsy_shop=BusyShop()), id="refresh-busy"),
         ],
     )
-    def test_is_unavailable(
-        self,
-        workspace_root: Path,
-        shop_id: int | None,
-        clients: Callable[[], FakeClients] | None,
+    def test_is_unavailable_while_etsy_cannot_be_asked(
+        self, shop_root: Path, clients: Callable[[], FakeClients | None]
     ) -> None:
-        if shop_id is not None:
-            set_etsy_shop_id(workspace_root, shop_id)
-        app = serve(workspace_root, None if clients is None else clients())
-        response = app.get("/api/etsy/sections")
+        response = serve(shop_root, clients()).get("/api/etsy/sections")
         assert response.status_code == 200
         assert response.json() == {"available": False, "sections": []}
 
@@ -686,54 +622,41 @@ class TestEtsySections:
         ],
     )
     def test_lists_the_live_shops_sections(
-        self, workspace_root: Path, sections: list[ShopSection]
+        self, shop_root: Path, sections: list[ShopSection]
     ) -> None:
-        set_etsy_shop_id(workspace_root, 12345678)
         etsy = FakeEtsyShopClient(sections=sections)
-        response = serve(workspace_root, FakeClients(etsy_shop=etsy)).get("/api/etsy/sections")
+        response = serve(shop_root, FakeClients(etsy_shop=etsy)).get("/api/etsy/sections")
         assert response.json() == {
             "available": True,
             "sections": [{"id": s.shop_section_id, "title": s.title} for s in sections],
         }
 
-    def test_the_list_is_remembered_until_a_section_is_added(self, workspace_root: Path) -> None:
-        asked: list[int] = []
-
-        class CountingShop(FakeEtsyShopClient):
-            def shop_sections(self, shop_id: int) -> list[ShopSection]:
-                asked.append(shop_id)
-                return super().shop_sections(shop_id)
-
-        set_etsy_shop_id(workspace_root, 12345678)
-        app = serve(
-            workspace_root,
-            FakeClients(etsy_shop=CountingShop(), etsy_listing=FakeEtsyListingClient()),
-        )
+    def test_the_list_is_remembered_until_a_section_is_added(self, shop_root: Path) -> None:
+        etsy = FakeEtsyShopClient()
+        app = serve(shop_root, FakeClients(etsy_shop=etsy))
 
         app.get("/api/etsy/sections")
         app.get("/api/etsy/sections")
-        assert len(asked) == 1
+        assert etsy.section_calls == 1
 
-        app.post("/api/etsy/sections", json={"title": "Trail Gear"})
+        self.create(app)
         app.get("/api/etsy/sections")
-        assert len(asked) == 2
+        assert etsy.section_calls == 2
 
-    def test_creates_a_section_through_the_signed_in_client(self, workspace_root: Path) -> None:
-        set_etsy_shop_id(workspace_root, 12345678)
+    def test_creates_a_section_through_the_signed_in_client(self, shop_root: Path) -> None:
         etsy = FakeEtsyListingClient(sections=[ShopSection(shop_section_id=1, title="Tees")])
-        sectioned = serve(workspace_root, FakeClients(etsy_listing=etsy))
 
-        response = sectioned.post("/api/etsy/sections", json={"title": "Trail Gear"})
+        response = self.create(serve(shop_root, FakeClients(etsy_listing=etsy)))
 
         assert response.status_code == 200
         assert response.json() == {"id": 2, "title": "Trail Gear"}
         assert [(s.shop_section_id, s.title) for s in etsy.created_sections] == [(2, "Trail Gear")]
 
-    def test_refresh_busy_creation_is_retryable_without_sign_in(self, workspace_root: Path) -> None:
+    def test_refresh_busy_creation_is_retryable_without_sign_in(self, shop_root: Path) -> None:
         etsy = BusyListing()
-        set_etsy_shop_id(workspace_root, 12345678)
-        sectioned = serve(workspace_root, FakeClients(etsy_listing=etsy))
-        response = sectioned.post("/api/etsy/sections", json={"title": "Trail Gear"})
+
+        response = self.create(serve(shop_root, FakeClients(etsy_listing=etsy)))
+
         assert response.status_code == 503
         assert response.json() == {"detail": BUSY}
         assert etsy.created_sections == []
@@ -753,28 +676,29 @@ class TestLifecycle:
     def test_a_row_offers_the_gestures_its_state_allows(
         self,
         client: TestClient,
-        workspace_root: Path,
-        etsy_says: EtsyStates,
+        workspace: Workspace,
+        fake_clients: FakeClients,
         etsy: str | None,
         expected: tuple[list[str], str],
     ) -> None:
         """The editor's action row offers what the table's row does, from the
         same rule: the detail and the summary never disagree."""
         if etsy is not None:
-            write_lock(workspace_root, etsy_listing_id=555)
-            etsy_says({555: etsy})
+            applied(workspace, etsy_listing_id=555)
+            fake_clients.etsy_listing = FakeEtsyListingClient()
+            fake_clients.etsy_listing.seed_listing(555, state=etsy)
         listed = row(client)
         assert (listed["gestures"], listed["status"]) == expected
         assert detail(client)["gestures"] == expected[0]
 
     def test_delete_with_remotes_marks_pending_delete(
-        self, client: TestClient, workspace_root: Path
+        self, client: TestClient, workspace: Workspace
     ) -> None:
-        write_lock(workspace_root, product_id="abc123")
+        applied(workspace, product_id="abc123")
         response = client.delete(LISTING)
         assert response.status_code == 200
         assert response.json()["status"] == "pending-delete"
         assert response.json()["gestures"] == ["cancel"]
-        assert written_listing(workspace_root)["lifecycle"] == "deleted"
+        assert written_listing(workspace.root)["lifecycle"] == "deleted"
         # The editor offers cancel too.
         assert detail(client)["gestures"] == ["cancel"]

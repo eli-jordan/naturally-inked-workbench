@@ -26,6 +26,7 @@ from etsy_listings.core.ai.proposals import (
     SeoWarningEntry,
 )
 from etsy_listings.core.application import state_import
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.backup_restore import prepare_restore
 from etsy_listings.core.application.backup_run import BackupRunner
 from etsy_listings.core.application.follow_ups.sync import SyncState, sync_state
@@ -42,7 +43,6 @@ from etsy_listings.core.application.state_import import (
     META_LEGACY_IMPORTED,
     ensure_state_imported,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.batches.records import Batch, BatchRow, BatchStore
 from etsy_listings.core.browser_extension import CaptureReport, Health, capture_alert
 from etsy_listings.core.conversations.model import (
@@ -77,6 +77,7 @@ from etsy_listings.core.workspace.sqlite import backup_sqlite, close_workspace_d
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.backups import configure_backups
+from tests.support.follow_ups import stored_receipts
 from tests.support.restic import InMemoryRestic
 
 NOW = datetime(2026, 12, 17, 14, 30, 0, tzinfo=UTC)
@@ -393,7 +394,7 @@ def _populate_legacy_kv_files(workspace: Workspace) -> None:
 
 def _assert_domain_stores_match(workspace: Workspace, expected: _ExpectedRecords) -> None:
     order_store = OrderStore(workspace)
-    assert order_store.receipts() == [1001, 1002]
+    assert stored_receipts(workspace) == [1001, 1002]
     assert order_store.load(1001) == expected.custom_order
     assert order_store.load(1002) == expected.regular_order
     assert expected.custom_order.custom is not None
@@ -568,7 +569,7 @@ def test_mid_transaction_crash_rolls_back_db_leaves_legacy_files_and_retries_cle
         ensure_state_imported(workspace, clock=lambda: NOW)
 
     # Everything rolled back: zero rows committed, meta unset, zero legacy files moved.
-    assert OrderStore(workspace).receipts() == []
+    assert stored_receipts(workspace) == []
     assert ConversationStore(workspace).size(1001) == 0
     assert BatchStore(workspace).all() == []
     assert ProposalStore(workspace).load("take-a-hike") is None
@@ -696,7 +697,7 @@ def test_malformed_files_stay_in_place_and_every_start_reports_them(
         folder = workspace.state_dir() if relative.as_posix() in bad else result.backup_dir
         assert (folder / relative).read_bytes() == data
     # The good records beside them all came through.
-    assert OrderStore(workspace).receipts() == [1001, 1002]
+    assert stored_receipts(workspace) == [1001, 1002]
     assert list(ConversationStore(workspace).load(1001).entries) == expected.conversation
     assert BatchStore(workspace).load("b-2026-01") == expected.batch
 
@@ -918,14 +919,10 @@ def test_a_backup_from_before_state_db_imports_after_its_restore(
     shutil.copytree(workspace.root, old_backup)
     home = tmp_path / "home"
     restic = InMemoryRestic(lambda: NOW)
-    BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
-    ).run()
+    BackupRunner(workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW)).run()
     restic.on_restore = lambda target: shutil.copytree(old_backup, target, dirs_exist_ok=True)
     target = tmp_path / "restored"
-    prepare_restore(
-        workspace, "latest", target, binaries=ResticBinaries(home=home), restic=restic
-    ).run()
+    prepare_restore(workspace, "latest", target, BackupEnvironment(home=home, restic=restic)).run()
     restored = Workspace.discover(root_override=target)
     assert not restored.state_db_file().exists()
 
@@ -955,7 +952,7 @@ def test_imported_workspace_round_trips_through_backup_and_restore_promotion(
 
     restic.on_start = _capture_snapshot
     record = BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
+        workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW)
     ).run()
     assert record.outcome == "succeeded", record.message
     assert captured_snapshot.is_file()
@@ -971,7 +968,7 @@ def test_imported_workspace_round_trips_through_backup_and_restore_promotion(
     restic.on_restore = _restore_snapshot
     restored_root = tmp_path / "restored-in-app"
     prepare_restore(
-        workspace, "latest", restored_root, binaries=ResticBinaries(home=home), restic=restic
+        workspace, "latest", restored_root, BackupEnvironment(home=home, restic=restic)
     ).run()
 
     assert (restored_root / layout.STATE_DIR / layout.STATE_DB_FILE).is_file()

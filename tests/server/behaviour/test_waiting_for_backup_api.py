@@ -13,6 +13,7 @@ behaviour test's subject under ``tests/core/behaviour``.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,8 @@ from tests.support.batches import a_listing_template
 from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.clients import FakeClients
 from tests.support.marigold import PreparationRuntime, marigold_template
+
+Json = dict[str, Any]
 
 
 def _context(workspace: Workspace, on_event: EventSink | None) -> RunContext:
@@ -54,73 +57,55 @@ def client(workspace_root: Path) -> Iterator[TestClient]:
         yield test_client
 
 
-def _gate(client: TestClient) -> JobGate:
-    gate: JobGate = client.app.state.services.job_gate  # type: ignore[attr-defined]  # -- TestClient.app is the ASGI app create_app returned
-    return gate
-
-
-def _get(client: TestClient, url: str) -> dict[str, Any]:
+def _get(client: TestClient, url: str) -> Json:
     response = client.get(url)
     assert response.status_code == 200, response.text
-    body: dict[str, Any] = response.json()
+    body: Json = response.json()
     return body
 
 
-def test_a_deploy_run_submitted_during_a_pause_waits_for_backup(client: TestClient) -> None:
-    _gate(client).pause()
-
-    created = client.post(
-        "/api/runs", json={"kind": "plan", "scope": "listings", "listings": [LISTING]}
-    )
-
+@contextmanager
+def _held(client: TestClient, url: str, body: Json, *, ends: str) -> Iterator[Json]:
+    """Submit ``body`` during a pause and check it waits, queued; the block gets the answer. When
+    the block ends the pause does too, and the work must run until its phase is ``ends``."""
+    gate: JobGate = client.app.state.services.job_gate  # type: ignore[attr-defined]  # -- TestClient.app is the ASGI app create_app returned
+    gate.pause()
+    created = client.post(url, json=body)
     assert created.status_code == 202, created.text
-    assert created.json()["waiting_for_backup"] is True
-    run_id = created.json()["id"]
-    assert _get(client, f"/api/runs/{run_id}")["waiting_for_backup"] is True
+    submitted = f"{url}/{created.json()['id']}"
+    assert (created.json()["phase"], created.json()["waiting_for_backup"]) == ("queued", True)
+    assert _get(client, submitted)["waiting_for_backup"] is True
 
-    _gate(client).resume()
-    wait_for(lambda: _get(client, f"/api/runs/{run_id}")["phase"] == "ready")
-    assert _get(client, f"/api/runs/{run_id}")["waiting_for_backup"] is False
+    yield created.json()
+
+    gate.resume()
+    wait_for(lambda: _get(client, submitted)["phase"] == ends, timeout=30)
+    assert _get(client, submitted)["waiting_for_backup"] is False
+
+
+def test_a_deploy_run_submitted_during_a_pause_waits_for_backup(client: TestClient) -> None:
+    plan: Json = {"kind": "plan", "scope": "listings", "listings": [LISTING]}
+
+    with _held(client, "/api/runs", plan, ends="ready"):
+        pass
 
 
 def test_a_manual_ai_run_started_during_a_pause_is_queued_waiting_for_backup(
     client: TestClient,
 ) -> None:
-    _gate(client).pause()
+    with _held(client, "/api/ai/runs", {"listing": LISTING}, ends="done") as run:
+        assert run["started_at"] is None
+        found = _get(client, f"/api/ai/runs?listing={LISTING}")
+        assert (found["id"], found["waiting_for_backup"]) == (run["id"], True)
 
-    created = client.post("/api/ai/runs", json={"listing": LISTING})
-
-    assert created.status_code == 202, created.text
-    assert (created.json()["phase"], created.json()["waiting_for_backup"]) == ("queued", True)
-    assert created.json()["started_at"] is None
-    found = _get(client, f"/api/ai/runs?listing={LISTING}")
-    assert found["waiting_for_backup"] is True
-
-    _gate(client).resume()
-    wait_for(lambda: _get(client, f"/api/ai/runs/{found['id']}")["phase"] == "done")
-    finished = _get(client, f"/api/ai/runs/{found['id']}")
-    assert finished["waiting_for_backup"] is False
+    finished = _get(client, f"/api/ai/runs/{run['id']}")
     assert finished["started_at"] > finished["created_at"]
 
 
 def test_a_prepare_job_submitted_during_a_pause_waits_for_backup(client: TestClient) -> None:
-    _gate(client).pause()
-    revision = _get(client, "/api/templates/shirt/preparation")["config_revision"]
+    preparation = "/api/templates/shirt/preparation"
+    revision = _get(client, preparation)["config_revision"]
+    body: Json = {"template": "shirt", "config_revision": revision, "request_id": "during"}
 
-    created = client.post(
-        "/api/preparation/jobs",
-        json={"template": "shirt", "config_revision": revision, "request_id": "during"},
-    )
-
-    assert created.status_code == 202, created.text
-    assert (created.json()["phase"], created.json()["waiting_for_backup"]) == ("queued", True)
-    job_id = created.json()["id"]
-    active = _get(client, "/api/templates/shirt/preparation")["active_job"]
-    assert active["waiting_for_backup"] is True
-
-    _gate(client).resume()
-    wait_for(
-        lambda: _get(client, f"/api/preparation/jobs/{job_id}")["phase"] == "completed",
-        timeout=30,
-    )
-    assert _get(client, f"/api/preparation/jobs/{job_id}")["waiting_for_backup"] is False
+    with _held(client, "/api/preparation/jobs", body, ends="completed"):
+        assert _get(client, preparation)["active_job"]["waiting_for_backup"] is True

@@ -7,6 +7,7 @@ made to overlap with threads and a held lock, not left to timing.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -51,27 +52,20 @@ def _on_disk(workspace: Workspace, name: str = NAME) -> Document:
     return loaded
 
 
-class TestQuestions:
-    def test_a_saved_listing_exists_and_its_name_is_taken(
-        self, documents: ListingDocuments
-    ) -> None:
-        assert documents.exists(NAME)
-        assert not documents.is_free(NAME)
+def test_a_name_is_taken_by_a_listing_or_by_what_one_left_behind(
+    workspace: Workspace, documents: ListingDocuments
+) -> None:
+    """A new listing over a leftover directory would inherit the old one's remote ids."""
+    leftover = workspace.listing_dir("half-deleted")
+    leftover.mkdir(parents=True)
+    (leftover / "state.lock.json").write_text("{}", encoding="utf-8")
 
-    def test_a_leftover_directory_is_no_listing_but_its_name_is_taken(
-        self, workspace: Workspace, documents: ListingDocuments
-    ) -> None:
-        """A new listing there would inherit the old one's remote ids."""
-        leftover = workspace.listing_dir("half-deleted")
-        leftover.mkdir(parents=True)
-        (leftover / "state.lock.json").write_text("{}", encoding="utf-8")
-
-        assert not documents.exists("half-deleted")
-        assert not documents.is_free("half-deleted")
-
-    def test_an_unknown_name_is_free(self, documents: ListingDocuments) -> None:
-        assert not documents.exists("never-made")
-        assert documents.is_free("never-made")
+    for name, exists, free in [
+        (NAME, True, False),
+        ("half-deleted", False, False),
+        ("never-made", False, True),
+    ]:
+        assert (documents.exists(name), documents.is_free(name)) == (exists, free)
 
 
 class TestRead:
@@ -105,15 +99,7 @@ class TestEdit:
         assert written["brief"] == "A sunset hike."
         assert _on_disk(workspace)["brief"] == "A sunset hike."
 
-    def test_a_declined_change_writes_nothing(
-        self, workspace: Workspace, documents: ListingDocuments
-    ) -> None:
-        before = workspace.listing_file(NAME).read_bytes()
-
-        assert documents.edit(NAME, lambda raw: None) is None
-        assert workspace.listing_file(NAME).read_bytes() == before
-
-    def test_a_raising_change_writes_nothing(
+    def test_a_declined_or_raising_change_writes_nothing(
         self, workspace: Workspace, documents: ListingDocuments
     ) -> None:
         before = workspace.listing_file(NAME).read_bytes()
@@ -121,6 +107,7 @@ class TestEdit:
         def refuse(raw: Document) -> Document:
             raise ValueError("no")
 
+        assert documents.edit(NAME, lambda raw: None) is None
         with pytest.raises(ValueError, match="no"):
             documents.edit(NAME, refuse)
         assert workspace.listing_file(NAME).read_bytes() == before
@@ -187,25 +174,27 @@ class TestCreate:
         assert path == workspace.listing_file("fresh")
         assert _on_disk(workspace, "fresh") == a_document()
 
-    def test_refuses_a_taken_name_before_looking_at_the_document(
-        self, workspace: Workspace, documents: ListingDocuments
+    @pytest.mark.parametrize(
+        ("name", "error"),
+        [
+            # Refused for its name before the malformed price is looked at.
+            (NAME, ListingNameTakenError),
+            ("bad-money", ValidationError),
+            ("../escape", InvalidNameError),
+        ],
+    )
+    def test_a_refused_listing_writes_nothing(
+        self, workspace: Workspace, documents: ListingDocuments, name: str, error: type[Exception]
     ) -> None:
-        before = workspace.listing_file(NAME).read_bytes()
+        def files() -> dict[Path, bytes]:
+            paths = (path for path in workspace.root.rglob("*") if path.is_file())
+            return {path: path.read_bytes() for path in paths}
 
-        with pytest.raises(ListingNameTakenError):
-            documents.create(NAME, a_document(prices={"S": 349}))
-        assert workspace.listing_file(NAME).read_bytes() == before
-
-    def test_refuses_a_malformed_document_and_writes_nothing(
-        self, workspace: Workspace, documents: ListingDocuments
-    ) -> None:
-        with pytest.raises(ValidationError):
-            documents.create("bad-money", a_document(prices={"S": 349}))
+        before = files()
+        with pytest.raises(error):
+            documents.create(name, a_document(prices={"S": 349}))
+        assert files() == before
         assert not workspace.listing_dir("bad-money").exists()
-
-    def test_refuses_a_name_that_is_not_a_path_segment(self, documents: ListingDocuments) -> None:
-        with pytest.raises(InvalidNameError):
-            documents.create("../escape", a_document())
 
 
 class TestWrite:
@@ -236,12 +225,14 @@ class TestWrite:
         assert _on_disk(workspace)["brief"] == "Rewritten."
 
 
-LAYERED = {
-    "id": "flat-lay-01-black",
-    "template": "flat-lay-01",
-    "colour": "black",
-    "layers": "./layers/flat-lay-01-black.yaml",
-}
+LAYERS = "./layers/flat-lay-01-black.yaml"
+BARE = {"id": "flat-lay-01-black", "template": "flat-lay-01", "colour": "black"}
+LAYERED = {**BARE, "layers": LAYERS}
+
+
+def _drop_the_key(raw: Document) -> Document:
+    raw["media"][0].pop("layers")
+    return raw
 
 
 class TestLayerFileLifecycle:
@@ -251,76 +242,60 @@ class TestLayerFileLifecycle:
     @pytest.fixture
     def layer_file(self, workspace: Workspace, documents: ListingDocuments) -> Path:
         documents.write(NAME, a_document(media=[LAYERED]))
-        documents.edit(NAME, lambda raw: raw, layers={LAYERED["id"]: LAYERED["layers"]})
+        documents.edit(NAME, lambda raw: raw, layers={LAYERED["id"]: LAYERS})
         path = workspace.layer_file(NAME, "flat-lay-01-black")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"layers: []\n")
         return path
 
-    def test_a_write_without_the_entry_deletes_its_layer_file(
-        self, documents: ListingDocuments, layer_file: Path
+    @pytest.mark.parametrize(
+        ("save", "layers"),
+        [
+            (lambda d: d.write(NAME, a_document(media=[])), []),
+            (lambda d: d.edit(NAME, lambda raw: {**raw, "media": []}), []),
+            (lambda d: d.edit(NAME, lambda raw: raw, layers={LAYERED["id"]: None}), ["no key"]),
+            (lambda d: d.write(NAME, a_document(media=[LAYERED], brief="Rewritten.")), [LAYERS]),
+            # Only the layer-file routes set or clear ``layers:``: a gallery saved from a page
+            # loaded before the first layer save does not know the key, and must not lose it.
+            (lambda d: d.write(NAME, a_document(media=[BARE], brief="Rewritten.")), [LAYERS]),
+            (lambda d: d.edit(NAME, _drop_the_key), [LAYERS]),
+            (
+                lambda d: d.write(
+                    NAME,
+                    a_document(
+                        media=[
+                            {**BARE, "layers": "./y.yaml"},
+                            {**BARE, "id": "other", "layers": "./x.yaml"},
+                        ]
+                    ),
+                ),
+                [LAYERS, "no key"],
+            ),
+        ],
+        ids=[
+            "write-without-the-entry",
+            "edit-dropping-the-entry",
+            "clearing-its-layers",
+            "write-keeping-the-entry",
+            "write-omitting-the-key",
+            "edit-dropping-the-key",
+            "write-naming-other-files",
+        ],
+    )
+    def test_the_layer_file_stays_exactly_while_its_entry_names_it(
+        self,
+        documents: ListingDocuments,
+        layer_file: Path,
+        save: Callable[[ListingDocuments], object],
+        layers: list[str],
     ) -> None:
-        documents.write(NAME, a_document(media=[]))
+        save(documents)
 
-        assert not layer_file.exists()
-
-    def test_an_edit_that_drops_the_entry_deletes_its_layer_file(
-        self, documents: ListingDocuments, layer_file: Path
-    ) -> None:
-        documents.edit(NAME, lambda raw: {**raw, "media": []})
-
-        assert not layer_file.exists()
-
-    def test_a_write_that_keeps_the_entry_keeps_its_layer_file(
-        self, documents: ListingDocuments, layer_file: Path
-    ) -> None:
-        documents.write(NAME, a_document(media=[LAYERED], brief="Rewritten."))
-
-        assert layer_file.read_bytes() == b"layers: []\n"
-
-    def test_a_write_whose_entry_omits_layers_keeps_the_key_and_the_file(
-        self, documents: ListingDocuments, layer_file: Path
-    ) -> None:
-        """Only the layer-file routes set or clear ``layers:``: a gallery saved from a page
-        loaded before the first layer save does not know the key, and must not lose it."""
-        stale = {key: value for key, value in LAYERED.items() if key != "layers"}
-
-        documents.write(NAME, a_document(media=[stale], brief="Rewritten."))
-
-        assert documents.read(NAME)["media"][0]["layers"] == LAYERED["layers"]
-        assert layer_file.exists()
-
-    def test_an_edit_that_drops_only_the_key_keeps_it_and_the_file(
-        self, documents: ListingDocuments, layer_file: Path
-    ) -> None:
-        def drop_key(raw: Document) -> Document:
-            raw["media"][0].pop("layers")
-            return raw
-
-        documents.edit(NAME, drop_key)
-
-        assert documents.read(NAME)["media"][0]["layers"] == LAYERED["layers"]
-        assert layer_file.exists()
-
-    def test_a_write_cannot_set_or_change_layers_itself(
-        self, documents: ListingDocuments, layer_file: Path
-    ) -> None:
-        other = {**LAYERED, "id": "other", "layers": "./x.yaml"}
-
-        documents.write(NAME, a_document(media=[{**LAYERED, "layers": "./y.yaml"}, other]))
-
-        assert [entry.get("layers") for entry in documents.read(NAME)["media"]] == [
-            LAYERED["layers"],
-            None,
-        ]
-
-    def test_clearing_the_layers_drops_the_key_and_the_file(
-        self, documents: ListingDocuments, layer_file: Path
-    ) -> None:
-        documents.edit(NAME, lambda raw: raw, layers={LAYERED["id"]: None})
-
-        assert "layers" not in documents.read(NAME)["media"][0]
-        assert not layer_file.exists()
+        media = documents.read(NAME)["media"]
+        assert [entry.get("layers", "no key") for entry in media] == layers
+        assert layer_file.exists() == (LAYERS in layers)
+        if layer_file.exists():
+            assert layer_file.read_bytes() == b"layers: []\n"
 
     def test_a_refused_write_keeps_the_layer_file(
         self, documents: ListingDocuments, layer_file: Path
@@ -335,7 +310,7 @@ class TestLayerFileLifecycle:
     ) -> None:
         """A hand-edited path is a validation issue, not something to delete."""
         outside = workspace.root / "designs" / "take-a-hike.png"
-        edit_listing(workspace.root, NAME, media=[{**LAYERED, "layers": "designs/take-a-hike.png"}])
+        edit_listing(workspace.root, NAME, media=[{**BARE, "layers": "designs/take-a-hike.png"}])
 
         documents.write(NAME, a_document(media=[]))
 
@@ -402,23 +377,18 @@ class TestSourcePreservation:
         assert identity(hand_edited) == before
         assert hand_edited.read_bytes() == crlf(HAND_EDITED).encode("utf-8")
 
-    @pytest.mark.parametrize("nested", [False, True], ids=["brief", "nested-title"])
     def test_in_place_callback_changes_are_persisted(
-        self, documents: ListingDocuments, hand_edited: Path, *, nested: bool
+        self, documents: ListingDocuments, hand_edited: Path
     ) -> None:
         def change(raw: Document) -> Document:
-            if nested:
-                raw["etsy"]["title"] = "Hike Tee"
-            else:
-                raw["brief"] = "A sunset hike."
+            # Only a nested value, which a shallow copy would share.
+            raw["etsy"]["title"] = "Hike Tee"
             return raw
 
         returned = documents.edit(NAME, change)
 
         saved = documents.read(NAME)
-        assert saved["etsy"]["title"] == ("Hike Tee" if nested else "Take A Hike")
-        if not nested:
-            assert saved["brief"] == "A sunset hike."
+        assert saved["etsy"]["title"] == "Hike Tee"
         assert saved["design"] == {"default": "designs/take-a-hike.png"}
         assert returned == saved
         assert b"# Hiking tee" in hand_edited.read_bytes()

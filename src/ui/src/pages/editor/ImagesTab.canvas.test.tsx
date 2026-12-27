@@ -24,8 +24,7 @@ function renderTab(over: Partial<ListingDetail> = {}, onEdit?: (entry: string) =
 }
 
 beforeEach(() => {
-  fakeListings().listCommonMedia.mockResolvedValue([]);
-  fakeListings().listListingMediaFiles.mockResolvedValue([]);
+  fakeListings();
 });
 
 afterEach(() => vi.restoreAllMocks());

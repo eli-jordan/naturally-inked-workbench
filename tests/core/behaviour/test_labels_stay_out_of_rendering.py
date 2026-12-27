@@ -16,7 +16,7 @@ from etsy_listings.core.application.mockup_templates import list_templates
 from etsy_listings.core.engine.apply import execute
 from etsy_listings.core.engine.plan import build_plan
 from etsy_listings.core.engine.preview import lookup_preview
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.engine.stages import STAGES
 from etsy_listings.core.engine.stages.render import RenderDesired, RenderStage
 from etsy_listings.core.preparation.artifacts import Artifacts
@@ -48,9 +48,7 @@ def relabel(workspace: Workspace, template: str, labels: tuple[str, ...], reques
 
 
 def desired(root: Path) -> RenderDesired:
-    resolved = RenderStage().desired(a_context(root), LISTING, None)
-    assert not isinstance(resolved, Blocked), resolved
-    return resolved
+    return RenderStage().desired(a_context(root), LISTING, None)
 
 
 @dataclass(frozen=True)
@@ -254,6 +252,5 @@ def test_a_labelled_file_that_does_not_parse_blocks_as_any_broken_template(
 ) -> None:
     config_file(workspace_root).write_bytes(b"labels: [unclosed\n")
 
-    blocked = RenderStage().desired(a_context(workspace_root), LISTING, None)
-
-    assert isinstance(blocked, Blocked)
+    with pytest.raises(StageBlockedError):
+        RenderStage().desired(a_context(workspace_root), LISTING, None)

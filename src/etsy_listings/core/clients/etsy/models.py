@@ -8,15 +8,14 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ValidationInfo, field_validator, model_validator
 
+from etsy_listings.core.blank import list_or_empty
 from etsy_listings.core.config.money import Money
 
 
-class Shop(BaseModel):
+class Shop(BaseModel, extra="ignore"):
     """An Etsy shop, as `findShops` and `getShopByOwnerUserId` return it."""
-
-    model_config = ConfigDict(extra="ignore")
 
     shop_id: int
     shop_name: str
@@ -25,9 +24,7 @@ class Shop(BaseModel):
     url: str | None = None
 
 
-class ShopSection(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ShopSection(BaseModel, extra="ignore"):
     shop_section_id: int
     title: str
     active_listing_count: int | None = None
@@ -39,9 +36,7 @@ class ShopSection(BaseModel):
         return html.unescape(value) if isinstance(value, str) else value
 
 
-class ReturnPolicy(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ReturnPolicy(BaseModel, extra="ignore"):
     return_policy_id: int
     accepts_returns: bool | None = None
     accepts_exchanges: bool | None = None
@@ -64,26 +59,20 @@ class ReturnPolicy(BaseModel):
         return f"{' and '.join(accepted)}{within}"
 
 
-class ShippingProfile(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ShippingProfile(BaseModel, extra="ignore"):
     shipping_profile_id: int
     title: str
     origin_country_iso: str | None = None
     is_deleted: bool = False
 
 
-class ProductionPartner(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ProductionPartner(BaseModel, extra="ignore"):
     production_partner_id: int
     partner_name: str | None = None
     location: str | None = None
 
 
-class ListingImage(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ListingImage(BaseModel, extra="ignore"):
     listing_image_id: int
     rank: int | None = None
     alt_text: str | None = None
@@ -92,9 +81,7 @@ class ListingImage(BaseModel):
     shows. Absent unless the read asked for images (`include_images=True`), like `rank`."""
 
 
-class ListingVideo(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ListingVideo(BaseModel, extra="ignore"):
     video_id: int
     video_state: str | None = None
     width: int | None = None
@@ -103,28 +90,22 @@ class ListingVideo(BaseModel):
     thumbnail_url: str | None = None
 
 
-class VariationImageLink(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class VariationImageLink(BaseModel, extra="ignore"):
     property_id: int
     value_id: int
     image_id: int
     value: str | None = None
 
 
-class InventoryPropertyValue(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class InventoryPropertyValue(BaseModel, extra="ignore"):
     property_id: int
     property_name: str | None = None
     value_ids: tuple[int, ...] = ()
     values: tuple[str, ...] = ()
 
 
-class EtsyMoney(BaseModel):
+class EtsyMoney(BaseModel, extra="ignore", frozen=True):
     """Etsy's money: ``amount`` over ``divisor``, so 299 NOK is ``29900 / 100``."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     amount: int
     divisor: int
@@ -134,10 +115,8 @@ class EtsyMoney(BaseModel):
         return Money(Decimal(self.amount) / Decimal(self.divisor), self.currency_code)
 
 
-class ProcessingProfile(BaseModel):
+class ProcessingProfile(BaseModel, extra="ignore", frozen=True):
     """A readiness state definition: what Shop Manager calls a processing profile."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     readiness_state_id: int
     readiness_state: str | None = None
@@ -145,10 +124,8 @@ class ProcessingProfile(BaseModel):
     max_processing_days: int | None = None
 
 
-class ListingProperty(BaseModel):
+class ListingProperty(BaseModel, extra="ignore", frozen=True):
     """A listing attribute, as ``getListingProperties`` reads it."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     property_id: int
     property_name: str | None = None
@@ -157,9 +134,7 @@ class ListingProperty(BaseModel):
     values: tuple[str, ...] = ()
 
 
-class InventoryOffering(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class InventoryOffering(BaseModel, extra="ignore"):
     offering_id: int | None = None
     quantity: int | None = None
     is_enabled: bool | None = None
@@ -168,9 +143,7 @@ class InventoryOffering(BaseModel):
     readiness_state_id: int | None = None
 
 
-class InventoryProduct(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class InventoryProduct(BaseModel, extra="ignore"):
     product_id: int | None = None
     sku: str | None = None
     is_deleted: bool = False
@@ -178,9 +151,7 @@ class InventoryProduct(BaseModel):
     offerings: tuple[InventoryOffering, ...] = ()
 
 
-class Inventory(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class Inventory(BaseModel, extra="ignore"):
     products: tuple[InventoryProduct, ...] = ()
     price_on_property: tuple[int, ...] = ()
     quantity_on_property: tuple[int, ...] = ()
@@ -197,12 +168,10 @@ def _unescape_copy(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
-class Listing(BaseModel):
+class Listing(BaseModel, extra="ignore"):
     """`getListing`'s response, narrowed to what the stages compare against
     `applied`. Etsy sends text HTML-escaped (measured); it is unescaped here, once.
     """
-
-    model_config = ConfigDict(extra="ignore")
 
     listing_id: int
     shop_id: int | None = None
@@ -232,11 +201,8 @@ class Listing(BaseModel):
     def _decode(cls, value: object) -> object:
         return _unescape_copy(value) if isinstance(value, dict) else value
 
-    @field_validator("images", "videos", mode="before")
-    @classmethod
-    def _null_images_is_none_requested(cls, value: object) -> object:
-        """Etsy sends ``null`` for media not in ``includes`` (measured)."""
-        return () if value is None else value
+    # Etsy sends ``null`` for media not in ``includes`` (measured).
+    _not_included = field_validator("images", "videos", mode="before")(list_or_empty)
 
 
 def _drop_nulls(value: object) -> object:
@@ -253,13 +219,11 @@ cache: its text was unescaped when Etsy's answer was first decoded, and a
 second pass would turn a seller's literal ``&amp;`` into ``&``."""
 
 
-class MarketCandidate(BaseModel):
+class MarketCandidate(BaseModel, extra="ignore", frozen=True):
     """Another seller's active listing, as `findAllListingsActive` returns
     it. Every field but the ids is optional, since Etsy rows are sparse, and
     text arrives HTML-escaped (measured) and is unescaped here, once.
     """
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     listing_id: int
     shop_id: int
@@ -284,11 +248,9 @@ class MarketCandidate(BaseModel):
         return _unescape_copy(value)
 
 
-class ShopStats(BaseModel):
+class ShopStats(BaseModel, extra="ignore", frozen=True):
     """The selling shop's signals, from the batch call's ``includes=Shop``.
     ``review_average`` is ``None`` for a shop with no reviews this year."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     shop_name: str = ""
     transaction_sold_count: int = 0

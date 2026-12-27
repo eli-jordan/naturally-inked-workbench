@@ -22,10 +22,6 @@ export const NOTE_ICON = "mt-[1px] flex-none";
 
 export const DIALOG_TITLE = "m-0 font-body text-lg font-semibold";
 export const DIALOG_LEDE = "m-0 mt-[4px] text-md text-neutral-700";
-/** On a phone the buttons stack full width, the main one on top. */
-export const DIALOG_FOOT =
-  "flex justify-end gap-2 phone:flex-col-reverse phone:flex-wrap phone:items-stretch";
-export const DIALOG_BUTTON = "phone:min-h-[46px] phone:w-full phone:justify-center";
 export const FACTS =
   "m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-[6px] rounded-sm bg-surface px-4 py-3 text-md";
 export const FACT_TERM = "text-ink-soft";

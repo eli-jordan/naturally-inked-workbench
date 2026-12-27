@@ -13,13 +13,9 @@ from etsy_listings.core.layers.files import GalleryImage, LayerSave
 from etsy_listings.core.layers.versioned import Versioned
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/graphic-components", tags=["graphic-components"])
-
-_MISSING = {404: "No such graphic component"}
-_STALE = {412: "The file changed since `version`; nothing was written"}
 
 
 class ComponentBody(ApiModel):
@@ -91,15 +87,12 @@ def create_graphic_component(request: Request) -> ComponentBody:
     return _body(components.create_component(_workspace(request)))
 
 
-@router.get("/{component_id}", responses=refusals(_MISSING | {422: "The file can't be read"}))
+@router.get("/{component_id}")
 def get_graphic_component(request: Request, component_id: str) -> ComponentBody:
     return _body(components.read_component(_workspace(request), component_id))
 
 
-@router.put(
-    "/{component_id}",
-    responses=refusals(_MISSING | _STALE | {422: "A component the schema refuses"}),
-)
+@router.put("/{component_id}")
 def put_graphic_component(
     request: Request, component_id: str, body: ComponentSave
 ) -> ComponentBody:
@@ -119,19 +112,7 @@ def graphic_component_usages(request: Request, component_id: str) -> list[Compon
     ]
 
 
-@router.post(
-    "/{component_id}/delete",
-    status_code=204,
-    responses=refusals(
-        _MISSING
-        | {
-            409: "Another image uses the component now; nothing was written",
-            412: "A layer file changed since the client read it; nothing was written",
-            422: "A rewritten file still uses the component, an image that may use it can't be "
-            "read, or the schema refuses a layer; nothing was written",
-        }
-    ),
-)
+@router.post("/{component_id}/delete", status_code=204)
 def delete_graphic_component(
     request: Request, component_id: str, body: ComponentDelete
 ) -> Response:

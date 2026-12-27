@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import BinaryIO, Final
 
-from etsy_listings.core.workspace.atomic import read_bytes_retrying, write_bytes_atomic
+from etsy_listings.core.workspace.atomic import read_bytes_retrying
 
 _log = logging.getLogger(__name__)
 
@@ -38,12 +38,6 @@ def read_lines(path: Path) -> list[bytes]:
     if tail:
         _log.warning("%s: skipping a torn last line", path)
     return [line for line in complete if line.strip()]
-
-
-def replace_lines(path: Path, lines: Iterable[bytes]) -> None:
-    """The whole file rewritten atomically: only a one-off migration or the retention job's
-    redaction rewrites an append-only file."""
-    write_bytes_atomic(path, b"".join(line + NEWLINE for line in lines))
 
 
 def _drop_torn_tail(stream: BinaryIO) -> None:

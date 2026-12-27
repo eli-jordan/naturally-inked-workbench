@@ -4,8 +4,8 @@ skipped by default.
 Where Phase 2's e2e layer was recon over raw ``httpx`` -- the client did not
 exist yet -- this drives the real pipeline: ``plan_listings``/
 ``apply_listings`` over the actual ``STAGES``, against
-:class:`~etsy_listings.core.clients.printify.HttpPrintifyClient` and
-:class:`~etsy_listings.core.clients.etsy.HttpEtsyListingClient`. The recon this
+:class:`~etsy_listings.core.clients.printify.PrintifyClient` and
+:class:`~etsy_listings.core.clients.etsy.EtsyListingClient`. The recon this
 phase was built from lives in
 [docs/research/printify-etsy-integration.md](../../docs/research/printify-etsy-integration.md);
 this is what re-takes it once the code exists to take it with.
@@ -59,10 +59,10 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.clients.etsy import HttpEtsyListingClient
-from etsy_listings.core.clients.printify import HttpCatalogClient
+from etsy_listings.core.clients.etsy import EtsyListingClient
+from etsy_listings.core.clients.printify import CatalogClient
 from etsy_listings.core.clients.printify import Transport as PrintifyTransport
-from etsy_listings.core.clients.printify.protocol import PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.run import RunReport, apply_listings, plan_listings
@@ -154,7 +154,7 @@ def copy() -> tuple[str, str]:
 def workspace(
     tmp_path_factory: pytest.TempPathFactory,
     credentials_workspace: Workspace,
-    etsy_client: HttpEtsyListingClient,
+    etsy_client: EtsyListingClient,
     prerequisite_missing: PrerequisiteMissing,
     copy: tuple[str, str],
 ) -> Workspace:
@@ -185,9 +185,9 @@ def ctx(
     workspace: Workspace,
     printify_token: str,
     printify_client: PrintifyClient,
-    etsy_client: HttpEtsyListingClient,
+    etsy_client: EtsyListingClient,
 ) -> RunContext:
-    catalog = HttpCatalogClient(PrintifyTransport(printify_token))
+    catalog = CatalogClient(PrintifyTransport(printify_token))
     return RunContext(
         workspace=workspace, catalog=catalog, printify=printify_client, etsy=etsy_client
     )

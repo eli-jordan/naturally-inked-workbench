@@ -9,8 +9,6 @@ import { type Password, passwordProblem } from "./backupText";
 import {
   BANNER,
   BANNER_TEXT,
-  DIALOG_BUTTON,
-  DIALOG_FOOT,
   DIALOG_LEDE,
   DIALOG_TITLE,
   FIELD_CONTROL,
@@ -214,18 +212,13 @@ export function RepositoryDialog({
           Connect this copy instead
         </button>
       )}
-      <div className={DIALOG_FOOT}>
-        <button
-          type="button"
-          className={`btn btn-ghost ${DIALOG_BUTTON}`}
-          onClick={onCancel}
-          disabled={working}
-        >
+      <div className="confirm-dialog__actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={working}>
           Cancel
         </button>
         <button
           type="button"
-          className={`btn btn-primary ${DIALOG_BUTTON}`}
+          className="btn btn-primary"
           onClick={() => void submit()}
           disabled={!ready || working}
         >

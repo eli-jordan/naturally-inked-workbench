@@ -37,7 +37,7 @@ from etsy_listings.core.application.ai.coordinator import AiCoordinator
 from etsy_listings.core.application.ai.registry import AiRun
 from etsy_listings.core.application.deploy.deployments import Deployments
 from etsy_listings.core.application.deploy.events import TERMINAL_PHASES
-from etsy_listings.core.application.deploy.registry import ListingApply, ListingPlan, Run
+from etsy_listings.core.application.deploy.run import Run
 from etsy_listings.core.application.job_gate import JobGate
 from etsy_listings.core.application.refusals import ListingDeployingError
 from etsy_listings.core.batches import BatchRecords, BatchStore, StagingStore
@@ -48,6 +48,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 from tests.support.ai_runs import ChainProvider, has_proposal, seed_prompts, seeded_market, wait_for
 from tests.support.batches import LISTING_TEMPLATE, a_listing_template, png, uploads
 from tests.support.builders import FIXTURE_LISTING
+from tests.support.run_requests import apply, plan, run_of
 
 
 @dataclass
@@ -107,10 +108,7 @@ class Host:
         return [row.ai for row in batch.rows]
 
     def deploy(self, kind: Literal["plan", "apply"], listing: str) -> Run:
-        command = ListingApply((listing,), {}) if kind == "apply" else ListingPlan((listing,))
-        run = self.deployments.submit(command)
-        assert isinstance(run, Run), run
-        return run
+        return run_of(self.deployments, (apply if kind == "apply" else plan)(listing))
 
     def resume(self, batch_id: str) -> None:
         batch_workflow.resume_batch(self.workspace, self.batches, batch_id, queue=self.ai.queue)

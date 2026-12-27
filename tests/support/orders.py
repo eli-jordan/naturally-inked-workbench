@@ -14,6 +14,7 @@ from typing import Any, Literal, cast, get_args
 
 from PIL import Image, ImageDraw
 
+from etsy_listings.core.application.orders import turns
 from etsy_listings.core.application.orders.run_budgets import run_budget
 from etsy_listings.core.config.custom_designs import CustomDesignsSettings
 from etsy_listings.core.conversations import (
@@ -36,7 +37,7 @@ from etsy_listings.core.orders import (
     new_event,
     transitions,
 )
-from etsy_listings.core.orders.runs import RunCaps, RunJob, RunRecord, RunState, new_run
+from etsy_listings.core.orders.runs import Owner, RunJob, RunRecord, RunState, save_run
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -548,10 +549,11 @@ def order_run(
 ) -> RunRecord:
     """An order's run queued under the shop's budget, as the app queues one."""
     order = OrderStore(workspace).require_custom(receipt)
-    caps = RunCaps.of(run_budget(workspace, order))
-    return new_run(
-        workspace, receipt, job=job, notes=notes, at=at, caps=caps, state=state, messages=messages
-    )
+    budget = run_budget(workspace, order)
+    record = turns.queue(Owner(workspace, receipt), job=job, budget=budget, at=at, notes=notes)
+    record = record.model_copy(update={"state": state, "messages": messages or []})
+    save_run(workspace, record)
+    return record
 
 
 PRESENTED_AT = datetime(2026, 12, 2, 9, 41, tzinfo=UTC)

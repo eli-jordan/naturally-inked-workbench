@@ -64,12 +64,9 @@ def shop_listing(workspace: Workspace, name: str) -> ShopListing:
 
 
 def _shop_listing(workspace: Workspace, name: str) -> ShopListing | None:
-    try:
-        loaded = workspace.load_listing(name)
-    except (OSError, ValueError):
-        return None
+    loaded = workspace.listing_if_readable(name)
     etsy_id, _ = remote_ids(workspace, name)
-    if etsy_id is None:
+    if loaded is None or etsy_id is None:
         return None
     if loaded.custom is None:
         return ShopListing(

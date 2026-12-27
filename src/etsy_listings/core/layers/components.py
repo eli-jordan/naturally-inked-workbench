@@ -64,11 +64,6 @@ class UsagesChangedError(ConflictError):
         super().__init__(f"the component is now also used by {names}; reload and try again")
 
 
-class StillUsedError(RefusedError):
-    def __init__(self, image: GalleryImage) -> None:
-        super().__init__(f"{image.listing} image {image.entry} still uses the component")
-
-
 class UnreadableUserError(RefusedError):
     def __init__(self, image: GalleryImage, reason: str) -> None:
         super().__init__(
@@ -205,4 +200,6 @@ def _refuse_losing_copies(
         raise UsagesChangedError(missing)
     for save in rewritten:
         if component_id in components_in(save.layers):
-            raise StillUsedError(save.image)
+            raise RefusedError(
+                f"{save.image.listing} image {save.image.entry} still uses the component"
+            )

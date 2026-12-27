@@ -136,16 +136,6 @@ def test_the_sellers_edited_template_is_used(workspace: Workspace) -> None:
     assert message == "Hey Sam, any thoughts?"
 
 
-def test_a_file_written_for_another_kind_serves_this_one(workspace: Workspace) -> None:
-    custom = _custom(
-        reminder=MessageSource(ref="common-copy/buyer_messages/default-printing-notice.md")
-    )
-
-    message = draft_buyer_message(workspace, "reminder", ORDER, custom=custom)
-
-    assert "printing" in message
-
-
 def _custom(**messages: MessageSource) -> CustomListing:
     return CustomListing(
         questions=[
@@ -159,37 +149,28 @@ def _custom(**messages: MessageSource) -> CustomListing:
     )
 
 
-def test_a_listing_without_its_own_messages_drafts_the_shop_default(workspace: Workspace) -> None:
-    message = draft_buyer_message(workspace, "proof", ORDER, custom=_custom())
+def test_a_listing_can_name_a_file_written_for_another_message(workspace: Workspace) -> None:
+    ref = "common-copy/buyer_messages/default-printing-notice.md"
+    custom = _custom(reminder=MessageSource(ref=ref))
 
-    assert "Western Badge Tee (Black, size L)" in message
+    assert "printing" in draft_buyer_message(workspace, "reminder", ORDER, custom=custom)
+    proof = draft_buyer_message(workspace, "proof", ORDER, custom=custom)
+    assert "Western Badge Tee (Black, size L)" in proof, "the shop default"
 
 
-def test_a_listings_own_text_fills_its_question_placeholders(workspace: Workspace) -> None:
+@pytest.mark.parametrize(
+    ("answers", "message"),
+    [({"name": "BISCUIT"}, "Hi Sam\nThe banner reads BISCUIT."), ({}, "Hi Sam")],
+    ids=["answered", "unanswered"],
+)
+def test_a_listings_own_text_fills_its_question_placeholders_or_drops_the_line(
+    workspace: Workspace, answers: dict[str, str], message: str
+) -> None:
     custom = _custom(proof=MessageSource(text="Hi {buyer_first_name}\nThe banner reads {name}."))
-    values = {**ORDER, "name": "BISCUIT"}
 
-    message = draft_buyer_message(workspace, "proof", values, custom=custom)
+    drafted = draft_buyer_message(workspace, "proof", {**ORDER, **answers}, custom=custom)
 
-    assert message == "Hi Sam\nThe banner reads BISCUIT."
-
-
-def test_a_question_placeholder_without_an_answer_drops_its_line(workspace: Workspace) -> None:
-    custom = _custom(proof=MessageSource(text="Hi {buyer_first_name}\nThe banner reads {name}."))
-
-    message = draft_buyer_message(workspace, "proof", ORDER, custom=custom)
-
-    assert message == "Hi Sam"
-
-
-def test_a_listing_can_name_any_buyer_message_file(workspace: Workspace) -> None:
-    custom = _custom(
-        reminder=MessageSource(ref="common-copy/buyer_messages/default-printing-notice.md")
-    )
-
-    message = draft_buyer_message(workspace, "reminder", ORDER, custom=custom)
-
-    assert "printing" in message
+    assert drafted == message
 
 
 def test_a_placeholder_this_listing_lacks_is_refused(workspace: Workspace) -> None:
@@ -203,20 +184,15 @@ def test_a_photo_question_is_no_placeholder() -> None:
     assert placeholders_for(_custom()) == PLACEHOLDERS | {"name", "badge"}
 
 
-def test_fill_segments_say_which_text_a_placeholder_filled() -> None:
-    filled = fill_segments("Hi {buyer_first_name}!\n{subject_name} is ready.", ORDER)
+def test_fill_segments_say_which_text_a_placeholder_filled_and_count_the_lines_left_out() -> None:
+    template = "Hi {buyer_first_name}!\n\nFor {subject_name}.\n\nBye"
 
-    assert filled.lines[0] == (Segment("Hi "), Segment("Sam", "buyer_first_name"), Segment("!"))
-    assert filled.dropped == 0
+    whole = fill_segments(template, ORDER)
+    short = fill_segments(template, {"buyer_first_name": "Sam"})
 
-
-def test_fill_segments_count_the_lines_left_out() -> None:
-    template = "Hi {buyer_first_name}\n\nFor {subject_name}.\n\nBye"
-
-    filled = fill_segments(template, {"buyer_first_name": "Sam"})
-
-    assert filled.text == "Hi Sam\n\nBye"
-    assert filled.dropped == 1
+    assert whole.lines[0] == (Segment("Hi "), Segment("Sam", "buyer_first_name"), Segment("!"))
+    assert whole.dropped == 0
+    assert (short.text, short.dropped) == ("Hi Sam!\n\nBye", 1)
 
 
 def test_a_workspace_without_the_templates_drafts_from_the_shipped_ones(

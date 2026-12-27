@@ -5,18 +5,14 @@ const BODY =
 
 const EDGE_ON_A_LIGHT_CARD = { stroke: "#000", strokeOpacity: "0.14", strokeWidth: "5" };
 
-export function ShirtThumb({
-  cloth,
-  artwork,
-  className = "block w-[76px] h-auto phone:[.design-strip_&]:w-[52px]",
-}: {
-  cloth: string;
-  artwork: string | null;
-  className?: string;
-}) {
+export function ShirtThumb({ cloth, artwork }: { cloth: string; artwork: string | null }) {
   const shade = useId();
   return (
-    <svg className={className} viewBox="0 0 400 420" aria-hidden="true">
+    <svg
+      className="block w-[76px] h-auto phone:[.design-strip_&]:w-[52px]"
+      viewBox="0 0 400 420"
+      aria-hidden="true"
+    >
       <defs>
         <linearGradient id={shade} x1="0" x2="1" y1="0" y2="1">
           <stop offset="0" stopColor="#fff" stopOpacity="0.14" />

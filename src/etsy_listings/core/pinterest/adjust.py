@@ -12,10 +12,11 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from etsy_listings.core.config.pinterest import PinterestSettings, Shares
 from etsy_listings.core.pinterest.model import REASON_ORDER, Pattern, Pin
+from etsy_listings.core.pinterest.shortlist import largest_remainder
 from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTO
 from etsy_listings.core.workspace.state_kv import KvStore
 from etsy_listings.core.workspace.workspace import Workspace
@@ -48,10 +49,8 @@ _NAMES: Final = {
 }
 
 
-class MixShares(BaseModel):
+class MixShares(BaseModel, extra="forbid", frozen=True):
     """The mix as percentages, so it survives a change of pins per week."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     app_made: int = Field(ge=0, le=100)
     scenes: int = Field(ge=0, le=100)
@@ -64,10 +63,8 @@ class MixShares(BaseModel):
         return self
 
 
-class AutoValues(BaseModel):
+class AutoValues(BaseModel, extra="forbid", frozen=True):
     """``KV_PINTEREST_AUTO``: the latest read-back's automatic balance and mix."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     at: datetime
     clicks: int
@@ -194,26 +191,17 @@ def _reason(per_pin: Mapping[str, float], order: Sequence[str]) -> str:
 def mix_shares(*, scenes: int, videos: int, per_week: int) -> MixShares:
     """The hand-set mix as percentages, largest remainders taking the rounding."""
     counts = {"app_made": per_week - scenes - videos, "scenes": scenes, "videos": videos}
-    return MixShares.model_validate(_largest_remainder(counts, per_week, 100))
+    return MixShares.model_validate(largest_remainder(counts, per_week, 100))
 
 
 def mix_slots(mix: MixShares, per_week: int) -> tuple[int, int]:
     """AI-scene and video slots of ``per_week``; at least one pin a week stays app-made."""
-    slots = _largest_remainder(mix.model_dump(), 100, per_week)
+    slots = largest_remainder(mix.model_dump(), 100, per_week)
     if slots["app_made"] == 0:
         biggest = max(("scenes", "videos"), key=lambda k: slots[k])
         slots[biggest] -= 1
         slots["app_made"] = 1
     return slots["scenes"], slots["videos"]
-
-
-def _largest_remainder(parts: Mapping[str, int], whole: int, into: int) -> dict[str, int]:
-    exact = {k: v * into for k, v in parts.items()}
-    found = {k: v // whole for k, v in exact.items()}
-    by_remainder = sorted(parts, key=lambda k: -(exact[k] % whole))
-    for key in by_remainder[: into - sum(found.values())]:
-        found[key] += 1
-    return found
 
 
 def effective(settings: PinterestSettings, auto: AutoValues | None) -> PinterestSettings:

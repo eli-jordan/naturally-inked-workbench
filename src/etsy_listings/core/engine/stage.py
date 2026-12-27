@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -16,31 +15,24 @@ D = TypeVar("D")
 A = TypeVar("A", bound=BaseModel)
 L = TypeVar("L")
 
-__all__ = ["AnyStage", "Blocked", "Stage", "StageApplyResult", "StageBlockedError"]
+__all__ = ["AnyStage", "Stage", "StageApplyResult", "StageBlockedError"]
 """``StageApplyResult`` is re-exported, not defined here: it lives in ``lock``,
 beside :meth:`~etsy_listings.core.engine.lock.Lockfile.fold`, which is the only
 thing that reads it. A stage still imports it from here, because returning one
 is part of *this* protocol."""
 
 
-@dataclass(frozen=True)
-class Blocked:
-    """``message``'s first line is the consequence in the user's terms; any
-    further lines are the remedy. ``cli.render`` relies on that shape."""
-
-    message: str
-
-
 class StageBlockedError(UserFacingError):
-    pass
+    """A stage that will not run. The message's first line is the consequence in the user's
+    terms; any further lines are the remedy. ``cli.render`` relies on that shape."""
 
 
 class Stage(Protocol[D, A, L]):
     name: str
-    local: bool
+    local: bool = False
     """No remote state: a difference ``read_live`` finds is work to redo, never drift."""
 
-    group: str | None
+    group: str | None = None
     """The stage a reader shows this one under: ``etsy_videos`` is
     ``"etsy_media"``'s, one gallery in two stages. The CLI and the UI group by
     it rather than inferring from a name."""
@@ -56,9 +48,9 @@ class Stage(Protocol[D, A, L]):
     fingerprint leaves its plan out and adding or dropping it never stales a
     review."""
 
-    def desired(self, ctx: RunContext, listing: str, applied: A | None) -> D | Blocked:
-        """Every refusal decidable from config and the last-applied document;
-        one only the live state can prove is ``plan()``'s
+    def desired(self, ctx: RunContext, listing: str, applied: A | None) -> D:
+        """Raises :class:`StageBlockedError` for every refusal decidable from config and the
+        last-applied document; one only the live state can prove is ``plan()``'s
         :meth:`~etsy_listings.core.engine.change.Verdict.refused`."""
         ...
 

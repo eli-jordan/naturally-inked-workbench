@@ -146,18 +146,17 @@ def _staged_rows(workspace: Workspace, session: StagingSession, held: set[str]) 
     """The session's creatable rows, named against the workspace and ``held``, the casefolded
     names a batch's rows already use. Refuses while any row needs a name fixed."""
     reviewed = review(workspace, session)
-    if reviewed.name_problems:
-        count = reviewed.name_problems
+    if count := sum(row.state == "name" for row in reviewed):
         raise ConfirmRefusedError(
             f"Fix {count} {'name' if count == 1 else 'names'} to create the listings."
         )
-    if reviewed.in_batch:
-        count = reviewed.in_batch
+    if count := sum(row.in_batch is not None for row in reviewed):
         raise ConfirmRefusedError(
             f"Remove {count} {'design' if count == 1 else 'designs'} already in this batch "
             "to add the listings."
         )
-    if not reviewed.creatable:
+    creatable = [row for row in reviewed if row.state == "ready"]
+    if not creatable:
         raise ConfirmRefusedError("There is no design here that can become a listing.")
     frozen = FrozenListingTemplate.restore(
         workspace,
@@ -167,10 +166,10 @@ def _staged_rows(workspace: Workspace, session: StagingSession, held: set[str]) 
     )
     _revalidate(frozen, session.listing_template)
     by_id = {row.id: row for row in session.rows}
-    others = {row.name.casefold() for row in reviewed.creatable}
+    others = {row.name.casefold() for row in creatable}
     allocated = set(held)
     rows: list[BatchRow] = []
-    for row in reviewed.creatable:
+    for row in creatable:
         with ListingDocuments(workspace).lock(row.name):
             taken = taken_for(workspace_names(workspace), row.reuse)
             name = allocate(row.name, taken | allocated | (others - {row.name.casefold()}))

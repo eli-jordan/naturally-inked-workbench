@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrderRow } from "../../api/orders";
-import { ordersQuery } from "../../api/queries";
+import { orderPageQuery, ordersQuery } from "../../api/queries";
 import { queryClient } from "../../shell/query";
 import { fakeOrderPage } from "../../test/orderPage";
 import { orderEvent, orderPage, orderRow, serveOrders } from "../../test/orders";
@@ -129,6 +129,18 @@ describe("its people", () => {
     );
   });
 
+  it("show for the keyboard, which reaches everyone", async () => {
+    open(1);
+    const next = await link(/^Next/);
+    act(() => next.focus());
+
+    await userEvent.tab();
+
+    const people = screen.getByRole("list", { name: "Everyone who needs you" });
+    expect(within(people).getByRole("link", { name: /Jo/ })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "1 of 3" })).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("say when a parcel is overdue, and nothing of a date it has met", async () => {
     const late = { ...JO, ship_by: "2026-12-01T12:00:00Z" };
     const sent = { ...late, receipt: 4, shipped_at: "2026-12-01T12:00:00Z" };
@@ -150,7 +162,7 @@ describe("its people", () => {
 
 describe("J and K", () => {
   it("go to the next order and the one before, one a press", async () => {
-    open(1);
+    const { server } = open(1);
     await strip();
 
     await userEvent.keyboard("j");
@@ -159,6 +171,7 @@ describe("J and K", () => {
     await shown(3);
     await userEvent.keyboard("k");
     expect(await shown(2)).toBeInTheDocument();
+    expect(server.sent("GET", "/api/orders")).toHaveLength(1);
   });
 
   it("do nothing at the ends", async () => {
@@ -217,8 +230,30 @@ describe("on a phone", () => {
 });
 
 describe("the page around it", () => {
-  it("shows an order that was read ahead at once, scrolled to its top", async () => {
+  /** A browser puts work that is left for later off until after its next frame, or several. */
+  it.each<[string, () => void]>([
+    ["Next", () => screen.getByRole("link", { name: /^Next/ }).click()],
+    ["a person", () => screen.getByRole("link", { name: /^Marco/ }).click()],
+    ["J", () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "j" }))],
+  ])("shows an order that was read ahead before the press of %s is over", async (_, press) => {
+    open(1);
+    await waitFor(() => expect(queryClient.getQueryData(orderPageQuery(2).queryKey)).toBeDefined());
+
+    press();
+
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("#2");
+  });
+
+  it("shows an order that was read ahead at once, its pictures too, scrolled to its top", async () => {
     const scrolled = vi.spyOn(window, "scrollTo").mockReturnValue();
+    const held: string[] = [];
+    class Picture {
+      set src(address: string) {
+        held.push(address);
+      }
+      decode = () => Promise.resolve();
+    }
+    vi.stubGlobal("Image", Picture);
     const { server, router } = open(1);
     await waitFor(() => expect(server.sent("GET", "/api/orders/2")).toHaveLength(1));
     await act(async () => {});
@@ -229,5 +264,10 @@ describe("the page around it", () => {
     expect(screen.getByRole("heading", { name: "#2" })).toBeInTheDocument();
     expect(scrolled).toHaveBeenCalledWith(0, 0);
     expect(server.sent("GET", "/api/orders/2")).toHaveLength(1);
+    const shown = [...document.images].map((image) => image.getAttribute("src"));
+    const large = shown.filter((address) => /editor/.test(address ?? ""));
+    expect(large).not.toEqual([]);
+    expect(held).toEqual(expect.arrayContaining(large));
+    await waitFor(() => expect(server.sent("GET", "/api/orders/3")).toHaveLength(1));
   });
 });

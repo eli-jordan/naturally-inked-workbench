@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { LineIcon } from "./icons";
 
 /**
  * The app shell's presentational half: design fixtures pass inert navigation
@@ -49,21 +50,14 @@ export function ShellSidebar({
       ) : (
         <div className="mt-auto pt-3 border-t border-t-divider phone:hidden">
           <div className="nav-item nav-item--secondary">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
+            <LineIcon>
               <line x1="4" y1="6" x2="20" y2="6" />
               <circle cx="9" cy="6" r="2" fill="var(--color-surface)" />
               <line x1="4" y1="12" x2="20" y2="12" />
               <circle cx="15" cy="12" r="2" fill="var(--color-surface)" />
               <line x1="4" y1="18" x2="20" y2="18" />
               <circle cx="11" cy="18" r="2" fill="var(--color-surface)" />
-            </svg>
+            </LineIcon>
             Setup
           </div>
         </div>

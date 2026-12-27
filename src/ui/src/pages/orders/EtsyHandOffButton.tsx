@@ -1,5 +1,4 @@
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
-import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { DesktopIcon } from "@phosphor-icons/react/dist/csr/Desktop";
 import { PaperPlaneTiltIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneTilt";
 import type { MouseEvent } from "react";
@@ -12,29 +11,18 @@ const ICON = {
   on_computer: DesktopIcon,
 } as const;
 
-/** The hand-off's button: a link to Etsy's app when it copies on the way, else a button.
- * `compact` is the Orders list's, which says it was pressed on the button itself; without
- * `icon` it shows none until then. */
+/** The hand-off's button: a link to Etsy's app when it copies on the way, else a button. */
 export function EtsyHandOffButton({
   sending,
   className,
   disabled,
-  compact = false,
-  icon = true,
-  title,
 }: {
   sending: EtsyHandOff;
   className: string;
   disabled?: boolean;
-  compact?: boolean;
-  icon?: boolean;
-  title?: string;
 }) {
-  const { handOff, pressed, press, others } = sending;
-  const shown = compact && pressed;
-  const before = icon ? ICON[handOff.how] : null;
-  const Icon = shown ? CheckIcon : before;
-  const label = shown ? handOff.done : handOff.label;
+  const { handOff, press, others } = sending;
+  const Icon = ICON[handOff.how];
   const onClick = (event: MouseEvent) => {
     event.stopPropagation();
     press();
@@ -48,14 +36,14 @@ export function EtsyHandOffButton({
         rel="noreferrer"
         onClick={onClick}
       >
-        {Icon && <Icon aria-hidden="true" />}
-        {label}
+        <Icon aria-hidden="true" />
+        {handOff.label}
       </a>
     );
   return (
-    <button type="button" className={className} disabled={disabled} title={title} onClick={onClick}>
-      {Icon && <Icon aria-hidden="true" />}
-      <Steady text={label} others={others.map((other) => other.label)} />
+    <button type="button" className={className} disabled={disabled} onClick={onClick}>
+      <Icon aria-hidden="true" />
+      <Steady text={handOff.label} others={others.map((other) => other.label)} />
     </button>
   );
 }

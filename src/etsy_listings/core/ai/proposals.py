@@ -6,9 +6,9 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from etsy_listings.core.ai.models import RationaleField, RationaleIntent, SeoProposal, WarningKind
+from etsy_listings.core.ai.models import RationaleField, RationaleIntent, WarningKind
 from etsy_listings.core.workspace.listing_documents import ListingDocuments
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -49,7 +49,7 @@ class SeoProposalSnapshot(BaseModel):
 
 
 class ProposalChoices(BaseModel):
-    """The validated proposal the seller chooses from."""
+    """The validated proposal the seller chooses from. The order of ``tags`` is their rank."""
 
     titles: list[str]
     tags: list[str]
@@ -57,28 +57,6 @@ class ProposalChoices(BaseModel):
     rationale: list[SeoRationaleEntry]
     warnings: list[SeoWarningEntry]
     observed_text: str
-
-    @classmethod
-    def of(cls, proposal: SeoProposal) -> ProposalChoices:
-        return cls(
-            titles=list(proposal.titles),
-            tags=list(proposal.tags),
-            description_leads=list(proposal.description_leads),
-            rationale=[
-                SeoRationaleEntry(
-                    phrase=entry.phrase,
-                    intent=entry.intent,
-                    reason=entry.reason,
-                    used_in=list(entry.used_in),
-                )
-                for entry in proposal.rationale
-            ],
-            warnings=[
-                SeoWarningEntry(message=warning.message, kind=warning.kind)
-                for warning in proposal.warnings
-            ],
-            observed_text=proposal.observed_text,
-        )
 
 
 Resolution = Literal["pending", "accepted", "dismissed"]
@@ -93,9 +71,7 @@ class ProposalResolution(BaseModel):
     lead: Resolution = "pending"
 
 
-class ProposalRecord(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class ProposalRecord(BaseModel, populate_by_name=True):
     schema_version: int = Field(SCHEMA, alias="schema")
     listing: str
     """The listing that wrote it. On a case-insensitive filesystem another
@@ -220,9 +196,7 @@ class ProposalStore:
             conn.execute("DELETE FROM proposals WHERE listing_name = ?", (listing,))
 
 
-class ProposalStaleness(BaseModel):
-    model_config = ConfigDict(use_attribute_docstrings=True)
-
+class ProposalStaleness(BaseModel, use_attribute_docstrings=True):
     is_stale: bool
     reasons: list[str]
     """One per input that moved, in a fixed order, each finishing the

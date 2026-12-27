@@ -18,10 +18,6 @@ const DESKTOP = { width: 220, height: 150 };
 const PHONE = { width: 280, height: 112 };
 const EDGE = 8;
 
-/** The look of the order page's ⋯ popover (`HeadMore`). */
-const GLASS =
-  "more-menu glass rounded-[26px] p-[6px] gap-0 [border:0] [&_[role=menuitem]]:min-h-[48px] [&_[role=menuitem]]:gap-3 [&_[role=menuitem]]:rounded-[20px] [&_[role=menuitem]]:px-3 [&_[role=menuitem]]:py-0 [&_[role=menuitem]]:text-base [&_[role=menuitem]]:text-ink-muted [&_[role=menuitem]]:active:bg-(--glass-fill-strong) [&_svg]:size-[22px]";
-
 /** Opens the order on Etsy or in Printify: their apps on a phone, new tabs on the desktop.
  * `onClose` should be stable. */
 export function OrderMenu({ menu, onClose }: { menu: OpenOrderMenu; onClose: () => void }) {
@@ -63,7 +59,7 @@ export function OrderMenu({ menu, onClose }: { menu: OpenOrderMenu; onClose: () 
         onKeyDown={moveFocus}
       >
         <Menu
-          className={phone ? GLASS : ""}
+          className={phone ? "more-menu glass" : ""}
           label={name}
           origin={`${x - left}px ${above ? "100%" : "0"}`}
         >

@@ -10,7 +10,7 @@ from typing import Literal
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.plan import PlannedRun
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.engine.stages.render import (
     ImageWork,
     RenderApplied,
@@ -27,9 +27,7 @@ def _never_stop() -> bool:
 
 def needs_preview(planned: PlannedRun) -> bool:
     render_state = next((s for s in planned.states if s.stage.name == RenderStage.name), None)
-    if render_state is None or isinstance(render_state.desired, Blocked):
-        return False
-    snapshot = render_state.stage_plan.snapshot
+    snapshot = render_state.stage_plan.snapshot if render_state is not None else None
     if not isinstance(snapshot, RenderSnapshot):
         return False
     items: tuple[RenderSceneSnapshot | RenderLayerSnapshot, ...] = (
@@ -47,7 +45,7 @@ def render_pending(
     on_ready: Callable[[ImageWork], None],
 ) -> None:
     render_state = next((s for s in planned.states if s.stage.name == RenderStage.name), None)
-    if render_state is None or isinstance(render_state.desired, Blocked):
+    if render_state is None or render_state.stage_plan.blocked is not None:
         return
     if not isinstance(render_state.stage, RenderStage):
         return
@@ -73,8 +71,9 @@ def lookup_preview(
     the plan's own scenes, never build a path."""
     lock = Lockfile.read(ctx.workspace.lock_file(listing))
     applied = lock.parse_applied_for("render", RenderApplied) if lock is not None else None
-    desired = RenderStage().desired(ctx, listing, applied)
-    if isinstance(desired, Blocked):
+    try:
+        desired = RenderStage().desired(ctx, listing, applied)
+    except StageBlockedError:
         return PreviewLookup(miss="blocked")
     work = next((w for w in desired.works if w.template == template and w.colour == colour), None)
     if work is None:

@@ -1,26 +1,48 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, fields, is_dataclass
+from functools import singledispatch
+from pathlib import PurePath
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, PlainSerializer
 
 from etsy_listings.core.config.money import Money
+
+
+@singledispatch
+def _served(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return {part.name: _served(getattr(value, part.name)) for part in fields(value)}
+    return value
+
+
+_served.register(Money, str)
+_served.register(PurePath, PurePath.as_posix)
+_served.register(tuple, lambda value: [_served(item) for item in value])
+_served.register(list, lambda value: [_served(item) for item in value])
+_served.register(dict, lambda value: {key: _served(item) for key, item in value.items()})
+
+Value = Annotated[Any, PlainSerializer(_served)]
+"""Whatever a field holds. At any depth, the API serves a price as its text and a path with
+forward slashes."""
 
 
 @dataclass(frozen=True)
 class FieldChange:
     path: str
-    before: Any
-    after: Any
+    before: Value
+    after: Value
+    kind: Literal["field"] = "field"
 
 
 @dataclass(frozen=True)
 class ListChange:
     path: str
-    added: tuple[Any, ...]
-    removed: tuple[Any, ...]
+    added: tuple[Value, ...]
+    removed: tuple[Value, ...]
     reordered: bool = False
+    kind: Literal["list"] = "list"
 
 
 @dataclass(frozen=True)
@@ -29,6 +51,7 @@ class PriceChange:
     before: Money
     after: Money
     color: str | None = None
+    kind: Literal["price"] = "price"
 
 
 @dataclass(frozen=True)
@@ -38,20 +61,23 @@ class MediaChange:
     rank: int
     before: str | None
     after: str | None
+    kind: Literal["media"] = "media"
 
 
 @dataclass(frozen=True)
 class Drift:
     path: str
-    last_applied: Any
-    live: Any
+    last_applied: Value
+    live: Value
     last_applied_label: str | None = None
     live_label: str | None = None
     """ADR-0038: a human name for ``last_applied``/``live``'s raw id, from the
     shop catalog already resolved this run, so ``plan()`` stays pure."""
 
 
-Change = FieldChange | ListChange | PriceChange | MediaChange
+Change = Annotated[
+    FieldChange | ListChange | PriceChange | MediaChange, Field(discriminator="kind")
+]
 
 
 def scalar(path: str, desired: Any, applied: Any) -> FieldChange | None:
@@ -96,29 +122,31 @@ class Action:
     """
 
     description: str
-    inputs: tuple[str, ...] = field(default_factory=tuple)
-    outputs: tuple[str, ...] = field(default_factory=tuple)
-    missing_outputs: tuple[str, ...] = field(default_factory=tuple)
+    inputs: tuple[str, ...] = ()
+    outputs: tuple[str, ...] = ()
+    missing_outputs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class StageIdle:
-    pass
+    type: Literal["idle"] = "idle"
 
 
 @dataclass(frozen=True)
 class StageWork:
     reason: str
-    changes: tuple[Change, ...] = field(default_factory=tuple)
-    actions: tuple[Action, ...] = field(default_factory=tuple)
+    changes: tuple[Change, ...] = ()
+    actions: tuple[Action, ...] = ()
+    type: Literal["work"] = "work"
 
 
 @dataclass(frozen=True)
 class StageBlocked:
     message: str
+    type: Literal["blocked"] = "blocked"
 
 
-StageOutcome = StageIdle | StageWork | StageBlocked
+StageOutcome = Annotated[StageIdle | StageWork | StageBlocked, Field(discriminator="type")]
 """The only three answers a stage can give. The union is the stored truth; the
 properties on :class:`Verdict` and :class:`StagePlan` are views of it."""
 
@@ -148,7 +176,7 @@ class Verdict(_OutcomeView):
     """What a stage's ``plan()`` decided, before the engine says whose it is."""
 
     outcome: StageOutcome
-    drift: tuple[Drift, ...] = field(default_factory=tuple)
+    drift: tuple[Drift, ...] = ()
 
     @classmethod
     def no_work(cls, *, drift: tuple[Drift, ...] = ()) -> Verdict:
@@ -172,6 +200,22 @@ class Verdict(_OutcomeView):
             drift=drift,
         )
 
+    @classmethod
+    def reconcile(
+        cls,
+        *,
+        edited: str | None,
+        drifted: str,
+        changes: tuple[Change, ...] = (),
+        drift: tuple[Drift, ...] = (),
+        actions: tuple[Action, ...] = (),
+    ) -> Verdict:
+        """Works for an edit, then for a live side that no longer holds what was written.
+        ``edited`` is the reason, or ``None`` when nothing was edited."""
+        if edited is not None:
+            return cls.work(edited, changes=changes, drift=drift, actions=actions)
+        return cls.work(drifted, drift=drift, actions=actions) if drift else cls.no_work()
+
     @property
     def refusal(self) -> str | None:
         return self.outcome.message if isinstance(self.outcome, StageBlocked) else None
@@ -186,7 +230,7 @@ fingerprint leaves out."""
 class StagePlan(_OutcomeView):
     stage: str
     outcome: StageOutcome
-    drift: tuple[Drift, ...] = field(default_factory=tuple)
+    drift: tuple[Drift, ...] = ()
     snapshot: BaseModel | None = field(default=None, metadata=UNHASHED)
     group: str | None = None
     """``Stage.group``, stamped by the engine like ``stage``."""

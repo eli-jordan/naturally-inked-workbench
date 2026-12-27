@@ -17,7 +17,6 @@ from etsy_listings.core.clients.etsy.listings import (
     VIDEO_SLOTS,
     AttributeWrite,
     DraftListing,
-    EtsyCustomListingClient,
     EtsyListingClient,
     ImageUpload,
     InventoryWrite,
@@ -49,7 +48,6 @@ from etsy_listings.core.clients.etsy.models import (
     VariationImageLink,
 )
 from etsy_listings.core.clients.etsy.personalization import (
-    EtsyPersonalizationClient,
     PersonalizationOption,
     PersonalizationQuestion,
     PersonalizationRefusedError,
@@ -62,7 +60,7 @@ from etsy_listings.core.clients.etsy.receipts import (
     ShipmentRequest,
 )
 from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient, ShopReview
-from etsy_listings.core.clients.etsy.shops import EtsyShopClient, ShopMetadataClient
+from etsy_listings.core.clients.etsy.shops import EtsyShopClient, ShopMetadata
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.config.media import MAX_IMAGES
 
@@ -92,7 +90,7 @@ def _videos_after(
 DAY_SECONDS = 24 * 60 * 60
 
 
-class _FakeShopMetadata(ShopMetadataClient):
+class _FakeShopMetadata(ShopMetadata):
     _sections: list[ShopSection]
     _policies: list[ReturnPolicy]
     section_calls: int
@@ -218,9 +216,7 @@ def _linked_refusal(inventory: InventoryWrite) -> str | None:
     return None
 
 
-class FakeEtsyListingClient(
-    _FakeShopMetadata, EtsyListingClient, EtsyPersonalizationClient, EtsyCustomListingClient
-):
+class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
     """Where Etsy's behaviour was never measured, the fake refuses with a
     :class:`ValueError` naming the gap rather than guessing, so a stage that
     comes to depend on unmeasured behaviour finds out in a test.
@@ -726,6 +722,9 @@ class FakeEtsyReceiptClient(EtsyReceiptClient):
     def seed_receipt(self, shop_id: int, receipt: Receipt) -> None:
         self._receipts[(shop_id, receipt.receipt_id)] = receipt
 
+    def held(self, shop_id: int) -> list[Receipt]:
+        return [receipt for (shop, _), receipt in self._receipts.items() if shop == shop_id]
+
     def seed_user(self, user_id: int, *, first_name: str, last_name: str = "") -> None:
         full = f"{first_name} {last_name}".strip()
         self._names[user_id] = AccountName(first=first_name, full=full)
@@ -736,19 +735,15 @@ class FakeEtsyReceiptClient(EtsyReceiptClient):
     @override
     def receipts_changed_since(self, shop_id: int, since: int) -> list[Receipt]:
         """Newest first, as Etsy lists them; ``since`` is inclusive."""
-        changed = [
-            receipt
-            for (shop, _), receipt in self._receipts.items()
-            if shop == shop_id and (receipt.updated_timestamp or 0) >= since
-        ]
+        changed = [r for r in self.held(shop_id) if (r.updated_timestamp or 0) >= since]
         return sorted(changed, key=lambda r: r.created_timestamp or 0, reverse=True)
 
     @override
     def get_receipt(self, shop_id: int, receipt_id: int) -> Receipt:
-        receipt = self._receipts.get((shop_id, receipt_id))
-        if receipt is None:
-            raise EtsyApiError(404, error=RECEIPT_NOT_FOUND)
-        return receipt
+        for receipt in self.held(shop_id):
+            if receipt.receipt_id == receipt_id:
+                return receipt
+        raise EtsyApiError(404, error=RECEIPT_NOT_FOUND)
 
     @override
     def buyer_name(self, user_id: int) -> AccountName:
@@ -768,7 +763,7 @@ class FakeEtsyReceiptClient(EtsyReceiptClient):
             at=int(self._clock()),
             shipping_id=self._next_shipment_id,
         )
-        self._receipts[(shop_id, receipt_id)] = receipt
+        self.seed_receipt(shop_id, receipt)
         self.shipments_sent.append((receipt_id, shipment))
         return receipt
 
@@ -805,11 +800,6 @@ def market_listing(listing_id: int, **fields: Any) -> MarketListing:
         "original_creation_timestamp": 1_700_000_000,
     }
     return MarketListing(listing_id=listing_id, **(defaults | fields))
-
-
-def rate_limited() -> EtsyApiError:
-    """What the real client raises once a 429 has outlasted the retries."""
-    return EtsyApiError(429, error="You have exceeded your quota")
 
 
 def server_error(status: int = 503) -> EtsyApiError:

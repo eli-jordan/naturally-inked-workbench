@@ -41,7 +41,7 @@ from etsy_listings.core.ai.market_queries import default_market_queries_prompt_t
 from etsy_listings.core.ai.prompt import default_seo_prompt_text
 from etsy_listings.core.ai.providers import AiProvider
 from etsy_listings.core.application.dependencies import DEFAULT_CLIENTS
-from etsy_listings.core.clients.etsy import HttpEtsyListingClient
+from etsy_listings.core.clients.etsy import EtsyListingClient
 from etsy_listings.core.clients.printify import PrintifyClient
 from etsy_listings.core.engine.context import EventSink, RunContext
 from etsy_listings.core.engine.lock import Lockfile
@@ -72,7 +72,7 @@ AI_SECONDS = 240.0
 def workspace(
     tmp_path: Path,
     credentials_workspace: Workspace,
-    etsy_client: HttpEtsyListingClient,
+    etsy_client: EtsyListingClient,
     prerequisite_missing: PrerequisiteMissing,
 ) -> Workspace:
     root = tmp_path / "workspace"
@@ -151,7 +151,7 @@ def _row(client: TestClient, batch_id: str) -> dict[str, Any]:
 
 
 def test_a_batch_created_listing_deploys_and_its_proposal_goes(
-    client: TestClient, workspace: Workspace, etsy_client: HttpEtsyListingClient
+    client: TestClient, workspace: Workspace, etsy_client: EtsyListingClient
 ) -> None:
     # The fixture listing, saved as a listing template (PR 1).
     saved = _ok(

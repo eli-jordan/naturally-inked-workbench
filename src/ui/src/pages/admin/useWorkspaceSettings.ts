@@ -8,33 +8,46 @@ import {
   type SetUpOutcome,
   setUpBackup,
 } from "../../api/backup";
-import { getSettings, saveSettings, type SettingsChanges } from "../../api/workspaceSettings";
-import { type SettingsFile, useSettingsFile } from "../../hooks/useSettingsFile";
+import {
+  getSettings,
+  saveSettings,
+  type SettingsChanges,
+  type WorkspaceSettings,
+} from "../../api/workspaceSettings";
+import { type DocumentSpec, useDocument } from "../../hooks/useDocument";
 
-const SETTINGS_FILE = {
+const amount = (value: string | number | null | undefined) =>
+  value == null ? null : Number(value);
+
+const SETTINGS_FILE: DocumentSpec<WorkspaceSettings, SettingsChanges> = {
   key: ["admin-settings"],
   // Resolved at call time, so a reload reads whatever `getSettings` is then.
   load: () => getSettings(),
-  send: (revision: string, changes: SettingsChanges) =>
+  send: (revision, changes) =>
     saveSettings(revision, changes).then((outcome) =>
-      outcome.kind === "saved" ? { kind: "saved" as const, file: outcome.settings } : outcome,
+      outcome.kind === "saved" ? { kind: "saved", file: outcome.settings } : outcome,
     ),
+  values: ({ custom_designs: custom, ...file }) => ({
+    ...file,
+    custom_designs: {
+      ...custom,
+      extra_revision_price: amount(custom.extra_revision_price),
+      design_runs: { max_concurrent: 10, timeout_minutes: 20, ...custom.design_runs },
+      budget: { max_generations: 8, max_spend: "0.60", ...custom.budget },
+    },
+  }),
   readFailed: "Could not read settings.yaml",
   saveFailed: "Could not save settings.yaml",
-} satisfies SettingsFile<Awaited<ReturnType<typeof getSettings>>, SettingsChanges>;
+};
 
 export type RepositoryAction =
   | { kind: "create"; body: Omit<NewRepository, "revision"> }
   | { kind: "connect"; body: Omit<ConnectRepository, "revision"> };
 
 export function useWorkspaceSettings() {
-  const file = useSettingsFile(SETTINGS_FILE);
-  const { save, writeOutside, reload } = file;
+  const file = useDocument(SETTINGS_FILE);
+  const { writeOutside, reload } = file;
 
-  const confirmSave = useCallback(
-    (changes: SettingsChanges) => save(changes, { retain: false }),
-    [save],
-  );
   const outsideQueue = useCallback(
     (send: (revision: string) => Promise<SetUpOutcome>) =>
       writeOutside(async (revision) => {
@@ -59,13 +72,5 @@ export function useWorkspaceSettings() {
     [outsideQueue],
   );
 
-  return {
-    ...file,
-    settings: file.file,
-    fieldErrors: file.fieldErrors as Record<string, string>,
-    save: file.queueSave,
-    setUp,
-    replaceRepository,
-    confirmSave,
-  };
+  return { ...file, settings: file.file, setUp, replaceRepository };
 }

@@ -15,7 +15,7 @@ import { StatusTag } from "../../components/StatusTag";
 import { HeadMore } from "../../components/ui/HeadMore";
 import { errorMessage } from "../../errors";
 import { galleryPicture } from "../../media";
-import { GlassDetail, KICKER, PANEL } from "../../phone/GlassDetail";
+import { GlassDetail, PANEL } from "../../phone/GlassDetail";
 import { type CardTint, ListCard, ListCards, type SwipeAction } from "../../phone/ListCard";
 import type { EtsySectionSummary, ListingSummary } from "../../types";
 import { BatchDeployButton, BatchRunStatus } from "../batchDeploy/BatchDeployReviewedButton";
@@ -33,7 +33,6 @@ import {
   isRetryable,
   type Kind,
   rowThumbnail,
-  waitsForReview,
 } from "./rowKinds";
 import { Count } from "./ui";
 
@@ -169,7 +168,7 @@ function BatchSection({
   const extra = current.filter((title) => title && !titles.includes(title));
   return (
     <div className={`${PANEL} flex-row! items-center gap-3`}>
-      <span className={`${KICKER} flex-none`}>Shop section</span>
+      <span className="eyebrow flex-none">Shop section</span>
       {sections === null ? (
         <span className="min-w-0 flex-1">{value === MIXED ? "Mixed" : value || "—"}</span>
       ) : (
@@ -401,17 +400,11 @@ export function BatchGlass(props: BatchGlassProps) {
       </HeadMore>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className={KICKER}>Batch</div>
+          <div className="eyebrow">Batch</div>
           {props.title}
         </div>
         <div className="flex-none pt-[18px]">
-          <BatchDeployButton
-            batchId={batch.id}
-            deployable={batch.rows.filter((row) => row.deployable).length}
-            onError={props.onError}
-            compact
-            isNext={!batch.rows.some(waitsForReview)}
-          />
+          <BatchDeployButton batch={batch} onError={props.onError} compact />
         </div>
       </div>
       <ReviewLink batch={batch.id} rows={batch.rows} />

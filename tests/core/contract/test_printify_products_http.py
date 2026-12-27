@@ -11,15 +11,18 @@ our five), and an unused placeholder arrives empty rather than absent.
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
 
-from etsy_listings.core.clients.printify import HttpPrintifyClient
+from etsy_listings.core.clients.printify import PrintifyClient
 from etsy_listings.core.clients.printify.models import (
     PlacedImage,
     Placeholder,
     PrintAreaSpec,
+    Product,
     ProductSpec,
 )
 from etsy_listings.core.clients.printify.products import PRODUCTS_PAGE_SIZE
@@ -48,8 +51,19 @@ WRONG_SHOP = _validation_failed(
 OTHER_VALIDATION = _validation_failed(8251, "something else entirely")
 
 
-def _client(handler) -> HttpPrintifyClient:
-    return HttpPrintifyClient(transport(handler, policy=INSTANT))
+SYNC_FLAGS = {
+    "title": False,
+    "description": False,
+    "images": False,
+    "variants": True,
+    "tags": False,
+    "keyFeatures": False,
+    "shipping_template": False,
+}
+
+
+def _client(handler) -> PrintifyClient:
+    return PrintifyClient(transport(handler, policy=INSTANT))
 
 
 SPEC = ProductSpec(
@@ -70,20 +84,9 @@ SPEC = ProductSpec(
 # ------------------------------------------------------------------- uploads
 
 
-def test_an_upload_sends_base64_contents_and_returns_the_id() -> None:
-    seen = Recorder({"id": UPLOAD_ID, "file_name": "d.png", "width": 4200, "height": 4800})
-
-    upload = _client(seen).upload_image("d.png", b"\x89PNG-bytes")
-
-    assert seen.path == "/v1/uploads/images.json"
-    assert base64.b64decode(seen.body["contents"]) == b"\x89PNG-bytes"
-    assert upload.id == UPLOAD_ID
-    assert (upload.width, upload.height) == (4200, 4800)
-
-
-def test_an_upload_names_the_url_an_order_s_print_area_points_at() -> None:
-    """Printify's upload properties list ``preview_url``; a custom order's print area names
-    it, so Printify fetches the file from its own storage (spike 3)."""
+def test_an_upload_sends_base64_contents_and_returns_the_id_and_its_url() -> None:
+    """A custom order's print area names ``preview_url``, so Printify fetches the file from
+    its own storage (spike 3)."""
     preview = "https://images-api.printify.com/preview/6a9ffd8a2c8e5a0d3f1b0c11.png"
     seen = Recorder(
         {
@@ -98,114 +101,97 @@ def test_an_upload_names_the_url_an_order_s_print_area_points_at() -> None:
         }
     )
 
-    assert _client(seen).upload_image("print.png", b"PNG-bytes").preview_url == preview
+    upload = _client(seen).upload_image("print.png", b"\x89PNG-bytes")
+
+    assert seen.sent == [("POST", "/v1/uploads/images.json")]
+    assert seen.body["file_name"] == "print.png"
+    assert base64.b64decode(seen.body["contents"]) == b"\x89PNG-bytes"
+    assert (upload.id, upload.width, upload.height) == (UPLOAD_ID, 4500, 5400)
+    assert upload.preview_url == preview
 
 
 # ---------------------------------------------------------------- create/read
 
 
-def test_create_posts_to_the_shop_and_returns_the_product() -> None:
+def test_a_product_is_created_hidden_with_only_its_own_variants_each_priced() -> None:
+    """On create, `print_areas.variant_ids` covers the variants being created; on
+    update it must cover every variant the product has. A variant entry is never
+    partial: `{id, is_enabled}` alone is a 400 (docs/research/api-findings.md).
+    `visible` is writable despite the reference marking it read-only, and a product
+    that has not been reviewed has no business being visible."""
     seen = Recorder(PRODUCT_PAYLOAD)
 
     product = _client(seen).create_product(SHOP_ID, SPEC)
 
-    assert (seen.method, seen.path) == ("POST", f"/v1/shops/{SHOP_ID}/products.json")
-    assert product.id == PRODUCT_ID
-
-
-def test_a_create_body_lists_only_the_variants_being_created() -> None:
-    """On create, `print_areas.variant_ids` covers the variants being created.
-    On update it must cover every variant the product has -- the same payload
-    is rejected as an update of the product it made (docs/research/api-findings.md)."""
-    seen = Recorder(PRODUCT_PAYLOAD)
-
-    _client(seen).create_product(SHOP_ID, SPEC)
-
+    assert seen.sent == [("POST", f"/v1/shops/{SHOP_ID}/products.json")]
     assert seen.body["print_areas"][0]["variant_ids"] == [73196, 73200]
-    assert [v["id"] for v in seen.body["variants"]] == [73196, 73200]
-
-
-def test_every_variant_in_the_body_carries_a_price() -> None:
-    """Measured: `{id, is_enabled}` alone is a 400. A variant entry is never
-    partial, not even one being switched off."""
-    seen = Recorder(PRODUCT_PAYLOAD)
-
-    _client(seen).create_product(SHOP_ID, SPEC)
-
-    assert all("price" in v for v in seen.body["variants"])
-
-
-def test_a_created_product_is_hidden() -> None:
-    """`visible` is writable despite the reference marking it read-only. A
-    product that has not been reviewed has no business being visible."""
-    seen = Recorder(PRODUCT_PAYLOAD)
-
-    _client(seen).create_product(SHOP_ID, SPEC)
-
+    assert [(v["id"], v["price"]) for v in seen.body["variants"]] == [
+        (73196, 29900),
+        (73200, 29900),
+    ]
     assert seen.body["visible"] is False
+    assert product.id == PRODUCT_ID
 
 
 @pytest.mark.parametrize(
     "response",
     [
-        # Deleted in Printify's UI between runs is a normal thing to happen, and it means
-        # "create one", not "crash".
+        # Deleted in Printify's UI between runs, or by a retract that then failed because the
+        # Etsy draft survived: "create one" and "already deleted", not "crash".
         pytest.param(NOT_FOUND, id="gone"),
         # Reconnecting a store gives the account a new shop id, and the lockfile still
         # names the product the old one held. Printify answers that with a `400`/8104
         # rather than a `404`, so catching only `404` turns an ordinary re-point into a
-        # failed `plan` instead of a re-create.
+        # failed `plan` or a stuck retract.
         pytest.param(WRONG_SHOP, id="another-shop"),
     ],
 )
-def test_get_product_returns_none_for_a_product_this_shop_does_not_have(
+def test_a_product_this_shop_does_not_have_reads_as_none_and_deletes_quietly(
     response: httpx.Response,
 ) -> None:
-    assert _client(Recorder(response)).get_product(SHOP_ID, PRODUCT_ID) is None
+    client = _client(Recorder(response))
+    assert client.get_product(SHOP_ID, PRODUCT_ID) is None
+    client.delete_product(SHOP_ID, PRODUCT_ID)
 
 
-def test_get_product_still_raises_for_a_validation_error_that_is_not_the_wrong_shop() -> None:
+def test_a_validation_error_that_is_not_the_wrong_shop_still_raises() -> None:
     """The 8104 branch is a named code, not "any 400" -- otherwise a genuine
     bad request reads as "no product" and silently becomes a create."""
+    client = _client(Recorder(OTHER_VALIDATION))
     with pytest.raises(PrintifyApiError):
-        _client(Recorder(OTHER_VALIDATION)).get_product(SHOP_ID, PRODUCT_ID)
+        client.get_product(SHOP_ID, PRODUCT_ID)
+    with pytest.raises(PrintifyApiError):
+        client.delete_product(SHOP_ID, PRODUCT_ID)
 
 
 # ------------------------------------------------------------ the projection
 
 
-def _product():
-    product = _client(Recorder(PRODUCT_PAYLOAD)).get_product(SHOP_ID, PRODUCT_ID)
+def _product(**changes: Any) -> Product:
+    product = _client(Recorder({**PRODUCT_PAYLOAD, **changes})).get_product(SHOP_ID, PRODUCT_ID)
     assert product is not None
     return product
 
 
-def test_only_enabled_variants_survive_the_projection() -> None:
-    """The product returns the whole blueprint matrix -- 238 for a product
-    created with 6. Comparing that against desired is a diff of 238 against 6,
-    forever."""
-    assert _product().enabled_variants() == {73196: 29900, 73200: 29900}
+def test_a_product_is_projected_to_what_we_set() -> None:
+    """The product returns the whole blueprint matrix (238 variants for a product
+    created with 6), fourteen fields for the five placed on an image, including an
+    `imageId` distinct from the upload id, and an empty `back` nobody placed anything
+    in. Comparing any of it is a permanent spurious diff."""
+    product = _product()
 
-
-def test_the_placement_is_projected_to_the_five_fields_we_set() -> None:
-    """We send five; fourteen come back, including an `imageId` distinct from
-    the upload id. Comparing all of them is a permanent spurious diff."""
-    placed = _product().print_areas[0].placeholders[0].images[0]
-    assert placed.model_dump() == {"id": UPLOAD_ID, "x": 0.5, "y": 0.5, "scale": 1.0, "angle": 0}
-
-
-def test_an_empty_placeholder_is_dropped_from_the_projection() -> None:
-    """We send `front`; `back` comes back with `images: []`. A placeholder we
-    never placed anything in is not a difference."""
-    assert [p.position for p in _product().print_areas[0].placeholders] == ["front"]
-
-
-def test_visible_is_kept_as_a_tripwire() -> None:
-    assert _product().visible is False
-
-
-def test_external_is_absent_rather_than_null_before_a_publish() -> None:
-    assert _product().external is None
+    assert product.enabled_variants() == {73196: 29900, 73200: 29900}
+    [front] = product.print_areas[0].placeholders
+    assert front.position == "front"
+    assert front.images[0].model_dump() == {
+        "id": UPLOAD_ID,
+        "x": 0.5,
+        "y": 0.5,
+        "scale": 1.0,
+        "angle": 0,
+    }
+    assert product.visible is False, "kept as a tripwire"
+    assert product.external is None, "absent rather than null before a publish"
 
 
 # ----------------------------------------------------------------- the update
@@ -222,13 +208,19 @@ def _update(spec: ProductSpec, payload: dict = PRODUCT_PAYLOAD) -> dict:
     return seen.body
 
 
-def test_an_update_covers_every_variant_the_product_has() -> None:
-    """The coverage rule. The union across all print_areas must name all 238
-    or Printify answers 400 code 8251 -- which is why an update has to read
-    the product before it can write it."""
-    body = _update(SPEC)
+def test_an_update_covers_every_variant_the_print_areas_name_and_no_other() -> None:
+    """The union across all print_areas must name all 238 or Printify answers 400 code
+    8251 -- which is why an update has to read the product before it can write it.
+    Measured on 2026-11-23: an older product's `variants` listed 399 while its print
+    areas named 238. The other 161 were unavailable and disabled, and naming them got
+    the same 400."""
+    disabled = PRODUCT_PAYLOAD["variants"][2]
+    discontinued = {**disabled, "id": 88888, "is_available": False}
+    older = {**PRODUCT_PAYLOAD, "variants": [*PRODUCT_PAYLOAD["variants"], discontinued]}
 
-    assert set(body["print_areas"][0]["variant_ids"]) == {73196, 73200, 99999}
+    for payload in (PRODUCT_PAYLOAD, older):
+        body = _update(SPEC, payload)
+        assert set(body["print_areas"][0]["variant_ids"]) == {73196, 73200, 99999}
 
 
 def test_coverage_widens_only_the_last_print_area_so_the_ink_split_survives() -> None:
@@ -245,20 +237,6 @@ def test_coverage_widens_only_the_last_print_area_so_the_ink_split_survives() ->
     body = _update(split)
 
     assert [area["variant_ids"] for area in body["print_areas"]] == [[73196], [73200, 99999]]
-
-
-def test_an_update_leaves_out_variants_the_print_areas_never_named() -> None:
-    """Measured on 2026-11-23: an older product's `variants` listed 399 while
-    its print areas named 238. The other 161 were unavailable and disabled, and
-    naming them got 400 code 8251; the 238 alone was accepted. The print areas
-    say which variants the product has, not the variant list."""
-    disabled = PRODUCT_PAYLOAD["variants"][2]
-    discontinued = {**disabled, "id": 88888, "is_available": False}
-    payload = {**PRODUCT_PAYLOAD, "variants": [*PRODUCT_PAYLOAD["variants"], discontinued]}
-
-    body = _update(SPEC, payload)
-
-    assert set(body["print_areas"][0]["variant_ids"]) == {73196, 73200, 99999}
 
 
 def test_an_update_disables_what_the_spec_dropped() -> None:
@@ -280,66 +258,34 @@ def _page(products: list[dict], *, page: int = 1, last: int = 1) -> dict:
     return {"current_page": page, "last_page": last, "per_page": 50, "data": products}
 
 
+def _find(handler, *, description: str = "A retro sunset.") -> str | None:
+    return _client(handler).find_product_by_copy(
+        SHOP_ID, title="Take A Hike Tee", description=description
+    )
+
+
 @pytest.mark.parametrize(
-    ("products", "title", "description", "found"),
+    ("product", "description", "found"),
     [
         # ADR-0023. There is no natural key and no filter -- `title`, `search` and `sku`
         # are all accepted and ignored -- so the match is client-side.
-        pytest.param(
-            [PRODUCT_PAYLOAD],
-            "Take A Hike Tee",
-            "A retro sunset.",
-            PRODUCT_ID,
-            id="test_the_walk_finds_a_product_matching_title_and_description",
-        ),
-        pytest.param(
-            [PRODUCT_PAYLOAD],
-            "Something Else",
-            "A retro sunset.",
-            None,
-            id="test_the_walk_returns_none_when_nothing_matches",
-        ),
+        ({}, "A retro sunset.", PRODUCT_ID),
+        ({"title": "Something Else"}, "A retro sunset.", None),
         # Title alone would collide across a shop selling the same design on two garments.
-        pytest.param(
-            [PRODUCT_PAYLOAD],
-            "Take A Hike Tee",
-            "Different.",
-            None,
-            id="test_the_description_has_to_match_too",
-        ),
+        ({}, "Different.", None),
         # `is_deleted` products stay in the list. Adopting one would bind the lockfile to
         # a product that cannot be updated.
-        pytest.param(
-            [{**PRODUCT_PAYLOAD, "is_deleted": True}],
-            "Take A Hike Tee",
-            "A retro sunset.",
-            None,
-            id="test_a_deleted_product_is_not_a_match",
-        ),
+        ({"is_deleted": True}, "A retro sunset.", None),
     ],
+    ids=["a match", "another title", "another description", "deleted"],
 )
 def test_the_duplicate_walk_matches_on_copy(
-    products: list[dict], title: str, description: str, found: str | None
+    product: dict[str, Any], description: str, found: str | None
 ) -> None:
-    seen = Recorder(_page(products))
+    seen = Recorder(_page([{**PRODUCT_PAYLOAD, **product}]))
 
-    assert _client(seen).find_product_by_copy(SHOP_ID, title=title, description=description) == (
-        found
-    )
-
-
-def test_the_walk_follows_every_page() -> None:
-    seen = Recorder(
-        _page([{**PRODUCT_PAYLOAD, "id": "other", "title": "Other"}], page=1, last=2),
-        _page([PRODUCT_PAYLOAD], page=2, last=2),
-    )
-
-    found = _client(seen).find_product_by_copy(
-        SHOP_ID, title="Take A Hike Tee", description="A retro sunset."
-    )
-
-    assert found == PRODUCT_ID
-    assert [r.url.params.get("page", "1") for r in seen.requests] == ["1", "2"]
+    assert _find(seen, description=description) == found
+    assert seen.calls == 1, "it stops at the last page"
 
 
 def test_the_walk_pages_a_server_that_honours_page_and_limit() -> None:
@@ -364,83 +310,51 @@ def test_the_walk_pages_a_server_that_honours_page_and_limit() -> None:
         last = -(-len(shop) // limit)
         return httpx.Response(200, json=_page(data, page=page, last=last))
 
-    found = _client(handler).find_product_by_copy(
-        SHOP_ID, title="Take A Hike Tee", description="A retro sunset."
-    )
-
-    assert found == PRODUCT_ID
+    assert _find(handler) == PRODUCT_ID
     assert served == [
         (1, [product["id"] for product in others]),
         (2, [PRODUCT_ID]),
     ]
 
 
-def test_the_walk_stops_at_the_last_page_rather_than_looping() -> None:
-    seen = Recorder(_page([]))
-
-    assert _client(seen).find_product_by_copy(SHOP_ID, title="x", description="y") is None
-    assert seen.calls == 1
-
-
-def test_delete_removes_the_product() -> None:
-    seen = Recorder({})
-
-    _client(seen).delete_product(SHOP_ID, PRODUCT_ID)
-
-    assert (seen.method, seen.path) == ("DELETE", f"{PRODUCT}.json")
-
-
 @pytest.mark.parametrize(
-    "response",
+    ("call", "sent", "body"),
     [
-        # A retract that already deleted the product, then failed because the Etsy draft
-        # survived, re-applies after the user removed the draft. The product is gone;
-        # crashing on that 404 leaves the local files stuck.
-        pytest.param(NOT_FOUND, id="gone"),
-        # Same two absences as get_product: catching only 404 turns a store reconnect
-        # into a stuck retract.
-        pytest.param(WRONG_SHOP, id="another-shop"),
+        (
+            lambda client: client.delete_product(SHOP_ID, PRODUCT_ID),
+            ("DELETE", f"{PRODUCT}.json"),
+            None,
+        ),
+        (
+            lambda client: client.set_visible(SHOP_ID, PRODUCT_ID, visible=True),
+            ("PUT", f"{PRODUCT}.json"),
+            {"visible": True},
+        ),
+        (
+            lambda client: client.publish(SHOP_ID, PRODUCT_ID, SYNC_FLAGS),
+            ("POST", f"{PRODUCT}/publish.json"),
+            SYNC_FLAGS,
+        ),
+        (
+            lambda client: client.publishing_failed(SHOP_ID, PRODUCT_ID, reason="timed out"),
+            ("POST", f"{PRODUCT}/publishing_failed.json"),
+            {"reason": "timed out"},
+        ),
     ],
+    ids=["delete", "set visible", "publish", "clear a stuck lock"],
 )
-def test_delete_treats_a_product_this_shop_does_not_have_as_already_deleted(
-    response: httpx.Response,
+def test_a_product_write_sends_only_what_it_changes(
+    call: Callable[[PrintifyClient], object], sent: tuple[str, str], body: dict | None
 ) -> None:
-    _client(Recorder(response)).delete_product(SHOP_ID, PRODUCT_ID)
+    seen = Recorder(PRODUCT_PAYLOAD)
 
+    call(_client(seen))
 
-def test_delete_still_raises_for_a_validation_error_that_is_not_the_wrong_shop() -> None:
-    with pytest.raises(PrintifyApiError):
-        _client(Recorder(OTHER_VALIDATION)).delete_product(SHOP_ID, PRODUCT_ID)
+    assert seen.sent == [sent]
+    assert (seen.body if seen.last.content else None) == body
 
 
 # --------------------------------------------------------------------- publish
-
-
-def test_set_visible_puts_only_the_flag() -> None:
-    seen = Recorder(PRODUCT_PAYLOAD)
-
-    _client(seen).set_visible(SHOP_ID, PRODUCT_ID, visible=True)
-
-    assert (seen.method, seen.path) == ("PUT", f"{PRODUCT}.json")
-    assert seen.body == {"visible": True}
-
-
-def test_publish_posts_the_sync_flags() -> None:
-    seen = Recorder({})
-    flags = {
-        "title": False,
-        "description": False,
-        "images": False,
-        "variants": True,
-        "tags": False,
-        "keyFeatures": False,
-        "shipping_template": False,
-    }
-
-    _client(seen).publish(SHOP_ID, PRODUCT_ID, flags)
-
-    assert (seen.method, seen.path) == ("POST", f"{PRODUCT}/publish.json")
-    assert seen.body == flags
 
 
 def test_the_external_block_decodes_once_a_publish_lands() -> None:
@@ -450,18 +364,8 @@ def test_the_external_block_decodes_once_a_publish_lands() -> None:
         "shipping_template_id": "314944410819",
         "type": 4,
     }
-    seen = Recorder({**PRODUCT_PAYLOAD, "external": external})
 
-    product = _client(seen).get_product(SHOP_ID, PRODUCT_ID)
+    decoded = _product(external=external).external
 
-    assert product is not None
-    assert product.external is not None
-    assert (product.external.id, product.external.handle) == (external["id"], external["handle"])
-
-
-def test_publishing_failed_clears_a_stuck_lock() -> None:
-    seen = Recorder({})
-
-    _client(seen).publishing_failed(SHOP_ID, PRODUCT_ID, reason="polling timed out")
-
-    assert (seen.method, seen.path) == ("POST", f"{PRODUCT}/publishing_failed.json")
+    assert decoded is not None
+    assert (decoded.id, decoded.handle) == (external["id"], external["handle"])

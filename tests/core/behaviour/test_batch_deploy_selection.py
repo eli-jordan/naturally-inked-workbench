@@ -9,9 +9,8 @@ from pathlib import Path
 import pytest
 
 from etsy_listings.core.application.batch_workflow import batch_deploy_listings, deployable
-from etsy_listings.core.application.refusals import NothingToDeployError
 from etsy_listings.core.batches import BatchStore
-from etsy_listings.core.errors import MissingError
+from etsy_listings.core.errors import ConflictError, MissingError
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import copy_listing
@@ -64,7 +63,7 @@ def test_a_batch_with_nothing_to_deploy_is_refused(workspace: Workspace) -> None
     store = batch_naming(workspace, "b1", "deployed")
     applied(workspace, "deployed")
 
-    with pytest.raises(NothingToDeployError, match="no approved listings with changes"):
+    with pytest.raises(ConflictError, match="no approved listings with changes"):
         batch_deploy_listings(workspace, store, "b1")
     with pytest.raises(MissingError, match="no batch"):
         batch_deploy_listings(workspace, store, "nope")

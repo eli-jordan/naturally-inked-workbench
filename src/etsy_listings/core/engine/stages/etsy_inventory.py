@@ -12,13 +12,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.models import Inventory
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.engine.change import Change, Drift, FieldChange, PriceChange
 from etsy_listings.core.engine.context import RunContext
-from etsy_listings.core.engine.stage import Blocked
 from etsy_listings.core.engine.stages import etsy_target
 from etsy_listings.core.engine.stages.etsy_settings import EtsySettings
 from etsy_listings.core.engine.stages.etsy_write import EtsyWriteStage
@@ -30,9 +29,7 @@ from etsy_listings.core.garment_shape.offerings import Offer, inventory_prices, 
 NO_SHOP_CONSEQUENCE = "this custom listing's sizes and colours will not be set on Etsy"
 
 
-class AppliedOffer(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedOffer(BaseModel, extra="ignore", frozen=True):
     size: str
     colour: str
     """Printify's name, as Etsy shows it."""
@@ -40,9 +37,7 @@ class AppliedOffer(BaseModel):
     """Minor units of the shop's currency."""
 
 
-class AppliedEtsyInventory(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedEtsyInventory(BaseModel, extra="ignore", frozen=True):
     currency: str
     offers: tuple[AppliedOffer, ...]
 
@@ -65,11 +60,9 @@ class EtsyInventoryStage(EtsyWriteStage[EtsyInventoryDesired, AppliedEtsyInvento
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedEtsyInventory | None
-    ) -> EtsyInventoryDesired | Blocked:
+    ) -> EtsyInventoryDesired:
         del applied
         garment = etsy_target.custom_garment(ctx, listing, consequence=NO_SHOP_CONSEQUENCE)
-        if isinstance(garment, Blocked):
-            return garment
         currency = ctx.workspace.defaults.etsy.currency
         cells = listing_cells(ctx.workspace, ctx.catalog, listing).cells
         return EtsyInventoryDesired(

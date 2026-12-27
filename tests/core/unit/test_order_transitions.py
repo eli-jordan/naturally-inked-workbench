@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -32,7 +34,8 @@ from etsy_listings.core.orders import (
     new_event,
     transitions,
 )
-from etsy_listings.core.orders.transitions import TransitionRefusedError
+from etsy_listings.core.orders.events import Classification
+from etsy_listings.core.orders.transitions import PrintifyStatus, TransitionRefusedError
 from etsy_listings.core.workspace.workspace import Workspace
 
 RECEIPT = 4270811257
@@ -42,58 +45,49 @@ NOW = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
 LATER = NOW + timedelta(days=2)
 SETTINGS = CustomDesignsSettings()
 
-Trigger = Callable[[OrderStore], CustomPart]
+T3_DOWN: dict[str, Any] = {"cause": "t3_not_running", "detail": "T3 Code isn't running"}
+PROBLEM = "Half of her face is in shadow."
+PARCEL = Parcel(number="1Z999AA10123456784", carrier="ups")
+
+Trigger = Callable[..., CustomPart]
+
+
+def _replied(classification: Classification, settings: CustomDesignsSettings = SETTINGS) -> Trigger:
+    return partial(
+        transitions.reply_classified, classification=classification, at=NOW, settings=settings
+    )
+
+
+def _printify(status: PrintifyStatus) -> Trigger:
+    return partial(transitions.printify_status, status=status, printify_order_id="6748F2C1", at=NOW)
+
 
 TRIGGERS: dict[str, Trigger] = {
-    "run_requested photo-check": lambda s: transitions.run_requested(
-        s, RECEIPT, job="photo-check", at=NOW
+    "run_requested photo-check": partial(transitions.run_requested, job="photo-check", at=NOW),
+    "run_requested generate": partial(transitions.run_requested, job="generate", at=NOW),
+    "run_requested edit": partial(transitions.run_requested, job="edit", at=NOW),
+    "photo_checked ok": partial(transitions.photo_checked, problem=None, at=NOW),
+    "photo_checked problem": partial(transitions.photo_checked, problem=PROBLEM, at=NOW),
+    "run_finished": partial(transitions.run_finished, at=NOW),
+    "blocked": partial(transitions.blocked, **T3_DOWN, at=NOW),
+    "retried": partial(transitions.retried, at=NOW),
+    "version_picked": partial(transitions.version_picked, version="r1", at=NOW),
+    "proof_sent": partial(transitions.proof_sent, at=NOW, settings=SETTINGS),
+    "reminder_sent": partial(transitions.reminder_sent, at=NOW),
+    "reply_classified approval": _replied("approval"),
+    "reply_classified changes": _replied("changes"),
+    "reply_classified question": _replied("question"),
+    "question_answered": partial(transitions.question_answered, at=NOW, settings=SETTINGS),
+    "deadline_passed reminder": partial(transitions.deadline_passed, deadline="reminder", now=NOW),
+    "deadline_passed print_anyway": partial(
+        transitions.deadline_passed, deadline="print_anyway", now=NOW
     ),
-    "run_requested generate": lambda s: transitions.run_requested(
-        s, RECEIPT, job="generate", at=NOW
-    ),
-    "run_requested edit": lambda s: transitions.run_requested(s, RECEIPT, job="edit", at=NOW),
-    "photo_checked ok": lambda s: transitions.photo_checked(s, RECEIPT, problem=None, at=NOW),
-    "photo_checked problem": lambda s: transitions.photo_checked(
-        s, RECEIPT, problem="Half of her face is in shadow.", at=NOW
-    ),
-    "run_finished": lambda s: transitions.run_finished(s, RECEIPT, at=NOW),
-    "blocked": lambda s: transitions.blocked(
-        s, RECEIPT, cause="t3_not_running", detail="T3 Code isn't running", at=NOW
-    ),
-    "retried": lambda s: transitions.retried(s, RECEIPT, at=NOW),
-    "version_picked": lambda s: transitions.version_picked(s, RECEIPT, version="r1", at=NOW),
-    "proof_sent": lambda s: transitions.proof_sent(s, RECEIPT, at=NOW, settings=SETTINGS),
-    "reminder_sent": lambda s: transitions.reminder_sent(s, RECEIPT, at=NOW),
-    "reply_classified approval": lambda s: transitions.reply_classified(
-        s, RECEIPT, classification="approval", at=NOW, settings=SETTINGS
-    ),
-    "reply_classified changes": lambda s: transitions.reply_classified(
-        s, RECEIPT, classification="changes", at=NOW, settings=SETTINGS
-    ),
-    "reply_classified question": lambda s: transitions.reply_classified(
-        s, RECEIPT, classification="question", at=NOW, settings=SETTINGS
-    ),
-    "question_answered": lambda s: transitions.question_answered(
-        s, RECEIPT, at=NOW, settings=SETTINGS
-    ),
-    "deadline_passed reminder": lambda s: transitions.deadline_passed(
-        s, RECEIPT, deadline="reminder", now=NOW
-    ),
-    "deadline_passed print_anyway": lambda s: transitions.deadline_passed(
-        s, RECEIPT, deadline="print_anyway", now=NOW
-    ),
-    "print_file_ready": lambda s: transitions.print_file_ready(s, RECEIPT, at=NOW),
-    "printify_status on_hold": lambda s: transitions.printify_status(
-        s, RECEIPT, status="on_hold", printify_order_id="6748F2C1", at=NOW
-    ),
-    "printify_status in_production": lambda s: transitions.printify_status(
-        s, RECEIPT, status="in_production", printify_order_id="6748F2C1", at=NOW
-    ),
-    "shipment": lambda s: transitions.shipment(
-        s, RECEIPT, parcel=Parcel(number="1Z999AA10123456784", carrier="ups"), at=NOW
-    ),
-    "closed": lambda s: transitions.closed(s, RECEIPT, at=NOW),
-    "cancelled": lambda s: transitions.cancelled(s, RECEIPT, at=NOW),
+    "print_file_ready": partial(transitions.print_file_ready, at=NOW),
+    "printify_status on_hold": _printify("on_hold"),
+    "printify_status in_production": _printify("in_production"),
+    "shipment": partial(transitions.shipment, parcel=PARCEL, at=NOW),
+    "closed": partial(transitions.closed, at=NOW),
+    "cancelled": partial(transitions.cancelled, at=NOW),
 }
 
 _WAITING_ON_BUYER: dict[Status, Status] = dict.fromkeys(
@@ -172,13 +166,9 @@ def _order(status: Status = "paid", **fields: object) -> CustomPart:
         "deadlines": Deadlines(
             reminder=SENT + timedelta(hours=24), print_anyway=SENT + timedelta(hours=48)
         ),
-        "blocked_reason": (
-            BlockedReason(
-                cause="t3_not_running", detail="T3 Code isn't running", resume="generating"
-            )
-            if status == "blocked"
-            else None
-        ),
+        "blocked_reason": BlockedReason(**T3_DOWN, resume="generating")
+        if status == "blocked"
+        else None,
     }
     return CustomPart.model_validate(values | fields)
 
@@ -206,12 +196,12 @@ def test_each_trigger_moves_only_from_its_source_states(
 
     if target is None:
         with pytest.raises(TransitionRefusedError):
-            TRIGGERS[trigger](store)
+            TRIGGERS[trigger](store, RECEIPT)
         assert store.require_custom(RECEIPT) == before
         assert store.events(RECEIPT) == events_before
         return
 
-    after = TRIGGERS[trigger](store)
+    after = TRIGGERS[trigger](store, RECEIPT)
     assert after.status == target
     assert store.require_custom(RECEIPT) == after
     status_events = [e for e in store.events(RECEIPT)[len(events_before) :] if e.kind == "status"]
@@ -325,74 +315,54 @@ def test_the_free_revisions_and_the_first_extra_one_are_made_and_later_ones_wait
 ) -> None:
     _at(store, "proof_sent", revisions_used=used)
 
-    asked = transitions.reply_classified(
-        store,
-        RECEIPT,
-        classification="changes",
-        at=NOW,
-        settings=CustomDesignsSettings(free_revisions=free),
-    )
+    asked = _replied("changes", CustomDesignsSettings(free_revisions=free))(store, RECEIPT)
 
     assert asked.status == target
     assert asked.deadlines is None
 
 
-def test_another_change_request_on_an_extra_revision_request_leaves_it_waiting(
+def test_an_extra_revision_request_waits_until_the_seller_makes_it_anyway(
     store: OrderStore,
 ) -> None:
     _at(store, "extra_revision_requested", revisions_used=3, deadlines=None)
     before = store.events(RECEIPT)
 
-    asked = transitions.reply_classified(
-        store, RECEIPT, classification="changes", at=NOW, settings=SETTINGS
-    )
+    asked = _replied("changes")(store, RECEIPT)
 
     assert asked.status == "extra_revision_requested"
     assert store.events(RECEIPT) == before
 
-
-def test_make_it_anyway_runs_the_edit_on_an_extra_revision_request(store: OrderStore) -> None:
-    _at(store, "extra_revision_requested", revisions_used=3, deadlines=None)
-
     made = transitions.run_requested(store, RECEIPT, job="edit", at=NOW)
-
-    assert made.status == "generating"
-    assert made.revisions_used == 3
+    assert (made.status, made.revisions_used) == ("generating", 3)
 
 
 def test_only_the_revision_after_the_free_ones_is_the_first_extra_one() -> None:
-    first_extra = [
-        used
-        for used in range(5)
-        if transitions.revisions(
-            _order("awaiting_review", revisions_used=used), SETTINGS
-        ).next_is_first_extra
-    ]
+    orders = [_order("awaiting_review", revisions_used=used) for used in range(5)]
+    first_extra = [transitions.revisions(o, SETTINGS).next_is_first_extra for o in orders]
 
-    assert first_extra == [SETTINGS.free_revisions]
+    assert first_extra == [used == SETTINGS.free_revisions for used in range(5)]
 
 
-def test_an_approval_approves_the_proof_the_buyer_saw_and_stops_the_clock(
-    store: OrderStore,
+@pytest.mark.parametrize("approves", ["reply_classified approval", "deadline_passed print_anyway"])
+def test_an_approval_or_print_anyway_approves_the_proof_the_buyer_saw_and_stops_the_clock(
+    store: OrderStore, approves: str
 ) -> None:
-    _at(store, "proof_sent")
+    _at(store, "reminder_sent")
 
-    approved = transitions.reply_classified(
-        store, RECEIPT, classification="approval", at=NOW, settings=SETTINGS
-    )
+    approved = TRIGGERS[approves](store, RECEIPT)
 
-    assert approved.current_version == "r0"
+    assert (approved.status, approved.current_version) == ("approved", "r0")
     assert [(v.id, v.role) for v in approved.versions] == [("r0", "approved"), ("r1", "candidate")]
     assert approved.deadlines is None
+    deadline = "print_anyway" if "print_anyway" in approves else None
+    assert store.events(RECEIPT)[-1].payload.get("deadline") == deadline
 
 
 def test_a_note_changes_nothing(store: OrderStore) -> None:
     before = _at(store, "proof_sent")
     events = store.events(RECEIPT)
 
-    after = transitions.reply_classified(
-        store, RECEIPT, classification="note", at=NOW, settings=SETTINGS
-    )
+    after = _replied("note")(store, RECEIPT)
 
     assert after == before
     assert store.events(RECEIPT) == events
@@ -418,29 +388,12 @@ def test_a_deadline_not_yet_due_is_refused(store: OrderStore, deadline: str) -> 
     assert store.require_custom(RECEIPT).status == "proof_sent"
 
 
-def test_print_anyway_approves_the_latest_proof(store: OrderStore) -> None:
-    _at(store, "reminder_sent")
-
-    printed = transitions.deadline_passed(store, RECEIPT, deadline="print_anyway", now=NOW)
-
-    assert printed.status == "approved"
-    assert printed.current_version == "r0"
-    version = printed.version("r0")
-    assert version is not None
-    assert version.role == "approved"
-    assert store.events(RECEIPT)[-1].payload["deadline"] == "print_anyway"
-
-
 @pytest.mark.parametrize("source", ["photo_check", "generating", "approved", "finishing"])
 def test_a_retry_returns_a_blocked_order_where_it_was(store: OrderStore, source: Status) -> None:
     _at(store, source)
 
-    blocked = transitions.blocked(
-        store, RECEIPT, cause="t3_not_running", detail="T3 Code isn't running", at=NOW
-    )
-    assert blocked.blocked_reason == BlockedReason(
-        cause="t3_not_running", detail="T3 Code isn't running", resume=source
-    )
+    blocked = transitions.blocked(store, RECEIPT, **T3_DOWN, at=NOW)
+    assert blocked.blocked_reason == BlockedReason(**T3_DOWN, resume=source)
 
     retried = transitions.retried(store, RECEIPT, at=NOW)
     assert retried.status == source
@@ -477,12 +430,6 @@ def test_each_parcel_is_recorded_once_on_the_order(store: OrderStore) -> None:
     ]
 
 
-def test_a_cancelled_order_stops_its_clock(store: OrderStore) -> None:
-    _at(store, "proof_sent")
-
-    assert transitions.cancelled(store, RECEIPT, at=NOW).deadlines is None
-
-
 @pytest.mark.parametrize(
     ("status", "fields", "needed"),
     [
@@ -494,12 +441,14 @@ def test_a_cancelled_order_stops_its_clock(store: OrderStore) -> None:
         pytest.param("proof_sent", {}, False, id="proof-sent"),
     ],
 )
-def test_cancelling_records_whether_printify_may_hold_an_order_to_cancel(
+def test_cancelling_stops_the_clock_and_records_whether_printify_may_hold_an_order_to_cancel(
     store: OrderStore, status: Status, fields: dict[str, object], *, needed: bool
 ) -> None:
     _at(store, status, **fields)
 
-    assert transitions.cancelled(store, RECEIPT, at=NOW).printify_cancel_needed is needed
+    cancelled = transitions.cancelled(store, RECEIPT, at=NOW)
+
+    assert (cancelled.printify_cancel_needed, cancelled.deadlines) == (needed, None)
 
 
 def test_a_transition_on_a_missing_order_is_refused(store: OrderStore) -> None:
@@ -532,32 +481,22 @@ def test_each_lifecycle_question_says_yes_only_for_its_statuses(
     assert ask(_order(status)) is (status in yes)
 
 
-@pytest.mark.parametrize("status", STATUSES)
-def test_a_custom_order_is_finished_only_once_cancelled(status: Status) -> None:
-    """A delivered custom order is not finished: its follow-up carries on."""
-    fields = ReceiptFields(receipt=RECEIPT, ordered_at=ORDERED)
-    order = Order(**dict(fields), custom=_order(status))
+def test_an_order_is_finished_only_once_cancelled() -> None:
+    """A delivered order is not finished: its follow-up carries on."""
+    ordered = ReceiptFields(receipt=RECEIPT, ordered_at=ORDERED, delivered_at=NOW)
+    delivered = Order(**dict(ordered))
+    customs = {status: Order(**dict(ordered), custom=_order(status)) for status in STATUSES}
 
-    assert transitions.finished(order) is (status == "cancelled")
-
-
-@pytest.mark.parametrize(
-    ("cancelled_at", "finished"), [(None, False), (NOW, True)], ids=["open", "cancelled"]
-)
-def test_a_regular_order_is_finished_once_cancelled_on_etsy(
-    cancelled_at: datetime | None, *, finished: bool
-) -> None:
-    order = Order(receipt=RECEIPT, ordered_at=ORDERED, delivered_at=NOW, cancelled_at=cancelled_at)
-
-    assert transitions.finished(order) is finished
+    assert [s for s, order in customs.items() if transitions.finished(order)] == ["cancelled"]
+    assert not transitions.finished(delivered)
+    assert transitions.finished(delivered.model_copy(update={"cancelled_at": NOW}))
 
 
 @pytest.mark.parametrize("status", STATUSES)
 def test_an_order_in_a_run_s_step_is_due_that_run(status: Status) -> None:
-    due = {"photo_check": "photo-check", "generating": "generate"}.get(status)
+    due = {"photo_check": ["photo-check"], "generating": ["generate", "edit"]}.get(status, [])
     order = _order(status)
 
-    assert transitions.run_due(order) == due
-    assert [
-        j for j in ("photo-check", "generate", "edit") if transitions.in_run_step(order, j)
-    ] == ([] if due is None else ["photo-check"] if due == "photo-check" else ["generate", "edit"])
+    assert transitions.run_due(order) == (due[0] if due else None)
+    jobs = ("photo-check", "generate", "edit")
+    assert [job for job in jobs if transitions.in_run_step(order, job)] == due

@@ -1,9 +1,11 @@
+import { PICKED } from "../../components/ui/picked";
+import { Pill } from "../../components/ui/Pill";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
-import { type ReactNode, useRef, useState } from "react";
-import type { ShopChanges, ShopField, ShopSettings } from "../../api/shop";
-import type { FieldErrors, FileSave, Refused } from "../../hooks/useSettingsFile";
+import { useState } from "react";
+import type { ReturnPolicyTerms, ShopField } from "../../api/shop";
+import type { EditedDocument } from "../../hooks/useDocument";
 import { Info, type InfoState } from "./Info";
 import {
   CREATE_LINKS,
@@ -26,40 +28,35 @@ import { Alert } from "../../components/ui/Alert";
 import { ErrorText } from "../../components/ui/ErrorText";
 
 type Lookups = ReturnType<typeof useShopLookups>;
-type SaveOutcome = FileSave<ShopSettings>;
-type Save = (changes: ShopChanges) => Promise<SaveOutcome | null>;
-type Answer = "saved" | "unchanged" | "refused" | "unconfirmed";
-type CommitOptions = { unchanged?: boolean };
-type Commit = (changes: ShopChanges, options?: CommitOptions) => Promise<Answer>;
-type Refusal = (value: string) => number | null;
 
-/** A select over one shop.yaml field. `shown`: the select's value for a file's (or patch's)
- * values, the field as text by default; `toChange`: the change a chosen value makes, the value
- * itself by default. */
-interface FieldSpec<F extends ShopField = ShopField> {
-  field: F;
+/** A select over one shop.yaml value. `text` and `read`: the value as an option's and back;
+ * `word`: the value as the seller reads it when no option has it. */
+interface FieldSpec {
+  field: ShopField;
   label: string;
-  shown?: (values: ShopChanges) => string;
-  toChange?: (value: string) => ShopChanges;
+  options?: Option[];
+  text?: (value: unknown) => string;
+  read?: (text: string) => unknown;
+  word?: (value: unknown) => string;
 }
-
-/** A select over a list Etsy or Printify returns; an empty choice saves no value. */
-interface ListSpec extends FieldSpec<Creatable> {
+/** Its options are a list Etsy or Printify returns. */
+interface ListSpec extends FieldSpec {
+  field: Creatable;
   empty: string;
   source: "etsy" | "printify";
-  savedLabel?: (values: ShopChanges) => string;
 }
 
-const MADE: (FieldSpec & { options: Option[] })[] = [
+const MADE: FieldSpec[] = [
   { field: "who_made", label: "Who made it", options: WHO_MADE },
   { field: "when_made", label: "When it was made", options: WHEN_MADE },
   {
     field: "is_supply",
     label: "What it is",
     options: IS_SUPPLY,
-    toChange: (value) => ({ is_supply: value === "true" }),
+    read: (text) => text === "true",
   },
 ];
+const RENEWS: FieldSpec = { field: "renewal", label: "Renewal", options: RENEWAL };
 
 const LISTS: ListSpec[] = [
   { field: "production_partner", label: "Production partner", empty: "Not set", source: "etsy" },
@@ -75,88 +72,31 @@ const LISTS: ListSpec[] = [
     label: "Return policy",
     empty: "Not set",
     source: "etsy",
-    shown: (values) => policyKey(values.return_policy),
-    savedLabel: (values) => (values.return_policy ? describeTerms(values.return_policy) : ""),
-    toChange: (value) => ({ return_policy: policyTerms(value) }),
+    text: (value) => policyKey(value as ReturnPolicyTerms | null),
+    read: policyTerms,
+    word: (value) => describeTerms(value as ReturnPolicyTerms),
   },
 ];
-
-const shownOf = ({ field, shown }: FieldSpec) =>
-  shown ?? ((values: ShopChanges) => String(values[field] ?? ""));
 
 const LABEL_NAME = "inline-flex items-center gap-[2px] text-md font-semibold";
 const TIER =
   "flex cursor-pointer items-center gap-[8px] rounded-sm border px-[14px] py-[8px] font-[inherit] text-md leading-[inherit] font-semibold";
 
 export function ListingDefaults({
-  shop: saved,
-  pending,
-  save,
-  discard,
-  refusal,
-  fieldErrors,
-  locked,
+  doc,
   lookups,
   info,
 }: {
-  shop: ShopSettings;
-  pending: ShopChanges;
-  save: Save;
-  discard: (changes: ShopChanges) => void;
-  refusal: (field: ShopField) => Refused<ShopChanges> | null;
-  fieldErrors: FieldErrors;
-  locked: boolean;
+  doc: EditedDocument;
   lookups: Lookups;
   info: InfoState;
 }) {
-  const shop = held(saved, pending);
-  const defaults = shop.listing_defaults;
-  const values: ShopChanges = {
-    ...defaults,
-    preferred_print_provider: shop.preferred_print_provider,
-  };
   const [customChosen, setCustomChosen] = useState(false);
-  const tier = customChosen || !isPrintOnDemand(defaults) ? "custom" : "pod";
-  const commit: Commit = (changes, { unchanged = false } = {}) => {
-    if (unchanged) {
-      discard(changes);
-      return Promise.resolve("unchanged");
-    }
-    return save(changes).then(answerFor, (): Answer => "unconfirmed");
+  const custom = customChosen || !isPrintOnDemand(madeOf(doc));
+  const choose = (toCustom: boolean) => {
+    setCustomChosen(toCustom);
+    if (!toCustom) doc.set(PRINT_ON_DEMAND);
   };
-
-  const choosePod = () => {
-    setCustomChosen(false);
-    void commit(PRINT_ON_DEMAND, { unchanged: isPrintOnDemand(defaults) });
-  };
-  const customCommit: Commit = (changes, options) => {
-    setCustomChosen(true);
-    return commit(changes, options);
-  };
-
-  const refusalFor =
-    (spec: FieldSpec): Refusal =>
-    (value) => {
-      const held = refusal(spec.field);
-      return held && shownOf(spec)(held.patch) === value ? held.attempt : null;
-    };
-  const choice = (spec: FieldSpec, options: Option[], onCommit: Commit) => {
-    const { field, toChange = (value) => ({ [field]: value }) } = spec;
-    return (
-      <ChoiceField
-        key={field}
-        spec={spec}
-        saved={shownOf(spec)(values)}
-        options={options}
-        pending={field in pending}
-        refusal={refusalFor(spec)}
-        disabled={locked}
-        onCommit={(value, options) => onCommit(toChange(value), options)}
-        {...{ info, fieldErrors }}
-      />
-    );
-  };
-
   return (
     <Panel
       id="sp-defaults"
@@ -167,46 +107,43 @@ export function ListingDefaults({
         How your items are made <Info field="tier" info={info} />
       </span>
       <div className="mt-2 mb-3 flex gap-2" role="radiogroup" aria-label="How your items are made">
-        {(
-          [
-            ["pod", "Print on demand", choosePod],
-            ["custom", "Custom", () => setCustomChosen(true)],
-          ] as const
-        ).map(([id, label, choose]) => (
+        {[false, true].map((it) => (
           <button
-            key={id}
+            key={String(it)}
             type="button"
             role="radio"
-            aria-checked={tier === id}
-            disabled={locked}
-            className={`${TIER} ${tier === id ? "border-accent-500 text-accent-800 [background:var(--color-accent-100)]" : "border-divider text-inherit [background:var(--color-bg)]"}`}
-            onClick={() => tier !== id && choose()}
+            aria-checked={custom === it}
+            disabled={doc.locked}
+            className={`${TIER} bg-bg text-inherit ${custom === it ? PICKED : "border-divider"}`}
+            onClick={() => custom !== it && choose(it)}
           >
             <span
-              className={`inline-grid h-[14px] w-[14px] flex-none place-items-center rounded-[50%] [border:1.5px_solid_currentColor] ${tier === id ? "after:h-[6px] after:w-[6px] after:rounded-[50%] after:bg-current" : ""}`}
+              className={`inline-grid h-[14px] w-[14px] flex-none place-items-center rounded-[50%] [border:1.5px_solid_currentColor] ${custom === it ? "after:h-[6px] after:w-[6px] after:rounded-[50%] after:bg-current" : ""}`}
             />
-            {label}
-            {id === "pod" && (
-              <span className="rounded-pill bg-accent-2-700 px-[6px] py-[1px] text-2xs font-bold tracking-[0.04em] text-bg uppercase">
-                Recommended
-              </span>
-            )}
+            {it ? "Custom" : "Print on demand"}
+            {!it && <Pill tone="ok">Recommended</Pill>}
           </button>
         ))}
       </div>
 
-      {tier === "pod" ? (
+      {custom ? (
+        <div className="grid grid-cols-3 gap-x-6 gap-y-3 rounded-sm border border-divider bg-bg px-4 pt-3 pb-4 phone:grid-cols-[minmax(0,1fr)]">
+          {MADE.map((spec) => (
+            <SelectField
+              key={spec.field}
+              spec={spec}
+              doc={doc}
+              info={info}
+              onLeave={() => setCustomChosen(true)}
+            />
+          ))}
+        </div>
+      ) : (
         <dl
           className="m-0 rounded-sm border border-divider bg-bg"
           aria-label="What Print on demand sets"
         >
-          {(
-            [
-              ["who_made", "Who made it", labelOf(WHO_MADE, defaults.who_made)],
-              ["when_made", "When it was made", labelOf(WHEN_MADE, defaults.when_made)],
-              ["is_supply", "What it is", labelOf(IS_SUPPLY, String(defaults.is_supply))],
-            ] as const
-          ).map(([field, label, value]) => (
+          {MADE.map(({ field, label, options = [] }) => (
             <div
               key={field}
               className="grid grid-cols-[220px_minmax(0,1fr)] items-center px-4 py-[6px] not-first:border-t not-first:border-t-divider phone:grid-cols-[minmax(0,1fr)]"
@@ -216,14 +153,12 @@ export function ListingDefaults({
                   {label} <Info field={field} info={info} />
                 </span>
               </dt>
-              <dd className="m-0 text-md font-semibold">{value}</dd>
+              <dd className="m-0 text-md font-semibold">
+                {labelOf(options, String(doc.saved(field)))}
+              </dd>
             </div>
           ))}
         </dl>
-      ) : (
-        <div className="grid grid-cols-3 gap-x-6 gap-y-3 rounded-sm border border-divider bg-bg px-4 pt-3 pb-4 phone:grid-cols-[minmax(0,1fr)]">
-          {MADE.map((spec) => choice(spec, spec.options, customCommit))}
-        </div>
       )}
 
       <h3 className="mt-6 mb-2 text-base">Fulfilment and policies</h3>
@@ -259,19 +194,9 @@ export function ListingDefaults({
 
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 phone:grid-cols-[minmax(0,1fr)]">
         {LISTS.map((spec) => (
-          <ListField
-            key={spec.field}
-            spec={spec}
-            pending={spec.field in pending}
-            refusal={refusalFor(spec)}
-            saved={shownOf(spec)(values)}
-            savedLabel={(spec.savedLabel ?? shownOf(spec))(values)}
-            lookups={lookups}
-            available={spec.source === "etsy" ? lookups.etsyAvailable : lookups.printifyAvailable}
-            {...{ info, locked, fieldErrors, save: commit }}
-          />
+          <ListField key={spec.field} spec={spec} doc={doc} info={info} lookups={lookups} />
         ))}
-        {choice({ field: "renewal", label: "Renewal" }, RENEWAL, commit)}
+        <SelectField spec={RENEWS} doc={doc} info={info} />
       </div>
       <p className="m-0 mt-3 text-sm text-ink-soft">
         Made something new on Etsy? The lists refresh when you come back to this tab.
@@ -280,26 +205,8 @@ export function ListingDefaults({
   );
 }
 
-function held(shop: ShopSettings, pending: ShopChanges): ShopSettings {
-  const { currency, preferred_print_provider, ...defaults } = pending;
-  return {
-    ...shop,
-    currency: currency ?? shop.currency,
-    preferred_print_provider:
-      "preferred_print_provider" in pending
-        ? (preferred_print_provider ?? null)
-        : shop.preferred_print_provider,
-    listing_defaults: {
-      ...shop.listing_defaults,
-      ...(defaults as Partial<ShopSettings["listing_defaults"]>),
-    },
-  };
-}
-
-function answerFor(outcome: SaveOutcome | null): Answer {
-  if (outcome?.kind === "saved") return "saved";
-  return outcome?.kind === "refused" ? "refused" : "unconfirmed";
-}
+const madeOf = (doc: EditedDocument) =>
+  Object.fromEntries(MADE.map(({ field }) => [field, doc.saved(field)])) as typeof PRINT_ON_DEMAND;
 
 function lookupStatus(lookups: Lookups): string {
   if (lookups.pending) return "Refreshing Etsy and Printify lists…";
@@ -318,25 +225,35 @@ function unreachable(lookups: Lookups): string {
   return lookups.etsyAvailable ? "Printify" : "Etsy";
 }
 
-function withSaved(options: Option[], saved: string, label = saved): Option[] {
-  return options.some((o) => o.value === saved) ? options : [...options, { value: saved, label }];
-}
+const textOf = (spec: FieldSpec, value: unknown) => (spec.text ?? String)(value ?? "");
+const wordOf = (spec: FieldSpec, value: unknown) => (spec.word ?? String)(value);
 
-function Field({
-  label,
-  field,
+/** A field's select: a pick is an edit, and leaving it saves. */
+function SelectField({
+  spec,
+  doc,
   info,
-  error,
-  create,
+  options = spec.options ?? [],
+  disabled = false,
+  onLeave,
   children,
 }: {
-  label: string;
-  field: string;
+  spec: FieldSpec;
+  doc: EditedDocument;
   info: InfoState;
-  error: string | undefined;
-  create?: Creatable;
-  children: ReactNode;
+  options?: Option[];
+  disabled?: boolean;
+  onLeave?: () => void;
+  children?: React.ReactNode;
 }) {
+  const { field, label, read = (text: string) => text || null } = spec;
+  const create = CREATE_LINKS[field as Creatable];
+  // What is saved and what is picked are always there, whatever the options are now.
+  const kept = [doc.saved(field), doc.value(field)].filter((v) => textOf(spec, v) !== "");
+  const shown = [...options];
+  for (const value of kept)
+    if (!shown.some((o) => o.value === textOf(spec, value)))
+      shown.push({ value: textOf(spec, value), label: wordOf(spec, value) });
   return (
     <div className="relative">
       <span className="mb-[4px] flex items-center justify-between gap-2 phone:flex-wrap">
@@ -345,200 +262,90 @@ function Field({
         </span>
         {create && (
           <a
-            className="inline-flex items-center gap-[4px] text-sm font-semibold whitespace-nowrap text-accent-700 no-underline hover:underline"
-            href={CREATE_LINKS[create].href}
+            className="btn-link text-sm"
+            href={create.href}
             target="_blank"
             rel="noopener noreferrer"
           >
-            {CREATE_LINKS[create].label} <ArrowSquareOutIcon size={12} weight="bold" />
+            {create.label} <ArrowSquareOutIcon size={12} weight="bold" />
           </a>
         )}
       </span>
+      <select
+        className={SELECT}
+        aria-label={label}
+        disabled={doc.locked || disabled}
+        value={textOf(spec, doc.value(field))}
+        onChange={(e) => doc.edit({ [field]: read(e.target.value) })}
+        onBlur={() => {
+          onLeave?.();
+          doc.commit(field);
+        }}
+      >
+        {shown.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
       {children}
-      {error && <ErrorText>{error}</ErrorText>}
+      {doc.fieldErrors[field] && <ErrorText>{doc.fieldErrors[field]}</ErrorText>}
     </div>
   );
 }
 
 function ListField({
-  spec: { field, label, empty, toChange = (value) => ({ [field]: value || null }) },
-  saved,
-  pending,
-  refusal,
-  savedLabel,
-  lookups,
-  available,
+  spec,
+  doc,
   info,
-  locked,
-  fieldErrors,
-  save,
+  lookups,
 }: {
   spec: ListSpec;
-  saved: string;
-  pending: boolean;
-  refusal: Refusal;
-  savedLabel: string;
-  lookups: Lookups;
-  available: boolean;
+  doc: EditedDocument;
   info: InfoState;
-  locked: boolean;
-  fieldErrors: FieldErrors;
-  save: Commit;
+  lookups: Lookups;
 }) {
-  const found = lookups.found[field];
-  const choices = available ? lookups.choices(field) : [];
-  const options: Option[] = choices.map((c) => ({
-    value: c.value,
-    label: found?.value === c.value ? `${c.label}  · new` : c.label,
+  const { field, empty, source } = spec;
+  const available = source === "etsy" ? lookups.etsyAvailable : lookups.printifyAvailable;
+  const found = available ? lookups.found[field] : undefined;
+  const options = (available ? lookups.choices(field) : []).map(({ value, label }) => ({
+    value,
+    label: found?.value === value ? `${label}  · new` : label,
   }));
-  const missing = saved !== "" && !options.some((o) => o.value === saved);
-  if (missing) options.push({ value: saved, label: savedLabel });
-  if (saved === "") options.unshift({ value: "", label: empty });
-  const where = CREATE_LINKS[field].where;
-  const draft = useDraft(saved, pending, refusal, (value, options) => {
-    if (found?.value === value) lookups.dismiss(field);
-    return save(toChange(value), options);
-  });
+  const saved = doc.saved(field);
+  const isSaved = (value: string) => value === textOf(spec, saved);
+  const { where } = CREATE_LINKS[field];
   return (
-    <Field label={label} field={field} info={info} error={fieldErrors[field]} create={field}>
-      <DraftSelect label={label} options={options} disabled={locked || !available} draft={draft} />
-      {available && missing && (
+    <SelectField
+      spec={spec}
+      doc={doc}
+      info={info}
+      options={isSaved("") ? [{ value: "", label: empty }, ...options] : options}
+      disabled={!available}
+      onLeave={() => found?.value === textOf(spec, doc.value(field)) && lookups.dismiss(field)}
+    >
+      {available && !isSaved("") && !options.some(({ value }) => isSaved(value)) && (
         <span className="flex items-center gap-[4px] text-sm text-danger-700">
-          <WarningIcon size={12} weight="bold" /> {savedLabel} is not in the list {where} returned.
-          It stays saved until you choose another.
+          <WarningIcon size={12} weight="bold" /> {wordOf(spec, saved)} is not in the list {where}{" "}
+          returned. It stays saved until you choose another.
         </span>
       )}
-      {available && found && found.value !== saved && (
+      {found && !isSaved(found.value) && (
         <span className="mt-[5px] inline-flex items-center gap-[5px] text-sm font-semibold text-accent-2-700">
           <SparkleIcon size={13} weight="fill" /> New from {where}: {found.label}
           <button
             type="button"
             className="ml-[6px] cursor-pointer rounded-pill px-[8px] py-0 font-[inherit] text-sm leading-[inherit] [font-weight:inherit] text-inherit [background:none] [border:1px_solid_currentColor]"
-            disabled={locked}
-            onClick={() => draft.chooseAndSend(found.value, found.label)}
+            disabled={doc.locked}
+            onClick={() => {
+              lookups.dismiss(field);
+              doc.set({ [field]: (spec.read ?? String)(found.value) });
+            }}
           >
             Use it
           </button>
         </span>
       )}
-    </Field>
-  );
-}
-
-type Draft = {
-  shown: string;
-  label: string | null;
-  editLocally: (value: string, label: string) => void;
-  sendOnLeave: () => void;
-  chooseAndSend: (value: string, label: string) => void;
-};
-
-function useDraft(
-  saved: string,
-  pending: boolean,
-  refusal: Refusal,
-  onCommit: (value: string, options?: CommitOptions) => Promise<Answer>,
-): Draft {
-  const [draft, setDraft] = useState<Option | null>(null);
-  const edits = useRef(0);
-  const sent = useRef<{ value: string; edit: number } | null>(null);
-  const refusalAtEdit = useRef<number | null>(null);
-
-  const edit = (value: string, label: string) => {
-    edits.current += 1;
-    refusalAtEdit.current = refusal(value);
-    setDraft({ value, label });
-  };
-  const send = (value: string) => {
-    const refusedAt = refusal(value);
-    if ((refusedAt !== null && refusedAt !== refusalAtEdit.current) || (pending && value === saved))
-      return;
-    const mine = { value, edit: edits.current };
-    sent.current = mine;
-    void onCommit(value, { unchanged: value === saved }).then((answer) => {
-      if (sent.current !== mine) return;
-      sent.current = null;
-      if ((answer === "saved" || answer === "unchanged") && edits.current === mine.edit)
-        setDraft(null);
-    });
-  };
-  return {
-    shown: draft?.value ?? saved,
-    label: draft?.label ?? null,
-    editLocally: edit,
-    sendOnLeave: () => {
-      if (draft !== null) send(draft.value);
-    },
-    chooseAndSend: (value, label) => {
-      edit(value, label);
-      send(value);
-    },
-  };
-}
-
-function ChoiceField({
-  spec: { field, label },
-  saved,
-  options,
-  pending,
-  refusal,
-  disabled,
-  info,
-  fieldErrors,
-  onCommit,
-}: {
-  spec: FieldSpec;
-  saved: string;
-  options: Option[];
-  pending: boolean;
-  refusal: Refusal;
-  disabled: boolean;
-  info: InfoState;
-  fieldErrors: FieldErrors;
-  onCommit: (value: string, options?: CommitOptions) => Promise<Answer>;
-}) {
-  const draft = useDraft(saved, pending, refusal, onCommit);
-  return (
-    <Field label={label} field={field} info={info} error={fieldErrors[field]}>
-      <DraftSelect
-        label={label}
-        options={withSaved(options, saved)}
-        disabled={disabled}
-        draft={draft}
-      />
-    </Field>
-  );
-}
-
-function DraftSelect({
-  label,
-  options,
-  disabled,
-  draft,
-}: {
-  label: string;
-  options: Option[];
-  disabled: boolean;
-  draft: Draft;
-}) {
-  const visible = draft.label === null ? options : withSaved(options, draft.shown, draft.label);
-  return (
-    <select
-      className={SELECT}
-      aria-label={label}
-      disabled={disabled}
-      value={draft.shown}
-      onChange={(e) => {
-        const select = e.currentTarget;
-        draft.editLocally(select.value, select.selectedOptions[0]?.label ?? select.value);
-      }}
-      onBlur={draft.sendOnLeave}
-    >
-      {visible.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
+    </SelectField>
   );
 }

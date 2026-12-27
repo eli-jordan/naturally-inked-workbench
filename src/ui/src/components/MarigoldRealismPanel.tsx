@@ -48,7 +48,7 @@ export function MarigoldRealismPanel({
       <div className="flex items-baseline justify-between">
         <h3 className={PANEL_HEADING}>Print realism</h3>
         <button
-          className="btn btn-ghost min-h-0 p-0 phone:px-3 phone:py-0 phone:[.app\_\_controls_&]:min-h-[44px]"
+          className="btn btn-ghost p-0 phone:px-3 phone:py-0"
           onClick={() => onChange({ ...MARIGOLD_DEFAULTS.config.appearance })}
         >
           Reset

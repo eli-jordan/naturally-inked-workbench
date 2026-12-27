@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from etsy_listings.core.application.follow_ups.messages import draft
-from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
 from etsy_listings.core.application.orders.messages import draft as order_draft
 from etsy_listings.core.application.receipts import panel, reports
 from etsy_listings.core.application.receipts import receipt as receipts
@@ -24,30 +23,19 @@ from etsy_listings.core.application.receipts.shown import (
     receipt_shown,
     waiting_on_seller,
 )
-from etsy_listings.core.config.custom_designs import BuyerMessageKind
 from etsy_listings.core.config.follow_ups import FollowUpKind, FollowUpsSettings
-from etsy_listings.core.conversations import Conversation, ConversationStore, Message
-from etsy_listings.core.follow_ups import (
-    FollowUp,
-    ReplyTurn,
-    SentOrSkipped,
-    progress,
-)
-from etsy_listings.core.orders import (
-    OrderStore,
-    transitions,
-)
+from etsy_listings.core.conversations import ConversationStore, Message
+from etsy_listings.core.follow_ups import FollowUp, ReplyTurn, SentOrSkipped, progress
+from etsy_listings.core.orders import transitions
 from etsy_listings.core.orders.presentation import STAGES
 from etsy_listings.core.workspace.workspace import Workspace
 
+from tests.support.custom_order import RECEIPT, BoughtOrder, message
 from tests.support.follow_ups import FollowUps
-from tests.support.orders import (
-    advance_to,
-)
+from tests.support.orders import SETTINGS, advance_to
 
-RECEIPT = 4269902218
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
-MODEL = "nano-banana-2.1"
+ORDERED = NOW - timedelta(days=6)
 BUYER_KIND = "photo-request"
 FOLLOW_UP_KIND = "delivered"
 
@@ -55,90 +43,63 @@ FOLLOW_UP_KIND = "delivered"
 pytestmark = pytest.mark.custom_listing
 
 
-def _proof_sent(workspace: Workspace) -> OrderStore:
-    """A custom order with its proof sent, waiting on the buyer's reply."""
-    store = OrderStore(workspace)
-    ordered = NOW - timedelta(days=6)
-    advance_to(store, RECEIPT, "awaiting_review", at=ordered, model=MODEL)
-    advance_to(store, RECEIPT, "proof_sent", at=ordered)
-    return store
+@pytest.fixture
+def order(workspace: Workspace) -> BoughtOrder:
+    """The receipt's order, which each test walks to where it wants it."""
+    return BoughtOrder(workspace)
 
 
-def _shipped(workspace: Workspace) -> OrderStore:
-    store = _proof_sent(workspace)
-    advance_to(store, RECEIPT, "shipped", at=NOW - timedelta(days=4))
-    return store
-
-
-def _closed(workspace: Workspace) -> OrderStore:
-    store = _shipped(workspace)
-    transitions.closed(store, RECEIPT, at=NOW - timedelta(days=1))
-    return store
-
-
-def _follow_up(workspace: Workspace, **fields: object) -> FollowUp:
-    """Shipped two hours ago, so its shipped note is due."""
-    found = FollowUp(
-        receipt=RECEIPT,
-        ordered_at=NOW - timedelta(days=6),
-        buyer_first_name="Lena",
-        shipped_at=NOW - timedelta(hours=2),
-        **fields,
-    )
-    FollowUps(workspace).save(found)
-    return found
-
-
-def _checked_in(workspace: Workspace) -> FollowUp:
-    return _follow_up(
-        workspace,
-        delivered_at=NOW - timedelta(days=2),
-        messages={
-            "shipped": SentOrSkipped(sent_at=NOW - timedelta(days=3)),
-            "delivered": SentOrSkipped(sent_at=NOW - timedelta(days=1)),
-        },
-    )
-
-
-Seed = Callable[[Workspace], None]
-
-
-def _conversation(workspace: Workspace) -> Conversation:
-    return ConversationStore(workspace).load(RECEIPT)
-
-
-def _none(_: Workspace) -> None:
+def _none(_: BoughtOrder) -> None:
     return None
 
 
-def _custom_only(workspace: Workspace) -> None:
-    _proof_sent(workspace)
+def _proof_sent(order: BoughtOrder) -> None:
+    """A custom order with its proof sent, waiting on the buyer's reply."""
+    advance_to(order.store, RECEIPT, "proof_sent", at=ORDERED)
 
 
-def _custom_with_follow_up(workspace: Workspace) -> None:
-    _proof_sent(workspace)
-    _follow_up(workspace)
+def _shipped(order: BoughtOrder) -> None:
+    _proof_sent(order)
+    advance_to(order.store, RECEIPT, "shipped", at=NOW - timedelta(days=4))
 
 
-def _shipped_with_follow_up(workspace: Workspace) -> None:
-    _shipped(workspace)
-    _follow_up(workspace)
+def _regular(order: BoughtOrder, **fields: object) -> None:
+    """Followed up: shipped two hours ago, so its shipped note is due."""
+    shipped = {"ordered_at": ORDERED, "shipped_at": NOW - timedelta(hours=2)}
+    values = {"receipt": RECEIPT, "buyer_first_name": "Lena", **shipped, **fields}
+    FollowUps(order.workspace).save(FollowUp.model_validate(values))
 
 
-def _closed_with_follow_up(workspace: Workspace) -> None:
-    _closed(workspace)
-    _follow_up(workspace)
+NOTED = {"shipped": SentOrSkipped(sent_at=NOW - timedelta(days=3))}
+CHECKED_IN = {**NOTED, "delivered": SentOrSkipped(sent_at=NOW - timedelta(days=1))}
 
 
-def _regular(workspace: Workspace) -> None:
-    _follow_up(workspace)
+def _delivered(order: BoughtOrder, messages: dict[str, SentOrSkipped], **fields: object) -> None:
+    _regular(order, delivered_at=NOW - timedelta(days=2), messages=messages, **fields)
 
 
+def _custom_followed_up(order: BoughtOrder) -> None:
+    _proof_sent(order)
+    _regular(order)
+
+
+def _shipped_followed_up(order: BoughtOrder) -> None:
+    _shipped(order)
+    _regular(order)
+
+
+def _closed_followed_up(order: BoughtOrder) -> None:
+    _shipped(order)
+    transitions.closed(order.store, RECEIPT, at=NOW - timedelta(days=1))
+    _regular(order)
+
+
+Seed = Callable[[BoughtOrder], None]
 RECEIPTS: dict[str, tuple[Seed, Phase | None, bool]] = {
-    "custom order before shipping": (_custom_only, "custom", True),
-    "custom order before shipping, followed up": (_custom_with_follow_up, "custom", True),
-    "shipped custom order, followed up": (_shipped_with_follow_up, "follow_ups", True),
-    "closed custom order, followed up": (_closed_with_follow_up, "follow_ups", True),
+    "custom order before shipping": (_proof_sent, "custom", True),
+    "custom order before shipping, followed up": (_custom_followed_up, "custom", True),
+    "shipped custom order, followed up": (_shipped_followed_up, "follow_ups", True),
+    "closed custom order, followed up": (_closed_followed_up, "follow_ups", True),
     "regular order": (_regular, "follow_ups", False),
     "no record": (_none, None, False),
 }
@@ -146,204 +107,159 @@ RECEIPTS: dict[str, tuple[Seed, Phase | None, bool]] = {
 
 @pytest.mark.parametrize(("seed", "phase", "custom"), RECEIPTS.values(), ids=RECEIPTS.keys())
 def test_the_phase_is_the_custom_parts_until_it_ships(
-    workspace: Workspace, seed: Seed, phase: Phase | None, *, custom: bool
+    order: BoughtOrder, seed: Seed, phase: Phase | None, *, custom: bool
 ) -> None:
-    seed(workspace)
+    seed(order)
 
-    found = receipts.load(workspace, RECEIPT)
+    found = receipts.load(order.workspace, RECEIPT)
 
     assert (found.phase if found else None, found.custom if found else False) == (phase, custom)
-    assert receipts.is_custom(workspace, RECEIPT) == custom
-    rows = listed(workspace, now=NOW)
+    assert receipts.is_custom(order.workspace, RECEIPT) == custom
+    rows = listed(order.workspace, now=NOW)
     assert [s.phase for s in rows] == ([phase] if phase else [])
 
 
-PANELS: dict[str, tuple[Seed, str | None, Phase | None, str | None]] = {
+CUSTOM = ("custom", BUYER_KIND)
+FOLLOWED = ("follow_ups", FOLLOW_UP_KIND)
+PANELS: dict[str, tuple[Seed, PanelKind | None, tuple[Phase | None, str | None]]] = {
     # The phase decides with no hand-off.
-    "custom, no hand-off": (_custom_with_follow_up, None, "custom", "reminder"),
-    "shipped, no hand-off": (_shipped_with_follow_up, None, "follow_ups", "shipped"),
-    "closed, no hand-off": (_closed_with_follow_up, None, "follow_ups", "shipped"),
-    "regular, no hand-off": (_regular, None, "follow_ups", "shipped"),
+    "custom, no hand-off": (_custom_followed_up, None, ("custom", "reminder")),
+    "shipped, no hand-off": (_shipped_followed_up, None, ("follow_ups", "shipped")),
+    "closed, no hand-off": (_closed_followed_up, None, ("follow_ups", "shipped")),
+    "regular, no hand-off": (_regular, None, ("follow_ups", "shipped")),
     # A custom order's kind shows the custom order whenever there is one.
-    "custom, buyer kind": (_custom_only, BUYER_KIND, "custom", BUYER_KIND),
-    "custom followed up, buyer kind": (_custom_with_follow_up, BUYER_KIND, "custom", BUYER_KIND),
-    "shipped, buyer kind": (_shipped_with_follow_up, BUYER_KIND, "custom", BUYER_KIND),
-    "regular, buyer kind": (_regular, BUYER_KIND, "follow_ups", "shipped"),
+    "custom, buyer kind": (_proof_sent, BUYER_KIND, CUSTOM),
+    "custom followed up, buyer kind": (_custom_followed_up, BUYER_KIND, CUSTOM),
+    "shipped, buyer kind": (_shipped_followed_up, BUYER_KIND, CUSTOM),
+    "regular, buyer kind": (_regular, BUYER_KIND, ("follow_ups", "shipped")),
     # A follow-up's kind shows the follow-up, which every order has (ADR-0070).
-    "custom, follow-up kind": (_custom_only, FOLLOW_UP_KIND, "follow_ups", FOLLOW_UP_KIND),
-    "custom followed up, follow-up kind": (
-        _custom_with_follow_up,
-        FOLLOW_UP_KIND,
-        "follow_ups",
-        FOLLOW_UP_KIND,
-    ),
-    "shipped, follow-up kind": (
-        _shipped_with_follow_up,
-        FOLLOW_UP_KIND,
-        "follow_ups",
-        FOLLOW_UP_KIND,
-    ),
-    "regular, follow-up kind": (_regular, FOLLOW_UP_KIND, "follow_ups", FOLLOW_UP_KIND),
-    "no record": (_none, FOLLOW_UP_KIND, None, None),
+    "custom, follow-up kind": (_proof_sent, FOLLOW_UP_KIND, FOLLOWED),
+    "custom followed up, follow-up kind": (_custom_followed_up, FOLLOW_UP_KIND, FOLLOWED),
+    "shipped, follow-up kind": (_shipped_followed_up, FOLLOW_UP_KIND, FOLLOWED),
+    "regular, follow-up kind": (_regular, FOLLOW_UP_KIND, FOLLOWED),
+    "no record": (_none, FOLLOW_UP_KIND, (None, None)),
 }
 
 
-@pytest.mark.parametrize(
-    ("seed", "requested", "source", "message"), PANELS.values(), ids=PANELS.keys()
-)
+@pytest.mark.parametrize(("seed", "requested", "shows"), PANELS.values(), ids=PANELS.keys())
 def test_the_panel_follows_the_phase_unless_the_hand_off_is_the_other_records(
-    workspace: Workspace,
+    order: BoughtOrder,
     seed: Seed,
     requested: PanelKind | None,
-    source: Phase | None,
-    message: str | None,
+    shows: tuple[Phase | None, str | None],
 ) -> None:
-    seed(workspace)
+    seed(order)
 
-    shown = panel.panel(workspace, RECEIPT, requested, now=NOW)
+    shown = panel.panel(order.workspace, RECEIPT, requested, now=NOW)
 
-    assert (shown.source if shown else None) == source
-    assert (shown.message.kind if shown and shown.message else None) == message
+    offered = shown.message.kind if shown and shown.message else None
+    assert (shown.source if shown else None, offered) == shows
 
 
 def test_a_handed_off_follow_up_shows_until_it_is_sent_then_the_one_due(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    _follow_up(workspace, messages={"delivered": SentOrSkipped(sent_at=NOW)})
+    _regular(order, messages={"delivered": SentOrSkipped(sent_at=NOW)})
 
-    shown = panel.panel(workspace, RECEIPT, FOLLOW_UP_KIND, now=NOW)
+    shown = panel.panel(order.workspace, RECEIPT, FOLLOW_UP_KIND, now=NOW)
 
     assert shown is not None
     assert shown.message is not None
-    assert (shown.message.kind, shown.state, shown.label) == (
-        "shipped",
-        "message_ready",
-        "Shipped ready",
-    )
+    assert (shown.message.kind, shown.state) == ("shipped", "message_ready")
+    assert shown.label == "Shipped ready"
 
 
-def test_a_reply_the_follow_up_couldnt_read_waits_on_the_seller(workspace: Workspace) -> None:
-    _shipped(workspace)
-    found = _checked_in(workspace)
+def test_a_reply_the_follow_up_couldnt_read_waits_on_the_seller(order: BoughtOrder) -> None:
+    _shipped(order)
+    _delivered(order, CHECKED_IN, replies=[ReplyTurn(message_id="m1", read_attempts=3)])
     at = NOW - timedelta(hours=1)
     said = Message(message_id="m1", sender="buyer", text="Hmm", at=at, recorded_at=at)
-    ConversationStore(workspace).append(RECEIPT, said)
-    turn = ReplyTurn(message_id="m1", read_attempts=3)
-    FollowUps(workspace).save(found.model_copy(update={"replies": [turn]}))
+    ConversationStore(order.workspace).append(RECEIPT, said)
 
-    shown = panel.panel(workspace, RECEIPT, None, now=NOW)
+    shown = panel.panel(order.workspace, RECEIPT, None, now=NOW)
 
     assert shown is not None
-    assert (shown.source, shown.state, shown.status, shown.message) == (
-        "follow_ups",
-        "reply_captured",
-        "shipped",
-        None,
-    )
+    assert (shown.source, shown.state) == ("follow_ups", "reply_captured")
+    assert (shown.status, shown.message) == ("shipped", None)
     assert shown.reply is not None
-    assert (shown.reply.text, shown.reply.classification, shown.reply.action) == (
-        "Hmm",
-        None,
-        panel.READ_IT,
-    )
+    assert (shown.reply.text, shown.reply.classification) == ("Hmm", None)
+    assert shown.reply.action == panel.READ_IT
 
 
-def test_a_list_reads_each_receipt_by_its_phases_record(workspace: Workspace) -> None:
-    _shipped_with_follow_up(workspace)
-
-    [shown] = listed(workspace, now=NOW)
-
-    assert shown.followed is not None
-    assert (shown.label, shown.group, shown.tone) == ("Send shipped note", "needs_you", "accent")
-    assert shown.followed.message is not None
-
+# ---------------------------------------------------------------------------
+# What the order's row and its page show
 
 FOLLOW_UP_STAGES = ["Ordered", "Shipped", "Delivered", "Check-in", "Review"]
 
 
-def _shown(workspace: Workspace) -> ReceiptShown:
-    shown = receipt_shown(workspace, RECEIPT, now=NOW)
+def _shown(order: BoughtOrder) -> ReceiptShown:
+    shown = receipt_shown(order.workspace, RECEIPT, now=NOW)
     assert shown is not None
     return shown
 
 
-def test_a_regular_order_is_shown_by_its_follow_up(workspace: Workspace) -> None:
-    _regular(workspace)
+def test_a_regular_order_is_shown_by_its_follow_up_and_waits_on_the_seller(
+    order: BoughtOrder,
+) -> None:
+    _regular(order)
 
-    shown = _shown(workspace)
+    shown = _shown(order)
 
     assert (shown.phase, shown.presentation, shown.card) == ("follow_ups", None, None)
     assert shown.followed is not None
     assert (shown.label, shown.next) == ("Send shipped note", shown.followed.progress.next)
     assert [s.name for s in shown.stages] == FOLLOW_UP_STAGES
+    [waiting] = waiting_on_seller(order.workspace, now=NOW)
+    assert waiting.followed is not None
+    assert waiting.followed.progress.due == "shipped"
 
 
-def test_a_custom_order_before_shipping_is_shown_by_its_custom_part(workspace: Workspace) -> None:
-    _custom_with_follow_up(workspace)
+def test_a_custom_order_before_shipping_is_shown_by_its_custom_part(order: BoughtOrder) -> None:
+    """Its follow-up, due as it is, doesn't put it in front of the seller."""
+    _custom_followed_up(order)
 
-    shown = _shown(workspace)
+    shown = _shown(order)
 
     presentation = shown.presentation
     assert presentation is not None
     assert (shown.phase, shown.followed, shown.card) == ("custom", None, presentation.next)
-    assert (shown.label, shown.group, shown.next, shown.next_step.primary) == (
-        presentation.label,
-        presentation.group,
+    assert (shown.label, shown.group) == (presentation.label, presentation.group)
+    assert (shown.next, shown.next_step.primary) == (
         presentation.next.title,
         presentation.next.primary,
     )
     assert [s.name for s in shown.stages] == list(STAGES)
     assert shown.follow_up.progress.due == "shipped", "its follow-up page still reads it"
+    assert progress(order.follow_up, [], FollowUpsSettings(), NOW).group == "needs_you"
+    assert waiting_on_seller(order.workspace, now=NOW) == []
 
 
 def test_a_shipped_custom_order_is_shown_by_its_follow_up_after_its_own_stages(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    _shipped_with_follow_up(workspace)
+    _shipped_followed_up(order)
 
-    shown = _shown(workspace)
+    shown = _shown(order)
+    [row] = listed(order.workspace, now=NOW)
 
     assert (shown.phase, shown.card) == ("follow_ups", None)
     assert shown.presentation is not None, "its order page keeps the custom part's tools"
-    assert shown.followed is not None
-    assert (shown.label, shown.group) == ("Send shipped note", "needs_you")
     assert [s.name for s in shown.stages] == [*STAGES, *FOLLOW_UP_STAGES[2:]]
+    for one in (shown, row):
+        assert (one.label, one.group, one.tone) == ("Send shipped note", "needs_you", "accent")
+        assert one.followed is not None
+        assert one.followed.message is not None
 
 
-def test_only_the_phases_record_puts_a_receipt_in_front_of_the_seller(
-    workspace: Workspace,
-) -> None:
-    _custom_with_follow_up(workspace)
-
-    waiting = waiting_on_seller(workspace, now=NOW)
-
-    followed = progress(FollowUps(workspace).require(RECEIPT), [], FollowUpsSettings(), NOW)
-    assert (followed.group, waiting) == ("needs_you", [])
-
-
-def test_a_regular_orders_due_follow_up_waits_on_the_seller(workspace: Workspace) -> None:
-    _regular(workspace)
-
-    [waiting] = waiting_on_seller(workspace, now=NOW)
-
-    assert waiting.followed is not None
-    assert waiting.followed.progress.due == "shipped"
-
-
-def test_a_custom_order_needing_the_seller_comes_first(workspace: Workspace) -> None:
-    store = _proof_sent(workspace)
+def test_a_custom_order_needing_the_seller_comes_first(order: BoughtOrder) -> None:
+    _proof_sent(order)
     transitions.reply_classified(
-        store,
-        RECEIPT,
-        classification="question",
-        at=NOW,
-        settings=workspace.capture_settings().custom_designs,
+        order.store, RECEIPT, classification="question", at=NOW, settings=SETTINGS
     )
-    FollowUps(workspace).save(
-        FollowUp(receipt=1, ordered_at=NOW, shipped_at=NOW - timedelta(hours=1))
-    )
+    due = FollowUp(receipt=1, ordered_at=NOW, shipped_at=NOW - timedelta(hours=1))
+    FollowUps(order.workspace).save(due)
 
-    waiting = waiting_on_seller(workspace, now=NOW)
+    waiting = waiting_on_seller(order.workspace, now=NOW)
 
     assert [(s.phase, s.receipt.receipt) for s in waiting] == [
         ("custom", RECEIPT),
@@ -355,201 +271,165 @@ def test_a_custom_order_needing_the_seller_comes_first(workspace: Workspace) -> 
 # What the extension reports
 
 
-def _sent(kind: str | None, message_id: str = "e1", text: str = "Hi Lena") -> SentReport:
-    return SentReport(receipt=RECEIPT, message_id=message_id, kind=kind, text=text, at=NOW)
+def _drafted(order: BoughtOrder, kind: FollowUpKind) -> str:
+    settings = order.workspace.capture_settings().follow_ups
+    return draft(order.workspace, order.follow_up, kind, settings)
 
 
-def _custom_draft(workspace: Workspace, kind: BuyerMessageKind) -> str:
-    order = OrderStore(workspace).require_custom(RECEIPT)
-    settings = workspace.capture_settings().custom_designs
-    drafted = order_draft(workspace, order, kind, settings, buyer_first_name="Lena")
-    assert drafted is not None
-    return drafted
+def _sends(order: BoughtOrder) -> list[tuple[str | None, str | None, str]]:
+    return [(s.kind, s.message_id, s.how) for s in order.conversation.sends()]
+
+
+def _logged(order: BoughtOrder, words: str) -> bool:
+    """Whether the order's log holds ``words``: only the conversation may."""
+    return any(words in event.model_dump_json() for event in order.store.events(RECEIPT))
 
 
 def test_a_sent_follow_up_marks_the_follow_up_and_leaves_the_custom_order(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    orders = _shipped(workspace)
-    _follow_up(workspace)
-    logged = len(orders.events(RECEIPT))
-    words = _drafted(workspace, "shipped")
+    _shipped_followed_up(order)
+    logged = order.store.events(RECEIPT)
+    words = _drafted(order, "shipped")
 
-    sent = reports.record_sent(workspace, _sent("shipped", text=words), now=NOW)
+    sent = order.reported("e1", words, NOW, kind="shipped")
 
     assert sent is not None
     assert (sent.status, sent.duplicate) == (None, False)
-    assert FollowUps(workspace).require(RECEIPT).message("shipped").message_id == "e1"
-    assert len(orders.events(RECEIPT)) == logged
-    said = _conversation(workspace)
-    assert [(m.message_id, m.sender, m.text) for m in said.messages()] == [("e1", "seller", words)]
-    assert [(s.kind, s.message_id, s.how) for s in said.sends()] == [("shipped", "e1", "extension")]
+    assert order.follow_up.message("shipped").message_id == "e1"
+    assert order.store.events(RECEIPT) == logged
+    said = [(m.message_id, m.sender, m.text) for m in order.conversation.messages()]
+    assert said == [("e1", "seller", words)]
+    assert _sends(order) == [("shipped", "e1", "extension")]
 
 
 def test_a_sent_custom_message_goes_on_the_custom_order_whatever_the_phase(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    orders = _shipped(workspace)
-    before = _follow_up(workspace)
-    words = _custom_draft(workspace, BUYER_KIND)
+    _shipped_followed_up(order)
+    before = order.follow_up
+    settings = order.workspace.capture_settings().custom_designs
+    words = order_draft(order.workspace, order.part, BUYER_KIND, settings, buyer_first_name="Lena")
+    assert words is not None
 
-    sent = reports.record_sent(workspace, _sent(BUYER_KIND, text=words), now=NOW)
+    sent = order.reported("e1", words, NOW, kind=BUYER_KIND)
 
     assert sent is not None
     assert sent.status == "shipped"
-    [send] = _conversation(workspace).sends()
-    assert (send.message_id, send.kind) == ("e1", BUYER_KIND)
-    assert not [e for e in orders.events(RECEIPT) if words in e.model_dump_json()]
-    assert FollowUps(workspace).require(RECEIPT) == before
+    assert [(kind, message_id) for kind, message_id, _ in _sends(order)] == [(BUYER_KIND, "e1")]
+    assert not _logged(order, words)
+    assert order.follow_up == before
 
 
 @pytest.mark.parametrize("kind", [None, BUYER_KIND])
 def test_words_unlike_any_draft_on_a_regular_order_wait_for_a_reading_and_move_nothing(
-    workspace: Workspace, kind: str | None
+    order: BoughtOrder, kind: PanelKind | None
 ) -> None:
-    before = _follow_up(workspace)
+    _regular(order)
+    before = order.follow_up
 
-    sent = reports.record_sent(workspace, _sent(kind), now=NOW)
+    sent = order.reported("e1", "Hi Lena", NOW, kind=kind)
 
     assert sent is not None
     assert sent.status is None
-    after = FollowUps(workspace).require(RECEIPT)
+    after = order.follow_up
     assert after.model_copy(update={"replies": []}) == before
     assert [(t.message_id, t.vocabulary) for t in after.replies] == [("e1", "sent")]
-    assert [m.text for m in _conversation(workspace).messages()] == ["Hi Lena"]
-
-
-def _drafted(workspace: Workspace, kind: FollowUpKind) -> str:
-    f = FollowUps(workspace).require(RECEIPT)
-    return draft(workspace, f, kind, workspace.capture_settings().follow_ups)
+    assert [m.text for m in order.conversation.messages()] == ["Hi Lena"]
 
 
 def test_a_send_with_no_kind_that_reads_as_a_due_follow_up_marks_it_sent(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    _follow_up(workspace)
-    words = _drafted(workspace, "shipped").replace("Hi Lena", "Hey Lena")
-    report = SentReport(receipt=RECEIPT, message_id="e1", kind=None, text=words, at=NOW)
+    _regular(order)
 
-    reports.record_sent(workspace, report, now=NOW)
+    order.reported("e1", _drafted(order, "shipped").replace("Hi Lena", "Hey Lena"), NOW)
 
-    shipped = FollowUps(workspace).require(RECEIPT).message("shipped")
+    shipped = order.follow_up.message("shipped")
     assert (shipped.sent_at, shipped.message_id) == (NOW, "e1")
-    assert [(s.kind, s.message_id, s.how) for s in _conversation(workspace).sends()] == [
-        ("shipped", "e1", "recognised")
-    ]
+    assert _sends(order) == [("shipped", "e1", "recognised")]
 
 
 def test_a_follow_up_sent_from_the_phone_is_recognised_when_the_thread_is_read(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    _shipped(workspace)
-    _follow_up(
-        workspace,
-        delivered_at=NOW - timedelta(days=2),
-        messages={"shipped": SentOrSkipped(sent_at=NOW - timedelta(days=3))},
-    )
+    _shipped(order)
+    _delivered(order, NOTED)
     sent_at = NOW - timedelta(hours=1)
-    said = CapturedMessage(
-        id="e2", sender="seller", text=_drafted(workspace, "delivered"), at=sent_at
-    )
 
-    reports.record_captured(workspace, RECEIPT, [said], at=NOW)
+    order.capture(message("e2", _drafted(order, "delivered"), sent_at, "seller"), at=NOW)
 
-    check_in = FollowUps(workspace).require(RECEIPT).message("delivered")
+    check_in = order.follow_up.message("delivered")
     assert (check_in.sent_at, check_in.message_id) == (sent_at, "e2")
-    [send] = _conversation(workspace).sends()
-    assert (send.kind, send.message_id, send.how) == ("delivered", "e2", "recognised")
+    assert _sends(order) == [("delivered", "e2", "recognised")]
 
 
-def test_a_message_already_marked_sent_by_hand_is_not_sent_twice(
-    workspace: Workspace,
-) -> None:
+def test_a_message_already_marked_sent_by_hand_is_not_sent_twice(order: BoughtOrder) -> None:
     marked = SentOrSkipped(sent_at=NOW - timedelta(hours=1))
-    _follow_up(workspace, messages={"shipped": marked})
-    words = _drafted(workspace, "shipped")
+    _regular(order, messages={"shipped": marked})
 
-    reports.record_captured(
-        workspace,
-        RECEIPT,
-        [CapturedMessage(id="e3", sender="seller", text=words, at=NOW)],
-        at=NOW,
-    )
+    order.said("e3", _drafted(order, "shipped"), NOW, sender="seller")
 
-    assert FollowUps(workspace).require(RECEIPT).message("shipped") == marked
-    assert _conversation(workspace).sends() == []
+    assert order.follow_up.message("shipped") == marked
+    assert order.conversation.sends() == []
 
 
 def test_nothing_is_reported_for_a_receipt_with_no_record(workspace: Workspace) -> None:
-    assert reports.record_sent(workspace, _sent("shipped"), now=NOW) is None
+    sent = SentReport(receipt=RECEIPT, message_id="e1", kind="shipped", text="Hi Lena", at=NOW)
+    assert reports.record_sent(workspace, sent, now=NOW) is None
     assert reports.record_captured(workspace, RECEIPT, [], at=NOW) is None
 
 
-def _reply(message_id: str = "m9", text: str = "Love it!") -> CapturedMessage:
-    return CapturedMessage(id=message_id, sender="buyer", text=text, at=NOW)
+LOVE_IT = "Love it!"
 
 
 def test_before_shipping_the_custom_order_reads_the_reply_and_the_follow_up_ignores_it(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    orders = _proof_sent(workspace)
-    _checked_in(workspace)
+    _proof_sent(order)
+    _delivered(order, CHECKED_IN)
 
-    captured = reports.record_captured(workspace, RECEIPT, [_reply()], at=NOW, conversation_id=77)
+    captured = order.capture(message("m9", LOVE_IT, NOW), at=NOW, conversation_id=77)
 
-    assert captured is not None
     assert (captured.recorded, captured.classify_run) == (["m9"], None)
-    assert _conversation(workspace).known("m9")
-    assert not [e for e in orders.events(RECEIPT) if "Love it!" in e.model_dump_json()]
-    followed = FollowUps(workspace).require(RECEIPT)
+    assert order.conversation.known("m9")
+    assert not _logged(order, LOVE_IT)
+    followed = order.follow_up
     assert (followed.turns("follow_up"), followed.conversation_id) == ([], 77)
     assert followed.turns("custom") == [ReplyTurn(message_id="m9", vocabulary="custom")]
 
 
+@pytest.mark.parametrize("ordered", [_shipped, _none], ids=["custom", "regular"])
 def test_after_shipping_the_follow_up_reads_the_reply_the_conversation_keeps_once(
-    workspace: Workspace,
+    order: BoughtOrder, ordered: Seed
 ) -> None:
-    orders = _shipped(workspace)
-    _checked_in(workspace)
+    ordered(order)
+    _delivered(order, CHECKED_IN)
 
-    captured = reports.record_captured(workspace, RECEIPT, [_reply(), _reply()], at=NOW)
-    again = reports.record_captured(workspace, RECEIPT, [_reply()], at=NOW)
+    captured = order.capture(message("m9", LOVE_IT, NOW), message("m9", LOVE_IT, NOW), at=NOW)
+    again = order.capture(message("m9", LOVE_IT, NOW), at=NOW)
 
-    assert captured is not None
-    assert again is not None
-    assert (captured.recorded, captured.classify_run) == (["m9"], None)
-    assert (again.recorded, again.duplicates) == ([], ["m9"])
-    assert [m.message_id for m in _conversation(workspace).messages()] == ["m9"]
-    assert not [e for e in orders.events(RECEIPT) if "Love it!" in e.model_dump_json()]
-    assert [r.message_id for r in FollowUps(workspace).require(RECEIPT).replies] == ["m9"]
-
-
-def test_a_regular_orders_reply_is_recorded_by_its_follow_up(workspace: Workspace) -> None:
-    _checked_in(workspace)
-
-    captured = reports.record_captured(workspace, RECEIPT, [_reply()], at=NOW)
-
-    assert captured is not None
     assert (captured.recorded, captured.duplicates, captured.classify_run) == (["m9"], [], None)
+    assert (again.recorded, again.duplicates) == ([], ["m9"])
+    assert [m.message_id for m in order.conversation.messages()] == ["m9"]
+    assert not _logged(order, LOVE_IT)
+    assert [r.message_id for r in order.follow_up.replies] == ["m9"]
 
 
 def test_a_sent_check_in_captured_later_is_one_message_neither_record_holds(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
     """The extension reports the send, then reads the same message when the seller next opens
     the conversation: one message, one send, and no words in the order log or the follow-up."""
-    orders = _shipped(workspace)
-    _follow_up(workspace, delivered_at=NOW - timedelta(days=2))
-    words = _drafted(workspace, FOLLOW_UP_KIND)
-    reports.record_sent(workspace, _sent(FOLLOW_UP_KIND, "e7", words), now=NOW)
-    seen = CapturedMessage(id="e7", sender="seller", text=words, at=NOW)
+    _shipped(order)
+    _delivered(order, {})
+    words = _drafted(order, FOLLOW_UP_KIND)
+    order.reported("e7", words, NOW, kind=FOLLOW_UP_KIND)
 
-    captured = reports.record_captured(workspace, RECEIPT, [seen], at=NOW)
+    captured = order.capture(message("e7", words, NOW, "seller"), at=NOW)
 
-    assert captured is not None
     assert (captured.recorded, captured.duplicates) == ([], ["e7"])
-    said = _conversation(workspace)
+    said = order.conversation
     assert ([m.message_id for m in said.messages()], len(said.sends())) == (["e7"], 1)
-    assert words not in orders.require(RECEIPT).model_dump_json(by_alias=True)
-    assert not workspace.order_file(RECEIPT).exists()
-    assert not [e for e in orders.events(RECEIPT) if words in e.model_dump_json()]
+    assert words not in order.store.require(RECEIPT).model_dump_json(by_alias=True)
+    assert not _logged(order, words)

@@ -327,6 +327,7 @@ class TestEtsyStateWrites:
         assert all("state" not in patch for patch in etsy.updated)
 
     def test_state_is_never_sent_on_a_draft(self, root: Path) -> None:
+        edit_listing(root, lifecycle="renew")
         etsy = an_etsy_shop(state="draft")
         lock = _lock(etsy_listing_id=ETSY_LISTING_ID)
 

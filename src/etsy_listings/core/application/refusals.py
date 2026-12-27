@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from etsy_listings.core.batches import ConfirmRefusedError, SetupPart
-from etsy_listings.core.config.listing_validation import DELETED_ON_PUBLISHED
 from etsy_listings.core.errors import (
     ConflictError,
     RefusedError,
@@ -23,12 +22,6 @@ from etsy_listings.core.workspace.listing_documents import (
     ListingNameTakenError as ListingNameTakenError,
 )
 from etsy_listings.core.workspace.workspace import InvalidNameError
-
-
-class PublishedListingDeletionError(ConflictError, ValueError):
-    def __init__(self, name: str) -> None:
-        super().__init__(DELETED_ON_PUBLISHED)
-        self.name = name
 
 
 @dataclass(frozen=True)
@@ -48,57 +41,14 @@ def field_errors_of(exc: ValidationError) -> dict[str, str]:
     return result
 
 
-class TemplateAlreadyCalibratedError(ConflictError, ValueError):
-    def __init__(self, name: str) -> None:
-        super().__init__(f"{name!r} already has a template.yaml; delete it to change kind")
-        self.name = name
-
-
-class TemplateNameTakenError(ConflictError, ValueError):
-    """On Windows a name differing only in case is the same directory, so it is taken."""
-
-    def __init__(self, name: str) -> None:
-        super().__init__(f"a template already exists named {name!r}")
-        self.name = name
-
-
 class ReservedListingTemplateNameError(UserFacingError, InvalidNameError):
     def __init__(self, name: str) -> None:
         super().__init__(name, f"{name!r} is reserved; pick another name")
-        self.name = name
-
-
-class AddLabelRefusedError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("A batch is renamed from its own page, not while designs are added.")
-
-
-class BatchSectionRefusedError(ConflictError, ValueError):
-    def __init__(self, names: list[str]) -> None:
-        super().__init__(
-            f"Couldn't move {', '.join(names)} to the section: fix the errors in "
-            f"{'its' if len(names) == 1 else 'their'} editor first."
-        )
-        self.names = names
-
-
-class NothingToRetryError(ConflictError, ValueError):
-    def __init__(self, name: str) -> None:
-        super().__init__(f"{name} has nothing to retry")
-        self.name = name
 
 
 class BatchRowNotReviewableError(ConflictError, ValueError):
     def __init__(self, name: str) -> None:
         super().__init__(f"{name} has no listing to review yet")
-        self.name = name
-
-
-class SharedImageFlagError(ConflictError, ValueError):
-    def __init__(self) -> None:
-        super().__init__(
-            "Every listing in the batch has this image, so it can't be flagged on one of them"
-        )
 
 
 class BatchSetupNotOfferedError(ConflictError, ValueError):
@@ -110,50 +60,32 @@ class BatchSetupNotOfferedError(ConflictError, ValueError):
         )
 
 
-class NothingToDeployError(ConflictError, ValueError):
-    def __init__(self, label: str) -> None:
-        super().__init__(f"{label} has no approved listings with changes to deploy")
-        self.label = label
-
-
 class AiDraftingBlockedError(ConfirmRefusedError):
     def __init__(self, reason: str) -> None:
         super().__init__(f"AI drafting can't run yet. {reason}")
-        self.reason = reason
 
 
 class AiRunRefusedError(ConflictError, ValueError):
     """The message is shown as AI Mode's hint."""
 
-    def __init__(self, name: str, message: str) -> None:
-        super().__init__(message)
-        self.name = name
-
 
 class ListingDeployingError(AiRunRefusedError):
-    def __init__(self, name: str) -> None:
-        super().__init__(
-            name, "This listing is deploying. AI Mode is back once the deploy finishes."
-        )
+    def __init__(self) -> None:
+        super().__init__("This listing is deploying. AI Mode is back once the deploy finishes.")
 
 
 class ListingDraftingInBatchError(AiRunRefusedError):
-    def __init__(self, name: str) -> None:
-        super().__init__(
-            name, "This listing is drafting in a batch. AI Mode is back once that is done."
-        )
+    def __init__(self) -> None:
+        super().__init__("This listing is drafting in a batch. AI Mode is back once that is done.")
 
 
 class AiNotReadyError(AiRunRefusedError):
-    def __init__(self, name: str, reason: str) -> None:
-        super().__init__(name, reason)
-        self.reason = reason
+    pass
 
 
 class ProposalReplacedError(StaleError, ValueError):
-    def __init__(self, name: str) -> None:
+    def __init__(self) -> None:
         super().__init__("this proposal was replaced by a newer one")
-        self.name = name
 
 
 class ReviewedPlanRefusedError(ConflictError, ValueError):

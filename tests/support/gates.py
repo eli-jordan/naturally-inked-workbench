@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from etsy_listings.core.application.job_gate import JobGate
 from etsy_listings.core.config.defaults import Defaults
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -177,6 +178,34 @@ def workers(*gates: Gate | LockGate) -> Iterator[Callable[[str, Callable[[], obj
             worker.thread.join(GATE_TIMEOUT)
         alive = [w.thread.name for w in started if w.thread.is_alive()]
         assert not alive, f"helper threads outlived the test: {alive}"
+
+
+def contend(
+    gate: LockGate, holder: Callable[[], object], contender: Callable[[], object]
+) -> tuple[object, object]:
+    """Run ``holder`` until it holds ``gate``'s lock, then ``contender``; see the contender
+    wait outside, release, and return both outcomes."""
+    with workers(gate) as start:
+        first = start("holder", holder)
+        gate.held.wait_entered()
+        second = start("contender", contender)
+        gate.assert_contender_kept_out()
+        gate.held.release()
+        return first.outcome(), second.outcome()
+
+
+def backup_waits_out(jobs: JobGate, held: Gate) -> list[str]:
+    """Pause ``jobs`` as a backup does, see it wait for the job ``held`` keeps in
+    flight, let that job go, and return what the backup said it was waiting for."""
+    named: list[str] = []
+    jobs.pause()
+    with workers(held) as start:
+        backup = start("the backup", lambda: jobs.wait_idle(waiting=named.append))
+        backup.thread.join(STAYS_OUT)
+        assert backup.thread.is_alive(), "the backup did not wait for the job in flight"
+        held.release()
+        assert backup.result() is True
+    return named
 
 
 class GatedWorkspace(Workspace):

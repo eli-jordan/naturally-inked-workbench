@@ -17,7 +17,7 @@ from etsy_listings.core.push.samples import SampleKind, sample_push
 from etsy_listings.core.push.sender import deliver
 from etsy_listings.core.push.wording import turned_on
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import refusals
+from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.schemas import ApiModel, from_object
 
 router = APIRouter(prefix="/api/push", tags=["push"])
@@ -83,56 +83,52 @@ def _https_origin(request: Request) -> str:
 
 
 @router.get("")
-def push_overview(request: Request) -> PushOverview:
+def push_overview(workspace: Shop, services: App) -> PushOverview:
     """The VAPID public key, made on first use, and the devices with notifications on."""
     return PushOverview(
-        public_key=vapid_keys(app_state.workspace(request)).public_key,
-        devices=[_shown(d) for d in app_state.services(request).push_devices.all()],
+        public_key=vapid_keys(workspace).public_key,
+        devices=[_shown(d) for d in services.push_devices.all()],
     )
 
 
-@router.post(
-    "/devices",
-    status_code=201,
-    responses=refusals({400: "The request didn't come from an HTTPS origin"}),
-)
-def add_device(request: Request, body: NewDevice) -> PushDevice:
+@router.post("/devices", status_code=201)
+def add_device(request: Request, services: App, body: NewDevice) -> PushDevice:
     """Keep this browser's subscription; one with the same endpoint is replaced."""
     origin = _https_origin(request)
     if urlsplit(body.subscription.endpoint).scheme != "https":
         raise HTTPException(status_code=400, detail="A push endpoint is an https: address")
-    device = app_state.services(request).push_devices.add(
+    device = services.push_devices.add(
         body.subscription, name=body.name, origin=origin, now=datetime.now(UTC)
     )
     return _shown(device)
 
 
-@router.post("/devices/lookup", responses=refusals({404: _NO_DEVICE}))
-def lookup_device(request: Request, body: DeviceLookup) -> PushDevice:
+@router.post("/devices/lookup")
+def lookup_device(services: App, body: DeviceLookup) -> PushDevice:
     """Whether this browser's subscription is still registered, asked at start."""
-    device = app_state.services(request).push_devices.by_endpoint(body.endpoint)
+    device = services.push_devices.by_endpoint(body.endpoint)
     if device is None:
         raise HTTPException(status_code=404, detail=_NO_DEVICE)
     return _shown(device)
 
 
-@router.delete("/devices/{device_id}", status_code=204, responses=refusals({404: _NO_DEVICE}))
-def remove_device(request: Request, device_id: str) -> Response:
-    if not app_state.services(request).push_devices.remove(device_id):
+@router.delete("/devices/{device_id}", status_code=204)
+def remove_device(services: App, device_id: str) -> Response:
+    if not services.push_devices.remove(device_id):
         raise HTTPException(status_code=404, detail=_NO_DEVICE)
     return Response(status_code=204)
 
 
-@router.post("/devices/{device_id}/test", responses=refusals({404: _NO_DEVICE}))
-def send_test(request: Request, device_id: str) -> PushDelivery:
+@router.post("/devices/{device_id}/test")
+def send_test(request: Request, workspace: Shop, services: App, device_id: str) -> PushDelivery:
     """Send **Notifications are on** to that device alone, with the needs-you count as its
     badge. A device the push service reports gone is removed."""
     device = _found(request, device_id)
     now = datetime.now(UTC)
-    needs_you = len(receipts.waiting_on_seller(app_state.workspace(request), now=now))
+    needs_you = len(receipts.waiting_on_seller(workspace, now=now))
     delivery = deliver(
-        app_state.services(request).push_devices,
-        app_state.services(request).push_sender,
+        services.push_devices,
+        services.push_sender,
         device,
         turned_on(needs_you),
         now=now,
@@ -140,20 +136,18 @@ def send_test(request: Request, device_id: str) -> PushDelivery:
     return from_object(PushDelivery, delivery)
 
 
-@router.post(
-    "/devices/{device_id}/sample/{kind}",
-    responses=refusals({404: f"{_NO_DEVICE}, or this server isn't a buyer simulator"}),
-)
-def send_sample(request: Request, device_id: str, kind: SampleKind) -> PushDelivery:
+@router.post("/devices/{device_id}/sample/{kind}")
+def send_sample(
+    request: Request, workspace: Shop, services: App, device_id: str, kind: SampleKind
+) -> PushDelivery:
     """The simulator's sample buttons: one made-up push of that kind to that device alone, to
     see how it looks. Only a buyer simulator sends them, so the seller's real devices never
     get a made-up order."""
-    if app_state.services(request).simulator is None:
+    if services.simulator is None:
         raise HTTPException(status_code=404, detail="This server isn't a buyer simulator.")
     device = _found(request, device_id)
-    images = sync_state(app_state.workspace(request)).listing_images
+    images = sync_state(workspace).listing_images
     now = datetime.now(UTC)
     push = sample_push(kind, image=next(iter(images.values()), None), now=now)
-    services = app_state.services(request)
     delivery = deliver(services.push_devices, services.push_sender, device, push, now=now)
     return from_object(PushDelivery, delivery)

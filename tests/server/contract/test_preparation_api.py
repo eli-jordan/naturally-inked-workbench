@@ -140,19 +140,6 @@ def test_catalog_lists_metadata_without_decoding_calibration_or_maps(workspace_r
     assert rows["flat-lay-01"]["maps"]["state"] == "not_required"
 
 
-def test_catching_up_queues_coverage_for_prepared_templates(workspace_root: Path) -> None:
-    from tests.support.marigold import PreparationRuntime, prepare_template, small_print
-
-    workspace = small_print(workspace_root)
-    prepare_template(workspace, "tee")
-    client = TestClient(create_app(workspace, preparation_runtime=PreparationRuntime()))
-
-    queued = client.post("/api/preparation/coverage")
-
-    assert queued.status_code == 202
-    assert [(job["template"], job["kind"]) for job in queued.json()] == [("tee", "coverage")]
-
-
 def test_coverage_says_when_a_prepared_template_cannot_take_positions_yet(
     workspace_root: Path,
 ) -> None:

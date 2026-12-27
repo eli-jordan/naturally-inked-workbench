@@ -66,41 +66,30 @@ def _versions(receipt: int, *ids: str) -> list[str]:
     return [f"{receipt} {version}" for version in ids]
 
 
-def test_an_order_is_drawn_before_the_listings_already_waiting(workspace: Workspace) -> None:
+@pytest.mark.parametrize(
+    ("asked", "drawn"),
+    [
+        (
+            [orders.PICK, orders.PROOF_SENT],
+            [*_versions(orders.PICK, "v1", "v2"), *_versions(orders.PROOF_SENT, "v1")],
+        ),
+        ([orders.PICK, orders.PICK], _versions(orders.PICK, "v1", "v2")),
+        ([orders.REVISION], _versions(orders.REVISION, "v3", "v1", "v2")),
+    ],
+    ids=["two orders", "asked for twice", "the version on show first"],
+)
+def test_orders_are_drawn_once_each_before_the_listings_already_waiting(
+    workspace: Workspace, asked: list[int], drawn: list[str]
+) -> None:
     recorder = Recorder()
     warmer = recorder.warmer(workspace)
     warmer.request(FIXTURE_LISTING)
-    warmer.request_order(orders.PICK)
-    warmer.request_order(orders.PROOF_SENT)
+    for receipt in asked:
+        warmer.request_order(receipt)
 
     _finish(warmer)
 
-    assert recorder.drawn == [
-        *_versions(orders.PICK, "v1", "v2"),
-        *_versions(orders.PROOF_SENT, "v1"),
-        LISTING_SCENE,
-    ]
-
-
-def test_an_order_asked_for_twice_is_drawn_once(workspace: Workspace) -> None:
-    recorder = Recorder()
-    warmer = recorder.warmer(workspace)
-    warmer.request_order(orders.PICK)
-    warmer.request_order(orders.PICK)
-
-    _finish(warmer)
-
-    assert recorder.drawn == _versions(orders.PICK, "v1", "v2")
-
-
-def test_the_version_on_show_is_drawn_first(workspace: Workspace) -> None:
-    recorder = Recorder()
-    warmer = recorder.warmer(workspace)
-    warmer.request_order(orders.REVISION)
-
-    _finish(warmer)
-
-    assert recorder.drawn == _versions(orders.REVISION, "v3", "v1", "v2")
+    assert recorder.drawn == [*drawn, LISTING_SCENE]
 
 
 def test_a_backup_holds_an_order_and_an_order_asked_for_meanwhile_still_goes_first(

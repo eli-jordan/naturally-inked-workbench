@@ -70,7 +70,7 @@ function Left({
       ) : (
         <NoImages
           blocked={listing.blocked}
-          className="mb-[12px] aspect-square w-(--picture) rounded-[10px]"
+          className="mb-[12px] aspect-square w-(--picture) rounded-md"
         />
       )}
       <Words listing={listing} wording={wording} />

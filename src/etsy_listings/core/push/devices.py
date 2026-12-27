@@ -8,33 +8,29 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
 DEVICES_FILE = "devices.json"
 
+_DEVICES = "SELECT payload_json FROM push_devices"
 
-class SubscriptionKeys(BaseModel):
-    model_config = ConfigDict(frozen=True)
 
+class SubscriptionKeys(BaseModel, frozen=True):
     p256dh: str
     auth: str
 
 
-class Subscription(BaseModel):
+class Subscription(BaseModel, frozen=True):
     """``PushSubscription.toJSON()``'s endpoint and keys."""
-
-    model_config = ConfigDict(frozen=True)
 
     endpoint: str
     keys: SubscriptionKeys
 
 
-class Device(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class Device(BaseModel, frozen=True):
     id: str
     subscription: Subscription
     name: str
@@ -52,23 +48,13 @@ class DeviceStore:
         self._db = state_db(workspace)
 
     def all(self) -> list[Device]:
-        with self._db.read() as conn:
-            rows = conn.execute("SELECT payload_json FROM push_devices ORDER BY rowid").fetchall()
-        return [Device.model_validate_json(str(row[0])) for row in rows]
+        return self._db.records(Device, f"{_DEVICES} ORDER BY rowid")
 
     def find(self, device_id: str) -> Device | None:
-        with self._db.read() as conn:
-            row = conn.execute(
-                "SELECT payload_json FROM push_devices WHERE id = ?", (device_id,)
-            ).fetchone()
-        return None if row is None else Device.model_validate_json(str(row[0]))
+        return self._db.record(Device, f"{_DEVICES} WHERE id = ?", device_id)
 
     def by_endpoint(self, endpoint: str) -> Device | None:
-        with self._db.read() as conn:
-            row = conn.execute(
-                "SELECT payload_json FROM push_devices WHERE endpoint = ?", (endpoint,)
-            ).fetchone()
-        return None if row is None else Device.model_validate_json(str(row[0]))
+        return self._db.record(Device, f"{_DEVICES} WHERE endpoint = ?", endpoint)
 
     def add(self, subscription: Subscription, *, name: str, origin: str, now: datetime) -> Device:
         """A subscription with a device's endpoint replaces that device rather than adding a
@@ -95,9 +81,7 @@ class DeviceStore:
 
     def reached(self, device_id: str, *, now: datetime) -> None:
         with self._db.write() as conn:
-            row = conn.execute(
-                "SELECT payload_json FROM push_devices WHERE id = ?", (device_id,)
-            ).fetchone()
+            row = conn.execute(f"{_DEVICES} WHERE id = ?", (device_id,)).fetchone()
             if row is None:
                 return
             updated = Device.model_validate_json(str(row[0])).model_copy(

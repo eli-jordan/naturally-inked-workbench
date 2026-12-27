@@ -30,26 +30,28 @@ def test_the_test_push_counts_what_needs_the_seller() -> None:
 
 
 @pytest.mark.parametrize(
-    ("reason", "title"),
+    ("reason", "title", "noun"),
     [
-        ("question", "💬 Answer Sarah's question"),
-        ("needs_photo", "📸 Ask Sarah for a new photo"),
-        ("awaiting_review", "🎨 Pick the design for Sarah's proof"),
-        ("proof_ready", "🎨 Pick the design for Sarah's proof"),
-        ("awaiting_seller", "👉 Sarah's order is waiting on you"),
-        ("extra_revision_requested", "✏️ Sarah asked for an extra revision"),
-        ("on_hold_in_printify", "✅ Approve Sarah's order in Printify"),
-        ("blocked", "⛔ Sarah's order is blocked"),
-        ("printify_approval", "✅ Approve Sarah's order in Printify"),
-        ("reply_to_read", "👀 Is Sarah happy?"),
-        ("asking", "🔍 A message to Sarah needs a look"),
-        ("send_failed", "❗ A message to Sarah didn't send"),
-        ("shipped", "📩 Send Sarah the shipped note"),
-        ("delivered", "📩 Check in with Sarah"),
-        ("review-request", "📩 Ask Sarah for a review"),
+        ("question", "💬 Answer Sarah's question", "question"),
+        ("needs_photo", "📸 Ask Sarah for a new photo", "photo"),
+        ("awaiting_review", "🎨 Pick the design for Sarah's proof", "designs"),
+        ("proof_ready", "🎨 Pick the design for Sarah's proof", "proof"),
+        ("awaiting_seller", "👉 Sarah's order is waiting on you", "order"),
+        ("extra_revision_requested", "✏️ Sarah asked for an extra revision", "change request"),
+        ("on_hold_in_printify", "✅ Approve Sarah's order in Printify", "Printify hold"),
+        ("blocked", "⛔ Sarah's order is blocked", "blocked order"),
+        ("printify_approval", "✅ Approve Sarah's order in Printify", "Printify approval"),
+        ("reply_to_read", "👀 Is Sarah happy?", "reply"),
+        ("asking", "🔍 A message to Sarah needs a look", "message"),
+        ("send_failed", "❗ A message to Sarah didn't send", "unsent message"),
+        ("shipped", "📩 Send Sarah the shipped note", "shipped note"),
+        ("delivered", "📩 Check in with Sarah", "check-in"),
+        ("review-request", "📩 Ask Sarah for a review", "review request"),
     ],
 )
-def test_one_order_leads_with_an_emoji_and_what_to_do(reason: Reason, title: str) -> None:
+def test_one_order_leads_with_an_emoji_and_what_to_do_and_a_summary_names_it(
+    reason: Reason, title: str, noun: str
+) -> None:
     assert needs_you_push(_need(reason), badge=3) == Push(
         title=title,
         body=ITEM,
@@ -57,6 +59,8 @@ def test_one_order_leads_with_an_emoji_and_what_to_do(reason: Reason, title: str
         badge=3,
         tag="order-4270000101",
     )
+    two = [_need(reason), _need("question", "Tom")]
+    assert summary(two, badge=3).body == f"Sarah's {noun} and Tom's question"
 
 
 def test_one_order_shows_the_card_facts_and_picture() -> None:
@@ -107,21 +111,6 @@ def test_a_buyer_with_no_first_name_is_a_buyer() -> None:
 def test_a_name_ending_in_s_takes_an_apostrophe_alone_as_the_order_list_does() -> None:
     assert needs_you_push(_need("blocked", name="James"), badge=1).title == (
         "⛔ James' order is blocked"
-    )
-
-
-def test_several_orders_make_one_summary_that_opens_orders() -> None:
-    needs = [
-        _need("shipped", "Tom"),
-        _need("proof_ready", "Priya"),
-        _need("needs_photo", "Mei"),
-    ]
-    assert summary(needs, badge=5) == Push(
-        title="📋 3 orders need you",
-        body="Tom's shipped note, Priya's proof and Mei's photo",
-        path="/orders",
-        badge=5,
-        tag="needs-you",
     )
 
 

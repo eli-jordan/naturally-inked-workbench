@@ -73,7 +73,7 @@ export function Dot({ tone, className = "" }: { tone: DotTone; className?: strin
 
 /** The strip of counts over a staging session or a batch. `bc-counts` is the tests' hook. */
 export const COUNTS =
-  "bc-counts flex items-center flex-wrap gap-x-4 gap-y-1 py-2 px-3 mb-3 border border-solid border-divider rounded-sm bg-neutral-100 text-md phone:gap-y-2 phone:[&_.btn]:min-h-[44px]";
+  "bc-counts card flex-row items-center flex-wrap gap-x-4 gap-y-1 py-2 mb-3 text-md phone:gap-y-2";
 
 /** One count in the strip. */
 export const COUNT = "inline-flex items-center gap-[6px] [&_strong]:tabular-nums";

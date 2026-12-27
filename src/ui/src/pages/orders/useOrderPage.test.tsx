@@ -43,7 +43,7 @@ describe("the order's event stream", () => {
   beforeEach(() => void vi.useFakeTimers({ shouldAdvanceTime: true }));
   afterEach(() => void vi.useRealTimers());
 
-  it("opens a moment after the order is shown, from what the page holds by then", async () => {
+  it("opens a moment after the order is shown, from what the page holds by then, until it's left", async () => {
     const { server, stream, view } = mount();
     await waitFor(() => expect(view.result.current.page.page).toEqual(PAGE));
     expect(stream.opened).toBe(0);
@@ -56,6 +56,9 @@ describe("the order's event stream", () => {
     expect(stream.opened).toBe(1);
     expect(stream.lastEventId).toBe(1);
     expect(stream.heard).toBe(4);
+    const abort = vi.spyOn(AbortController.prototype, "abort");
+    view.unmount();
+    expect(abort).toHaveBeenCalledOnce();
   });
 
   it("never opens for an order left before then", async () => {

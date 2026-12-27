@@ -51,18 +51,12 @@ const ROUND = 58;
 const TILE_LEAST = 72;
 /** Words longer than this are set a step smaller, so they don't take their room from every
  * listing's first image. */
-const TITLE_LONG = 115;
-const LEAD_LONG = 215;
-export const LONG_STEP = { title: 0.86, lead: 0.93 };
+const LONG = { title: 115, lead: 215 };
+/** Beside the text, which it can't use. */
+const ASIDE = { title: 44, lead: 34 };
 
 /** A font size, the width of its average letter and the height of its line. */
-interface Type {
-  size: number;
-  letter: number;
-  line: number;
-  /** Beside the text, which it can't use. */
-  aside: number;
-}
+type Type = readonly [size: number, letter: number, line: number];
 
 interface Look {
   /** For windows up to this high. */
@@ -73,59 +67,39 @@ interface Look {
   lead: Type;
 }
 
-const title = (size: number, letter: number, line: number): Type => ({
-  size,
-  letter,
-  line,
-  aside: 44,
-});
-const lead = (size: number, letter: number, line: number): Type => ({
-  size,
-  letter,
-  line,
-  aside: 34,
-});
-
 const TALLEST: Look = {
   upTo: Infinity,
   head: 68,
   foot: 78,
-  title: title(25, 11, 31),
-  lead: lead(18, 7.75, 27),
+  title: [25, 11, 31],
+  lead: [18, 7.75, 27],
 };
 const LOOKS: Look[] = [
-  { upTo: 780, head: 62, foot: 68, title: title(19, 8.4, 23.6), lead: lead(15, 6.4, 22.5) },
-  { upTo: 840, head: 68, foot: 78, title: title(20, 8.85, 25), lead: lead(15.5, 6.7, 23.5) },
-  { upTo: 979, head: 68, foot: 78, title: title(22, 9.7, 27.3), lead: lead(16.5, 7.1, 24.8) },
+  { upTo: 780, head: 62, foot: 68, title: [19, 8.4, 23.6], lead: [15, 6.4, 22.5] },
+  { upTo: 840, head: 68, foot: 78, title: [20, 8.85, 25], lead: [15.5, 6.7, 23.5] },
+  { upTo: 979, head: 68, foot: 78, title: [22, 9.7, 27.3], lead: [16.5, 7.1, 24.8] },
 ];
 
-export const isLong = (words: Pick<Sized, "title" | "lead">) =>
-  words.title.length > TITLE_LONG || words.lead.length > LEAD_LONG;
+/** What a listing's font sizes are of the batch's. */
+export const stepOf = ({ title, lead }: Pick<Sized, "title" | "lead">) =>
+  title.length > LONG.title || lead.length > LONG.lead
+    ? { title: 0.86, lead: 0.93 }
+    : { title: 1, lead: 1 };
 
-/** How high a text stands in a column. */
-function textHeight(text: string, type: Type, column: number, step: number): number {
-  const lines = Math.ceil((text.length * type.letter * step) / ((column - type.aside) * 0.94));
-  return lines * type.line * step;
-}
-
-function wordsHeight(listings: readonly Sized[], look: Look, column: number): number {
-  return Math.max(
-    0,
-    ...listings.map((words) => {
-      const step = isLong(words) ? LONG_STEP : { title: 1, lead: 1 };
-      return (
-        textHeight(words.title, look.title, column, step.title) +
-        textHeight(words.lead, look.lead, column, step.lead)
-      );
-    }),
-  );
+/** How high the words stand in a column. */
+function wordsHeight(words: Sized, look: Look, column: number): number {
+  const heightOf = (part: "title" | "lead") => {
+    const [, letter, line] = look[part];
+    const step = stepOf(words)[part];
+    const room = (column - ASIDE[part]) * 0.94;
+    return Math.ceil((words[part].length * letter * step) / room) * line * step;
+  };
+  return heightOf("title") + heightOf("lead");
 }
 
 /** A listing's only image is the first one, at the left: the wall has nothing to show. */
-const count = (listing: Sized, ...kinds: string[]) =>
-  listing.images.length > 1
-    ? listing.images.filter((image) => kinds.includes(image.kind)).length
-    : 0;
+const count = ({ images }: Sized, ...kinds: string[]) =>
+  images.length > 1 ? images.filter(({ kind }) => kinds.includes(kind)).length : 0;
 
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -149,19 +123,21 @@ export function wallSizes(listings: readonly Sized[], { width, height }: Size): 
   const colours = Math.max(0, ...listings.map((each) => count(each, "colour")));
 
   /** The widths of a first image with the words under it still in the window. */
-  const inWindow = new Set(
-    range(PICTURE_FLOOR / 2, PICTURE_MOST / 2)
-      .map((half) => half * 2)
-      .filter((wide) => wide + wordsHeight(listings, look, wide) + ROUND <= height - look.head),
-  );
-  function pictureIn(space: number): number {
-    let picture = Math.min(PICTURE_MOST, 2 * Math.floor(space / 2));
-    while (picture > PICTURE_FLOOR && !inWindow.has(picture)) picture -= 2;
-    return picture;
-  }
+  const inWindow = range(PICTURE_FLOOR / 2, PICTURE_MOST / 2)
+    .map((half) => half * 2)
+    .filter((wide) => {
+      const words = Math.max(0, ...listings.map((each) => wordsHeight(each, look, wide)));
+      return wide + words + ROUND <= height - look.head;
+    });
+  const pictureIn = (space: number) =>
+    Math.min(
+      2 * Math.floor(space / 2),
+      Math.max(PICTURE_FLOOR, ...inWindow.filter((wide) => wide <= space)),
+    );
 
   const waysOf = (photosAcross: number) => {
     const coloursAcross = photos > 0 ? photosAcross * COLOURS_PER_PHOTO : photosAcross;
+    const sizeIn = (wall: number, across: number) => (wall - gaps(across)) / across;
     const photoRows = Math.ceil(photos / photosAcross);
     const colourRows = Math.ceil(colours / coloursAcross);
     const fixed = HEADING + NAME * colourRows + gaps(photoRows) + gaps(colourRows);
@@ -173,8 +149,8 @@ export function wallSizes(listings: readonly Sized[], { width, height }: Size): 
     /** The widest wall whose rows still fit the height. */
     const most = Math.max(0, Math.floor(Math.min(high, room.width - PICTURE_LEAST)));
     return widths(photos + colours === 0 ? FOOT_LEAST : most).map((wall) => {
-      const photo = (wall - gaps(photosAcross)) / photosAcross;
-      const colour = (wall - gaps(coloursAcross)) / coloursAcross;
+      const photo = sizeIn(wall, photosAcross);
+      const colour = sizeIn(wall, coloursAcross);
       const picture = pictureIn(room.width - wall);
       const over = room.width - wall - picture;
       const holes =
@@ -189,7 +165,8 @@ export function wallSizes(listings: readonly Sized[], { width, height }: Size): 
         0.4 * (over / room.width) -
         0.05 * holes -
         small;
-      return { photosAcross, coloursAcross, wall, photo, colour, picture, over, score };
+      const tiles = { photosAcross, coloursAcross, wall, photo, colour, picture };
+      return { tiles, over, score };
     });
   };
   const best = range(3, 8)
@@ -197,18 +174,13 @@ export function wallSizes(listings: readonly Sized[], { width, height }: Size): 
     .reduce((a, b) => (b.score > a.score ? b : a));
   const wider = Math.min(16, Math.floor(best.over / 4));
   return {
-    picture: best.picture,
-    wall: best.wall,
-    photo: best.photo,
-    photosAcross: best.photosAcross,
-    colour: best.colour,
-    coloursAcross: best.coloursAcross,
+    ...best.tiles,
     head: look.head,
     foot: look.foot,
     edge: EDGE + Math.floor((best.over - wider) / 2),
     between: BETWEEN + wider,
-    title: look.title.size,
-    lead: look.lead.size,
+    title: look.title[0],
+    lead: look.lead[0],
   };
 }
 

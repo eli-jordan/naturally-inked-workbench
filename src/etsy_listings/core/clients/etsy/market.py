@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any
 
 from etsy_listings.core.clients.etsy.models import MarketCandidate, MarketListing
 from etsy_listings.core.clients.etsy.transport import (
@@ -34,23 +34,10 @@ SHOP_PAGE_SIZE = 100
 _MISSING_IDS = re.compile(r"Missing listing_ids:\s*([\d,\s]+)")
 
 
-class EtsyMarketClient(Protocol):
+class EtsyMarketClient:
     """What market research asks Etsy. Reads only; implementations must be
     thread-safe (research keeps ``MAX_IN_FLIGHT`` calls going)."""
 
-    def search_active(self, query: str, *, limit: int = 25) -> list[MarketCandidate]: ...
-
-    def listings_by_ids(self, ids: Sequence[int]) -> list[MarketListing]: ...
-
-    def review_count(self, listing_id: int) -> int: ...
-
-    def shop_active_listings(self, shop_id: int) -> list[MarketCandidate]:
-        """Every active listing of ``shop_id``, with its views, favourites and first creation
-        time: the Pinterest signals (technical design, *Signals*)."""
-        ...
-
-
-class HttpEtsyMarketClient:
     def __init__(self, transport: Transport, *, page_size: int = SHOP_PAGE_SIZE) -> None:
         self._transport = transport
         self._page_size = page_size
@@ -111,19 +98,11 @@ class HttpEtsyMarketClient:
         return count
 
     def shop_active_listings(self, shop_id: int) -> list[MarketCandidate]:
-        found: list[MarketCandidate] = []
-        offset = 0
-        while True:
-            body: Any = self._transport.get(
-                f"/v3/application/shops/{shop_id}/listings/active",
-                params={"limit": self._page_size, "offset": offset},
-            ).json()
-            rows = results_of(body)
-            found.extend(MarketCandidate.model_validate(row) for row in rows)
-            offset += len(rows)
-            total = body.get("count") if isinstance(body, dict) else None
-            if len(rows) < self._page_size or not isinstance(total, int) or offset >= total:
-                return found
+        """Every active listing of ``shop_id``, with its views, favourites and first creation
+        time: the Pinterest signals (technical design, *Signals*)."""
+        path = f"/v3/application/shops/{shop_id}/listings/active"
+        rows = self._transport.rows(path, page_size=self._page_size)
+        return [MarketCandidate.model_validate(row) for row in rows]
 
 
 def search_params(query: str, *, limit: int) -> dict[str, str | int]:

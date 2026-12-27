@@ -130,7 +130,8 @@ def run_ended(store: OrderStore, record: RunRecord, result: ThreadRun, at: datet
     """The ended ``record``'s order moves on as ``result`` says. A run that stopped to ask
     moves nothing: it waits on the seller in its thread. A run whose order has moved on since
     (cancelled, or its proof already chosen) moves nothing either."""
-    if record.job in ("classify", "print-file") or result.outcome in ("asking", "cancelled"):
+    stays = record.job in ("classify", "print-file", "session")
+    if stays or result.outcome in ("asking", "cancelled"):
         # A classify run left from before reading turns moves nothing: the reading job reads
         # its messages. The order stays blocked on its print file until a supplied one passes.
         return

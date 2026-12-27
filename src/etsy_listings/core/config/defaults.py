@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
-from etsy_listings.core.config.errors import ConfigLoadError, format_validation_error, parse_yaml
+from etsy_listings.core.config.errors import load_model
 from etsy_listings.core.wire import WIRE
 
 
@@ -17,11 +17,9 @@ class MissingDefaultError(ValueError):
         )
 
 
-class PrintifyDefaults(BaseModel):
+class PrintifyDefaults(BaseModel, extra="forbid"):
     """Which Printify shop this workspace creates products in: optional, as a workspace that only
     renders mockups needs none."""
-
-    model_config = ConfigDict(extra="forbid")
 
     shop_name: str | None = None
     """Stored beside the id so a reader can check it; never a resolution key."""
@@ -69,9 +67,7 @@ class EtsyListingDefaults(BaseModel):
     """By name; omit when the shop has exactly one, as most shops can."""
 
 
-class EtsyDefaults(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class EtsyDefaults(BaseModel, extra="forbid"):
     currency: str
     """The shop's own currency, read from Etsy by `setup` so the workspace cannot disagree with the
     shop; the only currency a price may be written in (ADR-0006)."""
@@ -97,18 +93,10 @@ class EtsyDefaults(BaseModel):
         return self.shop_id
 
 
-class Defaults(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class Defaults(BaseModel, extra="forbid"):
     etsy: EtsyDefaults
     printify: PrintifyDefaults = PrintifyDefaults()
 
     @classmethod
     def load(cls, path: Path) -> Defaults:
-        if not path.is_file():
-            raise ConfigLoadError(path, "file not found")
-        raw = parse_yaml(path, path.read_text(encoding="utf-8")) or {}
-        try:
-            return cls.model_validate(raw)
-        except ValidationError as exc:
-            raise format_validation_error(path, exc) from exc
+        return load_model(cls, path, missing="file not found")

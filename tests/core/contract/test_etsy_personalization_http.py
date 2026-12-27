@@ -17,7 +17,6 @@ import pytest
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.personalization import (
     EtsyPersonalizationClient,
-    HttpEtsyPersonalizationClient,
     PersonalizationOption,
     PersonalizationProblem,
     PersonalizationQuestion,
@@ -63,7 +62,7 @@ ONE_SLOT = PHOTO.model_copy(
 def test_questions_are_written_as_the_json_body_spike_8_sent() -> None:
     seen = Recorder(httpx.Response(201, json=cassette("personalization-written.json")))
 
-    HttpEtsyPersonalizationClient(etsy_transport(seen)).update_personalization(
+    EtsyPersonalizationClient(etsy_transport(seen)).update_personalization(
         SHOP_ID, LISTING_ID, [PHOTO, NAME]
     )
 
@@ -76,7 +75,7 @@ def test_questions_are_written_as_the_json_body_spike_8_sent() -> None:
 def test_questions_are_read_from_the_unscoped_path() -> None:
     seen = Recorder(cassette("personalization-read.json"))
 
-    HttpEtsyPersonalizationClient(etsy_transport(seen)).get_personalization(LISTING_ID)
+    EtsyPersonalizationClient(etsy_transport(seen)).get_personalization(LISTING_ID)
 
     assert seen.path == f"/v3/application/listings/{LISTING_ID}/personalization"
 
@@ -105,7 +104,7 @@ def _replaying_etsy() -> Callable[[httpx.Request], httpx.Response]:
 
 
 def _http() -> EtsyPersonalizationClient:
-    return HttpEtsyPersonalizationClient(etsy_transport(_replaying_etsy()))
+    return EtsyPersonalizationClient(etsy_transport(_replaying_etsy()))
 
 
 def _fake() -> EtsyPersonalizationClient:
@@ -120,64 +119,40 @@ def client(request: pytest.FixtureRequest) -> EtsyPersonalizationClient:
     return factory()
 
 
-def _without_ids(questions: tuple[PersonalizationQuestion, ...]) -> list[dict]:
-    return [q.body() for q in questions]
-
-
-def test_written_questions_come_back_as_sent_with_their_apostrophes(
+def test_written_questions_come_back_as_sent_with_new_ids_and_read_as_last_left(
     client: EtsyPersonalizationClient,
 ) -> None:
-    """Etsy answers ``pet&#39;s``; read naively, every deploy would see a change."""
-    written = client.update_personalization(SHOP_ID, LISTING_ID, [PHOTO, NAME])
-
-    assert _without_ids(written) == [PHOTO.body(), NAME.body()]
-    assert all(q.question_id is not None for q in written)
-    assert all(o.option_id is not None for o in written[0].options)
-
-
-def test_every_write_gives_the_questions_new_ids(client: EtsyPersonalizationClient) -> None:
-    """Why intake matches answers by the question text recorded at deploy."""
+    """Etsy answers ``pet&#39;s``; read naively, every deploy would see a change. The new ids
+    are why intake matches answers by the question text recorded at deploy."""
     first = client.update_personalization(SHOP_ID, LISTING_ID, [PHOTO, NAME])
+    assert [q.body() for q in first] == [PHOTO.body(), NAME.body()]
+    assert all(q.question_id is not None for q in first)
+    assert all(o.option_id is not None for o in first[0].options)
+
     second = client.update_personalization(SHOP_ID, LISTING_ID, [PHOTO, NAME])
-
     assert {q.question_id for q in first}.isdisjoint({q.question_id for q in second})
+    assert client.get_personalization(LISTING_ID) == second
 
 
-def test_a_read_returns_what_the_last_write_left(client: EtsyPersonalizationClient) -> None:
-    client.update_personalization(SHOP_ID, LISTING_ID, [PHOTO, NAME])
-    last = client.update_personalization(SHOP_ID, LISTING_ID, [PHOTO, NAME])
-
-    assert client.get_personalization(LISTING_ID) == last
-
-
-def test_instructions_with_runs_of_capitals_are_refused_with_the_question_named(
-    client: EtsyPersonalizationClient,
+@pytest.mark.parametrize(
+    ("photo", "field", "message"),
+    [
+        (SHOUTING, "instructions", "more than 1 start with 3 sequential capital letters"),
+        # One photo needs ``unlabeled_upload``; a labeled upload has two slots or more.
+        (ONE_SLOT, "validations", "MAX_FILES validation value should be greater or equal to 2"),
+    ],
+    ids=["runs of capitals", "a labeled upload with one slot"],
+)
+def test_a_refusal_names_the_question_and_its_problem(
+    client: EtsyPersonalizationClient, photo: PersonalizationQuestion, field: str, message: str
 ) -> None:
     with pytest.raises(PersonalizationRefusedError) as refused:
-        client.update_personalization(SHOP_ID, LISTING_ID, [SHOUTING, NAME])
+        client.update_personalization(SHOP_ID, LISTING_ID, [photo, NAME])
 
     assert refused.value.problems == (
-        PersonalizationProblem(
-            question=0,
-            field="instructions",
-            message="more than 1 start with 3 sequential capital letters",
-        ),
+        PersonalizationProblem(question=0, field=field, message=message),
     )
-    assert "question 1 instructions" in str(refused.value)
-
-
-def test_a_labeled_upload_with_one_slot_is_refused(client: EtsyPersonalizationClient) -> None:
-    """One photo needs ``unlabeled_upload``; a labeled upload has two slots or more."""
-    with pytest.raises(PersonalizationRefusedError) as refused:
-        client.update_personalization(SHOP_ID, LISTING_ID, [ONE_SLOT, NAME])
-
-    assert refused.value.problems == (
-        PersonalizationProblem(
-            question=0,
-            field="validations",
-            message="MAX_FILES validation value should be greater or equal to 2",
-        ),
-    )
+    assert f"question 1 {field}" in str(refused.value)
 
 
 def test_the_fake_refuses_an_unlabeled_upload_with_no_file_limit() -> None:

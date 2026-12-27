@@ -17,46 +17,47 @@ from etsy_listings.core.pinterest.render import (
     logo_layer,
 )
 
-SQUARE = (2048, 2048)
 ABOVE_LABEL = (2048, 1843)
 
 
-def _area(left: float, right: float) -> Box:
+def _across(left: float, right: float) -> Box:
     return Box(left, 600, right, 1400)
 
 
+def _down(top: float, bottom: float) -> Box:
+    return Box(300, top, 700, bottom)
+
+
 def test_a_mockup_s_label_band_is_its_bottom_10_percent() -> None:
-    assert above_label(SQUARE) == ABOVE_LABEL
+    assert above_label((2048, 2048)) == ABOVE_LABEL
 
 
-def test_a_centred_print_area_takes_the_full_height_and_the_middle_1843_columns() -> None:
-    assert crop_window(ABOVE_LABEL, _area(824, 1224)) == Box(102, 0, 1945, 1843)
+@pytest.mark.parametrize(
+    ("size", "print_area", "square"),
+    [
+        # A square moves with its print area, as far as the photo goes.
+        (ABOVE_LABEL, _across(824, 1224), Box(102, 0, 1945, 1843)),
+        (ABOVE_LABEL, _across(700, 1000), Box(0, 0, 1843, 1843)),
+        (ABOVE_LABEL, _across(900, 1200), Box(128, 0, 1971, 1843)),
+        (ABOVE_LABEL, _across(1100, 1300), Box(205, 0, 2048, 1843)),
+        ((1000, 2000), _down(200, 600), Box(0, 0, 1000, 1000)),
+        ((1000, 2000), _down(800, 1200), Box(0, 500, 1000, 1500)),
+        ((1000, 2000), _down(1300, 1700), Box(0, 1000, 1000, 2000)),
+        # Without a known print area, the photo's middle.
+        (ABOVE_LABEL, None, Box(102, 0, 1945, 1843)),
+    ],
+)
+def test_a_photo_is_cropped_square_around_its_print(
+    size: tuple[int, int], print_area: Box | None, square: Box
+) -> None:
+    assert crop_window(size, print_area) == square
 
 
-def test_an_off_centre_print_area_moves_the_square_with_it() -> None:
-    assert crop_window(ABOVE_LABEL, _area(700, 1000)) == Box(0, 0, 1843, 1843)
-    assert crop_window(ABOVE_LABEL, _area(1100, 1300)) == Box(205, 0, 2048, 1843)
-    assert crop_window(ABOVE_LABEL, _area(900, 1200)) == Box(128, 0, 1971, 1843)
-
-
-def test_a_print_area_wider_than_the_square_cuts_the_print() -> None:
+def test_a_print_area_wider_than_the_square_or_in_the_label_band_cuts_the_print() -> None:
     with pytest.raises(CropCutsPrintError, match=r"the crop cuts the print.*square"):
-        crop_window(ABOVE_LABEL, _area(100, 1950))
-
-
-def test_a_print_area_reaching_into_the_label_band_cuts_the_print() -> None:
+        crop_window(ABOVE_LABEL, _across(100, 1950))
     with pytest.raises(CropCutsPrintError):
         crop_window(ABOVE_LABEL, Box(824, 600, 1224, 1900))
-
-
-def test_an_image_taller_than_square_is_cropped_top_and_bottom_on_the_print() -> None:
-    assert crop_window((1000, 2000), Box(300, 200, 700, 600)) == Box(0, 0, 1000, 1000)
-    assert crop_window((1000, 2000), Box(300, 1300, 700, 1700)) == Box(0, 1000, 1000, 2000)
-    assert crop_window((1000, 2000), Box(300, 800, 700, 1200)) == Box(0, 500, 1000, 1500)
-
-
-def test_a_photo_without_a_known_print_area_is_cropped_on_its_middle() -> None:
-    assert crop_window(ABOVE_LABEL, None) == Box(102, 0, 1945, 1843)
 
 
 def test_a_wide_design_fills_70_percent_of_the_width_slightly_above_middle() -> None:
@@ -93,11 +94,7 @@ def test_a_2_by_3_scene_at_least_1000_px_wide_is_taken(size: tuple[int, int]) ->
 
 @pytest.mark.parametrize(
     ("size", "why"),
-    [
-        ((2048, 2048), "2:3"),
-        ((2000, 3070), "2:3"),
-        ((900, 1350), "1000 px"),
-    ],
+    [((2048, 2048), "2:3"), ((2000, 3070), "2:3"), ((900, 1350), "1000 px")],
 )
 def test_a_scene_off_2_by_3_or_too_small_is_refused(size: tuple[int, int], why: str) -> None:
     with pytest.raises(SceneRefusedError, match=why):

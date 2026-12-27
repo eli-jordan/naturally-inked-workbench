@@ -1,6 +1,7 @@
 import { Alert } from "../../components/ui/Alert";
 import { ErrorText } from "../../components/ui/ErrorText";
-import { useCallback, useEffect, useState } from "react";
+import { Pill } from "../../components/ui/Pill";
+import { useState } from "react";
 import {
   getFollowUpMessages,
   previewFollowUpMessage,
@@ -20,7 +21,7 @@ import { MUTED, PREVIEW, PREVIEW_HEAD } from "../editor/buyerMessages/ui";
 import { LoadingLine } from "../../components/ui/EmptyState";
 import { usePageUsable } from "../../telemetry/usable";
 
-type Changes = Record<string, unknown>;
+type Save = (field: string, value: unknown) => void;
 
 type Settings = WorkspaceSettings["follow_ups"];
 type Key = "ship_by_extended" | "shipped" | "delivered" | "review_request";
@@ -54,13 +55,13 @@ function sendLabel(kind: FollowUpKind, send: boolean): string {
   return send ? "Offered on every order" : "Off: never offered";
 }
 
-type Template = FollowUpTemplate;
-
-/** The file a message takes its text from: the one `settings.yaml` names, else the shop
+/** A message as `settings.yaml` has it. Its text is in the file named there, else in the shop
  * default, read as the packaged text until it is written. */
-function chosen(files: MessageFiles, settings: Settings, template: Template) {
-  const ref = settings[KEY[template.kind]]?.ref ?? template.default_ref;
-  return { ref, file: files.files[ref], text: files.textOf(ref, template.default_text) };
+function messageOf(template: FollowUpTemplate, settings: Settings, files: MessageFiles) {
+  const { send, ref: named } = settings[KEY[template.kind]] ?? { send: true };
+  const ref = named ?? template.default_ref;
+  const text = files.textOf(ref, template.default_text);
+  return { ...template, send, ref, text, edited: text.trim() !== template.default_text.trim() };
 }
 
 /** The messages: each on or off, when it goes, and its text beside a preview. Every
@@ -68,38 +69,23 @@ function chosen(files: MessageFiles, settings: Settings, template: Template) {
  * `follow_ups` section, each message's text to its file in `common-copy/follow_up_messages/`. */
 export function MessagesTab() {
   const state = useWorkspaceSettings();
-  const [catalog, setCatalog] = useState<FollowUpMessages | null>(null);
-  const [error, setError] = useState("");
-  const [reads, setReads] = useState(0);
-  const reread = useCallback(() => setReads((n) => n + 1), []);
-  const files = useMessageFiles("follow-ups", reread);
-  const { replace } = files;
+  const files = useMessageFiles("follow-ups", getFollowUpMessages);
+  const catalog = files.data;
   usePageUsable(state.settings !== null && catalog !== null);
-  useEffect(() => {
-    getFollowUpMessages()
-      .then((read) => {
-        setCatalog(read);
-        replace(read.files);
-      })
-      .catch(() => setError("The messages could not be loaded."));
-  }, [reads, replace]);
 
-  const save = (changes: Changes) => state.save({ follow_ups: changes });
+  const save = (path: string, value: unknown) => state.set({ [`follow_ups.${path}`]: value });
 
-  if (state.loadError)
+  const failure =
+    state.loadError || (files.loadError !== null && "The messages could not be loaded.");
+  if (failure)
     return (
       <p className="app__status" role="alert">
-        {state.loadError}
-      </p>
-    );
-  if (error)
-    return (
-      <p className="app__status" role="alert">
-        {error}
+        {failure}
       </p>
     );
   if (!state.settings || !catalog) return <LoadingLine>Loading messages…</LoadingLine>;
   const settings = state.settings.follow_ups;
+  const messages = catalog.templates.map((template) => messageOf(template, settings, files));
   const errors = Object.entries(state.fieldErrors).filter(([key]) => key.startsWith("follow_ups"));
   return (
     <fieldset
@@ -117,7 +103,7 @@ export function MessagesTab() {
             placeholder="Your name"
             onBlur={(event) => {
               const signature = event.target.value.trim() || null;
-              if (signature !== (settings.signature ?? null)) save({ signature });
+              if (signature !== (settings.signature ?? null)) save("signature", signature);
             }}
           />
         </label>
@@ -139,28 +125,24 @@ export function MessagesTab() {
       ))}
       <MessageEditor
         label="Follow-up messages"
-        entries={catalog.templates.map((t) => ({
-          kind: t.kind,
-          title: t.title,
-          when: WHEN[t.kind],
-          edited: chosen(files, settings, t).text.trim() !== t.default_text.trim(),
-          tag: (settings[KEY[t.kind]] ?? { send: true }).send ? (
-            <span className="tag tag-accent">On</span>
-          ) : (
-            <span className="tag tag-neutral">Off</span>
-          ),
+        entries={messages.map(({ kind, title, edited, send }) => ({
+          kind,
+          title,
+          edited,
+          when: WHEN[kind],
+          tag: <Pill tone={send ? "accent" : "neutral"}>{send ? "On" : "Off"}</Pill>,
         }))}
         pane={(kind, onBack) => {
-          const template = catalog.templates.find((t) => t.kind === kind);
+          const message = messages.find((m) => m.kind === kind);
           return (
-            template && (
+            message && (
               <FollowUpPane
-                key={`${kind}:${chosen(files, settings, template).ref}`}
-                template={template}
+                key={`${kind}:${message.ref}`}
+                message={message}
                 settings={settings}
-                catalog={catalog}
+                placeholders={catalog.placeholders}
                 files={files}
-                onSave={(changes) => save({ [KEY[kind]]: changes })}
+                onSave={(field, value) => save(`${KEY[kind]}.${field}`, value)}
                 onBack={onBack}
               />
             )
@@ -174,46 +156,43 @@ export function MessagesTab() {
 /** One follow-up in the shared pane: on or off and when it goes above where its text comes
  * from, the text saved to its common-copy file. */
 function FollowUpPane({
-  template,
+  message,
   settings,
-  catalog,
+  placeholders,
   files,
   onSave,
   onBack,
 }: {
-  template: Template;
+  message: ReturnType<typeof messageOf>;
   settings: Settings;
-  catalog: FollowUpMessages;
+  placeholders: FollowUpMessages["placeholders"];
   files: MessageFiles;
-  onSave: (changes: Changes) => void;
+  onSave: Save;
   onBack: (() => void) | undefined;
 }) {
-  const { kind, title, default_text: defaultText, default_ref: defaultRef } = template;
-  const message = settings[KEY[kind]] ?? { send: true };
-  const source = chosen(files, settings, template);
+  const { kind, title, ref, text, edited } = message;
+  const { default_text: defaultText, default_ref: defaultRef } = message;
   const [send, setSend] = useState(message.send);
   const [mode, setMode] = useState<Mode>("preview");
-  const shown = useFilled(previewFollowUpMessage, source.text, settings.signature);
-  const edited = source.text.trim() !== defaultText.trim();
-  const commit = (next: string) => files.commit(source.ref, next, defaultText);
+  const shown = useFilled(previewFollowUpMessage, text, settings.signature);
+  const commit = (next: string) => files.commit(ref, next, defaultText);
 
   /** Picking the shop default clears the setting, so a renamed default still applies. */
-  const pick = (ref: string | null) => {
-    if (ref !== null) onSave({ ref: ref === defaultRef ? null : ref });
+  const pick = (picked: string | null) => {
+    if (picked !== null) onSave("ref", picked === defaultRef ? null : picked);
   };
   const toDefault = () => {
-    files.edit(source.ref, defaultText);
+    files.edit(ref, defaultText);
     commit(defaultText);
   };
   let reset = null;
-  if (source.ref !== defaultRef)
+  if (ref !== defaultRef)
     reset = { label: "Use the shop default", onReset: () => pick(defaultRef) };
   else if (edited) reset = { label: "Reset to the default", onReset: toDefault };
 
   return (
     <MessagePane
       title={title}
-      label={title}
       edited={edited}
       subtitle={DETAIL[kind]}
       onBack={onBack}
@@ -227,7 +206,7 @@ function FollowUpPane({
               checked={send}
               onChange={(event) => {
                 setSend(event.target.checked);
-                onSave({ send: event.target.checked });
+                onSave("send", event.target.checked);
               }}
             />
             <span>{sendLabel(kind, send)}</span>
@@ -236,33 +215,33 @@ function FollowUpPane({
         </div>
       }
       picker={{
-        value: source.ref,
+        value: ref,
         items: pickerItems(
           Object.values(files.files),
           kind,
-          source.ref,
+          ref,
           defaultRef,
           "Common copy: follow-up messages",
         ),
         onSelect: pick,
         onCreate: () =>
-          void files.create(kind, source.text).then((made) => made && onSave({ ref: made.ref })),
+          void files.create(kind, text).then((made) => made && onSave("ref", made.ref)),
       }}
       problem={
-        !source.file && source.ref !== defaultRef
-          ? `${source.ref} can't be read, so the default text is used: pick another file.`
+        !files.files[ref] && ref !== defaultRef
+          ? `${ref} can't be read, so the default text is used: pick another file.`
           : null
       }
       message={{
-        text: source.text,
+        text,
         readOnly: false,
         placeholders: {
-          order: catalog.placeholders.map((p) => ({ key: p.name, label: p.label })),
+          order: placeholders.map((p) => ({ key: p.name, label: p.label })),
           questions: [],
         },
-        onEdit: (next) => files.edit(source.ref, next),
+        onEdit: (next) => files.edit(ref, next),
         onCommit: commit,
-        path: source.ref,
+        path: ref,
         reset,
         status: files.status,
       }}
@@ -279,13 +258,7 @@ function FollowUpPane({
   );
 }
 
-function CheckInDelay({
-  settings,
-  onSave,
-}: {
-  settings: Settings;
-  onSave: (changes: Changes) => void;
-}) {
+function CheckInDelay({ settings, onSave }: { settings: Settings; onSave: Save }) {
   const afterDays = settings.delivered?.after_days ?? 1;
   const [days, setDays] = useState(String(afterDays));
   const value = Number(days);
@@ -301,7 +274,7 @@ function CheckInDelay({
         aria-invalid={!valid}
         value={days}
         onChange={(event) => setDays(event.target.value)}
-        onBlur={() => valid && value !== afterDays && onSave({ after_days: value })}
+        onBlur={() => valid && value !== afterDays && onSave("after_days", value)}
       />
       <span>{`${value === 1 ? "day" : "days"} after delivery, so they've tried it on (0 to 7)`}</span>
     </label>

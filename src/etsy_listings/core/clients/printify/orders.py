@@ -15,11 +15,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import takewhile
-from typing import Any, Final, Protocol
+from itertools import chain, takewhile
+from typing import Any, Final
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from etsy_listings.core.clients.printify.carriers import etsy_carrier_name
 from etsy_listings.core.clients.printify.transport import (
@@ -37,11 +37,9 @@ RECENT_ORDERS_PAGE_SIZE = 50
 """Printify's ceiling on ``limit`` for the orders list."""
 
 
-class ShippingAddress(BaseModel):
+class ShippingAddress(BaseModel, extra="ignore", frozen=True):
     """Where the order goes. ``country`` is an ISO code when sent and comes
     back as the country's name."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     first_name: str
     last_name: str
@@ -56,9 +54,7 @@ class ShippingAddress(BaseModel):
     company: str | None = None
 
 
-class OrderLineItem(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class OrderLineItem(BaseModel, extra="ignore", frozen=True):
     id: str
     product_id: str | None = None
     """The product Printify created for this order, unpublished in the shop
@@ -76,12 +72,10 @@ class OrderLineItem(BaseModel):
     fulfilled_at: str | None = None
 
 
-class Shipment(BaseModel):
+class Shipment(BaseModel, extra="ignore", frozen=True):
     """A package Printify reports. ``carrier`` is Printify's code, not
     normalised (``UPS_MAIL_INNOVATIONS`` on real orders, ``usps`` in the
     docs)."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     carrier: str
     number: str
@@ -95,20 +89,16 @@ class Shipment(BaseModel):
         return etsy_carrier_name(self.carrier)
 
 
-class OrderMetadata(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class OrderMetadata(BaseModel, extra="ignore", frozen=True):
     order_type: str | None = None
     """``api`` on synced Etsy orders too, so it tells nothing apart (spike 3)."""
     shop_order_id: str | None = None
 
 
-class Order(BaseModel):
+class Order(BaseModel, extra="ignore", frozen=True):
     """A Printify order. ``status`` is Printify's: ``pending``, ``on-hold``,
     ``in-production``, ``fulfilled``, ``canceled`` and others. Money is in the
     shop's currency's cents."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     id: str
     app_order_id: str | None = None
@@ -242,39 +232,16 @@ class OrderCreateUncertainError(RuntimeError):
         )
 
 
-class PrintifyOrderClient(Protocol):
+class PrintifyOrderClient:
     """Orders in one Printify shop. There is no way to send an order to
     production: the seller approves each one in Printify."""
 
-    def create_order(self, shop_id: int, spec: OrderSpec) -> str:
-        """Create the order on hold and return its id. Raises
-        :class:`OrderCreateUncertainError` when the outcome is unknown."""
-        ...
-
-    def get_order(self, shop_id: int, order_id: str) -> Order | None: ...
-
-    def orders_by_external_id(self, shop_id: int, external_id: str) -> list[Order]:
-        """Every order created with ``external_id``, newest first: none, one,
-        or the duplicates a lookup exists to prevent."""
-        ...
-
-    def orders_since(self, shop_id: int, since: datetime) -> list[Order]:
-        """Every order created at or after ``since``, synced Etsy orders included, newest
-        first."""
-        ...
-
-    def cancel_order(self, shop_id: int, order_id: str) -> Order:
-        """Cancel an order Printify still holds. Printify's docs accept only
-        ``on-hold`` and ``payment-not-received``; any other state is a
-        ``PrintifyApiError``."""
-        ...
-
-
-class HttpPrintifyOrderClient(PrintifyOrderClient):
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 
     def create_order(self, shop_id: int, spec: OrderSpec) -> str:
+        """Create the order on hold and return its id. Raises
+        :class:`OrderCreateUncertainError` when the outcome is unknown."""
         try:
             response = self._transport.request(
                 "POST", f"/v1/shops/{shop_id}/orders.json", json=spec.body()
@@ -298,39 +265,26 @@ class HttpPrintifyOrderClient(PrintifyOrderClient):
         return Order.model_validate(response.json())
 
     def orders_by_external_id(self, shop_id: int, external_id: str) -> list[Order]:
-        """Printify has no filter on external id, so this reads every page of
-        the shop's orders, synced Etsy orders included."""
-        found: list[Order] = []
-        page = 1
-        while True:
-            body: Any = self._transport.get(
-                f"/v1/shops/{shop_id}/orders.json",
-                params={"page": page, "limit": ORDERS_PAGE_SIZE},
-            ).json()
-            rows = body.get("data", [])
-            found.extend(_matching(rows, external_id))
-            if not rows or page >= int(body.get("last_page", page)):
-                return found
-            page += 1
+        """Every order created with ``external_id``, newest first: none, one,
+        or the duplicates a lookup exists to prevent. Printify has no filter on
+        external id, so this reads every page of the shop's orders, synced Etsy
+        orders included."""
+        pages = self._transport.pages(f"/v1/shops/{shop_id}/orders.json", limit=ORDERS_PAGE_SIZE)
+        return [order for rows in pages for order in _matching(rows, external_id)]
 
     def orders_since(self, shop_id: int, since: datetime) -> list[Order]:
-        """Printify lists newest first, so the pages stop at the first order older than
+        """Every order created at or after ``since``, synced Etsy orders included, newest
+        first. Printify lists newest first, so the pages stop at the first order older than
         ``since``."""
-        found: list[Order] = []
-        page = 1
-        while True:
-            body: Any = self._transport.get(
-                f"/v1/shops/{shop_id}/orders.json",
-                params={"page": page, "limit": RECENT_ORDERS_PAGE_SIZE},
-            ).json()
-            rows = body.get("data", [])
-            recent = list(takewhile(lambda row: not _created_before(row, since), rows))
-            found.extend(order for row in recent if (order := _parsed(row)) is not None)
-            if len(recent) < len(rows) or not rows or page >= int(body.get("last_page", page)):
-                return found
-            page += 1
+        path = f"/v1/shops/{shop_id}/orders.json"
+        rows = chain.from_iterable(self._transport.pages(path, limit=RECENT_ORDERS_PAGE_SIZE))
+        recent = takewhile(lambda row: not _created_before(row, since), rows)
+        return [order for row in recent if (order := _parsed(row)) is not None]
 
     def cancel_order(self, shop_id: int, order_id: str) -> Order:
+        """Cancel an order Printify still holds. Printify's docs accept only
+        ``on-hold`` and ``payment-not-received``; any other state is a
+        ``PrintifyApiError``."""
         response = self._transport.request(
             "POST", f"/v1/shops/{shop_id}/orders/{order_id}/cancel.json"
         )

@@ -25,6 +25,7 @@ from typing import Final
 from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, JsonValue
 
+from etsy_listings.core.application.orders import turns
 from etsy_listings.core.config.custom_listing import (
     PROOF_MODEL_COSTS,
     CustomListing,
@@ -33,20 +34,12 @@ from etsy_listings.core.config.custom_listing import (
 from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
 from etsy_listings.core.orders.model import Version
 from etsy_listings.core.orders.runs import (
-    BRIEF_FILE,
-    BUDGET_FILE,
     LEDGER_FILE,
-    SAMPLES_PREFIX,
-    SAMPLES_RUNS_DIR,
-    RunCaps,
-    RunLogLine,
+    Owner,
     RunRecord,
     RunState,
-    listing_runs,
-    next_run_id,
     run_dir,
     save_run,
-    update_run,
 )
 from etsy_listings.core.orders.samples import PROOFS_DIR, Sample, list_samples, sample_number
 from etsy_listings.core.workspace import layout, locks
@@ -60,10 +53,6 @@ _IN_HAND: Final[frozenset[RunState]] = frozenset({"queued", "running"})
 but the seller, who answers in the listing's thread."""
 HISTORY_DIR: Final = "history"
 """Under a sample's ``proofs/``: the proofs newer ones replaced, each with its entry."""
-_SESSION: Final = (
-    "The seller is working on the samples with you in this thread: save each proof they ask "
-    "for with `etsy-listings design add-version --sample`.\n"
-)
 
 
 class ContextSample(BaseModel):
@@ -76,11 +65,6 @@ class ContextSample(BaseModel):
 
 def not_a_custom_listing(listing: str) -> ConflictError:
     return ConflictError(f"{listing} isn't a custom listing, so it has no samples")
-
-
-class NoSamplesError(ConflictError):
-    def __init__(self) -> None:
-        super().__init__("add a sample first: Generate makes proofs for the listing's samples")
 
 
 @contextmanager
@@ -271,11 +255,12 @@ def request_run(
     sends it into the listing's thread."""
     custom = custom_of(workspace, listing)
     with lock(workspace, listing):
-        if held := [r for r in listing_runs(workspace, listing) if r.state in _IN_HAND]:
+        owner = Owner(workspace, listing=listing)
+        if held := [r for r in owner.runs() if r.state in _IN_HAND]:
             raise ConflictError(
                 f"samples run {held[-1].id} is still {held[-1].state}; wait for it to end"
             )
-        record = new_run(workspace, listing, state="queued", max_spend=max_spend, at=at)
+        record = new_run(owner, max_spend=max_spend, at=at)
         _retire_dropped_models(workspace, listing, custom, record, at)
         return record
 
@@ -297,59 +282,16 @@ def _keep_models(folder: Path, sample: Sample, models: set[str], *, at: datetime
         _write_sample(folder, sample.model_copy(update={"proofs": kept}))
 
 
-def new_run(  # noqa: PLR0913 -- the run's first state, its cap, and whether it's a session
-    workspace: Workspace,
-    listing: str,
-    *,
-    state: RunState,
-    max_spend: Decimal | None = None,
-    at: datetime,
-    session: bool = False,
-    thread: tuple[str | None, str | None] = (None, None),
+def new_run(
+    owner: Owner, *, at: datetime, max_spend: Decimal | None = None, session: bool = False
 ) -> RunRecord:
-    """A run's folder: ``run.json``, the brief and the budget for every sample. A seller
-    session (``interactive``) has the shop's spend cap and no version cap, and starts in the
-    listing's ``thread``."""
-    custom = custom_of(workspace, listing)
-    with lock(workspace, listing):
-        count = len(list_samples(workspace, listing))
-        if count == 0:
-            raise NoSamplesError
-        folder = workspace.listing_samples_dir(listing) / SAMPLES_RUNS_DIR
-        budget = _budget(workspace, custom, count, max_spend)
-        if session:
-            budget["max_versions"] = None
-        thread_id, link = thread
-        record = RunRecord(
-            id=next_run_id(folder, f"{SAMPLES_PREFIX}{listing}-"),
-            job="samples",
-            listing=listing,
-            queued_at=at,
-            started_at=at if session else None,
-            state=state,
-            caps=RunCaps.of(budget),
-            thread_id=thread_id,
-            link=link,
-        )
-        save_run(workspace, record)
-        folder = run_dir(workspace, record)
-        words = _SESSION if session else ""
-        (folder / BRIEF_FILE).write_bytes(f"{brief(record)}{words}".encode())
-        write_json_atomic(folder / BUDGET_FILE, budget)
-        return record
-
-
-def brief(record: RunRecord) -> str:
-    return (
-        "Use the custom-order-design skill.\n"
-        "Job: samples\n"
-        f"Listing: {record.listing}\n"
-        f"Run: {record.id}\n"
-        f"Read the run with `etsy-listings design context {record.id}` and save each sample's "
-        "proofs only through `etsy-listings design add-version --sample`.\n"
-        f"End this turn with `etsy-listings design finish {record.id}`.\n"
-        "Notes: none\n"
-    )
+    """A run over every sample."""
+    custom = custom_of(owner.workspace, owner.listing)
+    count = len(list_samples(owner.workspace, owner.listing))
+    if count == 0:
+        raise ConflictError("add a sample first: Generate makes proofs for the listing's samples")
+    budget = _budget(owner.workspace, custom, count, max_spend)
+    return turns.queue(owner, job="samples", budget=budget, at=at, session=session)
 
 
 def _budget(
@@ -370,27 +312,6 @@ def _budget(
         "providers": [*shop.providers],
         "kittl_reserve_per_day": shop.kittl_reserve_per_day,
     }
-
-
-def end_run(  # noqa: PLR0913 -- how the run ended
-    workspace: Workspace,
-    run_id: str,
-    *,
-    state: RunState,
-    at: datetime,
-    summary: str | None,
-    spend: float | None,
-    error: str | None,
-    ending: frozenset[RunState] = frozenset({"running", "asking"}),
-) -> RunRecord:
-    """A samples run's end changes no status: the panel shows its proofs, summary and error.
-    A run no longer in one of ``ending`` has ended already and is left as it is."""
-    ended = {"state": state, "ended_at": at, "summary": summary, "spend": spend, "error": error}
-
-    def end(record: RunRecord) -> RunRecord:
-        return record.model_copy(update=ended) if record.state in ending else record
-
-    return update_run(workspace, run_id, end)
 
 
 def add_proof(  # noqa: PLR0913 -- the proof's fields
@@ -457,10 +378,6 @@ def _write_sample(folder: Path, sample: Sample) -> None:
     write_json_atomic(folder / layout.SAMPLE_FILE, sample.model_dump(mode="json"))
 
 
-def add_log_line(workspace: Workspace, record: RunRecord, line: RunLogLine) -> None:
-    save_run(workspace, record.model_copy(update={"log": [*record.log, line]}))
-
-
 def context_samples(
     workspace: Workspace, listing: str, custom: CustomListing
 ) -> list[ContextSample]:
@@ -480,7 +397,7 @@ def context_samples(
 
 
 def context_paths(workspace: Workspace, record: RunRecord) -> dict[str, Path]:
-    folder = run_dir(workspace, record)
+    folder = run_dir(workspace, record.id)
     return {
         "samples": workspace.listing_samples_dir(record.listing or ""),
         "run": folder,

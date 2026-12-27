@@ -17,6 +17,8 @@ from typing import NamedTuple
 
 from etsy_listings.core.application import credentials, settings_save, workspace_settings
 from etsy_listings.core.application.backup_repository import (
+    THIS_MACHINE,
+    BackupEnvironment,
     ConfiguredBackup,
     WorkspaceId,
     backup_off,
@@ -29,14 +31,12 @@ from etsy_listings.core.application.backup_repository import (
     stored_password,
     workspace_id_for,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.backup.destinations import (
     copy_repository,
     holds_repository,
     list_repository,
 )
 from etsy_listings.core.backup.repository import (
-    OpenRepository,
     Repository,
     ResticError,
     Snapshot,
@@ -159,12 +159,11 @@ class Provisioning:
 def provision(
     workspace: Workspace,
     asked: Provisioning,
+    env: BackupEnvironment = THIS_MACHINE,
     *,
-    binaries: ResticBinaries,
-    restic: OpenRepository | None = None,
     trying: Callable[[Path | None], None] | None = None,
 ) -> Provisioned:
-    plan = _plan(workspace, asked, binaries, restic)
+    plan = _plan(workspace, asked, env)
     password = _password(workspace, asked.source, asked.password)
     storage = asked.storage
     with ExitStack() as undo:
@@ -240,12 +239,7 @@ class _Plan:
         )
 
 
-def _plan(
-    workspace: Workspace,
-    asked: Provisioning,
-    binaries: ResticBinaries,
-    restic: OpenRepository | None,
-) -> _Plan:
+def _plan(workspace: Workspace, asked: Provisioning, env: BackupEnvironment) -> _Plan:
     current = workspace_settings.read_settings(workspace)
     saved, new_block = current.model.backup, asked.new_block
     if new_block is not None and saved is not None:
@@ -256,7 +250,7 @@ def _plan(
         folders = BackupSettings(repository=asked.storage, destinations=new_block.destinations)
     else:
         raise backup_off(workspace.settings_file())
-    backup = configured_backup(workspace, folders, binaries=binaries, restic=restic)
+    backup = configured_backup(workspace, folders, env)
     _refuse_storage(asked.storage)
     _refuse_source(asked.source, asked.storage, backup.destinations)
     revision = current.revision if asked.expected_revision is None else asked.expected_revision
@@ -426,6 +420,7 @@ def _copied(
 def _open(repository: Repository, source: Path, *, env_file: Path | None) -> None:
     try:
         repository.verify_password()
+        repository.check()
     except WrongPasswordError:
         if env_file is None:
             message = "That password does not open this repository. Nothing was saved."
@@ -439,9 +434,6 @@ def _open(repository: Repository, source: Path, *, env_file: Path | None) -> Non
         raise ConnectPasswordError(message, source) from None
     except ResticError as exc:
         raise ConnectRefusedError(f"The copied repository did not pass a check: {exc}") from exc
-    checked = repository.check()
-    if not checked.ok:
-        raise ConnectRefusedError(f"The copied repository did not pass a check: {checked.message}")
 
 
 def existing_copies(destinations: Sequence[Path]) -> tuple[Path, ...]:

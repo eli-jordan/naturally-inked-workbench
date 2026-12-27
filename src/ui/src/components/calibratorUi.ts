@@ -1,13 +1,18 @@
+import type { TemplateKind } from "../types";
+
 /** The Mockup Templates page's shared looks, for the calibrator and its Marigold renderer. */
+
+export const KIND_LABELS: Record<TemplateKind, string> = {
+  "colour-matrix": "Colour Matrix",
+  multiple: "Multiple",
+  single: "Single",
+};
 
 /** The rail's group headings. */
 export const HEADING = "eyebrow mx-0 mt-0 mb-1";
 
 /** A panel's heading in the inspector. */
 export const PANEL_HEADING = "eyebrow m-0";
-
-/** A count or caveat under the photo, in the accent so it reads against it. */
-export const WARN = "px-3 py-2 text-xs text-accent-700";
 
 /** An inspector panel. `realism` keeps the phone's larger range thumbs (phone/calibrator.css);
  * a phone makes its summaries, checkboxes and sliders finger-sized. */

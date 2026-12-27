@@ -1,57 +1,56 @@
-"""SQLite-backed listing index persistence and serialization in ``.cache/cache.db`` (ADR-0078)."""
+"""One remembered answer per listing: its row and lead picture, good while every file and folder
+they were read from is unchanged. Held in memory, and in ``.cache/cache.db`` for the next start
+(ADR-0078)."""
 
 from __future__ import annotations
 
-import json
-import sqlite3
-import time
-from collections.abc import Collection, Sequence
+import hashlib
+from collections.abc import Callable, Collection, Iterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from stat import S_ISDIR
+from weakref import WeakKeyDictionary
 
-from pydantic import BaseModel, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from etsy_listings.core.application.design_backdrops import Backdrop
+from etsy_listings.core.application.picture_versions import PictureVersions
+from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.config.listing import Listing
-from etsy_listings.core.config.listing_validation import Severity, Tab
-from etsy_listings.core.config.media import MediaEntry
-from etsy_listings.core.engine.status import ListingGesture, ListingStatus
-from etsy_listings.core.workspace.file_version import TreeVersion
-from etsy_listings.core.workspace.sqlite import cache_db
-from etsy_listings.core.workspace.workspace import Workspace
-
-INDEX_SCHEMA = 1
-FileStamp = tuple[int | str, ...] | None
-FileDep = tuple[Path, FileStamp]
-DirDep = tuple[Path, TreeVersion | None]
-
-_SELECT_ROWS = (
-    "SELECT listing_name, facts_key, etsy_state, row_json, lead_picture_json FROM listing_index"
-)
-_SELECT_DEPS = "SELECT listing_name, dep_kind, dep_path, stamp_json FROM listing_index_deps"
-_SELECT_ONE_ROW = (
-    "SELECT listing_name, facts_key, etsy_state, row_json, lead_picture_json "
-    "FROM listing_index WHERE listing_name = ?"
-)
-_SELECT_ONE_DEPS = (
-    "SELECT dep_kind, dep_path, stamp_json FROM listing_index_deps WHERE listing_name = ?"
+from etsy_listings.core.config.listing_validation import Issue
+from etsy_listings.core.config.media import MediaEntry, TemplateMediaEntry, media_kind
+from etsy_listings.core.engine.lock import Lockfile
+from etsy_listings.core.engine.status import ListingGesture, ListingStatus, remote_ids_from
+from etsy_listings.core.workspace import layout
+from etsy_listings.core.workspace.derived import LISTING_INDEX, Derived
+from etsy_listings.core.workspace.facts import WorkspaceFacts
+from etsy_listings.core.workspace.file_version import file_version, tree_version
+from etsy_listings.core.workspace.workspace import (
+    InvalidNameError,
+    InvalidRefError,
+    PathEscapesWorkspaceError,
+    Workspace,
 )
 
-
-class SerializedIssue(BaseModel):
-    severity: Severity
-    tab: Tab
-    where: str
-    message: str
+_SCHEMA = 2
+"""Bumped when a saved shape changes, so an older build's answers are worked out again."""
 
 
-class SerializedRow(BaseModel):
+@dataclass(frozen=True)
+class LeadPicture:
+    """A listing's first gallery image and its cache tokens when it is a template mockup."""
+
+    entry: MediaEntry
+    versions: PictureVersions | None = None
+
+
+@dataclass(frozen=True)
+class ListingRow:
     name: str
     listing: Listing | None
     status: ListingStatus
-    issues: list[SerializedIssue]
+    issues: list[Issue]
     gestures: tuple[ListingGesture, ...]
     etsy_listing_id: int | None
     printify_product_id: str | None
@@ -59,267 +58,197 @@ class SerializedRow(BaseModel):
     design_version: str | None = None
 
 
-class SerializedPictureVersions(BaseModel):
-    scene: str
-    layered: str | None = None
-
-
-class SerializedLeadPicture(BaseModel):
-    entry: MediaEntry
-    versions: SerializedPictureVersions | None = None
-
-
 @dataclass(frozen=True)
-class PersistedIndexEntry:
-    listing_name: str
+class _Indexed:
     facts_key: str
-    etsy_state: str | None
-    row_json: str
-    lead_picture_json: str | None
-    file_deps: tuple[FileDep, ...]
-    dir_deps: tuple[DirDep, ...]
+    deps: dict[Path, str]
+    """Each file and folder read, with its digest then."""
+    lead: LeadPicture | None
+    etsy_state: str | None = None
+    row: ListingRow | None = None
+    """``None`` when only the lead picture was asked for."""
 
-    def file_stamp_for(self, path: Path) -> tuple[bool, FileStamp]:
-        target = str(path).casefold()
-        for dep_path, stamp in self.file_deps:
-            if str(dep_path).casefold() == target:
-                return True, stamp
-        return False, None
+
+_INDEXED = TypeAdapter(_Indexed)
+_ENTRIES: BoundedCache[str, dict[str, _Indexed]] = BoundedCache(64)
 
 
 @dataclass(frozen=True)
-class IndexWrite:
-    listing_name: str
-    facts_key: str
-    etsy_state: str | None
-    row_json: str
-    lead_picture_json: str | None
-    file_deps: tuple[FileDep, ...]
-    dir_deps: tuple[DirDep, ...]
+class _Shared:
+    """What every listing's answer depends on, worked out once per gathered facts."""
+
+    key: str
+    templates: dict[Path, str]
 
 
-@dataclass(frozen=True)
-class IndexChanges:
-    writes: Sequence[IndexWrite] = ()
-    backdrop_updates: Sequence[tuple[str, str]] = ()
-    prune_names: Collection[str] = ()
-
-    @property
-    def empty(self) -> bool:
-        return not (self.writes or self.backdrop_updates or self.prune_names)
+_SHARED: WeakKeyDictionary[WorkspaceFacts, _Shared] = WeakKeyDictionary()
 
 
-def decode_row(raw: str, *, currency: str) -> SerializedRow | None:
-    if not raw:
-        return None
-    try:
-        return SerializedRow.model_validate_json(raw, context={"currency": currency})
-    except (ValidationError, ValueError):
-        return None
+class ListingIndex:
+    """One request's use of the index: each file and folder is looked at once."""
 
+    def __init__(self, workspace: Workspace, facts: WorkspaceFacts) -> None:
+        self._workspace = workspace
+        root = str(workspace.root).casefold()
+        self._entries = _ENTRIES.get_or_compute(root, lambda: _load(workspace))
+        self._shared = _shared(workspace, facts)
+        self._stamps: dict[Path, str] = {}
+        self._changed: dict[str, _Indexed] = {}
 
-def decode_lead_picture(raw: str | None) -> tuple[bool, SerializedLeadPicture | None]:
-    if raw is None:
-        return True, None
-    try:
-        return True, SerializedLeadPicture.model_validate_json(raw)
-    except (ValidationError, ValueError):
-        return False, None
+    def etsy_listing_id(self, name: str) -> int | None:
+        lock = self._workspace.lock_file(name)
+        entry = self._entries.get(name)
+        if entry is not None and entry.row and entry.deps.get(lock) == self._stamp(lock):
+            return entry.row.etsy_listing_id
+        return remote_ids_from(Lockfile.read(lock))[0]
 
+    def row(
+        self,
+        name: str,
+        etsy_state: str | None,
+        compute: Callable[[], tuple[ListingRow, LeadPicture | None]],
+    ) -> ListingRow:
+        entry = self._entries.get(name)
+        if (
+            entry is not None
+            and entry.row is not None
+            and entry.etsy_state == etsy_state
+            and self._current(entry)
+        ):
+            return entry.row
+        row, lead = compute()
+        deps = self._deps(name, row.listing)
+        self._put(name, _Indexed(self._shared.key, deps, lead, etsy_state, row))
+        return row
 
-def _encode_file_stamp(stamp: FileStamp) -> str:
-    return json.dumps(
-        list(stamp) if stamp is not None else None, separators=(",", ":"), ensure_ascii=False
-    )
+    def update(self, row: ListingRow) -> None:
+        entry = self._entries.get(row.name)
+        if entry is not None:
+            self._put(row.name, replace(entry, row=row))
 
-
-def _encode_dir_stamp(version: TreeVersion | None) -> str:
-    payload = [list(item) for item in version] if version is not None else None
-    return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-
-
-def _is_stamp_atom(value: object) -> bool:
-    return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
-
-
-def _decode_file_stamp(raw: str) -> tuple[bool, FileStamp]:
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return False, None
-    if parsed is None:
-        return True, None
-    if not isinstance(parsed, list) or not all(_is_stamp_atom(item) for item in parsed):
-        return False, None
-    return True, tuple(parsed)
-
-
-def _is_tree_entry(item: object) -> bool:
-    if not isinstance(item, list) or len(item) != 3:  # noqa: PLR2004 -- (path, size, mtime_ns)
-        return False
-    return (
-        isinstance(item[0], str)
-        and isinstance(item[1], int)
-        and not isinstance(item[1], bool)
-        and isinstance(item[2], int)
-        and not isinstance(item[2], bool)
-    )
-
-
-def _decode_dir_stamp(raw: str) -> tuple[bool, TreeVersion | None]:
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        return False, None
-    if parsed is None:
-        return True, None
-    if not isinstance(parsed, list) or not all(_is_tree_entry(item) for item in parsed):
-        return False, None
-    return True, tuple((item[0], item[1], item[2]) for item in parsed)
-
-
-def _append_dep_row(row: tuple[Any, ...], files: list[FileDep], dirs: list[DirDep]) -> bool:
-    dep_kind, dep_path, stamp_json = row
-    if dep_kind == "file":
-        ok, stamp = _decode_file_stamp(str(stamp_json))
-        if not ok:
-            return False
-        files.append((Path(str(dep_path)), stamp))
-        return True
-    if dep_kind == "dir":
-        ok_dir, version = _decode_dir_stamp(str(stamp_json))
-        if not ok_dir:
-            return False
-        dirs.append((Path(str(dep_path)), version))
-        return True
-    return False
-
-
-def _decode_dep_rows(
-    rows: Sequence[tuple[Any, ...]],
-) -> tuple[tuple[FileDep, ...], tuple[DirDep, ...]] | None:
-    files: list[FileDep] = []
-    dirs: list[DirDep] = []
-    for row in rows:
-        if not _append_dep_row(row, files, dirs):
+    def lead(
+        self, name: str, compute: Callable[[], tuple[Listing, LeadPicture | None] | None]
+    ) -> LeadPicture | None:
+        """No picture depends on the lockfile, so a deploy leaves the saved one standing."""
+        entry = self._entries.get(name)
+        if entry is not None and self._current(entry, but=self._workspace.lock_file(name)):
+            return entry.lead
+        found = compute()
+        if found is None:
             return None
-    return tuple(files), tuple(dirs)
+        listing, lead = found
+        self._put(name, _Indexed(self._shared.key, self._deps(name, listing), lead))
+        self.save()
+        return lead
 
+    def save(self) -> None:
+        changed = self._changed.items()
+        if changed and self._workspace.root.is_dir():
+            rows = [(name, "", _INDEXED.dump_json(entry).decode()) for name, entry in changed]
+            Derived.of(self._workspace, LISTING_INDEX).put_many(rows)
 
-def _build_entry(
-    row: tuple[Any, ...], dep_rows: Sequence[tuple[Any, ...]]
-) -> PersistedIndexEntry | None:
-    decoded = _decode_dep_rows(dep_rows)
-    if decoded is None:
-        return None
-    file_deps, dir_deps = decoded
-    name, facts_key, etsy_state, row_json, lead_picture_json = row
-    return PersistedIndexEntry(
-        listing_name=str(name),
-        facts_key=str(facts_key),
-        etsy_state=str(etsy_state) if etsy_state is not None else None,
-        row_json=str(row_json),
-        lead_picture_json=str(lead_picture_json) if lead_picture_json is not None else None,
-        file_deps=file_deps,
-        dir_deps=dir_deps,
-    )
+    def drop_all_but(self, names: Collection[str]) -> None:
+        for name in set(self._entries) - set(names):
+            self._entries.pop(name, None)
+            Derived.of(self._workspace, LISTING_INDEX).remove(name)
 
+    def _put(self, name: str, entry: _Indexed) -> None:
+        self._entries[name] = self._changed[name] = entry
 
-def load_all(workspace: Workspace) -> dict[str, PersistedIndexEntry]:
-    """Bulk-load all persisted listing rows and dependency stamps in two queries."""
-
-    def query(conn: sqlite3.Connection) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
-        return (
-            conn.execute(_SELECT_ROWS).fetchall(),
-            conn.execute(_SELECT_DEPS).fetchall(),
+    def _current(self, entry: _Indexed, *, but: Path | None = None) -> bool:
+        return entry.facts_key == self._shared.key and all(
+            self._stamp(path) == stamp for path, stamp in entry.deps.items() if path != but
         )
 
-    with suppress(OSError, sqlite3.Error):
-        raw_rows, raw_deps = cache_db(workspace).read_with_recovery(query)
-        grouped: dict[str, list[tuple[Any, ...]]] = {}
-        for listing_name, dep_kind, dep_path, stamp_json in raw_deps:
-            grouped.setdefault(str(listing_name), []).append((dep_kind, dep_path, stamp_json))
-        entries: dict[str, PersistedIndexEntry] = {}
-        for row in raw_rows:
-            entry = _build_entry(row, grouped.get(str(row[0]), ()))
-            if entry is not None:
-                entries[entry.listing_name] = entry
-        return entries
-    return {}
+    def _stamp(self, path: Path) -> str:
+        known = self._shared.templates.get(path) or self._stamps.get(path)
+        if known is None:
+            known = self._stamps[path] = _stamp(path)
+        return known
+
+    def _deps(self, name: str, listing: Listing | None) -> dict[Path, str]:
+        paths = [
+            self._workspace.listing_file(name),
+            self._workspace.lock_file(name),
+            self._workspace.listing_dir(name) / layout.LISTING_LAYERS_DIR,
+        ]
+        if listing is not None:
+            paths.extend(_read_for(self._workspace, name, listing))
+        return {path: self._stamp(path) for path in paths}
 
 
-def load_one(workspace: Workspace, name: str) -> PersistedIndexEntry | None:
-    """Load one listing's index row and dependency stamps."""
-
-    def query(conn: sqlite3.Connection) -> tuple[tuple[Any, ...] | None, list[tuple[Any, ...]]]:
-        row = conn.execute(_SELECT_ONE_ROW, (name,)).fetchone()
-        if row is None:
-            return None, []
-        return row, conn.execute(_SELECT_ONE_DEPS, (name,)).fetchall()
-
-    with suppress(OSError, sqlite3.Error):
-        raw_row, raw_deps = cache_db(workspace).read_with_recovery(query)
-        if raw_row is None:
-            return None
-        return _build_entry(raw_row, raw_deps)
-    return None
-
-
-def _dep_tuples(entry: IndexWrite) -> list[tuple[str, str, str, str]]:
-    rows = [
-        (entry.listing_name, "file", str(path), _encode_file_stamp(stamp))
-        for path, stamp in entry.file_deps
-    ]
-    rows.extend(
-        (entry.listing_name, "dir", str(path), _encode_dir_stamp(version))
-        for path, version in entry.dir_deps
-    )
-    return rows
+def _read_for(workspace: Workspace, name: str, listing: Listing) -> Iterator[Path]:
+    home = workspace.listing_dir(name)
+    for ref in _file_refs(listing):
+        with suppress(InvalidRefError):
+            yield workspace.resolve_ref(ref, listing_dir=home)
+    if listing.etsy.description.ref is not None:
+        with suppress(PathEscapesWorkspaceError):
+            yield workspace.common_copy_file(listing.etsy.description.ref)
+    for template in _templates(listing):
+        with suppress(InvalidNameError):
+            yield workspace.template_config_file(template)
+            yield workspace.template_dir(template)
+    if listing.kind == "custom":
+        yield workspace.listing_samples_dir(name)
+    if any(isinstance(entry, TemplateMediaEntry) and entry.layers for entry in listing.media):
+        yield home
 
 
-def _write_entry(conn: sqlite3.Connection, entry: IndexWrite, now: float) -> None:
-    conn.execute(
-        "INSERT OR REPLACE INTO listing_index "
-        "(listing_name, facts_key, etsy_state, row_json, lead_picture_json, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            entry.listing_name,
-            entry.facts_key,
-            entry.etsy_state,
-            entry.row_json,
-            entry.lead_picture_json,
-            now,
-        ),
-    )
-    conn.execute("DELETE FROM listing_index_deps WHERE listing_name = ?", (entry.listing_name,))
-    deps = _dep_tuples(entry)
-    if deps:
-        conn.executemany(
-            "INSERT INTO listing_index_deps "
-            "(listing_name, dep_kind, dep_path, stamp_json) VALUES (?, ?, ?, ?)",
-            deps,
+def _file_refs(listing: Listing) -> Iterator[str]:
+    yield from (ref for ref in listing.design.values() if ref is not None)
+    if listing.custom is not None and listing.custom.style_reference is not None:
+        yield listing.custom.style_reference
+    for entry in listing.media:
+        if isinstance(entry, str) and media_kind(entry) == "video":
+            yield entry
+
+
+def _templates(listing: Listing) -> Iterator[str]:
+    yield from (entry.template for entry in listing.media if isinstance(entry, TemplateMediaEntry))
+    yield from listing.template_positions or ()
+    if listing.etsy.variation_images is not None:
+        yield listing.etsy.variation_images
+    if listing.custom is not None and listing.custom.proof_mockup is not None:
+        yield listing.custom.proof_mockup.template
+
+
+def _shared(workspace: Workspace, facts: WorkspaceFacts) -> _Shared:
+    known = _SHARED.get(facts)
+    if known is None:
+        read = (
+            workspace.root / layout.SHOP_FILE,
+            workspace.root / layout.GARMENT_PROFILES_DIR,
+            workspace.graphic_components_dir(),
+            workspace.common_media_dir(),
+            workspace.stickers_dir(),
+            workspace.settings_file(),
         )
-
-
-def _apply_changes(conn: sqlite3.Connection, changes: IndexChanges, now: float) -> None:
-    for entry in changes.writes:
-        _write_entry(conn, entry, now)
-    for name, row_json in changes.backdrop_updates:
-        conn.execute(
-            "UPDATE listing_index SET row_json = ?, updated_at = ? WHERE listing_name = ?",
-            (row_json, now, name),
+        root, currency = str(workspace.root).casefold(), workspace.defaults.etsy.currency
+        known = _SHARED[facts] = _Shared(
+            _digest((_SCHEMA, root, currency, *map(_stamp, read))),
+            {workspace.template_dir(name): _digest(v) for name, v in facts.templates_token},
         )
-    if changes.prune_names:
-        conn.executemany(
-            "DELETE FROM listing_index WHERE listing_name = ?",
-            [(name,) for name in changes.prune_names],
-        )
+    return known
 
 
-def save_batch(workspace: Workspace, changes: IndexChanges) -> None:
-    """Persist new/updated listing rows, backdrop refreshes and orphan deletions in one tx."""
-    if changes.empty or not workspace.root.is_dir():
-        return
-    now = time.time()
-    with suppress(OSError, sqlite3.Error):
-        cache_db(workspace).write_with_recovery(lambda conn: _apply_changes(conn, changes, now))
+def _stamp(path: Path) -> str:
+    try:
+        found = path.stat()
+        folder = S_ISDIR(found.st_mode)
+        return _digest(tree_version(path) if folder else file_version(path, found))
+    except OSError:
+        return "gone"
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(repr(value).encode()).hexdigest()
+
+
+def _load(workspace: Workspace) -> dict[str, _Indexed]:
+    context = {"currency": workspace.defaults.etsy.currency}
+    entries: dict[str, _Indexed] = {}
+    for name, saved in Derived.of(workspace, LISTING_INDEX).all().items():
+        with suppress(ValidationError):
+            entries[name] = _INDEXED.validate_json(saved, context=context)
+    return entries

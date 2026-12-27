@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.config.custom_designs import BuyerMessageKind
 from etsy_listings.core.config.custom_listing import ProofMockup
@@ -27,9 +27,7 @@ PROOF_KINDS: frozenset[BuyerMessageKind] = frozenset(
 )
 
 
-class SentMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class SentMessage(BaseModel, extra="forbid", frozen=True):
     receipt: int
     message_id: str = Field(min_length=1)
     """Etsy's id for the sent message: the same message is applied once."""
@@ -128,10 +126,7 @@ def proof_mockup(workspace: Workspace, order: CustomPart) -> ProofMockup | None:
     """The order's own mockup, else its listing's ``proof_mockup``."""
     if order.mockup is not None:
         return ProofMockup(template=order.mockup.template, position=order.mockup.position)
-    try:
-        custom = workspace.load_listing(order.listing).custom
-    except (OSError, ValueError):
-        return None
+    custom = workspace.custom_if_readable(order.listing)
     return custom.proof_mockup if custom else None
 
 

@@ -17,7 +17,7 @@ import { FOOT, MAIN, NO_KEYS, PILL } from "./look";
 import { ZoomIcon } from "../parts/ZoomIcon";
 
 const TOOL =
-  "inline-flex min-h-[48px] flex-1 items-center justify-center gap-[7px] rounded-[14px] border-0 px-[8px] py-[5px] whitespace-nowrap [box-shadow:var(--shadow-sm)] [font:600_var(--text-md)/1.3_var(--font-body)]";
+  "inline-flex min-h-[48px] flex-1 items-center justify-center gap-[7px] rounded-md border-0 px-[8px] py-[5px] whitespace-nowrap [box-shadow:var(--shadow-sm)] [font:600_var(--text-md)/1.3_var(--font-body)]";
 
 const PLACES = {
   "-1": "[transform:translateX(calc(-100%_-_var(--lightbox-gap)))]",

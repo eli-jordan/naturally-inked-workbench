@@ -1,16 +1,14 @@
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { PaintBrushIcon } from "@phosphor-icons/react/dist/csr/PaintBrush";
 import { PaperPlaneTiltIcon } from "@phosphor-icons/react/dist/csr/PaperPlaneTilt";
-import { SmileyIcon } from "@phosphor-icons/react/dist/csr/Smiley";
-import { SmileySadIcon } from "@phosphor-icons/react/dist/csr/SmileySad";
 import { TShirtIcon } from "@phosphor-icons/react/dist/csr/TShirt";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { markSent, prepareReviewRequest, readAs, type FollowUpKind } from "../../api/followUps";
-import type { NextStep, OrderRow } from "../../api/orders";
+import type { OrderRow } from "../../api/orders";
 import { EXTEND } from "./extension";
 import { nextLine } from "./orderText";
 import { reviewPath } from "./review";
+import { stepActions, type StepAction } from "./stepActions";
 import { useReceiptAction } from "./useOrderPage";
 import { printifyUrl } from "./links";
 import { ErrorText } from "../../components/ui/ErrorText";
@@ -79,13 +77,13 @@ function Mini({
 
 /** The step's message: one to send opens the order at it, at the end of its timeline, where
  * the seller reads the conversation before pressing Send; an approved one says how it's going. */
-function MessageLine({ row, look = "btn btn-primary btn-sm" }: { row: OrderRow; look?: string }) {
+function MessageLine({ row, look }: { row: OrderRow; look: "primary" | "secondary" }) {
   const message = row.next_step.message;
   if (!message) return null;
   if (message.does === "review" || message.does === "hand_off")
     return (
       <Link
-        className={look}
+        className={`btn btn-${look} btn-sm`}
         to={reviewPath(row.receipt)}
         onClick={(event) => event.stopPropagation()}
       >
@@ -100,30 +98,73 @@ function MessageLine({ row, look = "btn btn-primary btn-sm" }: { row: OrderRow; 
   );
 }
 
-function DueMini({ row, kind, step }: { row: OrderRow; kind: FollowUpKind; step: NextStep }) {
-  const { busy, refusal: error, run } = useReceiptAction(row.receipt);
+function PrintifyButton({ label, url, look }: { label: string; url: string; look: string }) {
+  const [opened, setOpened] = useState(false);
   return (
-    <Mini title={step.title} body={step.body} error={error}>
-      <MessageLine row={row} />
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        disabled={busy}
-        title="You sent it another way"
-        onClick={stopping(() => void run(() => markSent(row.receipt, kind)))}
-      >
-        Mark as sent
-      </button>
-    </Mini>
+    <button
+      type="button"
+      className={`btn btn-${look} btn-sm`}
+      onClick={stopping(() => {
+        window.open(url, "_blank", "noopener");
+        setOpened(true);
+      })}
+    >
+      {opened && <CheckIcon aria-hidden="true" />}
+      {opened ? "Opened" : label}
+    </button>
   );
 }
 
-function ShipByMini({ row }: { row: OrderRow }) {
+/** A step's title and body, as the cell condenses them. */
+function wordsOf(row: OrderRow): { title: string; body: string | null } {
+  const { kind, title, body } = row.next_step;
+  if (kind === "custom" || kind === "printify_approval" || kind === "reply") return { title, body };
+  if (kind === "due_message" && row.follow_up?.due) return { title, body };
+  if (kind === "ship_by" || kind === "due_message") return { title: row.next, body: null };
+  if (kind === "on_its_way") return { title, body: null };
+  return { title: kind === "review_request" ? body : nextLine(row), body: null };
+}
+
+/** The Next column: a condensed Next card, by the step the server picked, with the buttons the
+ * list can press (`stepActions`). The rest open the order. */
+export function NextCell({ row }: { row: OrderRow }) {
+  const { kind, message } = row.next_step;
+  const { busy, refusal, run } = useReceiptAction(row.receipt);
+  const words = wordsOf(row);
+  if (kind === "due_message" && !row.follow_up?.due) return <Mini {...words} />;
+  const custom = kind === "custom" || kind === "printify_approval";
+  const look = custom && row.group !== "needs_you" ? "secondary" : "primary";
+  const line = <MessageLine row={row} look={look} />;
+  const messageLeads = custom || kind === "due_message";
+  const button = ({ label, write, printify, cell }: StepAction) => {
+    if (!cell) return null;
+    if (!write)
+      return (
+        <PrintifyButton
+          key={label}
+          label={label}
+          url={printifyUrl(printify, row.receipt)}
+          look={cell.look}
+        />
+      );
+    return (
+      <button
+        key={label}
+        type="button"
+        className={`btn btn-${cell.look} btn-sm`}
+        disabled={busy}
+        title={cell.title}
+        onClick={stopping(() => void run(write))}
+      >
+        {cell.icon}
+        {label}
+      </button>
+    );
+  };
   return (
-    <Mini title={row.next} body={null}>
-      {row.next_step.message ? (
-        <MessageLine row={row} />
-      ) : (
+    <Mini {...words} quote={kind === "reply"} error={refusal}>
+      {messageLeads && line}
+      {kind === "ship_by" && !message && (
         <Link
           className="btn btn-primary btn-sm"
           to={`/orders/${row.receipt}?${EXTEND}`}
@@ -132,118 +173,8 @@ function ShipByMini({ row }: { row: OrderRow }) {
           Extend ship-by date
         </Link>
       )}
+      {stepActions(row).map(button)}
+      {!messageLeads && line}
     </Mini>
   );
-}
-
-function PrepareReviewMini({ row }: { row: OrderRow }) {
-  const { busy, refusal, run } = useReceiptAction(row.receipt);
-  return (
-    <Mini title={row.next_step.body} body={null} error={refusal}>
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        disabled={busy}
-        onClick={stopping(() => void run(() => prepareReviewRequest(row.receipt)))}
-      >
-        Prepare review request
-      </button>
-      <MessageLine row={row} />
-    </Mini>
-  );
-}
-
-/** A reply the app couldn't read: happy asks for a review, not happy closes the order. */
-function ReplyMini({ row }: { row: OrderRow }) {
-  const { busy, refusal: error, run } = useReceiptAction(row.receipt);
-  const read = (reading: "happy" | "unhappy") =>
-    stopping(() => void run(() => readAs(row.receipt, reading)));
-  return (
-    <Mini title={row.next_step.title} body={row.next_step.body} quote error={error}>
-      <button
-        type="button"
-        className="btn btn-primary btn-sm"
-        disabled={busy}
-        onClick={read("happy")}
-      >
-        <SmileyIcon aria-hidden="true" />
-        They're happy
-      </button>
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        disabled={busy}
-        onClick={read("unhappy")}
-      >
-        <SmileySadIcon aria-hidden="true" />
-        Not happy
-      </button>
-      <MessageLine row={row} />
-    </Mini>
-  );
-}
-
-/** A Next card button the list can press: a message to send opens the order at it, Printify
- * opens the order there. The rest open the order. */
-function ActionMini({ row }: { row: OrderRow }) {
-  const [opened, setOpened] = useState(false);
-  const { title, body, primary } = row.next_step;
-  const look = row.group === "needs_you" ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
-  const url = primary?.does === "printify" ? printifyUrl(primary.url, row.receipt) : null;
-  return (
-    <Mini title={title} body={body}>
-      <MessageLine row={row} look={look} />
-      {primary && url && (
-        <button
-          type="button"
-          className={look}
-          onClick={stopping(() => {
-            window.open(url, "_blank", "noopener");
-            setOpened(true);
-          })}
-        >
-          {opened && <CheckIcon aria-hidden="true" />}
-          {opened ? "Opened" : primary.label}
-        </button>
-      )}
-    </Mini>
-  );
-}
-
-/** The Next column: a condensed Next card, by the step the server picked. A due follow-up
- * shows its message and opens the order to send it; a reply the app couldn't read shows what they said;
- * Printify approval opens the order there. A custom order shows its card's title, body and
- * button. */
-export function NextCell({ row }: { row: OrderRow }) {
-  const step = row.next_step;
-  const due = row.follow_up?.due;
-  switch (step.kind) {
-    case "printify_approval":
-    case "custom":
-      return <ActionMini row={row} />;
-    case "due_message":
-      return due ? (
-        <DueMini row={row} kind={due} step={step} />
-      ) : (
-        <Mini title={row.next} body={null} />
-      );
-    case "on_its_way":
-      return (
-        <Mini title={step.title} body={null}>
-          <MessageLine row={row} />
-        </Mini>
-      );
-    case "ship_by":
-      return <ShipByMini row={row} />;
-    case "reply":
-      return <ReplyMini row={row} />;
-    case "review_request":
-      return <PrepareReviewMini row={row} />;
-    default:
-      return (
-        <Mini title={nextLine(row)} body={null}>
-          <MessageLine row={row} />
-        </Mini>
-      );
-  }
 }

@@ -103,11 +103,6 @@ class Vocabulary(Protocol):
         ...
 
 
-class NoReplyError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("The buyer hasn't replied yet.")
-
-
 _CUSTOM_KINDS: Final = """\
 - "approval": the buyer approves a proof as it is.
 - "changes": the buyer wants something changed.
@@ -292,7 +287,7 @@ class FollowUpReplies:
             f = FollowUp.of(order)
             said = replies(f, conversations.load(receipt))
             if not said:
-                raise NoReplyError
+                raise RefusedError("The buyer hasn't replied yet.")
             named = message or said[-1].message_id
             read = FollowUpRead(
                 at=at, recorded_at=at, messages=[named], by="seller", value=_follow_up(value)

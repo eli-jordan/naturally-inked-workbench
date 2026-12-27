@@ -5,6 +5,7 @@ import { fakeApi } from "../test/api";
 import { fakeBatches } from "../test/batches";
 import { fakeCalibrator } from "../test/calibrator";
 import { mockSeoReadiness } from "../test/editor";
+import { must } from "../test/helpers";
 import { fakeListings, listingDetail } from "../test/listings";
 import { onPhone } from "../test/touch";
 import type { Issue, ListingDetail } from "../types";
@@ -15,39 +16,56 @@ import { ListingEditorPage } from "./ListingEditorPage";
  * across the top, the round pins, and the list of sections, each opening at its own address.
  */
 
+const HOME = "/listings/take-a-hike";
+
 /** The app's listing routes (routes.tsx): the editor stays mounted across its sections. */
 function openAt(path: string) {
+  const element = <ListingEditorPage />;
+  const section = { path: ":section", element: null };
   const router = createMemoryRouter(
     [
-      { path: "/listings", element: <p>listings page</p> },
+      { path: "/listings/new", element, children: [section] },
       {
         path: "/listings/:name",
-        element: <ListingEditorPage />,
-        children: [
-          { path: "images/:entryId", element: null },
-          { path: ":section", element: null },
-        ],
+        element,
+        children: [{ path: "images/:entryId", element: null }, section],
       },
-      { path: "/listings/:name/deploy", element: <p>deploy view</p> },
       { path: "/listing-templates/new", element: <p>new listing template</p> },
     ],
     { initialEntries: [path] },
   );
   render(<RouterProvider router={router} />);
-  return router;
+  const isAt = (pathname: string, search = "") =>
+    waitFor(() => expect(router.state.location).toMatchObject({ pathname, search }));
+  return { router, isAt };
 }
 
-async function openListing(over: Partial<ListingDetail> = {}, path = "/listings/take-a-hike") {
+const list = () => screen.findByRole("list", { name: "Sections" });
+async function openListing(over: Partial<ListingDetail> = {}) {
   fakeListings().getListing.mockResolvedValue(listingDetail(over));
-  const router = openAt(path);
-  await screen.findByRole("list", { name: "Sections" });
-  return router;
+  const view = openAt(HOME);
+  await list();
+  return view;
 }
 
-const sectionNames = () =>
-  within(screen.getByRole("list", { name: "Sections" }))
-    .getAllByRole("listitem")
-    .map((row) => row.querySelector(".section-row__name")?.textContent);
+const row = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name}`) });
+const press = async (name: string | RegExp, scope: ReturnType<typeof within> = screen) =>
+  fireEvent.click(await scope.findByRole("button", { name }));
+const dialog = (name: string | RegExp) => screen.findByRole("dialog", { name });
+const sources = (from: Element) =>
+  [...from.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+
+const NO_PLAN = {
+  issues: [{ severity: "block", tab: "pricing", where: "Pricing", message: "No pricing plan" }],
+} as { issues: Issue[] };
+const customListing = (over: object = {}) =>
+  ({
+    kind: "custom",
+    custom: { brief: "", questions: [], messages: {}, ...over },
+  }) as Partial<ListingDetail>;
+const BLACK = { id: "flat-lay-01-black", template: "flat-lay-01", colour: "black" };
+const IVORY = { id: "flat-lay-01-ivory", template: "flat-lay-01", colour: "ivory" };
+const THREE = { media: [BLACK, IVORY, "./size-guide.png"] };
 
 let batches: ReturnType<typeof fakeBatches>;
 
@@ -56,10 +74,6 @@ beforeEach(() => {
   batches = fakeBatches();
   batches.getListingBatch.mockResolvedValue(null);
   fakeCalibrator().listTemplates.mockResolvedValue([]);
-  fakeListings().listGarmentProfiles.mockResolvedValue([]);
-  fakeListings().listListingDesigns.mockResolvedValue([]);
-  fakeListings().listCommonMedia.mockResolvedValue([]);
-  fakeListings().listListingMediaFiles.mockResolvedValue([]);
   fakeListings().getWorkspace.mockResolvedValue({ shop_name: "Pine", storage_id: "w1" });
   mockSeoReadiness({ ready: false, has_design: true, batch_pending: false, deploying: false });
 });
@@ -70,31 +84,17 @@ afterEach(() => {
 });
 
 describe("the phone listing page", () => {
-  it("shows the gallery as its hero, counting the pictures, and opens the slideshow on a tap", async () => {
-    await openListing({
-      media: [
-        { template: "flat-lay-01", colour: "black" },
-        { template: "flat-lay-01", colour: "ivory" },
-        "./size-guide.png",
-      ],
-    });
-
-    expect(screen.getByText("1/3")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Open the slideshow/ }));
-    expect(await screen.findByRole("dialog", { name: /preview 1 of 3/ })).toBeInTheDocument();
-  });
-
   it("has no hero picture or count without images", async () => {
     await openListing({ media: [] });
-
     expect(screen.queryByRole("button", { name: /Open the slideshow/ })).toBeNull();
     expect(screen.queryByText(/^\d+\/\d+$/)).toBeNull();
   });
 
-  it("lists a custom listing's sections, Design first, each icon in the shop's green", async () => {
-    await openListing({ kind: "custom", custom: { brief: "", questions: [], messages: {} } });
-
-    expect(sectionNames()).toEqual([
+  it("lists a custom listing's sections in one ruled card, Design first, icons in green", async () => {
+    await openListing(customListing());
+    const sections = await list();
+    const rows = within(sections).getAllByRole("listitem");
+    expect(rows.map((r) => r.querySelector(".section-row__name")?.textContent)).toEqual([
       "Design",
       "Variants",
       "Pricing",
@@ -105,90 +105,58 @@ describe("the phone listing page", () => {
     ]);
     // The desktop's tab strip is gone.
     expect(screen.queryByRole("tablist", { name: "Listing sections" })).toBeNull();
-    const icons = screen
-      .getByRole("list", { name: "Sections" })
-      .querySelectorAll(".section-row__icon");
-    expect(icons).toHaveLength(7);
-    for (const icon of icons) expect(icon).toHaveClass("bg-accent-2-100", "text-accent-2-700");
-  });
-
-  it("rules the rows off in one card, with no gap of the panel's between them", async () => {
-    await openListing();
-
-    const list = screen.getByRole("list", { name: "Sections" });
-    expect(list).toHaveClass("rounded-[22px]");
-    expect(list).not.toHaveClass("gap-3");
-    for (const row of within(list).getAllByRole("listitem")) expect(row).toHaveClass("border-b");
+    expect(sections).toHaveClass("rounded-[22px]");
+    expect(sections).not.toHaveClass("gap-3");
+    for (const r of rows) {
+      expect(r).toHaveClass("border-b");
+      const icon = r.querySelector(".section-row__icon");
+      expect(icon).toHaveClass("bg-accent-2-100", "text-accent-2-700");
+    }
   });
 
   it("gives each row its summary and its issue count, and Listing details the title's start", async () => {
-    const issues = [
-      { severity: "block", tab: "pricing", where: "Pricing", message: "No pricing plan" },
-    ] as Issue[];
-    const base = listingDetail();
-    await openListing({
-      colors: ["black", "ivory"],
-      issues,
-      etsy: { ...base.etsy, title: "Take a hike tee" },
-    });
-
-    const pricing = screen.getByRole("link", { name: /^Pricing/ });
-    expect(pricing).toHaveTextContent("No prices yet");
-    expect(within(pricing).getByText("1")).toHaveClass("tab-badge");
-    expect(screen.getByRole("link", { name: /^Variants/ })).toHaveTextContent("2 colours");
-    expect(screen.getByRole("link", { name: /^Listing details/ })).toHaveTextContent(
-      "Take a hike tee",
-    );
+    const etsy = { ...listingDetail().etsy, title: "Take a hike tee" };
+    await openListing({ colors: ["black", "ivory"], ...NO_PLAN, etsy });
+    expect(row("Pricing")).toHaveTextContent("No prices yet");
+    expect(within(row("Pricing")).getByText("1")).toHaveClass("tab-badge");
+    expect(row("Variants")).toHaveTextContent("2 colours");
+    expect(row("Listing details")).toHaveTextContent("Take a hike tee");
     expect(screen.getByText("4 of 5 sections ready")).toBeInTheDocument();
   });
 
   it("opens a section at its own address, and Back returns to the list", async () => {
-    const router = await openListing();
-
-    fireEvent.click(screen.getByRole("link", { name: /^Pricing/ }));
-
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/listings/take-a-hike/pricing"),
-    );
+    const { isAt } = await openListing();
+    fireEvent.click(row("Pricing"));
+    await isAt(`${HOME}/pricing`);
     // The section's name sits in the pinned bar, beside the round buttons.
-    const bar = screen.getByRole("heading", { name: "Pricing" }).closest(".section-bar");
-    expect(bar).not.toBeNull();
-    expect(
-      within(bar as HTMLElement).getByRole("group", { name: "Listing actions" }),
-    ).toBeVisible();
+    const heading = screen.getByRole("heading", { name: "Pricing" });
+    const bar = within(must(heading.closest<HTMLElement>(".section-bar")));
+    expect(bar.getByRole("group", { name: "Listing actions" })).toBeVisible();
     expect(await screen.findByLabelText("Pricing plan")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Sections" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Back to Listing" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/listings/take-a-hike"));
-    expect(await screen.findByRole("list", { name: "Sections" })).toBeInTheDocument();
+    await press("Back to Listing");
+    await isAt(HOME);
+    expect(await list()).toBeInTheDocument();
   });
 
   it("opens the Design section on the artwork strip, and a section from a shared link", async () => {
     fakeListings().getListing.mockResolvedValue(listingDetail());
-    const router = openAt("/listings/take-a-hike/design");
-
+    const { isAt } = openAt(`${HOME}/design`);
     expect(await screen.findByRole("heading", { name: "Design" })).toBeInTheDocument();
     expect(await screen.findByRole("radio", { name: /Design file/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Listing" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/listings/take-a-hike"));
+    await press("Back to Listing");
+    await isAt(HOME);
   });
 
   it("opens the section an issue's Fix names", async () => {
-    const issues = [
-      { severity: "block", tab: "pricing", where: "Pricing", message: "No pricing plan" },
-    ] as Issue[];
-    const router = await openListing({ issues });
-
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
-    fireEvent.click(screen.getByRole("button", { name: "Fix: No pricing plan" }));
-
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/listings/take-a-hike/pricing"),
-    );
+    const { isAt } = await openListing(NO_PLAN);
+    await press("Show");
+    await press("Fix: No pricing plan");
+    await isAt(`${HOME}/pricing`);
+    expect(await screen.findByRole("heading", { name: "Pricing" })).toBeInTheDocument();
   });
 
-  it("pins Approve, Deploy and ⋯, with the editor's actions behind ⋯", async () => {
+  it("pins Approve, Deploy and ⋯, whose Create listing template opens the new one", async () => {
     batches.getListingBatch.mockResolvedValue({
       batch_id: "b1",
       label: "heavyweight-tee · 27 Sep 11:42",
@@ -199,244 +167,152 @@ describe("the phone listing page", () => {
     const mark = batches.setReviewed.mockResolvedValue({
       rows: [{ id: "r1", reviewed: true }],
     } as never);
-    await openListing();
-
-    const pins = screen.getByRole("group", { name: "Listing actions" });
-    fireEvent.click(await within(pins).findByRole("button", { name: "Approve" }));
-    expect(await within(pins).findByRole("button", { name: "Approved" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    const { isAt } = await openListing();
+    const pins = within(screen.getByRole("group", { name: "Listing actions" }));
+    await press("Approve", pins);
+    const approved = await pins.findByRole("button", { name: "Approved" });
+    expect(approved).toHaveAttribute("aria-pressed", "true");
     expect(mark).toHaveBeenCalledWith("b1", "r1", true);
-    expect(within(pins).getByRole("button", { name: "Deploy changes" })).toBeInTheDocument();
+    expect(pins.getByRole("button", { name: "Deploy changes" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    const sheet = within(screen.getByRole("dialog", { name: "take-a-hike" }));
-    expect(sheet.getByRole("button", { name: "Create listing template" })).toBeInTheDocument();
+    await press("More actions");
+    const sheet = within(await dialog("take-a-hike"));
     expect(sheet.queryByRole("button", { name: "Approve" })).toBeNull();
-  });
-
-  it("makes a listing template from ⋯, opening the new template as the desktop does", async () => {
-    const router = await openListing();
-
-    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
-    const sheet = within(screen.getByRole("dialog", { name: "take-a-hike" }));
-    fireEvent.click(sheet.getByRole("button", { name: "Create listing template" }));
-
-    await waitFor(() => expect(router.state.location.pathname).toBe("/listing-templates/new"));
-    expect(router.state.location.search).toBe("?from_listing=take-a-hike");
+    await press("Create listing template", sheet);
+    await isAt("/listing-templates/new", "?from_listing=take-a-hike");
   });
 
   it("has no Deploy before the listing is saved", async () => {
     fakeListings().getListingDraft.mockResolvedValue(listingDetail({ name: "" }));
-    const router = createMemoryRouter(
-      [
-        {
-          path: "/listings/new",
-          element: <ListingEditorPage />,
-          children: [{ path: ":section", element: null }],
-        },
-      ],
-      { initialEntries: ["/listings/new"] },
-    );
-    render(<RouterProvider router={router} />);
-    await screen.findByRole("list", { name: "Sections" });
-
+    const { isAt } = openAt("/listings/new");
+    await list();
     expect(screen.queryByRole("button", { name: "Deploy changes" })).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: /^Pricing/ }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/listings/new/pricing"));
+    fireEvent.click(row("Pricing"));
+    await isAt("/listings/new/pricing");
   });
 });
 
 describe("the section rows' pictures", () => {
-  const COLOURS = Array.from({ length: 12 }, (_, at) => `colour-${String(at).padStart(2, "0")}`);
-
-  /** The colours the editor asked the template to sample, per request. */
-  function garment(colorHex: Record<string, string> = {}): string[][] {
-    const sampled: string[][] = [];
-    fakeListings().listGarmentProfiles.mockResolvedValue([
-      {
-        name: "comfort-colors-1717",
-        sizes: ["S", "3XL"],
-        colors: Object.fromEntries(COLOURS.map((colour) => [colour, "light"])),
-        color_hex: colorHex,
-        preview_template: "flat-lay-01",
-      },
-    ] as never);
+  it("dots the Variants row with ten colours on sale, sampling only those with no dye", async () => {
+    const colours = Array.from({ length: 12 }, (_, at) => `colour-${String(at).padStart(2, "0")}`);
+    const garment = {
+      name: "comfort-colors-1717",
+      sizes: ["S", "3XL"],
+      colors: Object.fromEntries(colours.map((colour) => [colour, "light"])),
+      color_hex: { "colour-00": "#e1d0a6" },
+      preview_template: "flat-lay-01",
+    };
+    fakeListings().listGarmentProfiles.mockResolvedValue([garment] as never);
+    const sampled: string[] = [];
     fakeApi().on("GET", "/api/templates/{name}/swatches", ({ query }) => {
       const asked = (query.get("colours") ?? "").split(",");
-      sampled.push(asked);
-      return Object.fromEntries(
-        COLOURS.map((colour, at) => [colour, `#0000${at + 10}`]).filter(([colour]) =>
-          asked.includes(colour as string),
-        ),
-      );
+      sampled.push(...asked);
+      return Object.fromEntries(asked.map((name) => [name, `#0000${10 + colours.indexOf(name)}`]));
     });
-    return sampled;
-  }
-
-  it("dots the Variants row with the colours on sale, ten at most", async () => {
-    garment();
-    await openListing({ colors: COLOURS });
-
-    const row = screen.getByRole("link", { name: /^Variants/ });
-    await waitFor(() => expect(row.querySelectorAll(".section-row__dot")).toHaveLength(10));
-    expect(row.querySelector(".section-row__dot")).toHaveStyle({ background: "#000010" });
-    expect(row).toHaveTextContent("+2");
-  });
-
-  it("dots a colour in its garment profile's dye, sampling only the colours without one", async () => {
-    const sampled = garment({ "colour-00": "#e1d0a6" });
-    await openListing({ colors: COLOURS });
-
-    const row = screen.getByRole("link", { name: /^Variants/ });
-    await waitFor(() => expect(row.querySelectorAll(".section-row__dot")).toHaveLength(10));
-    const dots = row.querySelectorAll(".section-row__dot");
-    expect(dots[0]).toHaveStyle({ background: "#e1d0a6" });
-    expect(dots[1]).toHaveStyle({ background: "#000011" });
-    expect(sampled.length).toBeGreaterThan(0);
-    expect(sampled.flat()).not.toContain("colour-00");
+    await openListing({ colors: colours });
+    const dots = () => row("Variants").querySelectorAll(".section-row__dot");
+    await waitFor(() => expect(dots()).toHaveLength(10));
+    expect(dots()[0]).toHaveStyle({ background: "#e1d0a6" });
+    expect(dots()[1]).toHaveStyle({ background: "#000011" });
+    expect(sampled).toContain("colour-01");
+    expect(sampled).not.toContain("colour-00");
+    expect(row("Variants")).toHaveTextContent("+2");
   });
 
   it("shows the design's thumbnail on the Design row, both of a light and dark pair", async () => {
-    await openListing({
-      design: { "on-light": "designs/sunrise.png", "on-dark": "designs/dusk.png" },
-    });
-
-    const pictures = [...screen.getByRole("link", { name: /^Design/ }).querySelectorAll("img")];
-    expect(pictures.map((img) => img.getAttribute("src"))).toEqual([
-      expect.stringMatching(/sunrise.*thumbnail/),
-      expect.stringMatching(/dusk.*thumbnail/),
-    ]);
+    const design = { "on-light": "designs/sunrise.png", "on-dark": "designs/dusk.png" };
+    await openListing({ design });
+    const both = [/sunrise.*thumbnail/, /dusk.*thumbnail/];
+    expect(sources(row("Design"))).toEqual(both.map((src) => expect.stringMatching(src)));
   });
 
   it("shows a custom listing's style reference on the Design row", async () => {
-    await openListing({
-      kind: "custom",
-      custom: { brief: "", questions: [], messages: {}, style_reference: "style.png" },
-    });
-
-    const picture = screen.getByRole("link", { name: /^Design/ }).querySelector("img");
-    expect(picture?.getAttribute("src")).toMatch(/style-references.*take-a-hike.*thumbnail/);
+    await openListing(customListing({ style_reference: "style.png" }));
+    const reference = /style-references.*take-a-hike.*thumbnail/;
+    expect(sources(row("Design"))[0]).toMatch(reference);
   });
-});
 
-describe("the section rows' summaries", () => {
-  const proof = (id: string) => ({
-    id,
-    model: "gpt-image-2",
-    made_at: "2026-12-03T09:00:00Z",
-    verdict: "ok",
-    warning: null,
-    role: "candidate" as const,
-  });
-  const sample = (id: string, proofs: string[]) => ({
-    id,
-    label: id,
-    answers: {},
-    proofs: proofs.map(proof),
-    run: null,
-    saved_at: "2026-12-03T09:00:00Z",
+  it("draws the video as a tile on the Listing images row, not a broken picture", async () => {
+    await openListing({ media: [BLACK, "./clip.mp4"] });
+    expect(sources(row("Listing images"))).toHaveLength(1);
+    expect(row("Listing images").querySelector(".section-row__video")).not.toBeNull();
   });
 
   it("counts a custom listing's questions, samples and proofs, and shows a proof of each sample", async () => {
+    const saved_at = "2026-12-03T09:00:00Z";
+    const proof = (id: string) => ({
+      id,
+      model: "gpt-image-2",
+      made_at: saved_at,
+      verdict: "ok",
+      warning: null,
+      role: "candidate",
+    });
+    const sample = (id: string, ...proofs: string[]) => ({
+      id,
+      label: id,
+      answers: {},
+      proofs: proofs.map(proof),
+      run: null,
+      saved_at,
+    });
     fakeApi().on("GET", "/api/listings/{name}/samples", () => ({
-      samples: [sample("s1", ["v1", "v2"]), sample("s2", ["v1"]), sample("s3", [])],
+      samples: [sample("s1", "v1", "v2"), sample("s2", "v1"), sample("s3")],
       run: null,
       thread: null,
       max_spend: "0.60",
     }));
-    await openListing({
-      kind: "custom",
-      custom: { brief: "", questions: [{ id: "pet", label: "Pet" }], messages: {} },
-    } as never);
-
-    const row = screen.getByRole("link", { name: /^Customisation/ });
-    await waitFor(() => expect(row).toHaveTextContent("1 question · 3 samples · 3 proofs"));
-    const pictures = [...row.querySelectorAll("img")].map((img) => img.getAttribute("src"));
-    expect(pictures).toEqual([
-      expect.stringMatching(/samples%2Fs1%2Fproofs%2Fv1/),
-      expect.stringMatching(/samples%2Fs2%2Fproofs%2Fv1/),
-    ]);
-  });
-
-  it("draws the video as a tile on the Listing images row, not a broken picture", async () => {
-    await openListing({ media: [{ template: "flat-lay-01", colour: "black" }, "./clip.mp4"] });
-
-    const row = screen.getByRole("link", { name: /^Listing images/ });
-    expect(row.querySelectorAll("img")).toHaveLength(1);
-    expect(row.querySelector(".section-row__video")).not.toBeNull();
+    await openListing(customListing({ questions: [{ id: "pet", label: "Pet" }] }));
+    const counts = "1 question · 3 samples · 3 proofs";
+    await waitFor(() => expect(row("Customisation")).toHaveTextContent(counts));
+    const proofs = [/samples%2Fs1%2Fproofs%2Fv1/, /samples%2Fs2%2Fproofs%2Fv1/];
+    expect(sources(row("Customisation"))).toEqual(proofs.map((src) => expect.stringMatching(src)));
   });
 });
 
 /** An image's page (PR 2, plan P6) at an address inside the Listing images section. */
-describe("the phone image page", () => {
-  const media = [
-    { id: "flat-lay-01-black", template: "flat-lay-01", colour: "black" },
-    "./size-guide.png",
-  ];
-  const imagePage = () => screen.findByRole("dialog", { name: /^Image \d+ of 2$/ });
-
-  it("opens from a row of the images section, and Images goes back to the list", async () => {
-    fakeListings().getListing.mockResolvedValue(listingDetail({ media }));
-    const router = openAt("/listings/take-a-hike/images");
-
-    fireEvent.click(await screen.findByRole("button", { name: "Open Size Guide" }));
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/listings/take-a-hike/images/@2"),
-    );
-    const page = within(await imagePage());
-    // The section stays mounted under the page.
-    expect(screen.getByRole("heading", { name: "Listing images" })).toBeInTheDocument();
-    fireEvent.click(page.getByRole("button", { name: "Back to Images" }));
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/listings/take-a-hike/images"),
-    );
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+it("opens an image's page from a row of the images section, and Images goes back", async () => {
+  fakeListings().getListing.mockResolvedValue(
+    listingDetail({ media: [BLACK, "./size-guide.png"] }),
+  );
+  const { isAt } = openAt(`${HOME}/images`);
+  await press("Open Size Guide");
+  await isAt(`${HOME}/images/@2`);
+  const page = within(await dialog("Image 2 of 2"));
+  // The section stays mounted under the page.
+  expect(screen.getByRole("heading", { name: "Listing images" })).toBeInTheDocument();
+  await press("Back to Images", page);
+  await isAt(`${HOME}/images`);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 /** Edit from the slideshow (PR 4, plan P8): the image page over the Lightbox, and back. */
-describe("editing from the phone's slideshow", () => {
-  const media = [
-    { id: "flat-lay-01-black", template: "flat-lay-01", colour: "black" },
-    { id: "flat-lay-01-ivory", template: "flat-lay-01", colour: "ivory" },
-    "./size-guide.png",
-  ];
-
-  it("opens the picture's page, and Slideshow returns to the same picture", async () => {
-    const router = await openListing({ media });
-    fireEvent.click(screen.getByRole("button", { name: /Open the slideshow/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Next preview" }));
-    fireEvent.click(screen.getByRole("button", { name: "Next preview" }));
-    expect(screen.getByRole("dialog", { name: "size-guide, preview 3 of 3" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe("/listings/take-a-hike/images/@3"),
-    );
-    const page = within(await screen.findByRole("dialog", { name: "Image 3 of 3" }));
-
-    fireEvent.click(page.getByRole("button", { name: "Back to Slideshow" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/listings/take-a-hike"));
-    expect(
-      await screen.findByRole("dialog", { name: "size-guide, preview 3 of 3" }),
-    ).toBeInTheDocument();
+describe("the slideshow the hero opens", () => {
+  it("counts the pictures, and Edit opens one's page, whose Slideshow returns to it", async () => {
+    const { isAt } = await openListing(THREE);
+    expect(screen.getByText("1/3")).toBeInTheDocument();
+    await press(/Open the slideshow/);
+    expect(await dialog(/preview 1 of 3/)).toBeInTheDocument();
+    await press("Next preview");
+    await press("Next preview");
+    expect(await dialog("size-guide, preview 3 of 3")).toBeInTheDocument();
+    await press("Edit");
+    await isAt(`${HOME}/images/@3`);
+    await press("Back to Slideshow", within(await dialog("Image 3 of 3")));
+    await isAt(HOME);
+    expect(await dialog("size-guide, preview 3 of 3")).toBeInTheDocument();
   });
 
-  it("closes the slideshow with the phone's Back, back on the list of sections", async () => {
-    const router = await openListing({ media });
-    fireEvent.click(screen.getByRole("button", { name: /Open the slideshow/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    await screen.findByRole("dialog", { name: "Image 1 of 3" });
-
+  it("closes with the phone's Back, back on the list of sections", async () => {
+    const { router, isAt } = await openListing(THREE);
+    await press(/Open the slideshow/);
+    await press("Edit");
+    await dialog("Image 1 of 3");
     await act(() => router.navigate(-1));
-    expect(
-      await screen.findByRole("dialog", { name: /flat-lay-01 · black, preview 1 of 3/ }),
-    ).toBeInTheDocument();
+    expect(await dialog(/flat-lay-01 · black, preview 1 of 3/)).toBeInTheDocument();
     await act(() => router.navigate(-1));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(router.state.location.pathname).toBe("/listings/take-a-hike");
-    expect(screen.getByRole("list", { name: "Sections" })).toBeInTheDocument();
+    await isAt(HOME);
+    expect(await list()).toBeInTheDocument();
   });
 });

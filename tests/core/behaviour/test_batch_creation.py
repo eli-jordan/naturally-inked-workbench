@@ -1,138 +1,108 @@
-"""Confirming a staging session (batch plan PR 2; spec *Confirming a batch*,
-*Frozen staging*; name allocation, idempotent row creation, staging expiry).
+"""Confirming a staging session (spec *Confirming a batch*, *Frozen staging*; name allocation,
+idempotent row creation).
 
 What is on disk afterwards is the assertion: the listings, their designs and
-their files. A crash is simulated by failing the atomic rename every durable
-write ends in, which is the one place a crash can split two steps.
+their files. A crash is simulated at the writes a crash can split: the atomic
+rename every file ends in, and the batch record's save.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
-from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import UTC, datetime
 from io import BytesIO
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
-from etsy_listings.core.batches import (
-    Batch,
-    BatchStore,
-    ConfirmRefusedError,
-    StagingStore,
-    Upload,
-    confirm,
-    creation,
-    retry_row,
-    stage_pngs,
-)
+from etsy_listings.core.batches import ConfirmRefusedError, Upload, creation, retry_row, stage_pngs
 from etsy_listings.core.config.defaults import Defaults
 from etsy_listings.core.workspace import locks
 from etsy_listings.core.workspace.locks import LockDomain
 from etsy_listings.core.workspace.trees import remove_tree
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.batches import LOCAL_PICTURE, a_listing_template, png, uploads
-from tests.support.builders import FIXTURE_LISTING, copy_listing
+from tests.support.batches import (
+    LISTING_TEMPLATE,
+    LOCAL_PICTURE,
+    Batching,
+    crash_at_write,
+    png,
+)
+from tests.support.builders import copy_listing
 
-NOW = datetime(2026, 9, 27, 11, 42, tzinfo=UTC)
-DESIGNS = (("Night Hike Club.png", png(1)), ("cedar-trail.png", png(2)), ("lake_loop.png", png(3)))
+HIKE, CEDAR, LAKE = DESIGNS = (
+    ("Night Hike Club.png", png(1)),
+    ("cedar-trail.png", png(2)),
+    ("lake_loop.png", png(3)),
+)
+NAMELESS = [("★★★.png", png(8)), ("☆☆☆.png", png(9))]
 NAMES = ["night-hike-club", "cedar-trail", "lake-loop"]
-
-
-@dataclass(frozen=True)
-class Batching:
-    """A workspace with a listing template saved, and its staging and batch stores."""
-
-    workspace: Workspace
-    staging: StagingStore
-    batches: BatchStore
-
-    def stage(self, *files: tuple[str, bytes]) -> str:
-        return stage_pngs(self.staging, "heavyweight-tee", uploads(*files), now=NOW).id
-
-    def confirm(self, id_: str) -> Batch:
-        return confirm(self.workspace, self.staging, self.batches, id_, now=NOW)
-
-    def retry(self, id_: str, row: str) -> Batch:
-        return retry_row(self.workspace, self.staging, self.batches, id_, row)
-
-    def listing(self, name: str) -> dict:
-        return yaml.safe_load(self.workspace.listing_file(name).read_text(encoding="utf-8"))
-
-    def created(self) -> list[str]:
-        return [name for name in self.workspace.listing_names() if name != FIXTURE_LISTING]
-
-
-@pytest.fixture
-def batching(workspace_root: Path) -> Batching:
-    workspace = Workspace.discover(root_override=workspace_root)
-    a_listing_template(workspace)
-    return Batching(workspace, StagingStore(workspace), BatchStore(workspace))
 
 
 class TestConfirm:
     def test_each_design_becomes_an_ordinary_listing_and_staging_goes(
         self, batching: Batching
     ) -> None:
-        id_ = batching.stage(*DESIGNS)
+        workspace = batching.workspace
+        session = batching.stage(*DESIGNS)
 
-        batch = batching.confirm(id_)
+        batch = batching.confirm(session)
 
         assert [(row.name, row.creation) for row in batch.rows] == [
             (name, "created") for name in NAMES
         ]
-        assert sorted(batching.created()) == sorted(NAMES)
+        assert batching.created() == sorted(NAMES)
         listing = batching.listing("night-hike-club")
         assert listing["design"] == {"default": "designs/night-hike-club.png"}
-        assert listing["brief"] == ""
-        assert listing["etsy"]["title"] == ""
-        assert listing["etsy"]["tags"] == []
+        assert (listing["brief"], listing["etsy"]["title"], listing["etsy"]["tags"]) == ("", "", [])
         assert listing["colors"] == ["black", "blue-jean", "ivory", "moss"]
-        assert batching.workspace.design_file("night-hike-club").read_bytes() == png(1)
-        local = batching.workspace.listing_dir("night-hike-club") / "assets/shots/size-chart.png"
-        assert local.is_file()
-        assert (
-            batching.workspace.load_listing("night-hike-club").media[-1]
-            == "./assets/shots/size-chart.png"
+        assert workspace.design_file("night-hike-club").read_bytes() == png(1)
+        assert workspace.load_listing("night-hike-club").media[-1] == (
+            "./assets/shots/size-chart.png"
         )
-        assert not batching.workspace.staging_dir(id_).exists()
-        assert batching.batches.load(id_) is not None
+        assert (workspace.listing_dir("night-hike-club") / "assets" / LOCAL_PICTURE).is_file()
+        assert not workspace.staging_dir(session.id).exists()
+        assert batching.rows(batch) == batch.rows
 
     def test_invalid_rows_are_left_out_and_do_not_block(self, batching: Batching) -> None:
-        id_ = batching.stage(DESIGNS[0], ("sketch.png", png(9, mode="RGB")))
-
-        batch = batching.confirm(id_)
+        batch = batching.batch(HIKE, ("sketch.png", png(9, mode="RGB")))
 
         assert [row.name for row in batch.rows] == ["night-hike-club"]
         assert batching.created() == ["night-hike-club"]
 
-    def test_a_name_problem_refuses_with_nothing_written(self, batching: Batching) -> None:
-        id_ = batching.stage(DESIGNS[0], ("â˜…â˜…â˜….png", png(8)))
+    @pytest.mark.parametrize(("unnamed", "said"), [(1, "Fix 1 name to"), (2, "Fix 2 names to")])
+    def test_a_name_problem_refuses_with_nothing_written(
+        self, batching: Batching, unnamed: int, said: str
+    ) -> None:
+        session = batching.stage(HIKE, *NAMELESS[:unnamed])
 
-        with pytest.raises(ConfirmRefusedError, match="Fix 1 name to"):
-            batching.confirm(id_)
+        with pytest.raises(ConfirmRefusedError, match=f"{said} create the listings."):
+            batching.confirm(session)
 
         assert batching.created() == []
-        assert batching.batches.load(id_) is None
+        assert batching.records.batches.load(session.id) is None
 
-    def test_two_name_problems_are_counted_in_the_plural(self, batching: Batching) -> None:
-        id_ = batching.stage(("â˜…â˜…â˜….png", png(8)), ("â˜†â˜†â˜†.png", png(9)))
+    def test_a_shared_ref_that_broke_since_staging_refuses_confirm(
+        self, batching: Batching
+    ) -> None:
+        session = batching.stage(HIKE)
+        batching.workspace.garment_profile_file("comfort-colors-1717").unlink()
 
-        with pytest.raises(ConfirmRefusedError, match=r"Fix 2 names to create the listings."):
-            batching.confirm(id_)
+        with pytest.raises(ConfirmRefusedError, match="can no longer make listings"):
+            batching.confirm(session)
+
+        assert batching.created() == []
 
     def test_a_name_claimed_between_staging_and_confirm_gets_a_fresh_suffix(
         self, batching: Batching
     ) -> None:
-        id_ = batching.stage(*DESIGNS)
+        session = batching.stage(*DESIGNS)
         copy_listing(batching.workspace.root, "cedar-trail")
 
-        batch = batching.confirm(id_)
+        batch = batching.confirm(session)
 
         assert [row.name for row in batch.rows] == ["night-hike-club", "cedar-trail-2", "lake-loop"]
         assert batching.listing("cedar-trail-2")["design"] == {
@@ -140,18 +110,41 @@ class TestConfirm:
         }
         assert batching.listing("cedar-trail")["design"] == {"default": "designs/take-a-hike.png"}
 
+    def test_every_row_is_created_against_the_shop_the_batch_started_with(
+        self, batching: Batching, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The template's prices are NOK. Switching the shop to EUR halfway
+        through must not fail the rows still to create."""
+        live = batching.workspace
+        euros = live.defaults.model_dump()
+        euros["etsy"]["currency"] = "EUR"
+        real = creation._create
+        currencies: list[str] = []
+
+        def create(workspace: Workspace, *args: Any) -> Any:
+            currencies.append(workspace.defaults.etsy.currency)
+            row = real(workspace, *args)
+            live.defaults = Defaults.model_validate(euros)
+            return row
+
+        monkeypatch.setattr(creation, "_create", create)
+
+        batch = batching.batch(*DESIGNS)
+
+        assert currencies == ["NOK", "NOK", "NOK"]
+        assert [row.creation for row in batch.rows] == ["created"] * 3
+
 
 class TestDesignReuse:
     """Identical bytes already under ``designs/`` are reused, not written again
-    (spec, *Content deduplication*; idempotent row creation; batch plan PR 7)."""
+    (spec, *Content deduplication*)."""
 
     def test_a_design_already_in_designs_is_referenced_under_the_staged_name(
         self, batching: Batching
     ) -> None:
         batching.workspace.design_file("fjord-mornings").write_bytes(png(4))
-        id_ = batching.stage(("fjord-mornings-final.png", png(4)), DESIGNS[1])
 
-        batch = batching.confirm(id_)
+        batch = batching.batch(("fjord-mornings-final.png", png(4)), CEDAR)
 
         assert [(row.name, row.design) for row in batch.rows] == [
             ("fjord-mornings-final", "fjord-mornings"),
@@ -165,24 +158,23 @@ class TestDesignReuse:
     def test_the_same_artwork_in_a_second_batch_makes_a_new_suffixed_listing(
         self, batching: Batching
     ) -> None:
-        batching.confirm(batching.stage(DESIGNS[1]))
+        batching.batch(CEDAR)
 
-        again = batching.confirm(batching.stage(DESIGNS[1]))
+        (row,) = batching.batch(CEDAR).rows
 
-        (row,) = again.rows
         assert (row.name, row.design, row.creation) == ("cedar-trail-2", "cedar-trail", "created")
         assert batching.listing("cedar-trail-2")["design"] == {"default": "designs/cedar-trail.png"}
-        assert sorted(batching.created()) == ["cedar-trail", "cedar-trail-2"]
+        assert batching.created() == ["cedar-trail", "cedar-trail-2"]
         assert not batching.workspace.design_file("cedar-trail-2").exists()
 
     def test_a_reusing_row_that_must_be_suffixed_at_confirm_keeps_the_design(
         self, batching: Batching
     ) -> None:
         batching.workspace.design_file("fjord-mornings").write_bytes(png(4))
-        id_ = batching.stage(("fjord-mornings-final.png", png(4)))
+        session = batching.stage(("fjord-mornings-final.png", png(4)))
         copy_listing(batching.workspace.root, "fjord-mornings-final")
 
-        (row,) = batching.confirm(id_).rows
+        (row,) = batching.confirm(session).rows
 
         assert (row.name, row.design) == ("fjord-mornings-final-2", "fjord-mornings")
 
@@ -191,54 +183,36 @@ class TestFailureAndRetry:
     def test_a_write_failure_on_one_row_leaves_the_others_and_retry_creates_it(
         self, batching: Batching
     ) -> None:
-        id_ = batching.stage(*DESIGNS)
-        # A directory where the design file goes: a real filesystem refusal.
-        blocker = batching.workspace.design_file("cedar-trail")
-        blocker.mkdir(parents=True)
+        with batching.unwritable_design("cedar-trail"):
+            batch = batching.batch(*DESIGNS)
 
-        batch = batching.confirm(id_)
-
-        states = {row.name: row.creation for row in batch.rows}
-        assert states == {
-            "night-hike-club": "created",
-            "cedar-trail": "failed",
-            "lake-loop": "created",
-        }
+        assert [(row.name, row.creation) for row in batch.rows] == [
+            ("night-hike-club", "created"),
+            ("cedar-trail", "failed"),
+            ("lake-loop", "created"),
+        ]
         failed = batch.rows[1]
-        assert failed.error is not None
-        assert failed.error.startswith("Couldn't write designs/cedar-trail.png: ")
+        assert (failed.error or "").startswith("Couldn't write designs/cedar-trail.png: ")
         # The input moved beside the batch, so staging could go.
-        assert not batching.workspace.staging_dir(id_).exists()
+        assert not batching.workspace.staging_dir(batch.id).exists()
 
-        blocker.rmdir()
-        batch = batching.retry(id_, failed.id)
-
-        assert batch.rows[1].creation == "created"
+        assert batching.retry(batch, failed).rows[1].creation == "created"
         assert batching.workspace.design_file("cedar-trail").read_bytes() == png(2)
-        assert sorted(batching.created()) == sorted(NAMES)
+        assert batching.created() == sorted(NAMES)
 
     def test_a_row_whose_name_was_taken_after_it_wrote_its_design_keeps_that_design(
         self, batching: Batching, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        id_ = batching.stage(DESIGNS[1])
-        real_replace = os.replace
-
-        class Crash(BaseException):
-            pass
-
-        def replace(source: str, target: str) -> None:
-            if str(target).endswith("listing.yaml"):
-                raise Crash
-            real_replace(source, target)
-
-        monkeypatch.setattr(os, "replace", replace)
-        with contextlib.suppress(Crash):
-            batching.confirm(id_)
-        monkeypatch.setattr(os, "replace", real_replace)
+        session = batching.stage(CEDAR)
+        listing_yaml = 5
+        with crash_at_write(monkeypatch, listing_yaml):
+            batching.confirm(session)
+        assert batching.workspace.design_file("cedar-trail").is_file()
+        assert not batching.workspace.listing_file("cedar-trail").exists()
         remove_tree(batching.workspace.listing_dir("cedar-trail"))
         copy_listing(batching.workspace.root, "cedar-trail")
 
-        (row,) = batching.confirm(id_).rows
+        (row,) = batching.confirm(session).rows
 
         assert (row.name, row.design, row.creation) == ("cedar-trail-2", "cedar-trail", "created")
         assert not batching.workspace.design_file("cedar-trail-2").exists()
@@ -249,207 +223,106 @@ class TestFailureAndRetry:
     def test_confirming_again_after_a_crash_at_any_write_never_duplicates_a_listing(
         self, batching: Batching, monkeypatch: pytest.MonkeyPatch, crash_at: int
     ) -> None:
-        id_ = batching.stage(*DESIGNS[:3])
-        real_replace = os.replace
-        calls = 0
+        workspace, records = batching.workspace, batching.records
+        session = batching.stage(*DESIGNS)
+        with crash_at_write(monkeypatch, crash_at):
+            batching.confirm(session)
 
-        class Crash(BaseException):
-            pass
-
-        def replace(source: str, target: str) -> None:
-            nonlocal calls
-            calls += 1
-            if calls == crash_at:
-                raise Crash
-            real_replace(source, target)
-
-        monkeypatch.setattr(os, "replace", replace)
-        with contextlib.suppress(Crash):
-            batching.confirm(id_)
-        monkeypatch.setattr(os, "replace", real_replace)
-
-        batch = batching.confirm(id_)
-        batch = batching.retry(id_, batch.rows[0].id)
+        batch = batching.confirm(session)
+        batch = retry_row(workspace, records.staging, records.batches, session.id, batch.rows[0].id)
 
         assert [row.creation for row in batch.rows] == ["created"] * 3
-        assert sorted(batching.created()) == sorted(NAMES)
-        assert sorted(p.name for p in batching.workspace.designs_dir().iterdir()) == sorted(
-            [f"{name}.png" for name in NAMES] + ["take-a-hike.png"]
+        assert batching.created() == sorted(NAMES)
+        assert sorted(p.stem for p in workspace.designs_dir().iterdir()) == sorted(
+            [*NAMES, "take-a-hike"]
         )
+
+
+class ReadBy(BytesIO):
+    """An upload that calls ``first`` when its bytes are first read."""
+
+    def __init__(self, data: bytes, first: Callable[[], None]) -> None:
+        super().__init__(data)
+        self._first: Callable[[], None] | None = first
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if self._first is not None:
+            first, self._first = self._first, None
+            first()
+        return super().read(size)
 
 
 class TestFrozenTemplate:
     def test_capture_observes_the_template_lock_but_upload_does_not_hold_it(
         self, batching: Batching, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        locked = False
+        held: list[str] = []
         acquired: list[str] = []
-        path = batching.workspace.listing_template_file("heavyweight-tee")
-        changed = batching.workspace.load_listing_template("heavyweight-tee").model_dump(
-            mode="json"
-        )
-        changed["colors"] = ["black"]
-        changed["media"] = [
-            ref for ref in changed["media"] if isinstance(ref, str) or ref.get("colour") == "black"
-        ]
-        asset_ref = next(ref for ref in changed["media"] if isinstance(ref, str))
-        asset = batching.workspace.resolve_template_ref(asset_ref, template="heavyweight-tee")
-
         real = locks.hold
 
         @contextlib.contextmanager
-        def template_lock(at: Workspace, domain: LockDomain, name: str, *more: str):
-            nonlocal locked
-            if domain != "listing-template":
-                with real(at, domain, name, *more):
-                    yield
-                return
-            acquired.append(name)
+        def hold(at: Workspace, domain: LockDomain, name: str, *more: str):
             with real(at, domain, name, *more):
-                locked = True
-                path.write_text(yaml.safe_dump(changed), encoding="utf-8")
-                asset.write_bytes(png(99))
+                if domain == "listing-template":
+                    acquired.append(name)
+                    held.append(name)
+                    batching.edit_template()
                 try:
                     yield
                 finally:
-                    locked = False
+                    held.clear()
 
-        monkeypatch.setattr(locks, "hold", template_lock)
+        monkeypatch.setattr(locks, "hold", hold)
 
-        class UploadOutsideLock(BytesIO):
-            def read(self, size: int = -1) -> bytes:
-                assert acquired == ["heavyweight-tee"]
-                assert not locked
-                return super().read(size)
+        def uploading() -> None:
+            assert (acquired, held) == ([LISTING_TEMPLATE], [])
 
-        session = stage_pngs(
-            batching.staging,
-            "heavyweight-tee",
-            [Upload(DESIGNS[0][0], UploadOutsideLock(DESIGNS[0][1]))],
-            now=NOW,
-        )
-        batch = batching.confirm(session.id)
-
-        assert session.template_saved_at == datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-        assert batching.listing(batch.rows[0].name)["colors"] == ["black"]
-        copied = batching.workspace.resolve_ref(
-            asset_ref, listing_dir=batching.workspace.listing_dir(batch.rows[0].name)
-        )
-        assert copied.read_bytes() == png(99)
+        self._confirms_as(batching, uploading, colours=["black"], picture=png(99))
 
     @pytest.mark.parametrize("change", ["edit", "delete", "rename"])
     def test_template_content_is_frozen_before_the_upload_is_read(
         self, batching: Batching, change: str
     ) -> None:
-        path = batching.workspace.listing_template_file("heavyweight-tee")
-        original = batching.workspace.load_listing_template("heavyweight-tee")
-        asset_ref = next(ref for ref in original.media if isinstance(ref, str))
-        asset = batching.workspace.resolve_template_ref(asset_ref, template="heavyweight-tee")
-        original_bytes = asset.read_bytes()
-        saved_at = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+        workspace = batching.workspace
+        path = workspace.listing_template_file(LISTING_TEMPLATE)
+        saved = path.stat().st_mtime
 
-        class ChangingUpload(BytesIO):
-            changed = False
+        def changing() -> None:
+            if change == "delete":
+                workspace.remove_listing_template(LISTING_TEMPLATE)
+            elif change == "rename":
+                path.parent.rename(workspace.listing_template_dir("renamed-tee"))
+            else:
+                batching.edit_template()
+                os.utime(path, (saved + 60, saved + 60))
 
-            def read(self, size: int = -1) -> bytes:
-                if not self.changed:
-                    self.changed = True
-                    if change == "delete":
-                        batching.workspace.remove_listing_template("heavyweight-tee")
-                    elif change == "rename":
-                        batching.workspace.listing_template_dir("heavyweight-tee").rename(
-                            batching.workspace.listing_template_dir("renamed-tee")
-                        )
-                    else:
-                        document = original.model_dump(mode="json")
-                        document["colors"] = ["black"]
-                        path.write_text(yaml.safe_dump(document), encoding="utf-8")
-                        os.utime(path, (saved_at.timestamp() + 60, saved_at.timestamp() + 60))
-                        asset.write_bytes(png(99))
-                return super().read(size)
-
-        session = stage_pngs(
-            batching.staging,
-            "heavyweight-tee",
-            [Upload(filename=DESIGNS[0][0], stream=ChangingUpload(DESIGNS[0][1]))],
-            now=NOW,
+        self._confirms_as(
+            batching,
+            changing,
+            colours=["black", "blue-jean", "ivory", "moss"],
+            picture=(path.parent / "assets" / LOCAL_PICTURE).read_bytes(),
+            saved=saved,
         )
-        batch = batching.confirm(session.id)
 
-        assert session.template_saved_at == saved_at
-        assert batching.listing(batch.rows[0].name)["colors"] == original.colors
-        copied = batching.workspace.resolve_ref(
-            asset_ref, listing_dir=batching.workspace.listing_dir(batch.rows[0].name)
-        )
-        assert copied.read_bytes() == original_bytes
-
-    def test_an_edit_after_staging_does_not_reach_the_listings(self, batching: Batching) -> None:
-        id_ = batching.stage(DESIGNS[0])
-        path = batching.workspace.listing_template_file("heavyweight-tee")
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        document["colors"] = ["black"]
-        document["media"] = [{"template": "flat-lay-01", "colour": "black"}]
-        path.write_text(yaml.safe_dump(document), encoding="utf-8")
-
-        batching.confirm(id_)
-
-        assert batching.listing("night-hike-club")["colors"] == [
-            "black",
-            "blue-jean",
-            "ivory",
-            "moss",
-        ]
-
-    def test_deleting_the_listing_template_does_not_break_confirm(self, batching: Batching) -> None:
-        id_ = batching.stage(DESIGNS[0])
-        batching.workspace.remove_listing_template("heavyweight-tee")
-
-        batch = batching.confirm(id_)
-
-        assert batch.rows[0].creation == "created"
-        local = batching.workspace.listing_dir("night-hike-club") / "assets" / LOCAL_PICTURE[2:]
-        assert local.is_file()
-
-    def test_a_shared_ref_that_broke_since_staging_refuses_confirm(
-        self, batching: Batching
+    def _confirms_as(
+        self,
+        batching: Batching,
+        uploading: Callable[[], None],
+        *,
+        colours: list[str],
+        picture: bytes,
+        saved: float | None = None,
     ) -> None:
-        id_ = batching.stage(DESIGNS[0])
-        (batching.workspace.root / "garment-profiles" / "comfort-colors-1717.yaml").unlink()
+        """Staging with ``uploading`` called mid-upload makes a listing with these parts."""
+        workspace = batching.workspace
+        upload = Upload("cedar-trail.png", ReadBy(png(2), uploading))
+        session = stage_pngs(batching.records.staging, LISTING_TEMPLATE, [upload])
+        if saved is None:
+            saved = workspace.listing_template_file(LISTING_TEMPLATE).stat().st_mtime
+        assert session.template_saved_at == datetime.fromtimestamp(saved, tz=UTC)
 
-        with pytest.raises(ConfirmRefusedError, match="can no longer make listings"):
-            batching.confirm(id_)
+        batching.confirm(session)
 
-        assert batching.created() == []
-
-
-def test_a_batch_creates_every_row_against_the_shop_it_started_with(
-    workspace_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The template's prices are NOK. Switching the shop to EUR halfway
-    through must not fail the rows still to create."""
-    live = Workspace.discover(root_override=workspace_root)
-    a_listing_template(live)
-    staging, batches = StagingStore(live), BatchStore(live)
-    designs = (("one.png", png(1)), ("two.png", png(2)), ("three.png", png(3)))
-    session = stage_pngs(staging, "heavyweight-tee", uploads(*designs)).id
-    real = creation._create
-    currencies: list[str] = []
-
-    def create(workspace: Workspace, *args: Any, **kwargs: Any) -> Any:
-        currencies.append(workspace.defaults.etsy.currency)
-        row = real(workspace, *args, **kwargs)
-        if len(currencies) == 1:
-            live.defaults = Defaults.model_validate(
-                {
-                    **live.defaults.model_dump(),
-                    "etsy": {**live.defaults.etsy.model_dump(), "currency": "EUR"},
-                }
-            )
-        return row
-
-    monkeypatch.setattr(creation, "_create", create)
-
-    batch = confirm(live, staging, batches, session)
-
-    assert currencies == ["NOK", "NOK", "NOK"]
-    assert [row.creation for row in batch.rows] == ["created"] * 3
+        assert batching.listing("cedar-trail")["colors"] == colours
+        copied = workspace.listing_dir("cedar-trail") / "assets" / LOCAL_PICTURE
+        assert copied.read_bytes() == picture

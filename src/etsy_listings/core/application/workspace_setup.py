@@ -15,6 +15,7 @@ from etsy_listings.core.ai.prompt import (
     default_seo_prompt_text,
     sync_prompt,
 )
+from etsy_listings.core.application.yaml_documents import with_leaves
 from etsy_listings.core.config.secrets import PRINTIFY_TOKEN_VAR
 from etsy_listings.core.layers.seeds import POLAROID, seed_components, write_seed
 from etsy_listings.core.workspace import layout, scaffold
@@ -100,95 +101,31 @@ class SetupAnswers:
     ``etsy_shipping_profile`` is."""
 
 
-ASKED_PRINTIFY_KEYS = ("shop_name", "shop_id", "preferred_print_provider")
-ASKED_ETSY_KEYS = ("shop_name", "shop_id", "currency")
-ASKED_LISTING_DEFAULT_KEYS = (
-    "who_made",
-    "when_made",
-    "is_supply",
-    "renewal",
-    "shipping_profile",
-    "return_policy",
-    "production_partner",
-)
-ASKED_TOP_LEVEL_KEYS = ("printify", "etsy")
-"""What ``setup`` puts a question in front of the user for, or resolves on
-their behalf.
-
-The split matters, and it is the half that is easy to get backwards. Anything
-*not* named here -- any key a later version adds -- is carried through
-untouched, because dropping a value nobody was asked about is how a re-runnable
-command becomes a destructive one.
-"""
-
-
 def shop_yaml_document(answers: SetupAnswers, existing: dict[str, Any] | None) -> dict[str, Any]:
-    prior: dict[str, Any] = dict(existing or {})
-    prior_etsy: dict[str, Any] = dict(prior.get("etsy") or {})
-    prior_printify: dict[str, Any] = dict(prior.get("printify") or {})
-    carried = {k: v for k, v in prior.items() if k not in ASKED_TOP_LEVEL_KEYS}
-    document: dict[str, Any] = {
-        "printify": _printify_section(answers, prior_printify),
-        "etsy": _etsy_section(answers, prior_etsy),
+    """``existing`` with the answers: a key ``setup`` doesn't ask about stays, and so does the
+    file's value for an answer that isn't known. A blank print provider is an answer: none."""
+    defaults = "etsy.listing_defaults."
+    leaves = {
+        "printify.shop_name": answers.printify_shop_name,
+        "printify.shop_id": answers.printify_shop_id,
+        "printify.preferred_print_provider": answers.preferred_print_provider,
+        "etsy.shop_name": answers.etsy_shop_name,
+        "etsy.shop_id": answers.etsy_shop_id,
+        "etsy.currency": answers.currency,
+        f"{defaults}who_made": answers.who_made,
+        f"{defaults}when_made": answers.when_made,
+        f"{defaults}is_supply": answers.is_supply,
+        f"{defaults}renewal": answers.renewal,
+        f"{defaults}shipping_profile": answers.etsy_shipping_profile,
+        f"{defaults}production_partner": answers.etsy_production_partner,
+        f"{defaults}return_policy": answers.etsy_return_policy,
     }
-    document.update(carried)
-    return document
-
-
-def _printify_section(answers: SetupAnswers, prior_printify: dict[str, Any]) -> dict[str, Any]:
-    printify: dict[str, Any] = {
-        k: v for k, v in prior_printify.items() if k not in ASKED_PRINTIFY_KEYS
+    known = {
+        key: answer
+        for key, answer in leaves.items()
+        if answer is not None or key == "printify.preferred_print_provider"
     }
-    printify.update({"shop_name": answers.printify_shop_name, "shop_id": answers.printify_shop_id})
-    if answers.preferred_print_provider:
-        printify["preferred_print_provider"] = answers.preferred_print_provider
-    return printify
-
-
-def _etsy_section(answers: SetupAnswers, prior_etsy: dict[str, Any]) -> dict[str, Any]:
-    etsy: dict[str, Any] = {
-        k: v for k, v in prior_etsy.items() if k not in (*ASKED_ETSY_KEYS, "listing_defaults")
-    }
-    for key, answer in (("shop_name", answers.etsy_shop_name), ("shop_id", answers.etsy_shop_id)):
-        kept = answer if answer is not None else prior_etsy.get(key)
-        if kept is not None:
-            etsy[key] = kept
-    etsy["currency"] = answers.currency
-    etsy["listing_defaults"] = _listing_defaults(
-        answers, dict(prior_etsy.get("listing_defaults") or {})
-    )
-    return etsy
-
-
-def _listing_defaults(
-    answers: SetupAnswers, prior_listing_defaults: dict[str, Any]
-) -> dict[str, Any]:
-    listing_defaults: dict[str, Any] = {
-        k: v for k, v in prior_listing_defaults.items() if k not in ASKED_LISTING_DEFAULT_KEYS
-    }
-    listing_defaults.update(
-        {
-            "who_made": answers.who_made,
-            "when_made": answers.when_made,
-            "is_supply": answers.is_supply,
-            "renewal": answers.renewal,
-        }
-    )
-    for key, answer in (
-        ("shipping_profile", answers.etsy_shipping_profile),
-        ("production_partner", answers.etsy_production_partner),
-    ):
-        kept = answer if answer is not None else prior_listing_defaults.get(key)
-        if kept:
-            listing_defaults[key] = kept
-    return_policy = (
-        answers.etsy_return_policy
-        if answers.etsy_return_policy is not None
-        else prior_listing_defaults.get("return_policy")
-    )
-    if return_policy:
-        listing_defaults["return_policy"] = return_policy
-    return listing_defaults
+    return with_leaves(existing or {}, known, none_removes=True)
 
 
 SHOP_YAML_HEADER = """\

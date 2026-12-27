@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from etsy_listings.core.engine import build_plan
-from etsy_listings.core.engine.stage import Blocked
 from etsy_listings.core.engine.stages.render import RenderStage
 from etsy_listings.core.preparation import position_fits
 from etsy_listings.core.render.positions import Pose, compose
@@ -36,7 +35,6 @@ def plan(root: Path, listing: str = FIXTURE_LISTING):
 
 def map_content(root: Path, listing: str = FIXTURE_LISTING) -> str:
     desired = RenderStage().desired(a_context(root), listing, None)
-    assert not isinstance(desired, Blocked), desired
     return desired.works[0].recipe()["map_content"]
 
 

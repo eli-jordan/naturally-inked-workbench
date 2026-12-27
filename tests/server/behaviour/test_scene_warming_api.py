@@ -9,13 +9,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.application import scene_previews
 from etsy_listings.core.application.scene_warming import SceneWarmer
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
 from tests.support.builders import FIXTURE_LISTING
-from tests.support.scenes import expected_scene
+from tests.support.scenes import expected_scene, refuse_to_draw
 
 DESIGN = "designs/take-a-hike.png"
 
@@ -57,10 +56,7 @@ def test_the_preview_of_a_warmed_scene_composes_nothing(
     )
     (warmed,) = _cached_after_warming(client, workspace_root)
 
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise AssertionError("composed a scene the warmer had cached")
-
-    monkeypatch.setattr(scene_previews, "compose_preview", refuse)
+    refuse_to_draw(monkeypatch)
     response = client.get(
         f"/api/listings/{FIXTURE_LISTING}/scene-preview",
         params={"id": "flat-lay-01-moss", "template": "flat-lay-01", "colour": "moss"},

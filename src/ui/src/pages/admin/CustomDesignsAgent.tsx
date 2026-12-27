@@ -1,7 +1,6 @@
 import { FolderSimpleIcon } from "@phosphor-icons/react/dist/csr/FolderSimple";
-import { useRef, useState } from "react";
+import type { EditedDocument } from "../../hooks/useDocument";
 import type { ProviderBalances, T3ProjectStatus } from "../../types";
-import type { WorkspaceSettings } from "../../api/workspaceSettings";
 import { timeAgo } from "../../components/ui/timeAgo";
 import {
   Card,
@@ -11,19 +10,24 @@ import {
   STATUS,
   STRONG,
   ToneIcon,
+  TypedRow,
   UnitInput,
 } from "./customDesignsParts";
+import { type Reading, useTyped } from "./useTyped";
 
 const BALANCE = "grid gap-2 rounded-sm bg-bg p-3";
 const NUMBER = "text-md tabular-nums";
 import {
+  COUNT,
   kittlPerDay,
   kittlUnderReserve,
   PROVIDER_ORDERS,
-  type ProviderChoice,
+  providerChoiceOf,
   type ProviderOrder,
-  wholeOf,
-  wholeProblem,
+  PROVIDERS,
+  RESERVE,
+  SPEND,
+  WHOLE,
 } from "./customDesignsPolicy";
 import { Spinner } from "../../components/ui/Spinner";
 import { ErrorText } from "../../components/ui/ErrorText";
@@ -32,32 +36,23 @@ import { Segmented } from "../../components/ui/Segmented";
 // Custom designs → Design agent: the T3 project design runs start in, the image providers
 // with the balances the last run saw, and each run's limits.
 
-type CustomDesigns = WorkspaceSettings["custom_designs"];
-type Changes = Record<string, unknown>;
-
 export type T3State =
   | { kind: "checking" }
   | { kind: "shown"; status: T3ProjectStatus; busy: boolean }
   | { kind: "failed"; message: string };
 
 export function AgentTab({
-  settings,
+  doc,
   t3,
   onSetUp,
   balances,
   now,
-  choice,
-  onChoice,
-  onSave,
 }: {
-  settings: CustomDesigns;
+  doc: EditedDocument;
   t3: T3State;
   onSetUp: () => void;
   balances: ProviderBalances | null;
   now: number;
-  choice: ProviderChoice;
-  onChoice: (choice: ProviderChoice) => void;
-  onSave: (changes: Changes) => void;
 }) {
   return (
     <Columns>
@@ -65,15 +60,15 @@ export function AgentTab({
         <Card title="T3 project" aside="Where design runs start">
           <T3Card state={t3} onSetUp={onSetUp} />
         </Card>
-        <RunLimits settings={settings} onSave={onSave} />
+        <Card title="Each design run">
+          <div>
+            {LIMITS.map((limit) => (
+              <LimitRow key={limit.path} doc={doc} limit={limit} />
+            ))}
+          </div>
+        </Card>
       </div>
-      <Providers
-        choice={choice}
-        onChoice={onChoice}
-        balances={balances}
-        now={now}
-        onSave={onSave}
-      />
+      <Providers doc={doc} balances={balances} now={now} />
     </Columns>
   );
 }
@@ -135,120 +130,67 @@ function T3Card({ state, onSetUp }: { state: T3State; onSetUp: () => void }) {
   );
 }
 
-/** One whole-number limit with its unit, saved on leaving it. */
-function LimitRow({
-  name,
-  hint,
-  label,
-  unit,
-  width,
-  saved,
-  min,
-  onCommit,
-}: {
+interface Limit {
+  path: string;
   name: string;
   hint?: string;
   label: string;
-  unit: (value: number | null) => string;
+  /** Its unit, one and many. */
+  units?: [string, string];
+  prefix?: string;
   width: number;
-  saved: number;
-  min: number;
-  onCommit: (value: number) => void;
-}) {
-  const [text, setText] = useState(String(saved));
-  const committed = useRef(saved);
-  const value = wholeOf(text, min);
-  const commit = () => {
-    if (value === null || value === committed.current) return;
-    committed.current = value;
-    onCommit(value);
-  };
-  return (
-    <Row name={name} hint={hint} error={value === null ? wholeProblem(min) : null}>
-      <UnitInput
-        label={label}
-        text={text}
-        onText={setText}
-        onBlur={commit}
-        unit={unit(value)}
-        width={width}
-        invalid={value === null}
-      />
-    </Row>
-  );
+  reading: Reading;
 }
 
-const SPEND = /^\d+(\.\d{1,2})?$/;
+const LIMITS: Limit[] = [
+  {
+    path: "custom_designs.design_runs.max_concurrent",
+    name: "Runs at once",
+    hint: "Raise it once parallel T3 runs are proven.",
+    label: "Runs at once",
+    units: ["run", "runs"],
+    width: 2,
+    reading: COUNT,
+  },
+  {
+    path: "custom_designs.design_runs.timeout_minutes",
+    name: "Time limit",
+    label: "Time limit, minutes",
+    units: ["minute", "minutes"],
+    width: 3,
+    reading: COUNT,
+  },
+  {
+    path: "custom_designs.budget.max_generations",
+    name: "Images per run",
+    hint: "The editor can change it for one run.",
+    label: "Images per run",
+    units: ["image", "images"],
+    width: 2,
+    reading: COUNT,
+  },
+  {
+    path: "custom_designs.budget.max_spend",
+    name: "Spend per run",
+    hint: "US dollars, as Kie and Kittl bill.",
+    label: "Spend per run, US dollars",
+    prefix: "$",
+    width: 4,
+    reading: SPEND,
+  },
+];
 
-function RunLimits({
-  settings,
-  onSave,
-}: {
-  settings: CustomDesigns;
-  onSave: (c: Changes) => void;
-}) {
-  const runs = settings.design_runs;
-  const savedSpend = Number(settings.budget?.max_spend ?? "0.60").toFixed(2);
-  const [spend, setSpend] = useState(savedSpend);
-  const committedSpend = useRef(savedSpend);
-  const spendValid = SPEND.test(spend.trim());
-  const commitSpend = () => {
-    if (!spendValid) return;
-    const amount = Number(spend.trim()).toFixed(2);
-    setSpend(amount);
-    if (amount === committedSpend.current) return;
-    committedSpend.current = amount;
-    onSave({ budget: { max_spend: amount } });
-  };
+function LimitRow({ doc, limit }: { doc: EditedDocument; limit: Limit }) {
+  const { path, units, reading, ...row } = limit;
+  const field = useTyped(doc, path, reading);
   return (
-    <Card title="Each design run">
-      <div>
-        <LimitRow
-          name="Runs at once"
-          hint="Raise it once parallel T3 runs are proven."
-          label="Runs at once"
-          unit={(n) => (n === 1 ? "run" : "runs")}
-          width={2}
-          saved={runs?.max_concurrent ?? 10}
-          min={1}
-          onCommit={(value) => onSave({ design_runs: { max_concurrent: value } })}
-        />
-        <LimitRow
-          name="Time limit"
-          label="Time limit, minutes"
-          unit={(n) => (n === 1 ? "minute" : "minutes")}
-          width={3}
-          saved={runs?.timeout_minutes ?? 20}
-          min={1}
-          onCommit={(value) => onSave({ design_runs: { timeout_minutes: value } })}
-        />
-        <LimitRow
-          name="Images per run"
-          hint="The editor can change it for one run."
-          label="Images per run"
-          unit={(n) => (n === 1 ? "image" : "images")}
-          width={2}
-          saved={settings.budget?.max_generations ?? 8}
-          min={1}
-          onCommit={(value) => onSave({ budget: { max_generations: value } })}
-        />
-        <Row
-          name="Spend per run"
-          hint="US dollars, as Kie and Kittl bill."
-          error={spendValid ? null : "An amount of 0 or more, with at most two decimals."}
-        >
-          <UnitInput
-            label="Spend per run, US dollars"
-            text={spend}
-            onText={setSpend}
-            onBlur={commitSpend}
-            prefix="$"
-            width={4}
-            invalid={!spendValid}
-          />
-        </Row>
-      </div>
-    </Card>
+    <TypedRow
+      {...row}
+      field={field}
+      {...(units && { unit: units[field.value === 1 ? 0 : 1] })}
+      error={field.valid ? null : reading.problem}
+      onLeave={() => field.valid && doc.commit(path)}
+    />
   );
 }
 
@@ -256,36 +198,17 @@ const renewal = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 function Providers({
-  choice,
-  onChoice,
+  doc,
   balances,
   now,
-  onSave,
 }: {
-  choice: ProviderChoice;
-  onChoice: (choice: ProviderChoice) => void;
+  doc: EditedDocument;
   balances: ProviderBalances | null;
   now: number;
-  onSave: (changes: Changes) => void;
 }) {
+  const choice = providerChoiceOf(doc);
   const { order, reserve } = choice;
-  const [reserveText, setReserveText] = useState(String(reserve));
-  const committedReserve = useRef(reserve);
-  const reserveValue = wholeOf(reserveText, 0);
-  const editReserve = (text: string) => {
-    setReserveText(text);
-    const value = wholeOf(text, 0);
-    if (value !== null) onChoice({ order, reserve: value });
-  };
-  const commitReserve = () => {
-    if (reserveValue === null || reserveValue === committedReserve.current) return;
-    committedReserve.current = reserveValue;
-    onSave({ kittl_reserve_per_day: reserveValue });
-  };
-  const pick = (next: ProviderOrder) => {
-    onChoice({ order: next, reserve });
-    onSave({ providers: next.split(",") });
-  };
+  const kept = useTyped(doc, RESERVE, WHOLE);
   const kittlFirst = order === "kittl,kie";
   const perDay = kittlPerDay(balances, now);
   const low = kittlUnderReserve(choice, balances, now);
@@ -302,7 +225,7 @@ function Providers({
             className="phone:grid phone:w-full phone:grid-cols-2"
             value={order}
             options={PROVIDER_ORDERS}
-            onChange={pick}
+            onChange={(next) => doc.set({ [PROVIDERS]: next.split(",") })}
           />
         </Row>
       </div>
@@ -335,15 +258,15 @@ function Providers({
                   Keep
                   <UnitInput
                     label="Kittl credits kept a day"
-                    text={reserveText}
-                    onText={editReserve}
-                    onBlur={commitReserve}
+                    text={kept.text}
+                    onText={kept.onText}
+                    onBlur={() => kept.valid && doc.commit(RESERVE)}
                     unit="a day"
-                    invalid={reserveValue === null}
+                    invalid={!kept.valid}
                   />
                   for using Kittl yourself. 0 turns it off.
                 </span>
-                {reserveValue === null && <ErrorText inline>{wholeProblem(0)}</ErrorText>}
+                {!kept.valid && <ErrorText inline>{WHOLE.problem}</ErrorText>}
               </>
             )}
           </div>

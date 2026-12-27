@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
-from functools import cache, cached_property, partial
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from functools import cache, partial
 from pathlib import Path
 from typing import Any, Final
 
@@ -38,11 +39,7 @@ from etsy_listings.core.layers.renderer import (
 )
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, write_json_atomic
 from etsy_listings.core.workspace.file_version import file_sha256
-from etsy_listings.core.workspace.listing_documents import (
-    Document,
-    ListingDocuments,
-    duplicate_field_names,
-)
+from etsy_listings.core.workspace.listing_documents import duplicate_field_names
 from etsy_listings.core.workspace.template_swatch import swatches
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -55,11 +52,6 @@ def digest(document: object) -> str:
     """A sha256 over canonical JSON, without a prefix: it names cache files."""
     canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-@dataclass(frozen=True)
-class NoLayers:
-    """The image is its bare scene."""
 
 
 @dataclass(frozen=True)
@@ -96,8 +88,7 @@ class DrawableLayers:
             "resolved": self.resolved,
             "assets": {src: _file_hash(path) for src, path in self.assets.items()},
             "fonts": {f"{f.family}|{f.weight}": _file_hash(f.file) for f in self.fonts},
-            "renderer": shared_renderer().identity(),
-            "revision": LAYERS_REVISION,
+            **_drawn_by(),
         }
 
     def draw(self, base: Path, target: Path) -> None:
@@ -105,48 +96,32 @@ class DrawableLayers:
         in the full-size scene's pixels, so ``base`` is that size. Raises
         :class:`~etsy_listings.core.layers.renderer.LayerRenderError`."""
         with Image.open(base) as picture:
-            size = picture.size
-        job = RenderJob(size, base, self.scene, self.assets, self.fonts)
+            job = RenderJob(picture.size, base, self.scene, self.assets, self.fonts)
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f".{target.name}.drawing.png")
-        try:
-            shared_renderer().render(job, temporary)
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
+        shared_renderer().render(job, target)
 
 
-ImageLayers = NoLayers | BrokenLayers | DrawableLayers
+ImageLayers = BrokenLayers | DrawableLayers | None
+"""``None`` for an image that is its bare scene."""
 
 
 def _file_hash(path: Path) -> str:
     return f"sha256:{file_sha256(path)}"
 
 
+def _drawn_by() -> dict[str, object]:
+    return {"renderer": shared_renderer().identity(), "revision": LAYERS_REVISION}
+
+
 def _inspect(workspace: Workspace, scene: LayerScene) -> Inspection:
     """The worker's ``issues`` answer for ``scene``, from the cache when it has it."""
-    renderer = shared_renderer()
-    key = digest(
-        {"scene": scene.request(), "renderer": renderer.identity(), "revision": LAYERS_REVISION}
-    )
-    path = workspace.layer_issues_file(key)
+    path = workspace.layer_issues_file(digest({"scene": scene.request(), **_drawn_by()}))
     try:
         return Inspection.of(json.loads(read_bytes_retrying(path)))
     except (FileNotFoundError, ValueError):
-        pass
-    answer = renderer.inspect(scene)
-    write_json_atomic(path, answer)
-    return Inspection.of(answer)
-
-
-@dataclass
-class _Files:
-    """The picture and font files an inspection names, and why any is missing."""
-
-    assets: dict[str, Path] = field(default_factory=dict)
-    fonts: list[FontFile] = field(default_factory=list)
-    problems: dict[str, list[str]] = field(default_factory=dict)
-    """Why a file is missing -> the ids of the layers drawing it."""
+        answer = shared_renderer().inspect(scene)
+        write_json_atomic(path, answer)
+        return Inspection.of(answer)
 
 
 _LONGEST_NAME = 40
@@ -172,11 +147,16 @@ def _in_layers(names: list[str]) -> str:
 
 
 class _CannotDrawError(Exception):
-    """Carries sentences without the ``Image N: `` every message starts with."""
+    """Its ``args`` are sentences, without the ``Image N: `` every message starts with."""
 
-    def __init__(self, problems: Sequence[str]) -> None:
-        super().__init__(*problems)
-        self.problems = problems
+
+@contextmanager
+def _noting(missing: dict[str, list[str]], layers: list[str]) -> Iterator[None]:
+    """Notes why a file ``layers`` draw is missing, and carries on."""
+    try:
+        yield
+    except UserFacingError as exc:
+        missing[str(exc)] = layers
 
 
 class LayeredImages:
@@ -189,48 +169,32 @@ class LayeredImages:
     def __init__(self, workspace: Workspace, listing: str, config: Listing | None = None) -> None:
         self._workspace = workspace
         self._listing = listing
-        self._loaded = config
+        self._saved = SavedListing(workspace, listing, config)
         self._component = cache(partial(read_component, workspace))
         self._colour_hex = swatches(workspace)
-        self._images: dict[str, ImageLayers] = {}
-
-    def image(self, entry_id: str) -> ImageLayers:
-        if entry_id not in self._images:
-            self._images[entry_id] = self._open(entry_id)
-        return self._images[entry_id]
+        self.image = cache(self._open)
+        """The :data:`ImageLayers` of the image with an entry id."""
 
     def problems(self) -> list[str]:
         """Everything about the layers and the fields they read that blocks deploy (P7)."""
-        images = [self.image(entry.id) for _, entry in layered_entries(self._config.media)]
+        images = [self.image(entry.id) for _, entry in layered_entries(self._saved.config.media)]
         found = [p for image in images if isinstance(image, BrokenLayers) for p in image.problems]
-        duplicates = duplicate_field_names(self._source[1]) if self._config.fields else ()
+        duplicates = (
+            duplicate_field_names(self._saved.source[1]) if self._saved.config.fields else ()
+        )
         return found + [
             f"Listing field {name} is written twice in listing.yaml; give each field its own name."
             for name in duplicates
         ]
 
-    @cached_property
-    def _source(self) -> tuple[Document, bytes]:
-        return ListingDocuments(self._workspace).read_source(self._listing)
-
-    @cached_property
-    def _config(self) -> Listing:
-        if self._loaded is not None:
-            return self._loaded
-        return ListingDocuments(self._workspace).validated(self._source[0])
-
-    @cached_property
-    def _saved(self) -> SavedListing:
-        return SavedListing(self._workspace, self._listing, self._source[0], self._config)
-
     def _open(self, entry_id: str) -> ImageLayers:
-        position, entry = find_entry(self._listing, self._config, entry_id)
+        position, entry = find_entry(self._listing, self._saved.config, entry_id)
         if entry.layers is None:
-            return NoLayers()
+            return None
         try:
             return self._drawable(position, entry)
         except _CannotDrawError as exc:
-            return BrokenLayers(tuple(f"Image {position}: {problem}" for problem in exc.problems))
+            return BrokenLayers(tuple(f"Image {position}: {problem}" for problem in exc.args))
 
     def _drawable(self, position: int, entry: LayeredEntry) -> DrawableLayers:
         self._check_path(position, entry)
@@ -239,35 +203,40 @@ class LayeredImages:
             layers = LayerFiles(self._workspace).named(GalleryImage(self._listing, entry.id))
         except UnreadableLayersError as exc:
             problem = f"its layer file {entry.layers} can't be read: {exc.reason}."
-            raise _CannotDrawError([problem]) from exc
-        components = self._components(layers)
+            raise _CannotDrawError(problem) from exc
         scene = LayerScene(
             layers=[layer.model_dump(mode="json") for layer in layers.layers],
-            components=components,
+            components=self._components(layers),
             context=entry_context(self._saved, entry, self._colour_hex),
         )
         try:
             found = _inspect(self._workspace, scene)
         except UserFacingError as exc:
-            raise _CannotDrawError([str(exc)]) from exc
-        files = self._files(found)
-        problems = list(_sentences(found, files.problems))
-        if problems:
-            raise _CannotDrawError(problems)
-        return DrawableLayers(
-            position, path, scene, found.resolved, files.assets, tuple(files.fonts)
-        )
+            raise _CannotDrawError(str(exc)) from exc
+        assets: dict[str, Path] = {}
+        fonts: list[FontFile] = []
+        missing: dict[str, list[str]] = {}
+        for src in found.srcs:
+            with _noting(missing, found.drawing("src", src)):
+                assets[src] = picture_file(self._workspace, src, self._listing)
+        for family, weight in found.fonts:
+            with _noting(missing, found.drawing("fontFamily", family)):
+                file = font_file(self._workspace, family, weight)
+                fonts.append(FontFile(family, weight, file))
+        if problems := list(_sentences(found, missing)):
+            raise _CannotDrawError(*problems)
+        return DrawableLayers(position, path, scene, found.resolved, assets, tuple(fonts))
 
     def _check_path(self, position: int, entry: LayeredEntry) -> None:
         own = layer_ref(entry.id)
         if entry.layers == own:
             return
         problems = [f"its layers must be in {own}, not {entry.layers}."]
-        entries = layered_entries(self._config.media)
+        entries = layered_entries(self._saved.config.media)
         first = next(at for at, other in entries if other.layers == entry.layers)
         if first != position:
             problems.append(f"shares its layer file with image {first}; each image needs its own.")
-        raise _CannotDrawError(problems)
+        raise _CannotDrawError(*problems)
 
     def _components(self, layers: LayerFile) -> list[dict[str, Any]]:
         """Every component the layers use, by id."""
@@ -282,21 +251,5 @@ class LayeredImages:
             except UserFacingError as exc:
                 problems.append(str(exc))
         if problems:
-            raise _CannotDrawError(problems)
+            raise _CannotDrawError(*problems)
         return [found[component] for component in sorted(found)]
-
-    def _files(self, found: Inspection) -> _Files:
-        files = _Files()
-        for src in found.srcs:
-            try:
-                files.assets[src] = picture_file(self._workspace, src, self._listing)
-            except UserFacingError as exc:
-                files.problems[str(exc)] = found.drawing("src", src)
-        for family, weight in found.fonts:
-            try:
-                path = font_file(self._workspace, family, weight)
-            except UserFacingError as exc:
-                files.problems[str(exc)] = found.drawing("fontFamily", family)
-            else:
-                files.fonts.append(FontFile(family, weight, path))
-        return files

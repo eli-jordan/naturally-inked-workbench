@@ -25,22 +25,29 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
-import yaml
 from PIL import Image, ImageDraw
 from pydantic import JsonValue
 
 from etsy_listings.core.ai.process import ProcessResult
 from etsy_listings.core.application.dependencies import ClientFactories
-from etsy_listings.core.application.orders.agent_api import finish
+from etsy_listings.core.application.orders.agent_api import (
+    AgentVersion,
+    add_version,
+    finish,
+    photo_crop,
+)
 from etsy_listings.core.application.orders.design_runs import DesignRuns, TurnEnd
 from etsy_listings.core.application.receipts.readings import record_reading
 from etsy_listings.core.application.scheduler import TimedJob
-from etsy_listings.core.clients.t3 import T3Client
+from etsy_listings.core.clients.t3 import T3Client, ThreadRun, ThreadStart
 from etsy_listings.core.orders.runs import load_run
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.cli_host import ManagedAnswer, ScriptedCliHost, completed, finished
+from tests.support.custom_order import MODEL, custom_designs
+from tests.support.print_files import FakeUpscaler
 
 T3_PATH = "C:/Users/Admin/AppData/Local/Programs/t3code/t3.exe"
 THREAD = "mcp:7a1c9f2e-55b0-4d0e-9a51-6f3c2b8e4d10"
@@ -302,12 +309,75 @@ def nothing_saved(_run: str) -> Turn:
     return turn_finished({"summary": "Nothing saved."})
 
 
+def crops_the_photo(workspace: Workspace, at: datetime | None = None) -> JobAnswer:
+    """A photo check that passes, leaving its crop."""
+
+    def check(run: str) -> Turn:
+        photo_crop(workspace, run, key_design(), None, at=at)
+        return turn_finished({"summary": "One dog, sharp, cropped to her head."})
+
+    return check
+
+
+def saves_a_version(workspace: Workspace) -> JobAnswer:
+    """A generate or edit that saves one version."""
+
+    def generate(run: str) -> Turn:
+        said = AgentVersion(MODEL, "Likeness ok")
+        add_version(workspace, run, key_design(), said, FakeUpscaler())
+        return turn_finished({"summary": "One version; the markings match.", "spend": 0.12})
+
+    return generate
+
+
+def design_queue(agent: DesignAgent, *, idle_grace: float = 0.0, **clocks: Any) -> DesignRuns:
+    """The design-run queue over ``agent``, asking after each thread a hundred times a second."""
+    return DesignRuns(
+        agent.workspace,
+        T3Client(agent.host()),
+        delays=lambda: itertools.repeat(0.01),
+        idle_grace=idle_grace,
+        **clocks,
+    )
+
+
+def run_until_idle(queue: DesignRuns) -> None:
+    """The ``design_runs`` job, every minute until nothing is left to send."""
+    for _ in range(5):
+        queue.tick()
+        assert queue.wait(timeout=60)
+
+
+@dataclass
+class ScriptedThreads:
+    """T3 Code as the reading job meets it: each start or send answers the next of
+    ``outcomes``, and starts once they run out."""
+
+    outcomes: list[str] = field(default_factory=list)
+    started: list[ThreadStart] = field(default_factory=list)
+    sent: list[tuple[str, str]] = field(default_factory=list)
+
+    def start_thread(self, start: ThreadStart) -> ThreadRun:
+        self.started.append(start)
+        return self._answer("thread-1", "http://t3/thread-1")
+
+    def send(self, thread_id: str, message: str) -> ThreadRun:
+        self.sent.append((thread_id, message))
+        return self._answer(thread_id)
+
+    def _answer(self, thread_id: str, link: str | None = None) -> ThreadRun:
+        if self.outcomes and self.outcomes.pop(0) != "started":
+            return ThreadRun("not_running", error="T3 Code isn't running")
+        return ThreadRun("started", thread_id, link)
+
+    @property
+    def briefs(self) -> list[str]:
+        return [start.brief for start in self.started] + [message for _, message in self.sent]
+
+
 def name_t3_project(root: Path) -> None:
     """Names the T3 project design runs start their threads in, in ``settings.yaml``."""
-    settings = root / "settings.yaml"
-    document = (yaml.safe_load(settings.read_bytes()) if settings.exists() else None) or {}
-    document.setdefault("custom_designs", {})["design_runs"] = {"t3_project": "shop-workspace"}
-    settings.write_bytes(yaml.safe_dump(document).encode())
+    custom_designs(root, design_runs={"t3_project": "shop-workspace"})
 
 
 def design_run_queue(

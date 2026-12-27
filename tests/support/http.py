@@ -129,6 +129,11 @@ class Recorder:
         return len(self.requests)
 
     @property
+    def sent(self) -> list[tuple[str, str]]:
+        """Every request's method and path, in the order they came."""
+        return [(request.method, request.url.path) for request in self.requests]
+
+    @property
     def last(self) -> httpx.Request:
         assert self.requests, "no request was sent"
         return self.requests[-1]

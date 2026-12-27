@@ -1,6 +1,6 @@
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 Metric = Literal[
     "reviews",
@@ -22,9 +22,7 @@ METRICS: tuple[Metric, ...] = (
 )
 
 
-class MarketWeights(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class MarketWeights(BaseModel, extra="forbid", frozen=True):
     reviews: float = Field(default=30, ge=0)
     favourites_per_day: float = Field(default=30, ge=0)
     search_rank: float = Field(default=20, ge=0)

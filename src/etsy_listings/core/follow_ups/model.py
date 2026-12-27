@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
 from etsy_listings.core.config.follow_ups import FollowUpKind
 from etsy_listings.core.conversations.model import FollowUpReading
@@ -51,9 +51,7 @@ _SHARED: Final = tuple(ReceiptFields.model_fields)
 _PART: Final = tuple(FollowUpPart.model_fields)
 
 
-class FollowUp(ReceiptFields, FollowUpPart):
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
-
+class FollowUp(ReceiptFields, FollowUpPart, extra="forbid", frozen=True, populate_by_name=True):
     schema_version: int = Field(SCHEMA, alias="schema")
 
     @classmethod

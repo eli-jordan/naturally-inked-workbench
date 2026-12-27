@@ -1,0 +1,107 @@
+/* The design system's tokens, each declared once: Tailwind's theme, so every colour, font, size
+   and radius has its utility, and custom properties on every page (`static`) for the
+   stylesheets. index.css emits them, tailwind.css refers to them, and the Etsy extension's
+   panel.css imports them too, where `:host` carries them into its shadow roots.
+   index.html and manifest.webmanifest repeat some of these values. */
+
+@theme static {
+  --shell-sidebar-width: 240px;
+  --color-bg: #fbf6ec;
+  --color-surface: #f3e8d5;
+  --color-text: #201e1d;
+  --color-accent: #ad541c;
+  --color-accent-2: #7a8a5e;
+  /* A warning has to read as a warning at a glance, and nothing in the
+     brand palette does: accent-2 is olive, which renders as grey. Amber is
+     the one colour added for it. The ink is dark enough to carry the mark
+     inside the triangle. */
+  --color-warning: #e2a624;
+  --color-warning-ink: #3b2a05;
+  /* The one blue: a button that has the extension send on Etsy for the seller. */
+  --color-send: #2f6fed;
+  --color-send-ink: #1f56c8;
+  /* The ramps are warm and have no red, and a preview that no longer matches the boxes on
+     screen has to interrupt. */
+  --color-danger: #b23a2d;
+  --color-danger-600: #99301f;
+  --color-danger-700: #7d2617;
+  --color-divider: color-mix(in srgb, #201e1d 16%, transparent);
+
+  /* Text: three inks for secondary text, darkest first, and seven sizes. */
+  --ink-muted: #4f4943;
+  --ink-soft: #645d55;
+  --ink-faint: #6d655c;
+  --text-2xs: 10.5px;
+  --text-xs: 11.5px;
+  --text-sm: 12.5px;
+  --text-md: 13.5px;
+  --text-base: 15px;
+  --text-lg: 20px;
+  --text-xl: 25px;
+
+  /* Tonal ramps: the same step of any role is about as light as the others'. */
+  --color-neutral-100: #fffefb;
+  --color-neutral-200: #f3ecdf;
+  --color-neutral-300: #dcd3c4;
+  --color-neutral-400: #c0b6a5;
+  --color-neutral-500: #a19786;
+  --color-neutral-600: #82796a;
+  --color-neutral-700: #645c50;
+  --color-neutral-800: #474238;
+  --color-neutral-900: #2e2b25;
+
+  --color-accent-100: #fff2eb;
+  --color-accent-200: #ffe1d0;
+  --color-accent-300: #ffc6a5;
+  --color-accent-400: #f6a06b;
+  --color-accent-500: #c46227;
+  --color-accent-600: #96450f;
+  --color-accent-700: #7d3a0d;
+  --color-accent-800: #643312;
+  --color-accent-900: #402310;
+
+  --color-accent-2-100: #f0fae1;
+  --color-accent-2-200: #e1eecc;
+  --color-accent-2-300: #ccdbb2;
+  --color-accent-2-400: #aebf92;
+  --color-accent-2-500: #8fa073;
+  --color-accent-2-600: #728157;
+  --color-accent-2-700: #56633f;
+  --color-accent-2-800: #3d472b;
+  --color-accent-2-900: #272e1b;
+
+  --font-heading: "Zilla Slab", "Zilla Slab Fallback", system-ui, sans-serif;
+  --font-heading-weight: 700;
+  /* Zilla Slab's own figures are old style. A feature setting rather than font-variant-numeric,
+     which a tabular-nums on the same element would replace. */
+  --font-heading-figures: "lnum", "tnum";
+  --font-body: "Figtree", system-ui, sans-serif;
+
+  --space-1: 4.4px;
+  --space-2: 8.8px;
+  --space-3: 13.2px;
+  --space-4: 17.6px;
+  --space-6: 26.4px;
+  --space-8: 35.2px;
+
+  /* One radius for boxes, inputs and buttons; tags, chips, switches and circles are pills. */
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+
+  /* Elevation: a tight shadow under a wide soft one, in the ground's brown. */
+  --shadow-sm: 0 1px 2px rgb(64 35 16 / 8%), 0 3px 10px rgb(64 35 16 / 7%);
+  --shadow-md: 0 4px 10px rgb(64 35 16 / 9%), 0 14px 34px rgb(64 35 16 / 14%);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, #2e2b25 22%, transparent);
+
+  /* The AI purple family (docs/features/market-seo-20260924/interactions.md, section 4): it
+     marks everything the AI chain produced or is doing; `--seo-ink` is the purple for text. */
+  --seo-purple: #7655c9;
+  --seo-pink: #dc5e9a;
+  --seo-ink: #593baf;
+
+  /* The deploy view's tints for what a change adds, removes and refuses. */
+  --dv-ins: color-mix(in srgb, var(--color-accent-2) 28%, var(--color-neutral-100));
+  --dv-del: color-mix(in srgb, var(--color-danger) 14%, var(--color-neutral-100));
+  --dv-danger-bg: color-mix(in srgb, var(--color-danger) 12%, var(--color-bg));
+}

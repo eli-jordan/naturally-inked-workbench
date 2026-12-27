@@ -11,41 +11,40 @@ from fastapi.testclient import TestClient
 
 from etsy_listings.core.application.buyer_messages import BUYER_MESSAGES
 from etsy_listings.core.application.message_files import write_missing_defaults
-from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api.app import create_app
 
-from tests.support.builders import FIXTURE_LISTING, edit_listing
+from tests.support.builders import FIXTURE_LISTING, copy_listing, edit_listing
+from tests.support.custom_order import Api
 
-BASE = f"/api/listings/{FIXTURE_LISTING}/buyer-messages"
 FILES = f"/api/message-files/buyer-messages?listing={FIXTURE_LISTING}"
 PROOF = "common-copy/buyer_messages/default-proof.md"
+REMINDER = "common-copy/buyer_messages/default-reminder.md"
 QUESTIONS = [
     {"id": "photo", "type": "photo", "label": "Photo of your pet", "fills": "subject"},
     {"id": "name", "type": "text", "label": "Name on the shirt", "fills": "name"},
 ]
 
 
+def _custom(root: Path, **proof: str) -> None:
+    messages = {"questions": QUESTIONS, "messages": {"proof": proof}}
+    edit_listing(root, kind="custom", custom=messages)
+
+
 @pytest.fixture
-def client(workspace_root: Path) -> TestClient:
-    edit_listing(
-        workspace_root,
-        kind="custom",
-        custom={"questions": QUESTIONS, "messages": {"proof": {"text": "Hi {name}"}}},
-    )
+def api(workspace_root: Path, client: TestClient) -> Api:
+    _custom(workspace_root, text="Hi {name}")
     write_missing_defaults(BUYER_MESSAGES, workspace_root)
-    return TestClient(create_app(Workspace.discover(root_override=workspace_root)))
+    return Api(client, f"/api/listings/{FIXTURE_LISTING}/buyer-messages")
 
 
-def _file(client: TestClient, ref: str) -> dict[str, Any]:
-    files = client.get(BASE).json()["files"]
-    return next(f for f in files if f["ref"] == ref)
+def _by(key: str, items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {item[key]: item for item in items}
 
 
-def test_reads_the_messages_their_sources_files_and_placeholders(client: TestClient) -> None:
-    body = client.get(BASE).json()
+def test_reads_the_messages_their_sources_files_and_placeholders(api: Api) -> None:
+    body = api.get()
 
     assert [k["kind"] for k in body["kinds"]][:2] == ["photo-request", "proof"]
-    messages = {m["kind"]: m for m in body["messages"]}
+    messages = _by("kind", body["messages"])
     assert messages["proof"] == {
         "kind": "proof",
         "source": "listing",
@@ -53,81 +52,60 @@ def test_reads_the_messages_their_sources_files_and_placeholders(client: TestCli
         "text": "Hi {name}",
         "problem": None,
     }
-    assert messages["reminder"]["source"] == "default"
-    assert messages["reminder"]["ref"] == "common-copy/buyer_messages/default-reminder.md"
+    assert (messages["reminder"]["source"], messages["reminder"]["ref"]) == ("default", REMINDER)
     assert body["placeholders"]["questions"] == [{"key": "name", "label": "Name on the shirt"}]
     assert {"key": "shop_name", "label": "Shop name"} in body["placeholders"]["order"]
-    proof = next(f for f in body["files"] if f["ref"] == PROOF)
+    proof = _by("ref", body["files"])[PROOF]
     assert (proof["edited"], proof["used_by_others"]) == (False, 0)
     assert body["samples"] == []
 
 
-def test_a_missing_file_is_a_problem_not_a_failure(
-    client: TestClient, workspace_root: Path
-) -> None:
-    edit_listing(
-        workspace_root,
-        kind="custom",
-        custom={"questions": QUESTIONS, "messages": {"proof": {"ref": "common-copy/gone.md"}}},
-    )
+def test_a_missing_file_is_a_problem_not_a_failure(api: Api, workspace_root: Path) -> None:
+    _custom(workspace_root, ref="common-copy/gone.md")
 
-    proof = next(m for m in client.get(BASE).json()["messages"] if m["kind"] == "proof")
+    proof = _by("kind", api.get()["messages"])["proof"]
 
     assert proof["text"] is None
     assert "gone.md" in proof["problem"]
 
 
-def test_previews_with_placeholder_names_without_samples(client: TestClient) -> None:
-    response = client.post(
-        f"{BASE}/preview", json={"kind": "proof", "text": "Hi {name}\nFrom {shop_name}"}
-    )
+def test_previews_with_placeholder_names_without_samples(api: Api) -> None:
+    shown = api.post("/preview", {"kind": "proof", "text": "Hi {name}\nFrom {shop_name}"})
 
-    assert response.status_code == 200
-    first = response.json()["lines"][0]
-    assert first == [
+    assert shown["lines"][0] == [
         {"text": "Hi ", "placeholder": None},
         {"text": "[Name on the shirt]", "placeholder": "name"},
     ]
 
 
-def test_saves_a_file_and_refuses_a_stale_revision(client: TestClient) -> None:
-    created = client.post(FILES, json={"kind": "proof", "body": "Hi"}).json()
-    ref, revision = created["ref"], {"If-Match": created["revision"]}
+def test_saves_a_file_and_refuses_a_stale_revision(api: Api) -> None:
+    created = api.post(FILES, {"kind": "proof", "body": "Hi"})
+    revision = {"If-Match": created["revision"]}
 
-    saved = client.patch(FILES, json={"ref": ref, "body": "Hi {name}"}, headers=revision)
-    stale = client.patch(FILES, json={"ref": ref, "body": "Again"}, headers=revision)
+    def save(body: str, status: int) -> dict[str, Any]:
+        change = {"ref": created["ref"], "body": body}
+        return api.ask("PATCH", FILES, status, json=change, headers=revision)
 
-    assert saved.status_code == 200
-    assert saved.json()["body"] == "Hi {name}"
-    assert stale.status_code == 412
-    assert "nothing overwritten" in stale.json()["detail"]
-
-
-def test_creates_a_file(client: TestClient) -> None:
-    response = client.post(FILES, json={"kind": "reminder", "body": "Nudge {name}"})
-
-    assert response.status_code == 200
-    assert response.json()["ref"] == "common-copy/buyer_messages/reminder-2.md"
-    assert response.json()["targets"] == ["buyer-message", "reminder"]
-    assert response.json()["kinds"] == ["reminder"]
+    assert save("Hi {name}", 200)["body"] == "Hi {name}"
+    assert "nothing overwritten" in save("Again", 412)["detail"]
 
 
-def test_counts_other_listings_on_a_write(client: TestClient, workspace_root: Path) -> None:
-    other = workspace_root / "listings" / "second"
-    other.mkdir()
-    source = workspace_root / "listings" / FIXTURE_LISTING / "listing.yaml"
-    (other / "listing.yaml").write_bytes(source.read_bytes())
+def test_creates_a_file_and_counts_the_other_listings_that_use_each(
+    api: Api, workspace_root: Path
+) -> None:
+    copy_listing(workspace_root, "second")
 
-    reminder = "common-copy/buyer_messages/default-reminder.md"
+    created = api.post(FILES, {"kind": "reminder", "body": "Nudge {name}"})
 
-    response = client.post(FILES, json={"kind": "reminder", "body": "Nudge"})
-
+    assert created["ref"] == "common-copy/buyer_messages/reminder-2.md"
+    assert created["targets"] == ["buyer-message", "reminder"]
+    assert created["kinds"] == ["reminder"]
     # The copy writes its own proof and uses the shop-default reminder, not the new file.
-    assert response.json()["used_by_others"] == 0
-    assert _file(client, reminder)["used_by_others"] == 1
-    assert _file(client, PROOF)["used_by_others"] == 0
+    files = _by("ref", api.get()["files"])
+    used = [created["used_by_others"], *(files[ref]["used_by_others"] for ref in (REMINDER, PROOF))]
+    assert used == [0, 1, 0]
 
 
-def test_an_unknown_listing_is_404(client: TestClient) -> None:
+def test_an_unknown_listing_is_404(api: Api) -> None:
     unknown = "/api/message-files/buyer-messages?listing=nope"
-    assert client.post(unknown, json={"kind": "proof", "body": "Hi"}).status_code == 404
+    api.post(unknown, {"kind": "proof", "body": "Hi"}, status=404)

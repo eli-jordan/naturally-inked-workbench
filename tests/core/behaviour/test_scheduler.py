@@ -183,7 +183,6 @@ def test_an_unreadable_schedule_runs_every_job_once_at_start(
         assert probe.wait_for(1)
     assert "schedule" in caplog.text
     assert "is unreadable" in caplog.text
-    assert not workspace.schedule_file().exists()
 
 
 def test_running_a_job_now_runs_it_once_and_records_it_completed(workspace: Workspace) -> None:
@@ -235,7 +234,7 @@ def test_a_job_run_now_never_overlaps_its_scheduled_run(workspace: Workspace) ->
     assert overlapped == [False, False]
 
 
-def test_concurrent_job_completions_persist_in_state_db_without_legacy_schedule_json(
+def test_concurrent_job_completions_persist_in_state_db(
     workspace: Workspace,
 ) -> None:
     names = [f"job_{i}" for i in range(6)]
@@ -249,4 +248,3 @@ def test_concurrent_job_completions_persist_in_state_db_without_legacy_schedule_
     for name in names:
         assert scheduler.last_completed(name) == START
     assert workspace.state_db_file().is_file()
-    assert not workspace.schedule_file().exists()

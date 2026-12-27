@@ -18,7 +18,7 @@ from etsy_listings.core.application.mockup_templates import (
     list_templates,
     read_config,
 )
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.engine.stages.render import RenderStage
 from etsy_listings.core.errors import ConflictError
 from etsy_listings.core.workspace import WorkspaceFacts
@@ -65,10 +65,8 @@ def test_the_render_stage_refuses_a_template_needing_repair(workspace_root: Path
     ctx = a_context(workspace_root)
     _damage_transaction(ctx.workspace, DAMAGED)
 
-    desired = RenderStage().desired(ctx, FIXTURE_LISTING, None)
-
-    assert isinstance(desired, Blocked)
-    assert "transaction" in desired.message
+    with pytest.raises(StageBlockedError, match="transaction"):
+        RenderStage().desired(ctx, FIXTURE_LISTING, None)
 
 
 class TestATemplateFileThatWillNotParse:

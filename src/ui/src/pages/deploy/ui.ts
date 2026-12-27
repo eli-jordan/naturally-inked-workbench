@@ -12,10 +12,6 @@ export const DIFF: Record<"ins" | "del", string> = {
   del: "dv-del rounded-[2px] px-[2px] bg-[var(--dv-del)] text-danger-700 line-through [text-decoration-color:color-mix(in_srgb,var(--color-danger)_60%,transparent)] [.dv-row--text_&]:px-[4px]",
 };
 
-/** A text button in the accent ink; add its font size and weight. */
-export const TEXT_BUTTON =
-  "cursor-pointer p-0 [border:0] [background:none] font-[inherit] leading-[inherit] [font-variant:inherit] text-accent-700";
-
 export const FOCUS_RING =
   "focus-visible:[outline:2px_solid_var(--color-accent)] focus-visible:[outline-offset:1px]";
 

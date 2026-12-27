@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from pydantic import ValidationError
+from pydantic import ValidationError, with_config
 
 from etsy_listings.core.application.position_coverage import templates_needing_coverage
 from etsy_listings.core.application.refusals import InvalidDocumentEditError, field_errors_of
@@ -20,6 +20,7 @@ from etsy_listings.core.config.settings import (
     TemplatePositionLimits,
 )
 from etsy_listings.core.render.config import AnyTemplate
+from etsy_listings.core.wire import WIRE
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -31,8 +32,11 @@ class ListingOutside:
     """Dotted ``template_positions`` keys, placements included."""
 
 
+@with_config(WIRE)
 @dataclass(frozen=True)
 class LimitsImpact:
+    """What saving the candidate limits would change; nothing is written."""
+
     outside: tuple[ListingOutside, ...]
     templates_needing_inference: tuple[str, ...]
     """Marigold template names, sorted; empty unless the limits widen."""

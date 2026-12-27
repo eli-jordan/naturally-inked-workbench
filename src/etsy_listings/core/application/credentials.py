@@ -20,7 +20,7 @@ from etsy_listings.core.clients.etsy.oauth import TokenResponse
 from etsy_listings.core.clients.etsy.tokens import RENEW_WARNING, StoredTokens, TokenStore
 from etsy_listings.core.clients.etsy.transport import Transport
 from etsy_listings.core.clients.printify.models import Shop
-from etsy_listings.core.clients.printify.protocol import PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.config.secrets import (
     BACKUP_PASSWORD_VAR,
     ETSY_KEYSTRING_VAR,
@@ -51,13 +51,16 @@ def stored(root: Path, variable: str) -> str | None:
     from_env = os.environ.get(variable)
     if from_env:
         return from_env
-    secrets = Secrets.load(root / layout.ENV_FILE)
+    return _by_variable(Secrets.load(root / layout.ENV_FILE))[variable]
+
+
+def _by_variable(secrets: Secrets) -> dict[str, str | None]:
     return {
         PRINTIFY_TOKEN_VAR: secrets.printify_api_token,
         ETSY_KEYSTRING_VAR: secrets.etsy_keystring,
         ETSY_SHARED_SECRET_VAR: secrets.etsy_shared_secret,
         BACKUP_PASSWORD_VAR: secrets.backup_password,
-    }[variable]
+    }
 
 
 def stored_values(root: Path, credential: Credential) -> tuple[str | None, ...]:
@@ -156,11 +159,7 @@ def summarise(stored: StoredTokens | None, *, now: datetime) -> TokenSummary:
 
 
 def missing_credentials(secrets: Secrets) -> tuple[str, ...]:
-    have = {
-        PRINTIFY_TOKEN_VAR: secrets.printify_api_token,
-        ETSY_KEYSTRING_VAR: secrets.etsy_keystring,
-        ETSY_SHARED_SECRET_VAR: secrets.etsy_shared_secret,
-    }
+    have = _by_variable(secrets)
     return tuple(name for name in REQUIRED_VARS if not have[name])
 
 

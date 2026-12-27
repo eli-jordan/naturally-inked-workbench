@@ -143,19 +143,11 @@ class PlannedScene:
 
 
 def _photo_pixels_for(path: Path) -> str:
-    digest = PIXEL_DIGESTS.photo(path)
-    if digest is not None:
-        return digest
-    _, digest = PIXEL_DIGESTS.decode_photo(path)
-    return digest
+    return PIXEL_DIGESTS.digest("photo", path) or PIXEL_DIGESTS.decode_photo(path)[1]
 
 
 def _design_digest_for(path: Path) -> str:
-    digest = PIXEL_DIGESTS.design(path)
-    if digest is not None:
-        return digest
-    _, digest = PIXEL_DIGESTS.decode_design(path)
-    return digest
+    return PIXEL_DIGESTS.digest("design", path) or PIXEL_DIGESTS.decode_design(path)[1]
 
 
 def plan_scene(  # noqa: PLR0913 -- mirrors lease_scene's scene inputs using paths instead of decoded arrays

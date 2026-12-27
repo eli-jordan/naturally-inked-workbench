@@ -11,16 +11,19 @@ the parts that make the naive implementation wrong: the comma-separated
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import httpx
 import pytest
 
 from etsy_listings.core.clients.etsy.listings import (
-    HttpEtsyListingClient,
+    EtsyListingClient,
     ImageUpload,
     VideoBudgetExhaustedError,
     VideoSlotsFullError,
 )
-from etsy_listings.core.clients.etsy.models import VariationImageLink
+from etsy_listings.core.clients.etsy.models import Listing, VariationImageLink
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.errors import UserFacingError
 
@@ -32,30 +35,26 @@ SHOP = f"/v3/application/shops/{SHOP_ID}"
 LISTING_PAYLOAD = recorded("etsy-listing")
 
 
-def _client(handler) -> HttpEtsyListingClient:
-    return HttpEtsyListingClient(etsy_transport(handler))
+def _client(handler) -> EtsyListingClient:
+    return EtsyListingClient(etsy_transport(handler))
 
 
 def _results(*results: dict) -> dict:
     return {"count": len(results), "results": list(results)}
 
 
-# ------------------------------------------------------- create_shop_section
-
-
-def test_a_shop_section_is_created_with_etsys_form_body() -> None:
-    seen = Recorder({"shop_section_id": 44, "title": "Trail Gear"})
-
-    section = _client(seen).create_shop_section(SHOP_ID, "Trail Gear")
-
-    assert (seen.method, seen.path) == ("POST", f"{SHOP}/sections")
-    assert seen.content_type.startswith("application/x-www-form-urlencoded")
-    assert seen.last.content == b"title=Trail+Gear"
-    assert section.shop_section_id == 44
-    assert section.title == "Trail Gear"
+def _refusing(status: int, error: str) -> Recorder:
+    return Recorder(httpx.Response(status, json={"error": error}))
 
 
 # --------------------------------------------------------------- get_listing
+
+
+def _read(**changes: Any) -> Listing:
+    """The listing read back from the recorded answer with ``changes`` made to it."""
+    listing = _client(Recorder({**LISTING_PAYLOAD, **changes})).get_listing(LISTING_ID)
+    assert listing is not None
+    return listing
 
 
 def test_a_listing_is_read_from_the_unscoped_path() -> None:
@@ -65,9 +64,13 @@ def test_a_listing_is_read_from_the_unscoped_path() -> None:
 
     listing = _client(seen).get_listing(LISTING_ID)
 
-    assert seen.path == f"/v3/application/listings/{LISTING_ID}"
+    assert (seen.path, dict(seen.params)) == (f"/v3/application/listings/{LISTING_ID}", {})
     assert listing is not None
     assert listing.title == "OUR COPY - written by the tool, must survive republish"
+    assert (listing.who_made, listing.when_made) == ("someone_else", "made_to_order")
+    assert listing.is_supply is False
+    assert [p.partner_name for p in listing.production_partners] == ["The Print Provider"]
+    assert (listing.images, listing.videos) == ((), ())
 
 
 def test_a_listings_escaped_copy_is_decoded_once() -> None:
@@ -75,19 +78,31 @@ def test_a_listings_escaped_copy_is_decoded_once() -> None:
     ``Don't`` this tool wrote. Left in, every apostrophe reads as drift against
     the last apply. A seller's literal ``&amp;`` arrives as ``&amp;amp;``, so
     decoding twice would corrupt it."""
-    payload = {
-        **LISTING_PAYLOAD,
-        "title": "NaN Don&#39;t Count On It",
-        "description": "NaN&#39;s reputation. R&amp;amp;D approved.",
-        "tags": ["don&#39;t count"],
-    }
+    listing = _read(
+        title="NaN Don&#39;t Count On It",
+        description="NaN&#39;s reputation. R&amp;amp;D approved.",
+        tags=["don&#39;t count"],
+    )
 
-    listing = _client(Recorder(payload)).get_listing(LISTING_ID)
-
-    assert listing is not None
     assert listing.title == "NaN Don't Count On It"
     assert listing.description == "NaN's reputation. R&amp;D approved."
     assert listing.tags == ("don't count",)
+
+
+def test_images_and_videos_are_null_not_omitted_when_not_requested() -> None:
+    """Measured: the real API sends ``"images": null``, not an absent key, on
+    a call without ``includes=Images``. A missing key falls back to the
+    field's own default tuple; an explicit ``null`` does not, and every
+    `etsy_listing` re-plan of an already-published listing calls `get_listing`
+    this way -- so this shape broke every second run against a real listing
+    until the model was taught to fold it."""
+    listing = _read(images=None, videos=None)
+
+    assert (listing.images, listing.videos) == ((), ())
+
+
+def test_a_missing_listing_is_none_not_an_error() -> None:
+    assert _client(_refusing(404, "Listing not found.")).get_listing(LISTING_ID) is None
 
 
 # ------------------------------------------------------------ listing_states
@@ -96,7 +111,9 @@ def test_a_listings_escaped_copy_is_decoded_once() -> None:
 def test_states_are_read_in_one_batch_request() -> None:
     """The listings UI asks about every listing at once. One request with a
     comma-separated `listing_ids`, not one per id -- which is the only reason
-    the status badge can be resolved on every page load."""
+    the status badge can be resolved on every page load. An id Etsy does not
+    answer for is absent: "we could not find out" and "it is still a draft" are
+    different facts, and only the caller knows how to resolve them."""
     seen = Recorder(
         _results(
             {**LISTING_PAYLOAD, "listing_id": 111, "state": "active"},
@@ -104,340 +121,215 @@ def test_states_are_read_in_one_batch_request() -> None:
         )
     )
 
-    states = _client(seen).listing_states([111, 222])
+    states = _client(seen).listing_states([111, 222, 999])
 
-    assert seen.calls == 1
-    assert seen.path == "/v3/application/listings/batch"
-    assert seen.params.get("listing_ids") == "111,222"
+    assert seen.sent == [("GET", "/v3/application/listings/batch")]
+    assert seen.params.get("listing_ids") == "111,222,999"
     assert states == {111: "active", 222: "draft"}
 
 
-def test_an_id_etsy_does_not_answer_for_is_absent_rather_than_guessed_at() -> None:
-    """ "We could not find out" and "it is still a draft" are different facts,
-    and only the caller knows which way to resolve the difference."""
-    seen = Recorder(_results({**LISTING_PAYLOAD, "listing_id": 111, "state": "active"}))
-
-    assert _client(seen).listing_states([111, 999]) == {111: "active"}
-
-
-def test_more_ids_than_the_batch_limit_are_chunked() -> None:
+@pytest.mark.parametrize(("ids", "chunks"), [(150, [100, 50]), (0, [])])
+def test_ids_are_asked_for_in_chunks_of_the_batch_limit(ids: int, chunks: list[int]) -> None:
     """Etsy caps `getListingsByListingIds` at 100. Chunking is the client's
     job -- a workspace with 150 listings is not a different question from one
-    with five."""
+    with five -- and no ids never reach the network."""
     seen = Recorder(_results())
 
-    _client(seen).listing_states(list(range(1, 151)))
+    assert _client(seen).listing_states(list(range(1, ids + 1))) == {}
 
-    sent = [r.url.params["listing_ids"].split(",") for r in seen.requests]
-    assert [len(ids) for ids in sent] == [100, 50]
-
-
-def test_no_ids_asks_nothing() -> None:
-    seen = Recorder()
-
-    assert _client(seen).listing_states([]) == {}
-    assert seen.calls == 0, "an empty id list must not reach the network"
+    sent = [request.url.params["listing_ids"].split(",") for request in seen.requests]
+    assert [len(chunk) for chunk in sent] == chunks
 
 
-def test_a_missing_listing_is_none_not_an_error() -> None:
-    seen = Recorder(httpx.Response(404, json={"error": "Listing not found."}))
+# ----------------------------------------------------- the shop-scoped reads
 
-    assert _client(seen).get_listing(LISTING_ID) is None
-
-
-def test_who_made_when_made_is_supply_and_partners_round_trip() -> None:
-    listing = _client(Recorder(LISTING_PAYLOAD)).get_listing(LISTING_ID)
-
-    assert listing is not None
-    assert (listing.who_made, listing.when_made, listing.is_supply) == (
-        "someone_else",
-        "made_to_order",
-        False,
-    )
-    assert [p.partner_name for p in listing.production_partners] == ["The Print Provider"]
+LINK = {"property_id": 513, "value_id": 50135267836, "image_id": 8503331196}
+VARIATION_IMAGES = f"{SHOP}/listings/{LISTING_ID}/variation-images"
 
 
-IMAGE_URL = "https://i.etsystatic.com/12345678/r/il/abcdef/1/il_570xN.8503331196.jpg"
+def _links(client: EtsyListingClient) -> list[tuple[str | None, int]]:
+    links = client.get_listing_variation_images(SHOP_ID, LISTING_ID)
+    return [(link.value, link.image_id) for link in links]
 
 
-def test_includes_images_asks_for_the_images_param() -> None:
-    images = [
-        {
-            "listing_image_id": 8503331196,
-            "rank": 1,
-            "alt_text": "Black, flat lay",
-            "url_570xN": IMAGE_URL,
-        },
-        {"listing_image_id": 8503331086, "rank": 2, "alt_text": ""},
-    ]
-    seen = Recorder({**LISTING_PAYLOAD, "images": images})
-
-    listing = _client(seen).get_listing(LISTING_ID, include_images=True)
-
-    assert seen.params.get("includes") == "Images"
-    assert listing is not None
-    assert [(i.listing_image_id, i.rank) for i in listing.images] == [
-        (8503331196, 1),
-        (8503331086, 2),
-    ]
-    # ADR-0038: the deploy review's "On Etsy now" column reads this for a draft.
-    assert listing.images[0].url_570xN == IMAGE_URL
-    assert listing.images[1].url_570xN is None, "absent on this image, same as any other field"
-
-
-def test_a_listing_with_no_images_requested_has_an_empty_tuple() -> None:
-    listing = _client(Recorder(LISTING_PAYLOAD)).get_listing(LISTING_ID)
-
-    assert listing is not None
-    assert listing.images == ()
-
-
-def test_images_is_null_not_omitted_when_not_requested() -> None:
-    """Measured: the real API sends ``"images": null``, not an absent key, on
-    a call without ``includes=Images``. A missing key falls back to the
-    field's own default tuple; an explicit ``null`` does not, and every
-    `etsy_listing` re-plan of an already-published listing calls `get_listing`
-    this way (no `include_images`) -- so this shape broke every second run
-    against a real listing until the model was taught to fold it."""
-    listing = _client(Recorder({**LISTING_PAYLOAD, "images": None})).get_listing(LISTING_ID)
-
-    assert listing is not None
-    assert listing.images == ()
-
-
-# -------------------------------------------------------------- update_listing
-
-
-def test_update_patches_the_shop_scoped_path_with_only_what_changed() -> None:
-    seen = Recorder(LISTING_PAYLOAD)
-
-    _client(seen).update_listing(SHOP_ID, LISTING_ID, {"title": "New title"})
-
-    assert (seen.method, seen.path) == ("PATCH", f"{SHOP}/listings/{LISTING_ID}")
-    assert seen.body == {"title": "New title"}
-
-
-def test_update_returns_the_patched_listing() -> None:
-    listing = _client(Recorder(LISTING_PAYLOAD)).update_listing(SHOP_ID, LISTING_ID, {"title": "x"})
-
-    assert listing.listing_id == LISTING_ID
-
-
-def test_image_ids_are_sent_as_one_comma_separated_value_never_repeated_keys() -> None:
-    """The sharp edge, measured: repeated `image_ids` keys answer `200` and
-    destroy every image but one. Comma-separated is the only safe encoding."""
-    seen = Recorder(LISTING_PAYLOAD)
-
-    _client(seen).update_listing(SHOP_ID, LISTING_ID, {"image_ids": [111, 222, 333]})
-
-    assert seen.body["image_ids"] == "111,222,333"
-
-
-# --------------------------------------------------------- upload_listing_image
-
-
-def test_upload_posts_multipart_with_rank_and_alt_text() -> None:
-    seen = Recorder(
-        httpx.Response(
-            201, json={"listing_image_id": 8503578806, "rank": 1, "alt_text": "Black, flat lay"}
-        )
-    )
-
-    image = _client(seen).upload_listing_image(
-        SHOP_ID,
-        LISTING_ID,
-        ImageUpload(
-            file_name="flat-lay-black.png",
-            contents=b"\x89PNG-bytes",
-            rank=1,
-            alt_text="Black, flat lay",
+@pytest.mark.parametrize(
+    ("read", "reply", "path", "answer"),
+    [
+        # The read carries the value string alongside each id, so `value_id -> value -> slug`
+        # comes free with it. It is shop-scoped, unlike every other listing read: the version
+        # that left `shop_id` out 404'd for every listing while looking like "no links yet".
+        (
+            _links,
+            _results({**LINK, "value": "Black"}),
+            VARIATION_IMAGES,
+            [("Black", 8503331196)],
         ),
-    )
-
-    assert (seen.method, seen.path) == ("POST", f"{SHOP}/listings/{LISTING_ID}/images")
-    assert seen.content_type.startswith("multipart/form-data")
-    assert image.listing_image_id == 8503578806
-
-
-def test_overwrite_replaces_in_place_at_an_occupied_rank() -> None:
-    """Measured: `overwrite: true` at rank 1 against three existing images
-    leaves the count and the other ranks untouched, minting a new id at rank
-    1 rather than colliding with what was there."""
-    seen = Recorder(httpx.Response(201, json={"listing_image_id": 8503578806, "rank": 1}))
-
-    _client(seen).upload_listing_image(
-        SHOP_ID,
-        LISTING_ID,
-        ImageUpload(
-            file_name="flat-lay-black.png",
-            contents=b"\x89PNG-bytes",
-            rank=1,
-            overwrite=True,
-            listing_image_id=8503331196,
+        # Measured: a listing that never had links answers `200` with `count: 0`.
+        (_links, _results(), VARIATION_IMAGES, []),
+        (
+            lambda client: [p.title for p in client.shipping_profiles(SHOP_ID)],
+            _results(
+                {
+                    "shipping_profile_id": 314944410819,
+                    "title": "Standard: Monster Digital, T-Shirt",
+                    "origin_country_iso": "US",
+                }
+            ),
+            f"{SHOP}/shipping-profiles",
+            ["Standard: Monster Digital, T-Shirt"],
         ),
-    )
+        (
+            lambda client: [p.partner_name for p in client.production_partners(SHOP_ID)],
+            _results(*LISTING_PAYLOAD["production_partners"]),
+            f"{SHOP}/production-partners",
+            ["The Print Provider"],
+        ),
+        # Unscoped, and duplicated from `EtsyShopClient` on purpose: the run context that
+        # resolves a listing carries only `EtsyListingClient` (decision 2).
+        (
+            lambda client: [s.title for s in client.shop_sections(SHOP_ID)],
+            _results({"shop_section_id": 44, "title": "Retro Tees"}),
+            f"{SHOP}/sections",
+            ["Retro Tees"],
+        ),
+        (
+            lambda client: [p.describe() for p in client.return_policies(SHOP_ID)],
+            _results(
+                {
+                    "return_policy_id": 1513785862328,
+                    "accepts_returns": True,
+                    "accepts_exchanges": True,
+                    "return_deadline": 30,
+                }
+            ),
+            f"{SHOP}/policies/return",
+            ["returns and exchanges within 30 days"],
+        ),
+    ],
+    ids=["variation images", "no variation images", "shipping", "partners", "sections", "returns"],
+)
+def test_a_shop_scoped_read(
+    read: Callable[[EtsyListingClient], list], reply: dict, path: str, answer: list
+) -> None:
+    seen = Recorder(reply)
 
-    form = dict(seen.params) | seen.body
-    assert form["overwrite"] == "true"
-    assert form["listing_image_id"] == "8503331196"
+    assert read(_client(seen)) == answer
+    assert seen.sent == [("GET", path)]
 
 
-# -------------------------------------------------------------- get_listing_inventory
+def test_a_missing_listing_raises_rather_than_reading_as_no_links() -> None:
+    """With the path correct, a `404` is the listing being gone, and flattening
+    it to `[]` would report a deleted listing as one whose swatches simply are
+    not set."""
+    with pytest.raises(EtsyApiError):
+        _links(_client(_refusing(404, "Listing not found.")))
 
 
 def test_inventory_reads_the_colour_property_and_its_values() -> None:
-    payload = {
-        "products": [
-            {
-                "product_id": 1,
-                "sku": "auto-1",
-                "property_values": [
-                    {
-                        "property_id": 513,
-                        "property_name": "Comfort Colors® Colors",
-                        "value_ids": [50135267836],
-                        "values": ["Black"],
-                    },
-                    {
-                        "property_id": 514,
-                        "property_name": "Clothing sizes",
-                        "value_ids": [100],
-                        "values": ["S"],
-                    },
-                ],
-                "offerings": [{"offering_id": 1, "quantity": 999, "is_enabled": True}],
-            }
-        ]
+    def value(property_id: int, name: str, value_id: int, said: str) -> dict[str, Any]:
+        return {
+            "property_id": property_id,
+            "property_name": name,
+            "value_ids": [value_id],
+            "values": [said],
+        }
+
+    product = {
+        "product_id": 1,
+        "sku": "auto-1",
+        "property_values": [
+            value(513, "Comfort Colors® Colors", 50135267836, "Black"),
+            value(514, "Clothing sizes", 100, "S"),
+        ],
+        "offerings": [{"offering_id": 1, "quantity": 999, "is_enabled": True}],
     }
 
-    inventory = _client(Recorder(payload)).get_listing_inventory(LISTING_ID)
+    inventory = _client(Recorder({"products": [product]})).get_listing_inventory(LISTING_ID)
 
     colour = next(p for p in inventory.products[0].property_values if p.property_id == 513)
     assert (colour.value_ids, colour.values) == ((50135267836,), ("Black",))
 
 
-# --------------------------------------------------------- variation images
-
-LINK = {"property_id": 513, "value_id": 50135267836, "image_id": 8503331196}
+# -------------------------------------------------------------------- writes
 
 
-def test_update_variation_images_posts_the_triples_to_the_shop_scoped_path() -> None:
-    seen = Recorder(_results())
+def test_a_shop_section_is_created_with_etsys_form_body() -> None:
+    seen = Recorder({"shop_section_id": 44, "title": "Trail Gear"})
 
-    _client(seen).update_variation_images(SHOP_ID, LISTING_ID, [VariationImageLink(**LINK)])
+    section = _client(seen).create_shop_section(SHOP_ID, "Trail Gear")
 
-    assert (seen.method, seen.path) == (
-        "POST",
-        f"{SHOP}/listings/{LISTING_ID}/variation-images",
-    )
-    assert seen.body["variation_images"] == [LINK]
+    assert seen.sent == [("POST", f"{SHOP}/sections")]
+    assert seen.content_type.startswith("application/x-www-form-urlencoded")
+    assert seen.last.content == b"title=Trail+Gear"
+    assert (section.shop_section_id, section.title) == (44, "Trail Gear")
 
 
-def test_an_empty_list_clears_the_links() -> None:
+@pytest.mark.parametrize(
+    ("patch", "sent"),
+    [
+        ({"title": "New title"}, {"title": "New title"}),
+        # The sharp edge, measured: repeated `image_ids` keys answer `200` and destroy
+        # every image but one. Comma-separated is the only safe encoding.
+        ({"image_ids": [111, 222, 333]}, {"image_ids": "111,222,333"}),
+    ],
+)
+def test_update_patches_the_shop_scoped_path_with_only_what_changed(
+    patch: dict[str, Any], sent: dict[str, Any]
+) -> None:
+    seen = Recorder(LISTING_PAYLOAD)
+
+    listing = _client(seen).update_listing(SHOP_ID, LISTING_ID, patch)
+
+    assert seen.sent == [("PATCH", f"{SHOP}/listings/{LISTING_ID}")]
+    assert seen.body == sent
+    assert listing.listing_id == LISTING_ID
+
+
+@pytest.mark.parametrize("links", [[LINK], []])
+def test_update_variation_images_posts_the_triples_or_clears_them(links: list[dict]) -> None:
     """Measured: an empty array is a `200` that clears every link, not a
     no-op. Turning the feature off is a write."""
     seen = Recorder(_results())
 
-    _client(seen).update_variation_images(SHOP_ID, LISTING_ID, [])
-
-    assert seen.body["variation_images"] == []
-
-
-def test_get_listing_variation_images_reads_the_value_string_back() -> None:
-    """The read carries the value string alongside each id, so
-    `value_id -> value -> slug` comes free with it -- the inventory read is
-    needed only to build a link, never to compare one.
-
-    The path is asserted here and not only in the write's test: this read is
-    shop-scoped, unlike every other read in this client, and the version that
-    left `shop_id` out 404'd for every listing while looking exactly like
-    "no links yet".
-    """
-    seen = Recorder(_results({**LINK, "value": "Black"}))
-
-    links = _client(seen).get_listing_variation_images(SHOP_ID, LISTING_ID)
-
-    assert (seen.method, seen.path) == ("GET", f"{SHOP}/listings/{LISTING_ID}/variation-images")
-    assert links[0].value == "Black"
-    assert links[0].image_id == 8503331196
-
-
-def test_a_listing_with_no_links_reads_as_an_empty_count() -> None:
-    """Measured on the shop-scoped path: a listing that has never had
-    `updateVariationImages` called on it answers `200` with `count: 0`, the
-    same envelope as every other list read here. The unscoped path's blanket
-    `404` was once mistaken for this state, which is why it is pinned."""
-    assert _client(Recorder(_results())).get_listing_variation_images(SHOP_ID, LISTING_ID) == []
-
-
-def test_a_missing_listing_raises_rather_than_reading_as_no_links() -> None:
-    """The other half of the same fix: with the path correct, a `404` is the
-    listing being gone, and flattening it to `[]` would report a deleted
-    listing as one whose swatches simply are not set."""
-    seen = Recorder(httpx.Response(404, json={"error": "Listing not found."}))
-
-    with pytest.raises(EtsyApiError):
-        _client(seen).get_listing_variation_images(SHOP_ID, LISTING_ID)
-
-
-# --------------------------------------------------- shipping profiles & partners
-
-
-def test_shipping_profiles_are_read_from_the_shop_scoped_path() -> None:
-    seen = Recorder(
-        _results(
-            {
-                "shipping_profile_id": 314944410819,
-                "title": "Standard: Monster Digital, T-Shirt",
-                "origin_country_iso": "US",
-            }
-        )
+    _client(seen).update_variation_images(
+        SHOP_ID, LISTING_ID, [VariationImageLink(**link) for link in links]
     )
 
-    profiles = _client(seen).shipping_profiles(SHOP_ID)
-
-    assert seen.path == f"{SHOP}/shipping-profiles"
-    assert profiles[0].title == "Standard: Monster Digital, T-Shirt"
+    assert seen.sent == [("POST", VARIATION_IMAGES)]
+    assert seen.body == {"variation_images": links}
 
 
-def test_production_partners_are_read_from_the_shop_scoped_path() -> None:
-    seen = Recorder(_results(*LISTING_PAYLOAD["production_partners"]))
-
-    partners = _client(seen).production_partners(SHOP_ID)
-
-    assert seen.path == f"{SHOP}/production-partners"
-    assert partners[0].partner_name == "The Print Provider"
-
-
-def test_shop_sections_are_also_reachable_over_the_signed_in_connection() -> None:
-    """Unscoped, and duplicated from `EtsyShopClient` on purpose: the run
-    context that resolves a listing carries only `EtsyListingClient`
-    (decision 2), not a second client just to reach two unscoped reads over
-    the same transport."""
-    seen = Recorder(_results({"shop_section_id": 44, "title": "Retro Tees"}))
-
-    sections = _client(seen).shop_sections(SHOP_ID)
-
-    assert seen.path == f"{SHOP}/sections"
-    assert sections[0].title == "Retro Tees"
-
-
-def test_return_policies_are_also_reachable_over_the_signed_in_connection() -> None:
-    seen = Recorder(
-        _results(
+@pytest.mark.parametrize(
+    ("changes", "form"),
+    [
+        ({"alt_text": "Black, flat lay"}, {"rank": "1", "alt_text": "Black, flat lay"}),
+        # Measured: `overwrite: true` at rank 1 against three existing images leaves the
+        # count and the other ranks untouched, minting a new id at rank 1.
+        (
+            {"overwrite": True, "listing_image_id": 8503331196},
             {
-                "return_policy_id": 1513785862328,
-                "accepts_returns": True,
-                "accepts_exchanges": True,
-                "return_deadline": 30,
-            }
-        )
-    )
+                "rank": "1",
+                "alt_text": "",
+                "overwrite": "true",
+                "listing_image_id": "8503331196",
+            },
+        ),
+    ],
+    ids=["a new image", "in place of another"],
+)
+def test_an_image_upload_is_multipart_with_its_rank_and_alt_text(
+    changes: dict[str, Any], form: dict[str, str]
+) -> None:
+    seen = Recorder(httpx.Response(201, json={"listing_image_id": 8503578806, "rank": 1}))
+    upload = ImageUpload(file_name="flat-lay-black.png", contents=b"\x89PNG", rank=1, **changes)
 
-    policies = _client(seen).return_policies(SHOP_ID)
+    image = _client(seen).upload_listing_image(SHOP_ID, LISTING_ID, upload)
 
-    assert seen.path == f"{SHOP}/policies/return"
-    assert policies[0].describe() == "returns and exchanges within 30 days"
+    assert seen.sent == [("POST", f"{SHOP}/listings/{LISTING_ID}/images")]
+    assert seen.content_type.startswith("multipart/form-data")
+    assert seen.body == form
+    assert seen.files["image"][0::2] == ("flat-lay-black.png", b"\x89PNG")
+    assert image.listing_image_id == 8503578806
 
 
 # ------------------------------------------------------------------ videos
@@ -450,19 +342,28 @@ VIDEO_PAYLOAD = recorded("etsy-video")
 VIDEO_CREATED = httpx.Response(201, json=VIDEO_PAYLOAD)
 VIDEOS = f"{SHOP}/listings/{LISTING_ID}/videos"
 
+IMAGE_URL = "https://i.etsystatic.com/12345678/r/il/abcdef/1/il_570xN.8503331196.jpg"
+
 MAX_VIDEOS = "The listing already has the maximum number of videos allowed."
 
 
 def test_images_and_videos_are_composed_into_one_includes_param() -> None:
     """Two `includes` keys would leave Etsy to pick one; the client joins
     them into the single comma-separated value the recon read with."""
+    image = {"listing_image_id": 8503331196, "rank": 1, "url_570xN": IMAGE_URL}
+    images = [image, {"listing_image_id": 8503331086, "rank": 2, "alt_text": ""}]
     videos = [VIDEO_PAYLOAD, {**VIDEO_PAYLOAD, "video_id": 1, "video_state": "inactive"}]
-    seen = Recorder({**LISTING_PAYLOAD, "images": [], "videos": videos})
+    seen = Recorder({**LISTING_PAYLOAD, "images": images, "videos": videos})
 
     listing = _client(seen).get_listing(LISTING_ID, include_images=True, include_videos=True)
 
     assert seen.params.get_list("includes") == ["Images,Videos"]
     assert listing is not None
+    # ADR-0038: the deploy review's "On Etsy now" column reads the URL for a draft.
+    assert [(i.listing_image_id, i.rank, i.url_570xN) for i in listing.images] == [
+        (8503331196, 1, IMAGE_URL),
+        (8503331086, 2, None),
+    ]
     assert [(v.video_id, v.video_state) for v in listing.videos] == [
         (844256454, "active"),
         (1, "inactive"),
@@ -473,20 +374,13 @@ def test_images_and_videos_are_composed_into_one_includes_param() -> None:
     assert video.video_url == VIDEO_PAYLOAD["video_url"]
 
 
-def test_videos_alone_asks_for_videos_alone() -> None:
-    seen = Recorder({**LISTING_PAYLOAD, "videos": [VIDEO_PAYLOAD]})
+@pytest.mark.parametrize("kind", ["images", "videos"])
+def test_one_kind_of_media_is_asked_for_alone(kind: str) -> None:
+    seen = Recorder(LISTING_PAYLOAD)
 
-    _client(seen).get_listing(LISTING_ID, include_videos=True)
+    _client(seen).get_listing(LISTING_ID, **{f"include_{kind}": True})
 
-    assert seen.params.get_list("includes") == ["Videos"]
-
-
-def test_videos_is_null_when_not_requested_and_reads_as_empty() -> None:
-    """The same `null`-not-omitted shape `images` has, for the same reason."""
-    listing = _client(Recorder({**LISTING_PAYLOAD, "videos": None})).get_listing(LISTING_ID)
-
-    assert listing is not None
-    assert listing.videos == ()
+    assert seen.params.get_list("includes") == [kind.title()]
 
 
 def test_a_video_upload_is_multipart_with_the_multi_video_flag() -> None:
@@ -544,21 +438,16 @@ def test_a_video_is_re_attached_by_id_with_the_multi_video_flag_and_no_file() ->
 def test_a_video_is_deleted_from_the_shop_scoped_path() -> None:
     seen = Recorder(httpx.Response(204))
 
-    result = _client(seen).delete_listing_video(SHOP_ID, LISTING_ID, 844256464)
+    _client(seen).delete_listing_video(SHOP_ID, LISTING_ID, 844256464)
 
-    assert (seen.method, seen.path) == ("DELETE", f"{VIDEOS}/844256464")
-    assert result is None
-
-
-def _refusing(status: int, error: str) -> Recorder:
-    return Recorder(httpx.Response(status, json={"error": error}))
+    assert seen.sent == [("DELETE", f"{VIDEOS}/844256464")]
 
 
-def _upload(client: HttpEtsyListingClient) -> None:
+def _upload(client: EtsyListingClient) -> None:
     client.upload_listing_video(SHOP_ID, LISTING_ID, file_name="a.mp4", contents=b"x")
 
 
-def _attach(client: HttpEtsyListingClient) -> None:
+def _attach(client: EtsyListingClient) -> None:
     client.attach_listing_video(SHOP_ID, LISTING_ID, 844256454)
 
 
@@ -576,10 +465,8 @@ def test_the_daily_budget_400_is_reworded_into_what_it_is(send) -> None:
     assert isinstance(caught.value, UserFacingError), "one listing reported, not a batch ended"
     assert isinstance(caught.value, EtsyApiError)
     assert caught.value.status_code == 400
-    message = str(caught.value)
-    assert "10" in message
-    assert "24 hours" in message
-    assert "per listing" in message
+    for words in ("10", "24 hours", "per listing"):
+        assert words in str(caught.value)
     assert seen.calls == 1
 
 

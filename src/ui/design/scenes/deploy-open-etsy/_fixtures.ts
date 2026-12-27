@@ -31,8 +31,8 @@ export const plan = {
 const t0 = 1_700_000_000_000;
 const ran = (start: number, seconds: number): StageRuntimeStatus => ({
   kind: "applied",
-  startedAt: t0 + start * 1000,
-  finishedAt: t0 + (start + seconds) * 1000,
+  started_at: new Date(t0 + start * 1000).toISOString(),
+  finished_at: new Date(t0 + (start + seconds) * 1000).toISOString(),
 });
 
 export const stageRuntime: Record<string, StageRuntimeStatus> = {

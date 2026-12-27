@@ -40,10 +40,7 @@ def save_style_reference(workspace: Workspace, listing: str, payload: bytes) -> 
 
 
 def _named(workspace: Workspace, listing: str) -> Path | None:
-    try:
-        custom = workspace.load_listing(listing).custom
-    except (OSError, ValueError):
-        return None
+    custom = workspace.custom_if_readable(listing)
     return style_reference_file(workspace, listing, custom)
 
 

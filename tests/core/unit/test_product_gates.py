@@ -8,39 +8,34 @@ The garment-change refusal used to live here too. It reads the product stage's
 own applied document, so it moved beside it -- see
 tests/core/unit/test_product_document.py.
 
-A gate *returns* its refusal rather than raising it. That is what lets `plan`
-report the blocked stage alongside everything else the run would do, instead
-of dying on the first one -- so these tests read the refusal as a value, and
-the message is the whole of what they check.
+A stage raises its refusal and `plan` reports it as that stage's blocked entry,
+alongside everything else the run would do. The message is the whole of what
+these tests check.
 
-`gates.py` is now the stage's adapter over `config/listing_validation.py`,
-which owns the rules themselves. The last group here is what the seam is for:
-a gate and the editor's issues banner must refuse on exactly the same inputs,
-with exactly the same words.
+`config/listing_validation.py` owns the rules themselves, for a stage and for
+the editor's issues banner alike.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import pytest
 from PIL import Image
 
 from etsy_listings.core.config import DescriptionConfig, EtsyListingConfig
-from etsy_listings.core.config import listing_validation as rules
 from etsy_listings.core.config.garment_profile import BlueprintRef, GarmentProfile, PrintArea
-from etsy_listings.core.config.media import ProbeFailure, VideoFacts
-from etsy_listings.core.engine.stage import Blocked
-from etsy_listings.core.engine.stages import gates
-from etsy_listings.core.engine.stages.gates import (
+from etsy_listings.core.config.listing_validation import (
+    Issue,
     check_copy_is_concrete,
     check_design_resolution,
     check_garment_profile_chosen,
     check_videos,
-    concrete_description,
 )
+from etsy_listings.core.config.media import ProbeFailure, VideoFacts
+from etsy_listings.core.engine.stage import StageBlockedError
+from etsy_listings.core.engine.stages.gates import concrete_description, refuse
 from etsy_listings.core.workspace.common_copy import CommonCopyError
 
 PROFILE = GarmentProfile(
@@ -62,7 +57,8 @@ def test_description_loading_errors_are_stage_refusals():
     def compose(description):
         raise CommonCopyError("body file is missing")
 
-    assert concrete_description(config, compose) == Blocked("body file is missing")
+    with pytest.raises(StageBlockedError, match=r"^body file is missing$"):
+        concrete_description(config, compose)
 
 
 def _design(tmp_path: Path, size: tuple[int, int], mode: str = "RGBA") -> Path:
@@ -71,38 +67,39 @@ def _design(tmp_path: Path, size: tuple[int, int], mode: str = "RGBA") -> Path:
     return path
 
 
-def _refusal(blocked: Blocked | None) -> str:
+def _refusal(issues: list[Issue]) -> str:
     """The message of a refusal that must have happened."""
-    assert blocked is not None, "expected the gate to refuse"
-    return blocked.message
+    with pytest.raises(StageBlockedError) as refused:
+        refuse(issues)
+    return str(refused.value)
 
 
 # ------------------------------------------------- design resolution
 
 
 def test_a_design_at_the_print_area_passes(tmp_path: Path) -> None:
-    assert check_design_resolution(_design(tmp_path, (420, 480)), PROFILE) is None
+    refuse(check_design_resolution(_design(tmp_path, (420, 480)), PROFILE))
 
 
 def test_a_design_exactly_at_the_ninety_percent_floor_passes(tmp_path: Path) -> None:
-    assert check_design_resolution(_design(tmp_path, (378, 432)), PROFILE) is None
+    refuse(check_design_resolution(_design(tmp_path, (378, 432)), PROFILE))
 
 
 def test_the_workspace_s_real_design_passes_the_real_print_area(tmp_path: Path) -> None:
     """The workspace's own 4000x4800 file against a 4200x4800 area -- 4.8%
     short, invisible in print. A gate that rejects it is a gate that gets
     switched off. Kept at full size as the representative real-scale case."""
-    assert check_design_resolution(_design(tmp_path, (4000, 4800)), FULL_PROFILE) is None
+    refuse(check_design_resolution(_design(tmp_path, (4000, 4800)), FULL_PROFILE))
 
 
 def test_a_design_larger_than_the_print_area_passes(tmp_path: Path) -> None:
     """The rule is a floor, not a target: extra pixels cost nothing."""
-    assert check_design_resolution(_design(tmp_path, (840, 960)), PROFILE) is None
+    refuse(check_design_resolution(_design(tmp_path, (840, 960)), PROFILE))
 
 
 @pytest.mark.parametrize("size", [(377, 480), (420, 431), (120, 140)])
 def test_a_design_short_on_either_axis_is_refused(tmp_path: Path, size) -> None:
-    assert check_design_resolution(_design(tmp_path, size), PROFILE) is not None
+    assert _refusal(check_design_resolution(_design(tmp_path, size), PROFILE))
 
 
 def test_the_refusal_names_the_size_it_wanted(tmp_path: Path) -> None:
@@ -140,7 +137,7 @@ def test_a_file_that_is_not_an_image_is_refused(tmp_path: Path) -> None:
 
 
 def test_real_copy_passes() -> None:
-    assert check_copy_is_concrete(title="Take A Hike Tee", lead="A retro sunset.") is None
+    refuse(check_copy_is_concrete(title="Take A Hike Tee", lead="A retro sunset."))
 
 
 @pytest.mark.parametrize("title", ["", "   "])
@@ -192,7 +189,7 @@ def test_a_refusal_leads_with_the_consequence_and_follows_with_the_remedy(
 
 
 def test_a_chosen_garment_profile_passes() -> None:
-    assert check_garment_profile_chosen("comfort-colors-1717") is None
+    refuse(check_garment_profile_chosen("comfort-colors-1717"))
 
 
 @pytest.mark.parametrize("name", ["", "   "])
@@ -201,62 +198,9 @@ def test_no_garment_profile_is_refused_rather_than_raised(name: str) -> None:
     price source, so an unfilled `garment_profile:` is an ordinary state on
     disk. Loading one goes through `_segment`, which raises `InvalidNameError`
     -- a plain ValueError that would unwind the stage walk and take a whole
-    `--all` batch down with it. Refused here instead, as a `Blocked` like any
+    `--all` batch down with it. Refused here instead, like any
     other."""
     assert "garment_profile" in _refusal(check_garment_profile_chosen(name))
-
-
-# ------------------------------------------- one rule, two readers (the seam)
-
-SEAM = [
-    *(
-        pytest.param("check_garment_profile_chosen", (name,), {}, id=f"garment-profile-{name!r}")
-        for name in ["", "   ", "comfort-colors-1717"]
-    ),
-    *(
-        pytest.param(
-            "check_copy_is_concrete", (), {"title": t, "lead": "A retro sunset."}, id=f"copy-{t!r}"
-        )
-        for t in ["   ", "Take A Hike Tee"]
-    ),
-    *(
-        pytest.param(
-            "check_lifecycle_verb", (verb,), {"published": published}, id=f"{verb}-{published}"
-        )
-        for verb, published in [
-            ("deleted", True),
-            ("retired", False),
-            ("deleted", False),
-            (None, True),
-        ]
-    ),
-    *(
-        pytest.param("check_listing_yaml_present", (), {"present": present}, id=f"yaml-{present}")
-        for present in [True, False]
-    ),
-    *(
-        pytest.param("check_design_resolution", (size,), {}, id=f"design-{size}")
-        for size in [(120, 140), (420, 480)]
-    ),
-]
-
-
-@pytest.mark.parametrize(("rule", "args", "kwargs"), SEAM)
-def test_a_gate_agrees_with_the_banner(
-    tmp_path: Path, rule: str, args: tuple[Any, ...], kwargs: dict[str, Any]
-) -> None:
-    """The reason these are one rule and one adapter, rather than two modules with a copy
-    of it each: the engine used to accept `" "` as a garment profile while the editor
-    refused it, so one file on disk got two answers. This is the assertion that would have
-    caught it."""
-    if rule == "check_design_resolution":
-        args = (_design(tmp_path, args[0]), PROFILE)
-    gate = getattr(gates, rule)(*args, **kwargs)
-    banner = getattr(rules, rule)(*args, **kwargs)
-
-    assert (gate is None) == (banner == [])
-    if gate is not None:
-        assert gate.message == banner[0].message
 
 
 SILENT_CLIP = VideoFacts(
@@ -266,15 +210,15 @@ SILENT_CLIP = VideoFacts(
 
 def test_a_video_gate_refuses_what_the_banner_blocks() -> None:
     videos = {"./close-up.mov": ProbeFailure("has no video stream")}
-    assert _refusal(check_videos(videos)) == rules.check_videos(videos)[0].message
+    assert _refusal(check_videos(videos)) == check_videos(videos)[0].message
 
 
 def test_a_video_s_audio_note_never_refuses_a_stage() -> None:
     """ADR-0045: Etsy strips the sound, which is worth telling a seller and no
     reason to stop a deploy."""
     videos = {"common-media/size-guide.mp4": replace(SILENT_CLIP, has_audio=True)}
-    assert [i.severity for i in rules.check_videos(videos)] == ["info"]
-    assert check_videos(videos) is None
+    assert [i.severity for i in check_videos(videos)] == ["info"]
+    refuse(check_videos(videos))
 
 
 def test_a_video_gate_skips_a_note_to_refuse_on_the_block_after_it() -> None:

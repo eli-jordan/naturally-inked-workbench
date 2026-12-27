@@ -21,7 +21,6 @@ from etsy_listings.core.follow_ups.progress import progress
 from etsy_listings.core.follow_ups.replies import replies
 from etsy_listings.core.orders.store import OrderStore
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import from_object
 from etsy_listings.server.api.simulator import Mode, simulator_controls
 
@@ -38,7 +37,6 @@ _JOBS: Final[dict[Action, tuple[str, ...]]] = {
     "cancel": (RECEIPTS_JOB, PRINT_FILES_JOB, FOLLOW_UPS_JOB),
     "skip-wait": (),
 }
-_REFUSED: Final = {404: "Not a simulator, or no such order", 422: "Refused, with the reason"}
 
 
 class SimAction(BaseModel):
@@ -98,13 +96,13 @@ def follow_up_status(request: Request, receipt: int, now: datetime) -> SimFollow
     return SimFollowUp(label=shown.label, next=shown.next)
 
 
-@router.get("/{receipt}", responses=refusals(_REFUSED))
+@router.get("/{receipt}")
 def get_controls(request: Request, receipt: int, _mode: Mode) -> SimOrderControls:
     """What the tester can do to the order now."""
     return order_controls_for(request, receipt)
 
 
-@router.post("/{receipt}/{action}", responses=refusals(_REFUSED))
+@router.post("/{receipt}/{action}")
 async def act(
     request: Request,
     receipt: int,

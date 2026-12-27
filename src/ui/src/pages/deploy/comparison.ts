@@ -8,28 +8,18 @@ import {
   type StagePlanDTO,
 } from "../../types";
 
-export type ImpactTag =
-  "Images" | "Videos" | "Title" | "Description" | "Prices" | "Colours" | "Tags" | "Materials";
-
-export interface TextBlock {
-  before: string | null;
-  after: string;
+/** What Etsy shows of one field now, and what it shows after apply. */
+export interface FieldBlock<Before, After = Before> {
+  before: Before;
+  after: After;
   changed: boolean;
 }
 
-export interface StringListBlock {
-  before: string[];
-  after: string[];
+export type TextBlock = FieldBlock<string | null, string>;
+
+export interface StringListBlock extends FieldBlock<string[]> {
   added: string[];
   removed: string[];
-  changed: boolean;
-}
-
-export interface ColoursBlock {
-  before: string[];
-  after: string[];
-  added: string[];
-  changed: boolean;
 }
 
 export interface PriceRange {
@@ -37,11 +27,7 @@ export interface PriceRange {
   max: string;
 }
 
-export interface PriceBlock {
-  before: PriceRange | null;
-  after: PriceRange | null;
-  changed: boolean;
-}
+export type PriceBlock = FieldBlock<PriceRange | null>;
 
 export type ImageBadge = "new" | "moved" | "removed" | null;
 
@@ -63,11 +49,7 @@ export interface BeforeImageTile {
   reRendered: boolean;
 }
 
-export interface ImagesBlock {
-  before: BeforeImageTile[];
-  after: AfterImageTile[];
-  changed: boolean;
-}
+export type ImagesBlock = FieldBlock<BeforeImageTile[], AfterImageTile[]>;
 
 export interface AfterVideoTile {
   ref: string;
@@ -84,11 +66,7 @@ export interface BeforeVideoTile {
   badge: "removed" | null;
 }
 
-export interface VideosBlock {
-  before: BeforeVideoTile[];
-  after: AfterVideoTile[];
-  changed: boolean;
-}
+export type VideosBlock = FieldBlock<BeforeVideoTile[], AfterVideoTile[]>;
 
 export interface PriceRow {
   size: string;
@@ -112,18 +90,21 @@ export interface DriftedField {
   placement?: { designKey: string; values: Record<string, number> };
 }
 
-export interface Comparison {
+interface FieldBlocks {
+  images: ImagesBlock | null;
+  videos: VideosBlock | null;
+  title: TextBlock | null;
+  description: TextBlock | null;
+  price: PriceBlock | null;
+  colours: StringListBlock | null;
+  tags: StringListBlock | null;
+  materials: StringListBlock | null;
+}
+
+export interface Comparison extends FieldBlocks {
   impacts: ImpactTag[];
   drifted: DriftedField[];
   hasEtsyListing: boolean;
-  title: TextBlock | null;
-  description: TextBlock | null;
-  tags: StringListBlock | null;
-  materials: StringListBlock | null;
-  colours: ColoursBlock | null;
-  price: PriceBlock | null;
-  images: ImagesBlock | null;
-  videos: VideosBlock | null;
   priceRows: PriceRow[];
   belowCost: BelowCostRow[];
 }
@@ -169,24 +150,33 @@ function priceRange(rows: readonly { price: string }[]): PriceRange | null {
   return { min: min.price, max: max.price };
 }
 
-function buildTitle(stagePlan: StagePlanFor<"etsy_listing"> | undefined): TextBlock | null {
+function buildText(
+  stagePlan: StagePlanFor<"etsy_listing"> | undefined,
+  field: "title" | "description",
+): TextBlock | null {
   const snapshot = stagePlan?.snapshot;
   if (!snapshot) return null;
   return {
-    before: snapshot.live?.title ?? null,
-    after: snapshot.desired.title ?? "",
-    changed: findChange(stagePlan, (c) => c.kind === "field" && c.path === "title") !== undefined,
+    before: snapshot.live?.[field] ?? null,
+    after: snapshot.desired[field] ?? "",
+    changed: findChange(stagePlan, (c) => c.kind === "field" && c.path === field) !== undefined,
   };
 }
 
-function buildDescription(stagePlan: StagePlanFor<"etsy_listing"> | undefined): TextBlock | null {
-  const snapshot = stagePlan?.snapshot;
-  if (!snapshot) return null;
+function listBlock(
+  stagePlan: StagePlanDTO | undefined,
+  path: string,
+  before: string[],
+  after: string[],
+): StringListBlock {
+  const change = findChange(stagePlan, (c) => c.kind === "list" && c.path === path);
+  const { added, removed } = change?.kind === "list" ? change : { added: [], removed: [] };
   return {
-    before: snapshot.live?.description ?? null,
-    after: snapshot.desired.description ?? "",
-    changed:
-      findChange(stagePlan, (c) => c.kind === "field" && c.path === "description") !== undefined,
+    before,
+    after,
+    added: asStrings(added),
+    removed: asStrings(removed),
+    changed: change !== undefined,
   };
 }
 
@@ -196,28 +186,17 @@ function buildStringList(
 ): StringListBlock | null {
   const snapshot = stagePlan?.snapshot;
   if (!snapshot) return null;
-  const change = findChange(stagePlan, (c) => c.kind === "list" && c.path === field);
-  return {
-    before: snapshot.live?.[field] ?? [],
-    after: snapshot.desired[field],
-    added: change && change.kind === "list" ? asStrings(change.added) : [],
-    removed: change && change.kind === "list" ? asStrings(change.removed) : [],
-    changed: change !== undefined,
-  };
+  return listBlock(stagePlan, field, snapshot.live?.[field] ?? [], snapshot.desired[field]);
 }
 
 function buildColours(
   stagePlan: StagePlanFor<"printify_product"> | undefined,
-): ColoursBlock | null {
+): StringListBlock | null {
   const snapshot = stagePlan?.snapshot;
   if (!snapshot) return null;
-  const change = findChange(stagePlan, (c) => c.kind === "list" && c.path === "colors");
-  return {
-    before: [...new Set(snapshot.live.map((v) => v.colour))].sort(),
-    after: [...new Set(snapshot.desired.map((v) => v.colour))].sort(),
-    added: change && change.kind === "list" ? asStrings(change.added) : [],
-    changed: change !== undefined,
-  };
+  const colours = (variants: readonly { colour: string }[]) =>
+    [...new Set(variants.map((variant) => variant.colour))].sort();
+  return listBlock(stagePlan, "colors", colours(snapshot.live), colours(snapshot.desired));
 }
 
 function buildPrice(stagePlan: StagePlanFor<"printify_product"> | undefined): PriceBlock | null {
@@ -434,70 +413,48 @@ function buildDrifted(plan: PlanDTO): DriftedField[] {
   });
 }
 
-function impactsFor(
-  colours: ColoursBlock | null,
-  title: TextBlock | null,
-  description: TextBlock | null,
-  price: PriceBlock | null,
-  tags: StringListBlock | null,
-  materials: StringListBlock | null,
-  images: ImagesBlock | null,
-  videos: VideosBlock | null,
-): ImpactTag[] {
-  const impacts: ImpactTag[] = [];
-  if (images?.changed) impacts.push("Images");
-  if (videos?.changed) impacts.push("Videos");
-  if (title?.changed) impacts.push("Title");
-  if (description?.changed) impacts.push("Description");
-  if (price?.changed) impacts.push("Prices");
-  if (colours?.changed) impacts.push("Colours");
-  if (tags?.changed) impacts.push("Tags");
-  if (materials?.changed) impacts.push("Materials");
-  return impacts;
+/** What the plan says it changes, in the order the drawer lists it. */
+const IMPACTS = [
+  ["images", "Images"],
+  ["videos", "Videos"],
+  ["title", "Title"],
+  ["description", "Description"],
+  ["price", "Prices"],
+  ["colours", "Colours"],
+  ["tags", "Tags"],
+  ["materials", "Materials"],
+] as const;
+type ImpactTag = (typeof IMPACTS)[number][1];
+
+/** Text edited on Etsy counts as changed too: apply writes over it. */
+function impactsOf(blocks: FieldBlocks, drifted: DriftedField[]): ImpactTag[] {
+  const overwrites = (key: string) => drifted.some((d) => d.expandable && d.key === `etsy:${key}`);
+  return IMPACTS.filter(([key]) => {
+    const block = blocks[key];
+    return block !== null && (block.changed || overwrites(key));
+  }).map(([, label]) => label);
 }
 
 export function buildComparison(plan: PlanDTO): Comparison {
   const productPlan = findStage(plan, "printify_product");
-  const publishPlan = findStage(plan, "publish");
   const etsyListingPlan = findStage(plan, "etsy_listing");
-  const etsyMediaPlan = findStage(plan, "etsy_media");
-
-  const belowCost: BelowCostRow[] = publishPlan?.snapshot?.below_cost ?? [];
-
-  const title = buildTitle(etsyListingPlan);
-  const description = buildDescription(etsyListingPlan);
-  const tags = buildStringList(etsyListingPlan, "tags");
-  const materials = buildStringList(etsyListingPlan, "materials");
-  const colours = buildColours(productPlan);
-  const price = buildPrice(productPlan);
-  const images = buildImages(etsyMediaPlan);
-  const videos = buildVideos(findStage(plan, "etsy_videos"));
+  const belowCost = findStage(plan, "publish")?.snapshot?.below_cost ?? [];
   const drifted = buildDrifted(plan);
-
-  const orDrifted = <Block extends { changed: boolean }>(block: Block | null, key: string) =>
-    block && { ...block, changed: block.changed || drifted.some((d) => d.key === key) };
-
+  const blocks: FieldBlocks = {
+    images: buildImages(findStage(plan, "etsy_media")),
+    videos: buildVideos(findStage(plan, "etsy_videos")),
+    title: buildText(etsyListingPlan, "title"),
+    description: buildText(etsyListingPlan, "description"),
+    price: buildPrice(productPlan),
+    colours: buildColours(productPlan),
+    tags: buildStringList(etsyListingPlan, "tags"),
+    materials: buildStringList(etsyListingPlan, "materials"),
+  };
   return {
-    impacts: impactsFor(
-      colours,
-      orDrifted(title, "etsy:title"),
-      orDrifted(description, "etsy:description"),
-      price,
-      tags,
-      materials,
-      images,
-      videos,
-    ),
+    ...blocks,
+    impacts: impactsOf(blocks, drifted),
     drifted,
     hasEtsyListing: plan.etsy_listing_id !== null,
-    title,
-    description,
-    tags,
-    materials,
-    colours,
-    price,
-    images,
-    videos,
     priceRows: buildPriceRows(productPlan, belowCost),
     belowCost,
   };

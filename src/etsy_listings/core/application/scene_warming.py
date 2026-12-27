@@ -15,8 +15,7 @@ from etsy_listings.core.application.scene_previews import (
     DISK_IMAGES,
     RenderedScene,
     SceneLayers,
-    remembered_scene,
-    saved_scene,
+    full_scene,
 )
 from etsy_listings.core.application.worker import Worker
 from etsy_listings.core.clock import utc_now
@@ -55,16 +54,10 @@ def gallery_scenes(workspace: Workspace, name: str) -> list[SceneId]:
 
 def warm_scene(
     workspace: Workspace, name: str, template: str, colour: str | None, sample: SampleChoice | None
-) -> RenderedScene | None:
+) -> RenderedScene:
     listing = listing_scenes(workspace, name)
-    picture = saved_scene(
-        workspace,
-        template,
-        SceneLayers(colour, listing.artwork(sample), listing.boxes(template)),
-        size="full",
-        images=DISK_IMAGES,
-    )
-    return picture if isinstance(picture, RenderedScene) else None
+    layers = SceneLayers(colour, listing.artwork(sample), listing.boxes(template))
+    return full_scene(workspace, template, layers, images=DISK_IMAGES, remembered=False).render()
 
 
 def order_versions(workspace: Workspace, receipt: int) -> list[str]:
@@ -101,7 +94,7 @@ def warm_version(workspace: Workspace, receipt: int, version: str) -> None:
     """The version's mockup at full size, stored under the identity previews look up."""
     scene = version_scene(workspace, receipt, version)
     if scene is not None:
-        remembered_scene(workspace, *scene, images=DISK_IMAGES)
+        full_scene(workspace, *scene, images=DISK_IMAGES, remembered=True).render()
 
 
 def orders_waiting(workspace: Workspace) -> list[int]:

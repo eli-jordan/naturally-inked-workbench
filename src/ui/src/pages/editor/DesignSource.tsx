@@ -6,19 +6,15 @@ import { type ReactNode, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ZoomImage } from "../../components/ZoomImage";
 import { Segmented } from "../../components/ui/Segmented";
-import { KICKER, PANEL } from "../../phone/GlassDetail";
+import { PANEL } from "../../phone/GlassDetail";
 import { useIsPhone } from "../../phone/usePhone";
 import type { ListingDetail } from "../../types";
 import { questionCount, sampleCount, type SetupCounts } from "./perOrder";
 import { CARD, ROW_NAME, ROW_TITLE } from "./designRow";
 
-const OPT =
-  "inline-flex items-center gap-[6px] px-[14px] py-[7px] [border:0] [font:500_14px_var(--font-body)] [&+&]:[border-left:1px_solid_var(--color-divider)] focus-visible:[outline:2px_solid_var(--color-accent)] focus-visible:outline-offset-[-2px]";
-const OPT_ON = `${OPT} cursor-default text-[#fff] [background:var(--color-accent)]`;
-const OPT_OFF = `${OPT} cursor-pointer text-text [background:transparent] hover:not-disabled:[background:var(--color-accent-100)] disabled:cursor-not-allowed disabled:text-ink-faint`;
 const THUMB =
   "flex h-[64px] w-[64px] flex-none items-center justify-center overflow-hidden rounded-sm [&_img]:h-full [&_img]:w-full [&_img]:object-cover";
-const SUMMARY_BUTTON = "btn btn-sm phone:min-h-[44px] phone:flex-[1_0_100%] phone:justify-center";
+const SUMMARY_BUTTON = "btn btn-sm phone:flex-[1_0_100%] phone:justify-center";
 const TODO = "design-source__todo font-semibold text-accent-700";
 
 /**
@@ -39,7 +35,6 @@ export function DesignSource({
   onPick: (kind: ListingDetail["kind"]) => void;
   children: ReactNode;
 }) {
-  const locked = lockReason !== null;
   const phone = useIsPhone();
   // On a phone, designing per order asks first (spec R6, plan PR 6); the desktop switches at
   // once (P1).
@@ -49,58 +44,34 @@ export function DesignSource({
     if (phone && value === "custom") setAsking(true);
     else onPick(value);
   };
-  const option = (value: ListingDetail["kind"], icon: ReactNode, label: string) => {
-    const on = kind === value;
-    return (
-      <button
-        type="button"
-        role="radio"
-        aria-checked={on}
-        disabled={locked && !on}
-        title={locked && !on ? lockReason : undefined}
-        className={on ? OPT_ON : OPT_OFF}
-        onClick={() => pick(value)}
-      >
-        {icon}
-        {label}
-      </button>
+  const source = (value: ListingDetail["kind"], Glyph: typeof ImageIcon, name: string) => {
+    const off = lockReason !== null && kind !== value;
+    const label = phone ? (
+      name
+    ) : (
+      <>
+        <Glyph weight="bold" aria-hidden="true" />
+        {name}
+      </>
     );
+    return { value, label, disabled: off, ...(off && !phone ? { title: lockReason } : {}) };
   };
-  const off = (value: ListingDetail["kind"]) => locked && kind !== value;
   return (
     <section
       className="design-source mb-4 flex flex-col gap-2 pb-3 [border-bottom:1px_solid_var(--color-divider)] [&_.design-select]:mb-0 [&_.design-select]:pb-0 [&_.design-select]:[border-bottom:0]"
       aria-label="Design"
     >
-      {phone ? (
-        // The prototype's quiet tabs (spec C1: the app's own control, drawn soft).
-        <Segmented
-          soft
-          label="Where the design comes from"
-          value={kind}
-          options={[
-            { value: "stock", label: "Design file", disabled: off("stock") },
-            { value: "custom", label: "Designed per order", disabled: off("custom") },
-          ]}
-          onChange={pick}
-          className="flex [&_.seg-opt]:flex-1"
-        />
-      ) : (
-        <div className="flex items-center gap-3">
-          <div
-            className="inline-flex flex-none overflow-hidden rounded-[4px] border border-divider bg-neutral-100"
-            role="radiogroup"
-            aria-label="Where the design comes from"
-          >
-            {option("stock", <ImageIcon weight="bold" aria-hidden="true" />, "One design file")}
-            {option(
-              "custom",
-              <UserFocusIcon weight="bold" aria-hidden="true" />,
-              "Designed per order",
-            )}
-          </div>
-        </div>
-      )}
+      <Segmented
+        soft={phone}
+        label="Where the design comes from"
+        value={kind}
+        options={[
+          source("stock", ImageIcon, phone ? "Design file" : "One design file"),
+          source("custom", UserFocusIcon, "Designed per order"),
+        ]}
+        onChange={pick}
+        className="self-start phone:flex phone:self-auto phone:[&_.seg-opt]:flex-1"
+      />
       {children}
       {asking && (
         <ConfirmDialog
@@ -220,7 +191,7 @@ export function CustomSummary({
           <div className="flex items-center gap-3">
             {thumb}
             <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-              <span className={KICKER}>For every order</span>
+              <span className="eyebrow">For every order</span>
               <b>A design made from the buyer&rsquo;s photo</b>
               <span className="text-sm text-ink-muted">
                 Every order gets its own proof, drawn in this style.

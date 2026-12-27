@@ -26,6 +26,7 @@ from tests.support.batch_review import (
     seed_full_batch,
     seed_review_batch,
 )
+from tests.support.batch_reviewer import Reviewer
 from tests.support.builders import edit_listing, listing_file
 from tests.support.clients import FakeClients
 from tests.support.listings import applied
@@ -47,16 +48,14 @@ def workspace(workspace_root: Path, batch: Batch) -> Workspace:
     return Workspace.discover(root_override=workspace_root)
 
 
-def _review(client: TestClient, batch: Batch) -> dict[str, Any]:
-    response = client.get(f"/api/batches/{batch.id}/review")
-    assert response.status_code == 200, response.text
-    answer: dict[str, Any] = response.json()
-    return answer
+@pytest.fixture
+def review(client: TestClient, batch: Batch) -> Reviewer:
+    return Reviewer(client, batch)
 
 
 @pytest.mark.parametrize("drafting", [2])
 def test_the_listings_come_in_the_batchs_order_without_the_rows_nobody_can_review(
-    client: TestClient, workspace: Workspace, batch: Batch
+    review: Reviewer, workspace: Workspace, batch: Batch
 ) -> None:
     names = [row.name for row in batch.rows]
     batch.rows[4].deleted = True
@@ -64,7 +63,7 @@ def test_the_listings_come_in_the_batchs_order_without_the_rows_nobody_can_revie
     batch.rows[6].creation = "pending"
     BatchStore(workspace).save(batch)
 
-    answer = _review(client, batch)
+    answer = review.read()
 
     assert (answer["id"], answer["label"]) == (batch.id, "Cottage & trail, spring")
     assert answer["listing_template"] == "comfort-tee"
@@ -80,24 +79,14 @@ def test_a_batch_that_does_not_exist_is_not_found(client: TestClient) -> None:
     assert "nothing-here" in response.json()["detail"]
 
 
-def _setup(answer: dict[str, Any], name: str) -> dict[str, dict[str, Any]]:
-    lines = _listing(answer, name)["setup"]
-    return {line["part"]: {k: v for k, v in line.items() if k != "part"} for line in lines}
-
-
 def _facts(part: dict[str, Any]) -> dict[str, str]:
     return {fact["label"]: fact["value"] for fact in part["facts"]}
 
 
-def _listing(answer: dict[str, Any], name: str) -> dict[str, Any]:
-    found: dict[str, Any] = next(one for one in answer["listings"] if one["name"] == name)
-    return found
-
-
 def test_the_setup_says_what_the_batch_chose_and_which_listing_has_something_else(
-    client: TestClient, batch: Batch
+    review: Reviewer,
 ) -> None:
-    answer = _review(client, batch)
+    answer = review.read()
 
     assert {part: (chose["name"], chose["about"]) for part, chose in answer["setup"].items()} == {
         "garment": ("Comfort Colors 1717", None),
@@ -111,20 +100,18 @@ def test_the_setup_says_what_the_batch_chose_and_which_listing_has_something_els
         if line["state"] == "open"
     }
     assert open_parts == {("sourdough-era", "pricing")}
-    pricing = _setup(answer, "sourdough-era")["pricing"]
+    pricing = review.setup("sourdough-era", "pricing")
     assert (pricing["name"], pricing["about"]) == ("Launch sale", "$19.99 to $24.99")
     assert pricing["offer_batch"]
 
 
-def test_each_part_says_its_file_and_what_is_in_it(
-    client: TestClient, workspace_root: Path, batch: Batch
-) -> None:
+def test_each_part_says_its_file_and_what_is_in_it(review: Reviewer, workspace_root: Path) -> None:
     copy = "---\ntitle: Everyday tee\nsummary: Sizing and care\ntargets: [description]\n---\n"
     (workspace_root / DESCRIPTION).write_text(f"{copy}Soft.\n\n  Relaxed fit.\nLast.\nMore.\n")
     prices = {"XL": "24.99 USD", "XXL": "26.99 USD", "XXXL": "26.99 USD"}
     edit_listing(workspace_root, "lake-days", prices=prices, price_overrides=COLOUR_PRICES)
 
-    setup = _setup(_review(client, batch), "lake-days")
+    setup = {line["part"]: line for line in review.listing("lake-days")["setup"]}
 
     assert {part: line["file"] for part, line in setup.items()} == {
         "garment": f"garment-profiles/{GARMENT}.yaml",
@@ -144,93 +131,82 @@ def test_each_part_says_its_file_and_what_is_in_it(
     assert priced["XXL to XXXL"] == "$26.99"
 
 
-def test_what_has_no_file_shows_its_text_and_a_long_one_is_cut(
-    client: TestClient, workspace_root: Path, batch: Batch
+def test_what_has_no_file_goes_by_its_own_name_and_a_long_text_is_cut(
+    review: Reviewer, workspace_root: Path
 ) -> None:
-    text = "It is long. " * 40
-    edit_listing(workspace_root, "lake-days", etsy={"description": {"lead": "Hi", "text": text}})
+    text = {"description": {"lead": "Hi", "text": "It is long. " * 40}}
+    prices = dict.fromkeys(SIZES, "31.50 USD")
+    edit_listing(workspace_root, "lake-days", etsy=text, pricing_plan=None, prices=prices)
     gone = {"description": {"lead": "Hi", "ref": "common-copy/gone.md"}}
     edit_listing(workspace_root, "sourdough-era", etsy=gone)
 
-    answer = _review(client, batch)
-
-    own = _setup(answer, "lake-days")["description"]
-    assert own["file"] is None
+    own = review.setup("lake-days", "description")
+    assert (own["name"], own["file"], own["state"]) == ("Own text", None, "open")
     start = _facts(own)["Starts with"]
     assert start.endswith("…")
     assert len(start) < 200
-    missing = _setup(answer, "sourdough-era")["description"]
+    pricing = review.setup("lake-days", "pricing")
+    assert (pricing["name"], pricing["about"]) == ("Own prices", "$31.50")
+    missing = review.setup("sourdough-era", "description")
     assert (missing["file"], missing["facts"]) == ("common-copy/gone.md", [])
 
 
 def test_changing_the_listing_template_afterwards_changes_nothing(
-    client: TestClient, workspace: Workspace, batch: Batch
+    review: Reviewer, workspace: Workspace
 ) -> None:
-    before = _review(client, batch)
+    before = review.read()
     template = workspace.load_listing_template("comfort-tee")
     changes = {"pricing_plan": SALE_PLAN, "garment_profile": "another", "media": []}
     workspace.write_listing_template("comfort-tee", template.model_copy(update=changes))
 
-    assert _review(client, batch) == before
-
-
-def test_a_listings_own_choices_are_named_as_its_own(
-    client: TestClient, workspace_root: Path, batch: Batch
-) -> None:
-    own = {"etsy": {"description": {"lead": "Hi", "text": "Its own words"}}}
-    prices = dict.fromkeys(SIZES, "31.50 USD")
-    edit_listing(workspace_root, "lake-days", **own, pricing_plan=None, prices=prices)
-
-    setup = _setup(_review(client, batch), "lake-days")
-
-    assert (setup["description"]["name"], setup["description"]["state"]) == ("Own text", "open")
-    assert (setup["pricing"]["name"], setup["pricing"]["about"]) == ("Own prices", "$31.50")
+    assert review.read() == before
 
 
 COLOUR_PRICES = {"crimson": {"S": "25.99 USD"}}
 
 
 @pytest.mark.parametrize(
-    ("own", "name"),
+    ("part", "own", "name"),
     [
-        ({"price_overrides": COLOUR_PRICES}, "Colour prices"),
-        ({"prices": {"M": "25.99 USD"}}, "Own prices"),
-        ({"prices": {"M": "25.99 USD"}, "price_overrides": COLOUR_PRICES}, "Own prices"),
+        ("pricing", {"price_overrides": COLOUR_PRICES}, "Colour prices"),
+        ("pricing", {"prices": {"M": "25.99 USD"}}, "Own prices"),
         (
+            "pricing",
+            {"prices": {"M": "25.99 USD"}, "price_overrides": COLOUR_PRICES},
+            "Own prices",
+        ),
+        (
+            "pricing",
             {"pricing_plan": "pricing-plans/standard-tee-comfort-colors-1717.yaml"},
             "Standard tee comfort colors 1717",
         ),
-        ({"pricing_plan": "pricing-plans/standard_tee.yaml"}, "pricing-plans/standard_tee.yaml"),
+        (
+            "pricing",
+            {"pricing_plan": "pricing-plans/standard_tee.yaml"},
+            "pricing-plans/standard_tee.yaml",
+        ),
+        (
+            "description",
+            {"etsy": {"description": {"lead": "Hi", "ref": "common-copy/everyday_tee.md"}}},
+            "common-copy/everyday_tee.md",
+        ),
     ],
 )
-def test_a_price_that_reads_like_the_batchs_says_what_is_its_own(
-    client: TestClient, workspace_root: Path, batch: Batch, own: dict[str, Any], name: str
+def test_a_choice_that_reads_like_the_batchs_says_what_is_its_own(
+    review: Reviewer, workspace_root: Path, part: str, own: dict[str, Any], name: str
 ) -> None:
     for copy in ("standard-tee-comfort-colors-1717", "standard_tee"):
         shutil.copy(workspace_root / STANDARD_PLAN, workspace_root / f"pricing-plans/{copy}.yaml")
     edit_listing(workspace_root, "lake-days", **own)
 
-    answer = _review(client, batch)
+    line = review.setup("lake-days", part)
 
-    pricing = _setup(answer, "lake-days")["pricing"]
-    assert (pricing["name"], pricing["state"]) == (name, "open")
-    assert pricing["about"] == answer["setup"]["pricing"]["about"]
-
-
-def test_a_description_that_reads_like_the_batchs_goes_by_its_file(
-    client: TestClient, workspace_root: Path, batch: Batch
-) -> None:
-    own = {"etsy": {"description": {"lead": "Hi", "ref": "common-copy/everyday_tee.md"}}}
-    edit_listing(workspace_root, "lake-days", **own)
-
-    answer = _review(client, batch)
-
-    assert answer["setup"]["description"]["name"] == "Everyday tee"
-    assert _setup(answer, "lake-days")["description"]["name"] == "common-copy/everyday_tee.md"
+    assert (line["name"], line["state"]) == (name, "open")
+    assert line["about"] == review.read()["setup"][part]["about"]
 
 
 def test_a_batch_with_words_and_prices_in_its_template_calls_them_the_batchs(
-    client: TestClient, workspace: Workspace, workspace_root: Path, batch: Batch
+    review: Reviewer, workspace: Workspace, batch: Batch
 ) -> None:
     prices = dict.fromkeys(SIZES, "31.50 USD")
     batch.template["etsy"]["description"] = {"text": "The batch's words"}
@@ -238,15 +214,15 @@ def test_a_batch_with_words_and_prices_in_its_template_calls_them_the_batchs(
     BatchStore(workspace).save(batch)
     same = {"etsy": {"description": {"lead": "Hi", "text": "The batch's words"}}}
     priced = {"pricing_plan": None, "prices": prices}
-    edit_listing(workspace_root, "lake-days", **same, **priced, price_overrides=COLOUR_PRICES)
+    edit_listing(workspace.root, "lake-days", **same, **priced, price_overrides=COLOUR_PRICES)
     own = {"etsy": {"description": {"lead": "Hi", "text": "Its own words"}}}
-    edit_listing(workspace_root, "sourdough-era", **own, **priced)
+    edit_listing(workspace.root, "sourdough-era", **own, **priced)
 
-    answer = _review(client, batch)
+    answer = review.read()
 
     def named(name: str) -> dict[str, tuple[str, str]]:
-        setup = _setup(answer, name)
-        return {part: (setup[part]["name"], setup[part]["state"]) for part in setup}
+        lines = review.listing(name)["setup"]
+        return {line["part"]: (line["name"], line["state"]) for line in lines}
 
     assert answer["setup"]["description"]["name"] == "Batch's text"
     assert answer["setup"]["pricing"]["name"] == "Batch's prices"
@@ -263,19 +239,17 @@ def test_a_batch_with_words_and_prices_in_its_template_calls_them_the_batchs(
 
 
 def test_a_listing_without_the_batchs_colour_prices_says_so(
-    client: TestClient, workspace: Workspace, batch: Batch
+    review: Reviewer, workspace: Workspace, batch: Batch
 ) -> None:
     batch.template["price_overrides"] = COLOUR_PRICES
     BatchStore(workspace).save(batch)
 
-    answer = _review(client, batch)
-
-    assert answer["setup"]["pricing"]["name"] == "Standard tee"
-    assert _setup(answer, "lake-days")["pricing"]["name"] == "Plan prices only"
+    assert review.read()["setup"]["pricing"]["name"] == "Standard tee"
+    assert review.setup("lake-days", "pricing")["name"] == "Plan prices only"
 
 
 def test_another_garment_is_the_listings_to_change_and_its_prices_go_with_it(
-    client: TestClient, workspace_root: Path, batch: Batch
+    review: Reviewer, workspace_root: Path
 ) -> None:
     """Two profiles of one blank read the same, so they go by their own names."""
     profiles = workspace_root / "garment-profiles"
@@ -283,20 +257,18 @@ def test_another_garment_is_the_listings_to_change_and_its_prices_go_with_it(
     edit_listing(workspace_root, "lake-days", garment_profile="comfort-colors-eu")
     edit_listing(workspace_root, "sourdough-era", garment_profile="gone")
 
-    answer = _review(client, batch)
-
-    eu, gone = (_setup(answer, name)["garment"] for name in ("lake-days", "sourdough-era"))
+    eu, gone = (review.setup(name, "garment") for name in ("lake-days", "sourdough-era"))
     assert (eu["name"], eu["file"]) == (
         "comfort-colors-eu",
         "garment-profiles/comfort-colors-eu.yaml",
     )
     assert (gone["name"], gone["file"], gone["facts"]) == ("gone", None, [])
     assert {(line["state"], line["offer_batch"]) for line in (eu, gone)} == {("open", False)}
-    assert not _setup(answer, "sourdough-era")["pricing"]["offer_batch"]
+    assert not review.setup("sourdough-era", "pricing")["offer_batch"]
 
 
-def test_each_gallery_image_says_what_it_is(client: TestClient, batch: Batch) -> None:
-    listing = _listing(_review(client, batch), "moth-and-moon")
+def test_each_gallery_image_says_what_it_is(client: TestClient, review: Reviewer) -> None:
+    listing = review.listing("moth-and-moon")
 
     shown = [
         (i["id"], i["kind"], i["label"], i["colour"], i["editable"]) for i in listing["images"]
@@ -324,7 +296,7 @@ MOVED = [(10, 10), (40, 10), (40, 46), (10, 46)]
 
 @pytest.mark.parametrize("corners", [None, MOVED, TURNED], ids=["default", "moved", "turned"])
 def test_the_print_is_where_the_artwork_is_in_the_picture(
-    client: TestClient, workspace_root: Path, batch: Batch, corners: list[tuple[int, int]] | None
+    review: Reviewer, workspace_root: Path, corners: list[tuple[int, int]] | None
 ) -> None:
     """Read off the rendered scene: the artwork is opaque, so it is what the photo doesn't show."""
     if corners is not None:
@@ -335,10 +307,10 @@ def test_the_print_is_where_the_artwork_is_in_the_picture(
             template_positions={"folded-with-hat": {"bounding_box": box}},
         )
 
-    image = _listing(_review(client, batch), "lake-days")["images"][0]
+    image = review.listing("lake-days")["images"][0]
 
     entry = {**image["entry"], "scale": "full"}
-    scene = client.get("/api/listings/lake-days/scene-preview", params=entry).content
+    scene = review.client.get("/api/listings/lake-days/scene-preview", params=entry).content
     photo = Image.open(workspace_root / "mockup-templates/folded-with-hat/ivory.png")
     changed = ImageChops.difference(Image.open(BytesIO(scene)).convert("RGB"), photo).getbbox()
     assert changed is not None
@@ -353,7 +325,7 @@ def test_the_print_is_where_the_artwork_is_in_the_picture(
 
 
 def test_an_image_without_one_print_in_a_known_place_says_nothing_about_it(
-    client: TestClient, workspace_root: Path, batch: Batch
+    review: Reviewer, workspace_root: Path
 ) -> None:
     media = [
         {"template": "colour-chart-01"},
@@ -365,29 +337,27 @@ def test_an_image_without_one_print_in_a_known_place_says_nothing_about_it(
     edit_listing(workspace_root, "lake-days", media=media)
     (workspace_root / "mockup-templates/woman-at-a-cafe/scene.png").write_bytes(b"not a picture")
 
-    images = _listing(_review(client, batch), "lake-days")["images"]
+    images = review.listing("lake-days")["images"]
 
     assert [image["print"] is not None for image in images] == [False, False, False, True, False]
     assert [(i["editable"], i["label"]) for i in images[1:3]] == [(False, "Clip"), (True, "Canvas")]
 
 
 def test_what_keeps_a_listing_from_etsy_names_the_words_that_are_missing(
-    client: TestClient, workspace_root: Path, batch: Batch
+    review: Reviewer, workspace_root: Path
 ) -> None:
     etsy = {"title": "", "description": {"lead": "", "ref": "common-copy/gone.md"}, "tags": []}
     edit_listing(workspace_root, "lake-days", etsy=etsy)
 
-    answer = _review(client, batch)
-
-    assert _listing(answer, "moth-and-moon")["blocked"] == []
-    blocked = _listing(answer, "lake-days")["blocked"]
+    assert review.listing("moth-and-moon")["blocked"] == []
+    blocked = review.listing("lake-days")["blocked"]
     assert [line["part"] for line in blocked] == ["title", "lead", "other"]
     assert "common-copy/gone.md" in blocked[2]["message"]
     assert all(line["where"] and line["message"] for line in blocked)
 
 
 def test_a_listing_that_cannot_be_read_says_so_beside_the_ones_that_can(
-    client: TestClient, workspace_root: Path, batch: Batch
+    review: Reviewer, workspace_root: Path
 ) -> None:
     long = "Lake days " * 20
     edit_listing(
@@ -398,19 +368,18 @@ def test_a_listing_that_cannot_be_read_says_so_beside_the_ones_that_can(
     listing_file(workspace_root, "night-hike").write_text("media: [", encoding="utf-8")
     listing_file(workspace_root, "plant-person").unlink()
 
-    answer = _review(client, batch)
-
-    assert len(answer["listings"]) == 10
-    too_long = _listing(answer, "lake-days")
+    assert len(review.read()["listings"]) == 10
+    too_long = review.listing("lake-days")
     assert (too_long["title"], too_long["lead"], too_long["tags"]) == (long, "Its lead", ["lake"])
     assert [line["part"] for line in too_long["blocked"]] == ["title"]
     for name in ("night-hike", "plant-person"):
-        listing = _listing(answer, name)
+        listing = review.listing(name)
         assert [line["part"] for line in listing["blocked"]] == ["other"]
         assert not listing["deployable"]
     for name in ("lake-days", "night-hike", "plant-person"):
-        assert (_listing(answer, name)["images"], _listing(answer, name)["setup"]) == ([], [])
-    assert len(_listing(answer, "sourdough-era")["images"]) == 15
+        listing = review.listing(name)
+        assert (listing["name"], listing["images"], listing["setup"]) == (name, [], [])
+    assert len(review.listing("sourdough-era")["images"]) == 15
 
 
 def test_one_gathering_of_the_workspace_serves_a_full_batch_and_etsy_is_never_asked(
@@ -418,7 +387,7 @@ def test_one_gathering_of_the_workspace_serves_a_full_batch_and_etsy_is_never_as
 ) -> None:
     batch = seed_full_batch(workspace_root)
     workspace = Workspace.discover(root_override=workspace_root)
-    deployed, *others = [row.name for row in batch.rows]
+    deployed = batch.rows[0].name
     applied(workspace, deployed, etsy_listing_id=4271093384)
     asked: list[Path] = []
     clients = replace(fake_clients.factories(), etsy_listing=asked.append)
@@ -427,10 +396,9 @@ def test_one_gathering_of_the_workspace_serves_a_full_batch_and_etsy_is_never_as
     gather = WorkspaceFacts.gather
     monkeypatch.setattr(WorkspaceFacts, "gather", lambda w: gathered.append(w) or gather(w))
 
-    answer = _review(client, batch)
+    listings = Reviewer(client, batch).read()["listings"]
 
-    assert [len(listing["images"]) for listing in answer["listings"]] == [21] * 25
-    assert _listing(answer, deployed)["on_etsy"]
-    assert not any(_listing(answer, name)["on_etsy"] for name in others)
+    assert [len(listing["images"]) for listing in listings] == [21] * 25
+    assert [listing["name"] for listing in listings if listing["on_etsy"]] == [deployed]
     assert len(gathered) == 1
     assert asked == []

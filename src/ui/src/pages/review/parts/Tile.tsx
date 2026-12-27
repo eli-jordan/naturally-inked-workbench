@@ -74,7 +74,7 @@ export function Tile({
         aria-label={`Look at ${says}`}
         aria-current={now ? "true" : undefined}
         onClick={() => onLook(image.id)}
-        className={`relative block aspect-square w-full cursor-pointer overflow-hidden rounded-[8px] border-0 bg-surface p-0 font-body text-text after:absolute after:inset-0 after:rounded-[8px] after:content-[''] ${edgeOf(now, isFlagged)}`}
+        className={`relative block aspect-square w-full cursor-pointer overflow-hidden rounded-md border-0 bg-surface p-0 font-body text-text after:absolute after:inset-0 after:rounded-md after:content-[''] ${edgeOf(now, isFlagged)}`}
       >
         {plays ? (
           <ClipStill

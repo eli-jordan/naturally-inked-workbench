@@ -110,10 +110,7 @@ def custom_listings(workspace: Workspace) -> dict[int, CustomListing]:
 
 
 def _custom_listing(workspace: Workspace, name: str) -> tuple[int, CustomListing] | None:
-    try:
-        custom = workspace.load_listing(name).custom
-    except (OSError, ValueError):
-        return None
+    custom = workspace.custom_if_readable(name)
     etsy_id, _ = remote_ids(workspace, name)
     if custom is None or etsy_id is None:
         return None

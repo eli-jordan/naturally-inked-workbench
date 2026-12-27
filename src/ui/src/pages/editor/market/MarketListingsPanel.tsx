@@ -1,3 +1,4 @@
+import { Pill } from "../../../components/ui/Pill";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
@@ -7,13 +8,13 @@ import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGl
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
-import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { useState } from "react";
 import type { MarketSnapshot, PhraseScore, ScoredListing, ProposalChoices } from "../../../types";
 import { plural } from "../../../plural";
 import { useNow } from "../../../hooks/useNow";
 import { timeAgo } from "../../../components/ui/timeAgo";
 import { Segmented } from "../../../components/ui/Segmented";
+import { Alert } from "../../../components/ui/Alert";
 import { Chip } from "../../../components/ui/Chip";
 import { PhoneSheet } from "../../../phone/PhoneSheet";
 import { useIsPhone } from "../../../phone/usePhone";
@@ -108,9 +109,9 @@ function ListingRow({
           </span>
           <span className="mkt-row__shop">
             {item.own_shop ? (
-              <span className="mkt-own">
+              <Pill tone="ok">
                 <StorefrontIcon weight="bold" aria-hidden="true" /> Your shop
-              </span>
+              </Pill>
             ) : (
               item.shop_name
             )}
@@ -168,7 +169,7 @@ function ListingRow({
             </div>
           )}
           <a
-            className="mkt-link"
+            className="btn-link justify-self-start text-xs"
             href={`https://www.etsy.com/listing/${item.listing_id}`}
             target="_blank"
             rel="noreferrer"
@@ -280,7 +281,11 @@ function Listings({ snapshot, tags }: { snapshot: MarketSnapshot; tags: MarketTa
             <ol className="mkt-list">{rest.map(row)}</ol>
           </>
         ) : (
-          <button className="mkt-more" type="button" onClick={() => setAll(true)}>
+          <button
+            className="btn-link justify-self-start text-xs"
+            type="button"
+            onClick={() => setAll(true)}
+          >
             Show {plural(rest.length, "more scored listing")}
           </button>
         ))}
@@ -350,7 +355,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (view: View) => 
     <Segmented
       tabs
       label="Market view"
-      className="mkt-seg"
+      className="grid grid-cols-2"
       value={view}
       options={[
         { value: "listings", label: "Listings" },
@@ -379,7 +384,7 @@ export function MarketListingsPanel({
   return (
     <aside
       id={phone ? RELATED_LISTINGS_ID : undefined}
-      className="mkt-panel phone:scroll-mt-(--editor-under-pins)"
+      className="card mkt-panel phone:scroll-mt-(--editor-under-pins)"
       aria-label={name}
     >
       <header className="grid gap-[2px]">
@@ -421,23 +426,27 @@ export function MarketListingsPanel({
       {state.kind === "empty" && (
         <>
           <Queries queries={state.queries} />
-          <div className="mkt-note">
-            <strong>No comparable listings found</strong>
-            <span>
-              Etsy returned nothing for these searches, even without the age filter. The suggestions
-              were written from the design and brief alone.
-            </span>
-          </div>
+          <Alert tone="info" role="none">
+            <div>
+              <strong>No comparable listings found</strong>
+              <br />
+              <span>
+                Etsy returned nothing for these searches, even without the age filter. The
+                suggestions were written from the design and brief alone.
+              </span>
+            </div>
+          </Alert>
         </>
       )}
 
       {state.kind === "failed" && (
-        <div className="mkt-note mkt-note--failed">
-          <strong>
-            <WarningCircleIcon weight="bold" aria-hidden="true" /> Etsy market search failed
-          </strong>
-          <span>{sentence(state.reason)} Nothing changed. Run AI Mode again to retry.</span>
-        </div>
+        <Alert tone="danger" role="none">
+          <div>
+            <strong>Etsy market search failed</strong>
+            <br />
+            <span>{sentence(state.reason)} Nothing changed. Run AI Mode again to retry.</span>
+          </div>
+        </Alert>
       )}
 
       {state.kind === "ready" && (

@@ -29,6 +29,7 @@ from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.builders import edit_listing
 from tests.support.clients import FakeClients
 from tests.support.follow_ups import FollowUps
+from tests.support.http import Recorder
 from tests.support.orders import order_run
 from tests.support.t3 import key_design
 
@@ -150,18 +151,10 @@ def test_a_missing_image_is_refused_before_any_request(run: str, tmp_path: Path)
     assert "nowhere.png" in result.stderr
 
 
-class _Recorder:
-    def __init__(self) -> None:
-        self.requests: list[httpx.Request] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        return httpx.Response(201, json={})
-
-
 @pytest.fixture
-def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
-    recorder = _Recorder()
+def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
+    """A server that answers 201 to everything, or whatever the test makes it answer."""
+    recorder = Recorder(httpx.Response(201, json={}))
     transport = httpx.MockTransport(recorder)
     monkeypatch.setattr(
         design, "connect", lambda url: httpx.Client(base_url=url, transport=transport)
@@ -171,7 +164,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
 
 
 def test_the_server_is_localhost_8000_unless_the_environment_names_another(
-    recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
+    recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _design("log", "1-1", "hello")
     monkeypatch.setenv(design.SERVER_ENV_VAR, "http://shop-pc:8123")
@@ -184,7 +177,7 @@ def test_the_server_is_localhost_8000_unless_the_environment_names_another(
     assert json.loads(recorder.requests[0].content) == {"text": "hello"}
 
 
-def test_photo_crop_without_an_image_sends_only_the_problem(recorder: _Recorder) -> None:
+def test_photo_crop_without_an_image_sends_only_the_problem(recorder: Recorder) -> None:
     _design("photo-crop", "1-1", "--problem", "Two dogs")
 
     [request] = recorder.requests
@@ -194,14 +187,8 @@ def test_photo_crop_without_an_image_sends_only_the_problem(recorder: _Recorder)
     )
 
 
-def test_an_unreachable_server_says_how_to_start_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
-
-    transport = httpx.MockTransport(refuse)
-    monkeypatch.setattr(
-        design, "connect", lambda url: httpx.Client(base_url=url, transport=transport)
-    )
+def test_an_unreachable_server_says_how_to_start_it(recorder: Recorder) -> None:
+    recorder.replies = [httpx.ConnectError("refused")]
 
     result = _design("context", "1-1")
 
@@ -209,7 +196,7 @@ def test_an_unreachable_server_says_how_to_start_it(monkeypatch: pytest.MonkeyPa
     assert "etsy-listings ui" in result.stderr
 
 
-def test_add_version_names_a_samples_proofs_sample(recorder: _Recorder, image: Path) -> None:
+def test_add_version_names_a_samples_proofs_sample(recorder: Recorder, image: Path) -> None:
     run = "samples-western-pet-tee-1"
     result = _design(
         "add-version", run, image, "--model", MODEL, "--verdict", "ok", "--sample", "s2"

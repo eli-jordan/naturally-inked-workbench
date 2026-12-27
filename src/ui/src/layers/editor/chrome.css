@@ -352,7 +352,6 @@
 .layer-editor-chrome .editor-number-input:focus-visible {
   border: 0;
   box-shadow: none;
-  outline: none;
 }
 
 .editor-number > span {

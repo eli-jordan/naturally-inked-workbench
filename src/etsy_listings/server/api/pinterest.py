@@ -9,17 +9,11 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
-from pydantic import ConfigDict, Field
+from pydantic import Field
 
 from etsy_listings.core.application.pinterest import config, suggest
-from etsy_listings.core.application.refusals import (
-    DocumentRevisionConflictError,
-    InvalidDocumentEditError,
-)
 from etsy_listings.core.application.yaml_documents import DocumentView
 from etsy_listings.core.clients.t3 import T3Client
-from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.config.pinterest import (
     AgentSettings,
     BalanceSettings,
@@ -36,12 +30,8 @@ from etsy_listings.core.pinterest.adjust import AutoValues, mix_slots, read_auto
 from etsy_listings.core.pinterest.occasions import ListingText, matches, next_occurrence
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import (
-    SAVE_REFUSALS,
-    Refusal,
-    refusals,
-    save_refused,
-)
+from etsy_listings.server.api.app_state import App, Shop
+from etsy_listings.server.api.refusal_status import loading_config, patching
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/pinterest", tags=["pinterest"])
@@ -87,9 +77,7 @@ class PinterestSettingsResponse(ApiModel):
     """``None`` until the first read-back."""
 
 
-class PinterestSettingsChanges(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
+class PinterestSettingsChanges(ApiModel, extra="forbid"):
     schedule: dict[str, Any] | None = None
     """The keys to change; each replaces its value whole."""
     balance: dict[str, Any] | None = None
@@ -136,10 +124,8 @@ def _automatic(auto: AutoValues | None, per_week: int) -> AutomaticView | None:
 
 
 def _read(request: Request) -> DocumentView[PinterestSettings]:
-    try:
+    with loading_config():
         return config.read_pinterest(app_state.workspace(request))
-    except ConfigLoadError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
 
 
 @router.get("/settings")
@@ -147,20 +133,21 @@ def read_settings(request: Request) -> PinterestSettingsResponse:
     return _settings(request, _read(request))
 
 
-@router.patch("/settings", response_model=PinterestSettingsResponse, responses=SAVE_REFUSALS)
+@router.patch("/settings")
 def edit_settings(
-    request: Request, body: PinterestSettingsChanges, if_match: Annotated[str, Header()]
-) -> PinterestSettingsResponse | JSONResponse:
+    request: Request,
+    workspace: Shop,
+    body: PinterestSettingsChanges,
+    if_match: Annotated[str, Header()],
+) -> PinterestSettingsResponse:
     """The first save writes every default and the seeded occasions out, with the design
     agent's T3 project, provider, model and options as the pin weeks' agent."""
-    try:
+    with patching(_SETTINGS_PATHS):
         view = config.edit_pinterest_settings(
-            app_state.workspace(request),
+            workspace,
             expected_revision=if_match,
             changes=body.model_dump(exclude_unset=True),
         )
-    except (DocumentRevisionConflictError, InvalidDocumentEditError) as exc:
-        return save_refused(exc, _SETTINGS_PATHS)
     return _settings(request, view)
 
 
@@ -189,10 +176,8 @@ class OccasionsResponse(ApiModel):
     """The shop sections the listings file under, for the form's chips."""
 
 
-class OccasionBody(ApiModel):
+class OccasionBody(ApiModel, extra="forbid"):
     """An occasion as the form saves it; its id is the path's."""
-
-    model_config = ConfigDict(extra="forbid")
 
     name: str
     rule: OccasionRule
@@ -258,62 +243,50 @@ def _occasion(request: Request, occasion_id: str) -> Occasion:
     return occasion
 
 
-_NOT_FOUND = refusals({404: "No occasion with that id"})
-
-
 @router.get("/occasions")
 def list_occasions(request: Request) -> OccasionsResponse:
     """This Year: every occasion with its next occurrence and match count."""
     return _occasions(request, _read(request))
 
 
-@router.get("/occasions/{occasion_id}", responses=_NOT_FOUND)
-def read_occasion(request: Request, occasion_id: str) -> OccasionRow:
-    listings = config.shop_listings(app_state.workspace(request))
+@router.get("/occasions/{occasion_id}")
+def read_occasion(request: Request, workspace: Shop, occasion_id: str) -> OccasionRow:
+    listings = config.shop_listings(workspace)
     return _row(_occasion(request, occasion_id), listings, _today())
 
 
-@router.put("/occasions/{occasion_id}", response_model=OccasionsResponse, responses=SAVE_REFUSALS)
+@router.put("/occasions/{occasion_id}")
 def put_occasion(
     request: Request,
+    workspace: Shop,
     occasion_id: str,
     body: OccasionBody,
     if_match: Annotated[str, Header()],
-) -> OccasionsResponse | JSONResponse:
+) -> OccasionsResponse:
     """Saves the occasion in its place, or adds it last. The first save writes the seeded
     occasions out with it."""
-    workspace = app_state.workspace(request)
-    try:
+    with patching(_OCCASION_PATHS):
         occasion = config.occasion_from(occasion_id, body.model_dump())
         view = config.put_occasion(workspace, expected_revision=if_match, occasion=occasion)
-    except (DocumentRevisionConflictError, InvalidDocumentEditError) as exc:
-        return save_refused(exc, _OCCASION_PATHS)
     return _occasions(request, view)
 
 
-@router.delete(
-    "/occasions/{occasion_id}",
-    response_model=OccasionsResponse,
-    responses={**SAVE_REFUSALS, **_NOT_FOUND},
-)
+@router.delete("/occasions/{occasion_id}")
 def delete_occasion(
-    request: Request, occasion_id: str, if_match: Annotated[str, Header()]
-) -> OccasionsResponse | JSONResponse:
-    workspace = app_state.workspace(request)
-    try:
+    request: Request, workspace: Shop, occasion_id: str, if_match: Annotated[str, Header()]
+) -> OccasionsResponse:
+    with patching(_OCCASION_PATHS):
         view = config.delete_occasion(
             workspace, expected_revision=if_match, occasion_id=occasion_id
         )
-    except (DocumentRevisionConflictError, InvalidDocumentEditError) as exc:
-        return save_refused(exc, _OCCASION_PATHS)
     return _occasions(request, view)
 
 
-@router.get("/occasions/{occasion_id}/listings", responses=_NOT_FOUND)
-def occasion_listings(request: Request, occasion_id: str) -> OccasionListings:
+@router.get("/occasions/{occasion_id}/listings")
+def occasion_listings(request: Request, workspace: Shop, occasion_id: str) -> OccasionListings:
     """The occasion's matches, by the same rule as its count and the shortlist."""
     occasion = _occasion(request, occasion_id)
-    listings = config.shop_listings(app_state.workspace(request))
+    listings = config.shop_listings(workspace)
     return OccasionListings(
         matches=[
             MatchedListing(
@@ -350,19 +323,15 @@ class SuggestResponse(ApiModel):
     keywords: list[str]
 
 
-@router.post(
-    "/occasions/suggest",
-    response_model=SuggestResponse,
-    responses={502: {"model": Refusal, "description": "The T3 turn failed or answered nonsense"}},
-)
+@router.post("/occasions/suggest")
 def suggest_sections_and_keywords(
-    request: Request, body: SuggestRequest
-) -> SuggestResponse | JSONResponse:
+    workspace: Shop, services: App, body: SuggestRequest
+) -> SuggestResponse:
     """Asks AI, in one waited T3 turn, for the occasion's sections and keywords; nothing is
     saved until the form is."""
-    client = T3Client(app_state.services(request).clients.cli_host)
+    client = T3Client(services.clients.cli_host)
     try:
-        found = suggest.suggest(app_state.workspace(request), client, body.name)
+        found = suggest.suggest(workspace, client, body.name)
     except suggest.SuggestFailedError as exc:
-        return JSONResponse(status_code=502, content=Refusal(detail=str(exc)).model_dump())
+        raise HTTPException(502, detail=str(exc)) from exc
     return SuggestResponse(sections=list(found.sections), keywords=list(found.keywords))

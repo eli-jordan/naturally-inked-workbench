@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
+from etsy_listings.core.config.listing_validation import check_videos
 from etsy_listings.core.config.media import media_kind
 from etsy_listings.core.engine.change import Action, Drift, FieldChange, Verdict
 from etsy_listings.core.engine.context import RunContext
@@ -16,15 +17,15 @@ from etsy_listings.core.engine.lock import (
     short_digest,
     to_workspace_relative_posix,
 )
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
+from etsy_listings.core.engine.stage import Stage, StageApplyResult
 from etsy_listings.core.engine.stages.etsy_media import IMAGE_IDS_KEY
 from etsy_listings.core.engine.stages.etsy_target import (
     EtsyListingTarget,
-    check_etsy_shop,
     etsy_listing_id,
     require_etsy_listing_id,
+    require_etsy_shop,
 )
-from etsy_listings.core.engine.stages.gates import check_videos
+from etsy_listings.core.engine.stages.gates import refuse
 from etsy_listings.core.engine.stages.variation_links import (
     manifest_ref,
     set_variation_images,
@@ -39,9 +40,7 @@ is what makes a re-attach by id possible when only the layout changed."""
 NO_SHOP_CONSEQUENCE = "this listing's videos will not be uploaded to Etsy"
 
 
-class AppliedVideo(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedVideo(BaseModel, extra="ignore", frozen=True):
     ref: str
     hash: str
     after_images: int | None = None
@@ -49,10 +48,8 @@ class AppliedVideo(BaseModel):
     is fixed at position 2."""
 
 
-class AppliedEtsyVideos(BaseModel):
+class AppliedEtsyVideos(BaseModel, extra="ignore", frozen=True):
     """The verbatim last-applied document: featured first."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
 
     videos: tuple[AppliedVideo, ...] = ()
 
@@ -109,21 +106,17 @@ class EtsyVideosLive:
         return frozenset({*self.missing_refs, *inactive})
 
 
-class DesiredVideoSnapshot(BaseModel):
+class DesiredVideoSnapshot(BaseModel, frozen=True):
     """One video as this run wants to place it."""
-
-    model_config = ConfigDict(frozen=True)
 
     ref: str
     file: str
     after_images: int | None = None
 
 
-class LiveVideoSnapshot(BaseModel):
+class LiveVideoSnapshot(BaseModel, frozen=True):
     """One video Etsy has on the listing; ``ref`` is ``None`` for one
     this tool never uploaded."""
-
-    model_config = ConfigDict(frozen=True)
 
     video_id: int
     state: str | None = None
@@ -131,11 +124,9 @@ class LiveVideoSnapshot(BaseModel):
     thumbnail_url: str | None = None
 
 
-class EtsyVideosSnapshot(BaseModel):
+class EtsyVideosSnapshot(BaseModel, frozen=True):
     """Both sides for the deploy review. The live side comes in Etsy's
     response order, which says nothing about the gallery."""
-
-    model_config = ConfigDict(frozen=True)
 
     desired: tuple[DesiredVideoSnapshot, ...]
     live: tuple[LiveVideoSnapshot, ...]
@@ -143,14 +134,13 @@ class EtsyVideosSnapshot(BaseModel):
 
 class EtsyVideosStage(Stage[EtsyVideosDesired, AppliedEtsyVideos, EtsyVideosLive]):
     name = "etsy_videos"
-    local = False
     group: str | None = "etsy_media"
     applied_model = AppliedEtsyVideos
 
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedEtsyVideos | None
-    ) -> EtsyVideosDesired | Blocked:
+    ) -> EtsyVideosDesired:
         workspace = ctx.workspace
         config = workspace.load_listing(listing)
         listing_dir = workspace.listing_dir(listing)
@@ -158,11 +148,8 @@ class EtsyVideosStage(Stage[EtsyVideosDesired, AppliedEtsyVideos, EtsyVideosLive
             applied is not None and applied.videos
         ):
             return EtsyVideosDesired(videos=())
-        blocked = check_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE) or check_videos(
-            WorkspaceFacts.for_files(workspace).videos(config, listing_dir)
-        )
-        if blocked is not None:
-            return blocked
+        require_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
+        refuse(check_videos(WorkspaceFacts.for_files(workspace).videos(config, listing_dir)))
 
         videos: list[DesiredVideo] = []
         images_before = 0
@@ -222,29 +209,20 @@ class EtsyVideosStage(Stage[EtsyVideosDesired, AppliedEtsyVideos, EtsyVideosLive
         live: EtsyVideosLive | None,
     ) -> Verdict:
         wanted = desired.applied()
-        drift = _drift(applied, live)
+        changes, actions = _changes(wanted, applied), _actions(desired)
         if applied is None:
             if not wanted.videos:
                 return Verdict.no_work()
             return Verdict.work(
-                f"{len(wanted.videos)} video(s), never uploaded",
-                changes=_changes(wanted, None),
-                actions=_actions(desired),
+                f"{len(wanted.videos)} video(s), never uploaded", changes=changes, actions=actions
             )
-        if wanted != applied:
-            return Verdict.work(
-                "the videos in media: changed",
-                changes=_changes(wanted, applied),
-                actions=_actions(desired),
-                drift=drift,
-            )
-        if drift:
-            return Verdict.work(
-                "one of our videos is missing or inactive on Etsy -- uploading it again",
-                actions=_actions(desired),
-                drift=drift,
-            )
-        return Verdict.no_work()
+        return Verdict.reconcile(
+            edited="the videos in media: changed" if wanted != applied else None,
+            drifted="one of our videos is missing or inactive on Etsy -- uploading it again",
+            changes=changes,
+            drift=_drift(applied, live),
+            actions=actions,
+        )
 
     @override
     def snapshot(

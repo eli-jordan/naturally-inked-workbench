@@ -37,7 +37,6 @@ import {
   isRetryable,
   kindOf,
   rowThumbnail,
-  waitsForReview,
 } from "./batches/rowKinds";
 import { BatchDeployButton, BatchRunStatus } from "./batchDeploy/BatchDeployReviewedButton";
 import { addDesignsPath } from "./batches/batchIndex";
@@ -365,12 +364,7 @@ export function BatchSummaryPage() {
               </Count>
               <BatchRunStatus batchId={id} />
               <ReviewLink batch={id} rows={rows} />
-              <BatchDeployButton
-                isNext={!rows.some(waitsForReview)}
-                batchId={id}
-                deployable={rows.filter((row) => row.deployable).length}
-                onError={setError}
-              />
+              <BatchDeployButton batch={batch} onError={setError} />
               {needRetry > 0 && (
                 <button
                   type="button"

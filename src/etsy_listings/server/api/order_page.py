@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.application.follow_ups.messages import product_name
 from etsy_listings.core.application.follow_ups.sync import sync_state
@@ -26,12 +26,7 @@ from etsy_listings.core.application.receipts.shown import (
 )
 from etsy_listings.core.application.receipts.stages import Stage
 from etsy_listings.core.application.style_references import style_reference_file
-from etsy_listings.core.config.custom_listing import (
-    PROOF_MODEL_COSTS,
-    CustomListing,
-    ProofMockup,
-    QuestionType,
-)
+from etsy_listings.core.config.custom_listing import PROOF_MODEL_COSTS, ProofMockup, QuestionType
 from etsy_listings.core.config.follow_ups import FOLLOW_UP_TITLES, FollowUpKind
 from etsy_listings.core.conversations import ConversationStore
 from etsy_listings.core.conversations.model import ReadBy
@@ -49,12 +44,12 @@ from etsy_listings.core.orders import (
 from etsy_listings.core.orders.presentation import Presentation, Tone, printify_order_url
 from etsy_listings.core.orders.runs import (
     AgentThread,
+    Owner,
     RunJob,
     RunLogLine,
     RunRecord,
     RunState,
     order_runs,
-    order_thread,
 )
 from etsy_listings.core.orders.store import OrderNotFoundError
 from etsy_listings.core.orders.timeline import AskingCard, TimelineEntry
@@ -63,11 +58,9 @@ from etsy_listings.server.api.proof_attachments import approved_with, proof_atta
 from etsy_listings.server.api.schemas import ExtensionAttachment, from_object
 
 
-class OrderRun(BaseModel):
+class OrderRun(BaseModel, extra="forbid", frozen=True):
     """A design run on the order page: its state, its T3 thread (*Open agent session*) and
     the lines it logged. Named apart from the backup's ``RunRecord`` in the contract."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str
     """``<receipt>-<n>``, so a run id names its order."""
@@ -460,20 +453,13 @@ def _draft(workspace: Workspace, receipt: int, now: datetime) -> OrderDraft | No
     )
 
 
-def custom_listing(workspace: Workspace, name: str) -> CustomListing | None:
-    try:
-        return workspace.load_listing(name).custom
-    except (OSError, ValueError):
-        return None
-
-
 def _custom(workspace: Workspace, shown: ReceiptShown) -> CustomPage | None:
     found, presentation = shown.receipt, shown.presentation
     order = found.order
     if order is None or presentation is None:
         return None
     receipt = found.follow_up.receipt
-    custom = custom_listing(workspace, order.listing)
+    custom = workspace.custom_if_readable(order.listing)
     budget = workspace.capture_settings().custom_designs
     models = dict.fromkeys(proof.model for proof in custom.proofs) if custom else {}
     return CustomPage(
@@ -484,7 +470,7 @@ def _custom(workspace: Workspace, shown: ReceiptShown) -> CustomPage | None:
         presentation=presentation,
         change_request=buyer_replies.change_request(found.conversation),
         runs=[OrderRun.of(r) for r in order_runs(workspace, receipt)],
-        thread=order_thread(workspace, receipt),
+        thread=Owner(workspace, receipt).thread(),
         editor=DesignEditorFacts(
             models=[EditorModel(id=m, cost=PROOF_MODEL_COSTS.get(m)) for m in models],
             free_revisions=budget.free_revisions,

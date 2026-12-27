@@ -114,14 +114,14 @@ export function ConflictNotice({ editor }: { editor: LayerEditor | null }) {
       </span>
       <button
         type="button"
-        className="btn btn-primary btn-sm shrink-0 phone:min-h-[44px] phone:flex-1"
+        className="btn btn-primary btn-sm shrink-0 phone:flex-1"
         onClick={() => void editor.keepMine()}
       >
         Keep mine
       </button>
       <button
         type="button"
-        className="btn btn-secondary btn-sm shrink-0 phone:min-h-[44px] phone:flex-1"
+        className="btn btn-secondary btn-sm shrink-0 phone:flex-1"
         onClick={() => void editor.takeTheirs()}
       >
         Use theirs

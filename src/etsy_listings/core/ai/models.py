@@ -15,7 +15,6 @@ from etsy_listings.core.config.settings import (
 RationaleIntent = Literal["core_product", "bottom_of_funnel", "style"]
 RationaleField = Literal["title", "tags", "description_lead"]
 WarningKind = Literal["general", "trademark"]
-RATIONALE_ENTRIES = 7
 
 
 @dataclass(frozen=True)
@@ -71,33 +70,6 @@ class SeoRequest:
     """Set on a custom listing; a stock listing's prompt carries no note."""
     listing: str = ""
     """The listing's name, for the T3 thread's title."""
-
-
-@dataclass(frozen=True)
-class PhraseRationale:
-    phrase: str
-    intent: RationaleIntent
-    reason: str
-    used_in: tuple[RationaleField, ...]
-
-
-@dataclass(frozen=True)
-class ProposalWarning:
-    message: str
-    kind: WarningKind = "general"
-
-
-@dataclass(frozen=True)
-class SeoProposal:
-    """`tags` keeps its ranked order: index position *is* the rank, so Best 13
-    is simply `tags[:13]`, with no separate rank field to keep in sync."""
-
-    titles: tuple[str, str, str]
-    tags: tuple[str, ...]
-    description_leads: tuple[str, str, str]
-    rationale: tuple[PhraseRationale, ...]
-    warnings: tuple[ProposalWarning, ...]
-    observed_text: str
 
 
 @dataclass(frozen=True)

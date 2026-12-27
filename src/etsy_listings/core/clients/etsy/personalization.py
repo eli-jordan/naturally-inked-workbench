@@ -14,10 +14,11 @@ from __future__ import annotations
 import html
 import json
 from collections.abc import Sequence
-from typing import Any, NamedTuple, Protocol
+from typing import Any, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, field_validator
 
+from etsy_listings.core.blank import list_or_empty
 from etsy_listings.core.clients.etsy.transport import EtsyApiError, Transport
 
 MULTIPLE_QUESTIONS = {"supports_multiple_personalization_questions": "true"}
@@ -31,11 +32,9 @@ def _unescape(value: object) -> object:
     return html.unescape(value) if isinstance(value, str) else value
 
 
-class PersonalizationOption(BaseModel):
+class PersonalizationOption(BaseModel, extra="ignore", frozen=True):
     """One upload slot of a ``labeled_upload`` question; its label is the
     ``formatted_name`` the receipt's answer carries."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     option_id: int | None = None
     label: str
@@ -43,9 +42,7 @@ class PersonalizationOption(BaseModel):
     _label = field_validator("label", mode="before")(_unescape)
 
 
-class PersonalizationQuestion(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class PersonalizationQuestion(BaseModel, extra="ignore", frozen=True):
     question_id: int | None = None
     """Etsy's, new on every write; ``None`` on a question still to be written."""
     question_type: str
@@ -59,23 +56,11 @@ class PersonalizationQuestion(BaseModel):
 
     _text = field_validator("question_text", "instructions", mode="before")(_unescape)
 
-    @field_validator("options", mode="before")
-    @classmethod
-    def _null_is_none(cls, value: object) -> object:
-        return () if value is None else value
+    _no_options = field_validator("options", mode="before")(list_or_empty)
 
     def body(self) -> dict[str, Any]:
         """The question as written: no ids, and no field Etsy reports as null."""
-        body: dict[str, Any] = {
-            "question_type": self.question_type,
-            "question_text": self.question_text,
-            "instructions": self.instructions,
-            "required": self.required,
-        }
-        if self.max_allowed_characters is not None:
-            body["max_allowed_characters"] = self.max_allowed_characters
-        if self.max_allowed_files is not None:
-            body["max_allowed_files"] = self.max_allowed_files
+        body = self.model_dump(exclude={"question_id", "options"}, exclude_none=True)
         if self.options:
             body["options"] = [{"label": option.label} for option in self.options]
         return body
@@ -144,20 +129,12 @@ def _describe(problem: PersonalizationProblem) -> str:
     return f"{where}: {problem.message}"
 
 
-class EtsyPersonalizationClient(Protocol):
-    def get_personalization(self, listing_id: int) -> tuple[PersonalizationQuestion, ...]: ...
-
-    def update_personalization(
-        self, shop_id: int, listing_id: int, questions: Sequence[PersonalizationQuestion]
-    ) -> tuple[PersonalizationQuestion, ...]: ...
-
-
 def questions_of(body: Any) -> tuple[PersonalizationQuestion, ...]:
     rows = body.get("personalization_questions") if isinstance(body, dict) else None
     return tuple(PersonalizationQuestion.model_validate(row) for row in rows or ())
 
 
-class HttpEtsyPersonalizationClient:
+class EtsyPersonalizationClient:
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 

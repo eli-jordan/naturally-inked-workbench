@@ -1,459 +1,430 @@
 """The design agent's API, ``/api/design-runs/{run}/…`` (technical design, *What the agent
 can call*; ADR-0065; plan PR 8b, P4 and P7): the agent writes only through these. None sends
 a message or touches Printify, and only ``finish`` and a run's first version move the order,
-through the transition table."""
+through the transition table. A seller session also takes what the order's state waits for,
+through the same rules as the order page."""
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from etsy_listings.core.application.orders.agent_api import open_session
+from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
 from etsy_listings.core.application.orders.design_runs import request_run
+from etsy_listings.core.application.receipts import reports
+from etsy_listings.core.config.custom_designs import CustomDesignsSettings
 from etsy_listings.core.conversations import CHECKOUT_NOTE, ConversationStore, Message
-from etsy_listings.core.orders import CustomPart, OrderStore, Variant, Version, transitions
+from etsy_listings.core.orders import Version, transitions
 from etsy_listings.core.orders.runs import (
     RunCaps,
+    RunJob,
     RunRecord,
     RunState,
     load_run,
-    order_runs,
     run_dir,
     save_run,
 )
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import FIXTURE_LISTING as LISTING
-from tests.support.builders import edit_listing
+from tests.support.custom_order import MODEL, RECEIPT, Api, BoughtOrder, custom_shop
 from tests.support.orders import order_run
+from tests.support.print_files import approved_order, blocked_on_its_print_file, print_png
+from tests.support.print_files import key_design as print_key_design
 from tests.support.t3 import key_design
 
-RECEIPT = 4270811257
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
-PHOTO = {"id": "photo", "type": "photo", "label": "Photo of your pet", "fills": "subject"}
-MODEL = "nano-banana-2.1"
+SETTINGS = CustomDesignsSettings()
+SMALL = "928x1152 is below 2K: the short side needs at least 1536 px."
 
 
 @pytest.fixture
 def workspace(workspace_root: Path) -> Workspace:
-    edit_listing(
-        workspace_root,
-        kind="custom",
-        custom={
-            "brief": "A woodcut of the {subject}.",
-            "questions": [PHOTO],
-            "proofs": [{"model": MODEL}],
-        },
-    )
-    workspace = Workspace.discover(root_override=workspace_root)
-    order = CustomPart(
-        receipt=RECEIPT,
-        listing=LISTING,
-        variant=Variant(colour="Black", size="L"),
-        answers={"photo": "photo/1.jpg"},
-    )
-    transitions.intake(OrderStore(workspace), order, at=NOW)
-    return workspace
+    return custom_shop(workspace_root)
 
 
-def _run(workspace: Workspace, job: Any = "photo-check", state: RunState = "running") -> RunRecord:
-    """A run as the queue leaves it once its T3 thread has started."""
+@pytest.fixture
+def order(workspace: Workspace) -> BoughtOrder:
+    return BoughtOrder(workspace)
+
+
+@pytest.fixture
+def bought(order: BoughtOrder) -> None:
+    order.bought(NOW, answers={"photo": "photo/1.jpg"})
+
+
+class Agent(Api):
+    """One run's API, as the agent calls it."""
+
+    def upload(self, path: str, image: bytes, status: int = 201, **form: str) -> Any:
+        files = {"image": ("design.png", image, "image/png")}
+        return self.ask("POST", path, status, files=files, data=form)
+
+    def add(self, image: bytes, status: int = 201, **form: str) -> Any:
+        fields = {"model": MODEL, "verdict": "Likeness ok", **form}
+        return self.upload("/versions", image, status, **fields)
+
+    def log(self, text: str) -> None:
+        self.post("/log", {"text": text}, 201)
+
+
+def _run(
+    order: BoughtOrder,
+    client: TestClient,
+    job: RunJob = "photo-check",
+    state: RunState = "running",
+) -> tuple[RunRecord, Agent]:
+    """A run as the queue leaves it once its T3 thread has started, and the agent's API to it."""
+    workspace = order.workspace
     record = request_run(workspace, RECEIPT, job="photo-check", at=NOW, notes="Crop to Bella")
     if job != "photo-check":
-        store = OrderStore(workspace)
-        transitions.photo_checked(store, RECEIPT, problem=None, at=NOW)
-        record = order_run(store.workspace, RECEIPT, job=job, notes="", at=NOW)
-        (run_dir(store.workspace, record) / "brief.txt").write_bytes(
+        transitions.photo_checked(order.store, RECEIPT, problem=None, at=NOW)
+        record = order_run(workspace, RECEIPT, job=job, at=NOW)
+        (run_dir(workspace, record.id) / "brief.txt").write_bytes(
             b"Use the custom-order-design skill."
         )
     started = record.model_copy(update={"state": state, "started_at": NOW})
     save_run(workspace, started)
-    return started
+    return started, Agent(client, f"/api/design-runs/{record.id}")
 
 
-def _with_version(workspace: Workspace) -> None:
-    """A print file is made for the order's newest version."""
-    version = Version(id="v1", model=MODEL, made_at=NOW)
-    OrderStore(workspace).update_custom(
-        RECEIPT, lambda o: o.model_copy(update={"versions": [version]})
-    )
-
-
-def _add(client: TestClient, run: str, image: bytes, **form: str) -> Any:
-    fields = {"model": MODEL, "verdict": "Likeness ok", **form}
-    return client.post(
-        f"/api/design-runs/{run}/versions",
-        files={"image": ("design.png", image, "image/png")},
-        data=fields,
-    )
-
-
-def test_add_version_saves_the_design_and_records_it_on_the_run(
-    workspace: Workspace, client: TestClient
-) -> None:
-    run = _run(workspace, job="generate")
-
-    response = _add(client, run.id, key_design())
-
-    assert response.status_code == 201
-    assert (response.json()["id"], response.json()["warning"]) == ("v1", None)
-    with Image.open(workspace.order_dir(RECEIPT) / "versions" / "v1.png") as saved:
-        assert (saved.mode, saved.size) == ("RGBA", (4500, 5400)), "cut out, ready to print"
-        assert saved.getpixel((0, 0))[3] == 0
-    assert load_run(workspace, run.id).versions == ["v1"]
-
-
-def test_the_caps_come_from_run_json_not_the_budget_the_agent_can_write(
-    workspace: Workspace, client: TestClient
-) -> None:
-    run = _run(workspace, job="generate")
-    caps = RunCaps(max_generations=1, max_spend=0.5, max_versions=1, allowed_models=[MODEL])
-    save_run(workspace, run.model_copy(update={"caps": caps}))
-    lifted = {"max_versions": 99, "allowed_models": [MODEL, "gpt-image-2"]}
-    (run_dir(workspace, run) / "budget.json").write_text(json.dumps(lifted), encoding="utf-8")
-    assert _add(client, run.id, key_design()).status_code == 201
-
-    past_cap = _add(client, run.id, key_design())
-    other_model = _add(client, run.id, key_design(), model="gpt-image-2")
-
-    assert (past_cap.status_code, other_model.status_code) == (409, 422)
-    assert len(OrderStore(workspace).require_custom(RECEIPT).versions) == 1
-
-
-def test_an_image_that_fails_the_checks_keeps_its_warning(
-    workspace: Workspace, client: TestClient
-) -> None:
-    run = _run(workspace, job="generate")
-
-    response = _add(
-        client, run.id, key_design(size=(928, 1152)), warning="The markings are approximate."
-    )
-
-    assert response.status_code == 201
-    [version] = OrderStore(workspace).require_custom(RECEIPT).versions
-    assert version.warning == (
-        "The markings are approximate. 928x1152 is below 2K: the short side needs at least 1536 px."
-    )
-
-
-def test_a_run_that_stopped_to_ask_takes_versions_and_records_that_it_resumed(
-    workspace: Workspace, client: TestClient
-) -> None:
-    """The seller answered in the run's T3 thread; the agent carries on through the app."""
-    run = _run(workspace, job="generate", state="asking")
-
-    assert _add(client, run.id, key_design()).status_code == 201
-    assert (
-        client.post(f"/api/design-runs/{run.id}/log", json={"text": "Retried"}).status_code == 201
-    )
-
-    resumed = load_run(workspace, run.id)
-    assert (resumed.versions, resumed.resumed_at is not None) == (["v1"], True)
-    events = OrderStore(workspace).events(RECEIPT)
-    notes = [e.payload for e in events if e.kind == "app" and "note" in e.payload]
-    assert notes == [{"run": run.id, "note": "The design run resumed in its T3 thread."}]
-
-
-def test_context_gives_the_run_its_order_listing_budget_paths_messages_and_log(
-    workspace: Workspace, client: TestClient
-) -> None:
-    """The style reference upload saves ``./style-reference.png``, relative to the listing
-    folder; the buyer's messages come checkout note first."""
-    reference = workspace.listing_dir(LISTING) / "style-reference.png"
-    reference.write_bytes(key_design())
-    edit_listing(
-        workspace.root,
-        kind="custom",
-        custom={
-            "brief": "A woodcut of the {subject}.",
-            "questions": [PHOTO],
-            "proofs": [{"model": MODEL}],
-            "style_reference": "./style-reference.png",
-        },
-    )
-    later = datetime(2026, 12, 2, 13, 0, tzinfo=UTC)
-    ConversationStore(workspace).append(
-        RECEIPT,
-        Message(message_id="1", sender="buyer", text="Any news?", at=later, recorded_at=later),
-        Message(message_id="s1", sender="seller", text="Soon!", at=later, recorded_at=later),
-        Message(
-            message_id=CHECKOUT_NOTE,
-            sender="buyer",
-            text="Keep the glasses",
-            at_checkout=True,
-            at=NOW,
-            recorded_at=later,
-        ),
-    )
-    run = _run(workspace)
-    logged = client.post(f"/api/design-runs/{run.id}/log", json={"text": "Cropped to her head."})
-
-    body = client.get(f"/api/design-runs/{run.id}/context").json()
-
-    assert logged.status_code == 201
-    assert [line["text"] for line in body["run"]["log"]] == ["Cropped to her head."]
-    assert [(m["id"], m["text"], m["at_checkout"]) for m in body["buyer_messages"]] == [
-        (CHECKOUT_NOTE, "Keep the glasses", True),
-        ("1", "Any news?", False),
-    ]
-
-    assert (body["run"]["id"], body["run"]["job"], body["run"]["notes"]) == (
-        run.id,
-        "photo-check",
-        "Crop to Bella",
-    )
-    assert (body["order"]["receipt"], body["order"]["answers"]) == (
-        RECEIPT,
-        {"photo": "photo/1.jpg"},
-    )
-    assert body["custom"]["brief"] == "A woodcut of the {subject}."
-    assert body["brief"].startswith("Use the custom-order-design skill.")
-    assert body["allowed_models"] == [MODEL]
-    assert body["budget"]["max_versions"] == 8
-    order_dir = workspace.order_dir(RECEIPT)
-    assert body["paths"] == {
-        "order": str(order_dir),
-        "photo": str(order_dir / "photo"),
-        "versions": str(order_dir / "versions"),
-        "run": str(order_dir / "runs" / run.id),
-        "ledger": str(order_dir / "runs" / run.id / "ledger.jsonl"),
-        "style_reference": str(reference),
-    }
-
-
-def test_check_answers_the_problems_the_app_sees(workspace: Workspace, client: TestClient) -> None:
-    run = _run(workspace)
-
-    def check(image: bytes) -> Any:
-        files = {"image": ("design.png", image, "image/png")}
-        return client.post(f"/api/design-runs/{run.id}/check", files=files)
-
-    assert check(key_design()).json() == {"problems": []}
-    assert check(key_design(size=(928, 1152))).json() == {
-        "problems": ["928x1152 is below 2K: the short side needs at least 1536 px."]
-    }
-    assert check(b"not a png").status_code == 422
-
-
-def test_print_file_saves_the_supplied_file_with_its_problems(
-    workspace: Workspace, client: TestClient
-) -> None:
-    run = _run(workspace, job="generate")
-    _with_version(workspace)
-
-    response = client.post(
-        f"/api/design-runs/{run.id}/print-file",
-        files={"image": ("print.png", key_design(), "image/png")},
-    )
-
-    assert response.status_code == 201
-    supplied = workspace.order_dir(RECEIPT) / "print" / "supplied.png"
-    assert response.json()["path"] == str(supplied)
-    assert supplied.read_bytes() == key_design()
-    assert json.loads((supplied.parent / "supplied.json").read_bytes()) == {"version": "v1"}
-    assert response.json()["problems"] == [
-        "The print file has no transparent background: supply a PNG with the artwork cut out."
-    ]
-
-
-def test_photo_crop_saves_the_crop_and_the_sentence_for_the_run_to_end_on(
-    workspace: Workspace, client: TestClient
-) -> None:
-    run = _run(workspace)
-
-    response = client.post(
-        f"/api/design-runs/{run.id}/photo-crop",
-        files={"image": ("crop.png", key_design(), "image/png")},
-        data={"problem": "Her face is in shadow; a photo in daylight would help."},
-    )
-
-    assert response.status_code == 201
-    crop = workspace.order_dir(RECEIPT) / "photo" / "crop.png"
-    assert response.json()["crop"] == str(crop)
-    assert crop.read_bytes() == key_design()
-    saved = load_run(workspace, run.id)
-    assert saved.photo_problem == "Her face is in shadow; a photo in daylight would help."
-
-
-def test_no_write_but_a_run_s_first_version_changes_status(
-    workspace: Workspace, client: TestClient
-) -> None:
-    run = _run(workspace, job="generate")
-    save_run(workspace, run.model_copy(update={"versions": ["v0"]}))
-    store = OrderStore(workspace)
-    check = order_run(
-        store.workspace, RECEIPT, job="photo-check", notes="", at=NOW, state="running"
-    )
-    before = (
-        store.require_custom(RECEIPT).status,
-        [e for e in store.events(RECEIPT) if e.kind == "status"],
-    )
-    image = {"image": ("design.png", key_design(), "image/png")}
-    base = f"/api/design-runs/{run.id}"
-
-    answers = [
-        client.get(f"{base}/context"),
-        client.post(f"{base}/check", files=image),
-        _add(client, run.id, key_design()),
-        client.post(f"{base}/log", json={"text": "Done"}),
-        client.post(f"{base}/print-file", files=image),
-        client.post(
-            f"/api/design-runs/{check.id}/photo-crop", files=image, data={"problem": "Too dark"}
-        ),
-    ]
-
-    assert [a.status_code for a in answers] == [200, 200, 201, 201, 201, 201]
-    after = (
-        store.require_custom(RECEIPT).status,
-        [e for e in store.events(RECEIPT) if e.kind == "status"],
-    )
-    assert after == before
-
-
-def test_each_version_and_log_line_is_a_step_on_the_order_s_timeline(
-    workspace: Workspace, client: TestClient
+@pytest.mark.usefixtures("bought")
+def test_each_version_and_log_line_is_saved_and_is_a_step_on_the_order_s_timeline(
+    order: BoughtOrder, client: TestClient
 ) -> None:
     """The order page's SSE stream carries the order's events, so a run's progress shows
     while it works (interactions, *Design editor*: "Design agent working" and the step)."""
-    run = _run(workspace, job="generate")
+    run, agent = _run(order, client, "generate")
 
-    assert _add(client, run.id, key_design()).status_code == 201
-    assert (
-        client.post(
-            f"/api/design-runs/{run.id}/log", json={"text": "Regenerating for stray text"}
-        ).status_code
-        == 201
-    )
+    added = agent.add(key_design())
+    agent.log("Regenerating for stray text")
 
-    steps = [e.payload for e in OrderStore(workspace).events(RECEIPT) if "step" in e.payload]
+    assert (added["id"], added["warning"]) == ("v1", None)
+    with Image.open(order.folder / "versions" / "v1.png") as saved:
+        assert (saved.mode, saved.size) == ("RGBA", (4500, 5400)), "cut out, ready to print"
+        assert saved.getpixel((0, 0))[3] == 0
+    assert load_run(order.workspace, run.id).versions == ["v1"]
+    steps = [e.payload for e in order.store.events(RECEIPT) if "step" in e.payload]
     assert steps == [
         {"run": run.id, "step": f"Saved version v1 with {MODEL}.", "version": "v1"},
         {"run": run.id, "step": "Regenerating for stray text"},
     ]
 
 
-def test_session_opens_a_seller_session_and_answers_its_run(
-    workspace: Workspace, client: TestClient
+@pytest.mark.usefixtures("bought")
+def test_the_caps_come_from_run_json_not_the_budget_the_agent_can_write(
+    order: BoughtOrder, client: TestClient
 ) -> None:
-    response = client.post("/api/design-runs/sessions", json={"owner": str(RECEIPT)})
+    run, agent = _run(order, client, "generate")
+    caps = RunCaps(max_generations=1, max_spend=0.5, max_versions=1, allowed_models=[MODEL])
+    save_run(order.workspace, run.model_copy(update={"caps": caps}))
+    lifted = {"max_versions": 99, "allowed_models": [MODEL, "gpt-image-2"]}
+    budget = run_dir(order.workspace, run.id) / "budget.json"
+    budget.write_text(json.dumps(lifted), encoding="utf-8")
+    agent.add(key_design(size=(928, 1152)), warning="The markings are approximate.")
 
-    assert response.status_code == 201
-    run = response.json()["run"]
-    record = load_run(workspace, run)
-    assert (record.job, record.state) == ("session", "interactive")
-    assert client.post("/api/design-runs/sessions", json={"owner": str(RECEIPT)}).json() == {
-        "run": run
-    }
-    assert client.post("/api/design-runs/sessions", json={"owner": "999"}).status_code == 404
+    agent.add(key_design(), 409)
+    agent.add(key_design(), 422, model="gpt-image-2")
 
-
-def _needs_photo(workspace: Workspace) -> None:
-    store = OrderStore(workspace)
-    request_run(workspace, RECEIPT, job="photo-check", at=NOW)
-    transitions.photo_checked(store, RECEIPT, problem="The glasses hide the eyes.", at=NOW)
+    [version] = order.part.versions
+    assert version.warning == f"The markings are approximate. {SMALL}"
 
 
-def test_a_seller_session_generates_anyway_past_a_failed_photo_check(
-    workspace: Workspace, client: TestClient
+@pytest.mark.usefixtures("bought")
+def test_a_run_that_stopped_to_ask_takes_versions_and_records_that_it_resumed(
+    order: BoughtOrder, client: TestClient
 ) -> None:
-    _needs_photo(workspace)
-    session = open_session(workspace, str(RECEIPT))
+    """The seller answered in the run's T3 thread; the agent carries on through the app."""
+    run, agent = _run(order, client, "generate", "asking")
 
-    queued = client.post(
-        f"/api/design-runs/{session.id}/generate", json={"notes": "The buyer wants the glasses."}
+    agent.add(key_design())
+    agent.log("Retried")
+
+    resumed = load_run(order.workspace, run.id)
+    assert (resumed.versions, resumed.resumed_at is not None) == (["v1"], True)
+    notes = [note for note in order.payloads("app") if "note" in note]
+    assert notes == [{"run": run.id, "note": "The design run resumed in its T3 thread."}]
+
+
+@pytest.mark.usefixtures("bought")
+def test_context_gives_the_run_its_order_listing_budget_paths_messages_and_log(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    """The style reference upload saves ``./style-reference.png``, relative to the listing
+    folder; the buyer's messages come checkout note first."""
+    workspace = order.workspace
+    reference = workspace.listing_dir(LISTING) / "style-reference.png"
+    reference.write_bytes(key_design())
+    custom_shop(workspace.root, style_reference="./style-reference.png")
+    later = datetime(2026, 12, 2, 13, 0, tzinfo=UTC)
+    note = {"text": "Keep the glasses", "at_checkout": True, "at": NOW}
+    ConversationStore(workspace).append(
+        RECEIPT,
+        Message(message_id="1", sender="buyer", text="Any news?", at=later, recorded_at=later),
+        Message(message_id="s1", sender="seller", text="Soon!", at=later, recorded_at=later),
+        Message(message_id=CHECKOUT_NOTE, sender="buyer", recorded_at=later, **note),
     )
+    run, agent = _run(order, client)
+    agent.log("Cropped to her head.")
 
-    assert queued.status_code == 201, queued.text
-    run = load_run(workspace, queued.json()["run"])
-    assert (run.job, run.state, run.notes) == ("generate", "queued", "The buyer wants the glasses.")
-    assert OrderStore(workspace).require_custom(RECEIPT).status == "generating"
+    body = agent.get("/context")
+
+    assert [line["text"] for line in body["run"]["log"]] == ["Cropped to her head."]
+    assert [(m["id"], m["text"], m["at_checkout"]) for m in body["buyer_messages"]] == [
+        (CHECKOUT_NOTE, "Keep the glasses", True),
+        ("1", "Any news?", False),
+    ]
+    assert (body["run"]["id"], body["run"]["job"]) == (run.id, "photo-check")
+    assert body["run"]["notes"] == "Crop to Bella"
+    assert body["order"]["receipt"] == RECEIPT
+    assert body["order"]["answers"] == {"photo": "photo/1.jpg"}
+    assert body["custom"]["brief"] == "A woodcut of the {subject}."
+    assert body["brief"].startswith("Use the custom-order-design skill.")
+    assert (body["allowed_models"], body["budget"]["max_versions"]) == ([MODEL], 8)
+    assert body["paths"] == {
+        "order": str(order.folder),
+        "photo": str(order.folder / "photo"),
+        "versions": str(order.folder / "versions"),
+        "run": str(order.folder / "runs" / run.id),
+        "ledger": str(order.folder / "runs" / run.id / "ledger.jsonl"),
+        "style_reference": str(reference),
+    }
 
 
+@pytest.mark.usefixtures("bought")
+def test_check_answers_the_problems_the_app_sees(order: BoughtOrder, client: TestClient) -> None:
+    _, agent = _run(order, client)
+
+    assert agent.upload("/check", key_design(), 200) == {"problems": []}
+    assert agent.upload("/check", key_design(size=(928, 1152)), 200) == {"problems": [SMALL]}
+    agent.upload("/check", b"not a png", 422)
+
+
+@pytest.mark.usefixtures("bought")
+def test_print_file_saves_the_supplied_file_with_its_problems(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    """A print file is made for the order's newest version."""
+    _, agent = _run(order, client, "generate")
+    order.change(versions=[Version(id="v1", model=MODEL, made_at=NOW)])
+
+    answer = agent.upload("/print-file", key_design())
+
+    supplied = order.folder / "print" / "supplied.png"
+    assert answer["path"] == str(supplied)
+    assert supplied.read_bytes() == key_design()
+    assert json.loads((supplied.parent / "supplied.json").read_bytes()) == {"version": "v1"}
+    assert answer["problems"] == [
+        "The print file has no transparent background: supply a PNG with the artwork cut out."
+    ]
+
+
+@pytest.mark.usefixtures("bought")
+def test_photo_crop_saves_the_crop_and_the_sentence_for_the_run_to_end_on(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    run, agent = _run(order, client)
+    problem = "Her face is in shadow; a photo in daylight would help."
+
+    answer = agent.upload("/photo-crop", key_design(), problem=problem)
+
+    crop = order.folder / "photo" / "crop.png"
+    assert (answer["crop"], crop.read_bytes()) == (str(crop), key_design())
+    assert load_run(order.workspace, run.id).photo_problem == problem
+
+
+@pytest.mark.usefixtures("bought")
+def test_no_write_but_a_run_s_first_version_changes_status(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    run, agent = _run(order, client, "generate")
+    save_run(order.workspace, run.model_copy(update={"versions": ["v0"]}))
+    check = order_run(order.workspace, RECEIPT, job="photo-check", at=NOW, state="running")
+    before = order.status, order.payloads("status")
+
+    agent.get("/context")
+    agent.upload("/check", key_design(), 200)
+    agent.add(key_design())
+    agent.log("Done")
+    agent.upload("/print-file", key_design())
+    agent.upload(f"/api/design-runs/{check.id}/photo-crop", key_design(), problem="Too dark")
+
+    assert (order.status, order.payloads("status")) == before
+
+
+@pytest.mark.usefixtures("bought")
+def test_a_refused_write_changes_nothing(order: BoughtOrder, client: TestClient) -> None:
+    """``written_at`` notes that the agent wrote at all, refused or not."""
+    run, agent = _run(order, client)
+
+    def stored() -> tuple[object, ...]:
+        record = load_run(order.workspace, run.id).model_dump(exclude={"written_at"})
+        return record, order.store.require(RECEIPT)
+
+    before = stored()
+
+    agent.post("/finish", {}, 422)
+    assert stored() == before
+    refused = agent.post("/generate", {"notes": ""}, 409)
+    assert "only a seller session" in refused["detail"]
+    assert stored() == before
+
+
+# --------------------------------------------------------------------- seller sessions
+
+
+def _session(order: BoughtOrder, client: TestClient) -> Agent:
+    run = open_session(order.workspace, str(RECEIPT))
+    return Agent(client, f"/api/design-runs/{run.id}")
+
+
+def _queued(order: BoughtOrder, run: str) -> tuple[str, str, str]:
+    record = load_run(order.workspace, run)
+    return record.job, record.state, record.notes
+
+
+@pytest.mark.usefixtures("bought")
+def test_session_opens_a_seller_session_and_answers_its_run(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    api = Api(client, "/api/design-runs/sessions")
+
+    run = api.post("", {"owner": str(RECEIPT)}, 201)["run"]
+
+    assert _queued(order, run)[:2] == ("session", "interactive")
+    assert api.post("", {"owner": str(RECEIPT)}, 201) == {"run": run}
+    api.post("", {"owner": "999"}, 404)
+
+
+@pytest.fixture
+def needs_photo(order: BoughtOrder, bought: None) -> None:
+    request_run(order.workspace, RECEIPT, job="photo-check", at=NOW)
+    problem = "The glasses hide the eyes."
+    transitions.photo_checked(order.store, RECEIPT, problem=problem, at=NOW)
+
+
+@pytest.mark.usefixtures("needs_photo")
+def test_a_seller_session_rewrites_the_photo_request_then_generates_past_it(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    session = _session(order, client)
+
+    session.ask("POST", "/photo-crop", 201, data={"problem": "Please send a side view."})
+    assert (order.status, order.part.photo_problem) == ("needs_photo", "Please send a side view.")
+
+    notes = "The buyer wants the glasses."
+    queued = session.post("/generate", {"notes": notes}, 201)
+    assert _queued(order, queued["run"]) == ("generate", "queued", notes)
+    assert order.status == "generating"
+
+
+@pytest.mark.usefixtures("needs_photo")
 def test_a_seller_session_saves_the_crop_of_an_order_that_needs_a_photo(
-    workspace: Workspace, client: TestClient
+    order: BoughtOrder, client: TestClient
 ) -> None:
     """The seller overrules the photo check: the session's crop accepts the photo and the
     design starts, as a passing check would have started it."""
-    _needs_photo(workspace)
-    session = open_session(workspace, str(RECEIPT))
+    _session(order, client).upload("/photo-crop", key_design())
 
-    saved = client.post(
-        f"/api/design-runs/{session.id}/photo-crop",
-        files={"image": ("crop.png", key_design(), "image/png")},
-    )
-
-    assert saved.status_code == 201, saved.text
-    assert (workspace.order_dir(RECEIPT) / "photo" / "crop.png").read_bytes() == key_design()
-    assert OrderStore(workspace).require_custom(RECEIPT).status == "generating"
-    queued = [r for r in order_runs(workspace, RECEIPT) if r.job == "generate"]
-    assert [r.state for r in queued] == ["queued"]
+    assert (order.folder / "photo" / "crop.png").read_bytes() == key_design()
+    assert order.status == "generating"
+    assert [r.state for r in order.runs if r.job == "generate"] == ["queued"]
 
 
-def test_a_seller_session_rewrites_the_photo_request(
-    workspace: Workspace, client: TestClient
+@pytest.mark.usefixtures("needs_photo")
+def test_a_design_the_seller_has_made_on_the_photo_overrides_the_photo_check(
+    order: BoughtOrder, client: TestClient
 ) -> None:
-    _needs_photo(workspace)
-    session = open_session(workspace, str(RECEIPT))
+    _session(order, client).add(key_design(), verdict="Kept the glasses")
 
-    client.post(
-        f"/api/design-runs/{session.id}/photo-crop", data={"problem": "Please send a side view."}
-    )
-
-    order = OrderStore(workspace).require_custom(RECEIPT)
-    assert (order.status, order.photo_problem) == ("needs_photo", "Please send a side view.")
+    part = order.part
+    assert (part.status, part.current_version) == ("awaiting_review", "v1")
+    assert part.photo_problem is None
 
 
-class _Refusal(NamedTuple):
-    job: Any
-    state: RunState
-    route: str
-    """After ``/api/design-runs/{run}``; ``{run}`` alone names an unknown run."""
-    json: dict[str, Any]
-    status: int = 409
-    detail: str | None = None
+@pytest.fixture
+def reviewing(order: BoughtOrder, bought: None) -> None:
+    """Two candidates, the first one current."""
+    request_run(order.workspace, RECEIPT, job="photo-check", at=NOW)
+    transitions.photo_checked(order.store, RECEIPT, problem=None, at=NOW)
+    order.change(versions=[Version(id=f"v{n}", model=MODEL, made_at=NOW) for n in (1, 2)])
+    transitions.run_finished(order.store, RECEIPT, at=NOW, current="v1")
 
 
-_REFUSALS: list[Any] = [
-    pytest.param(
-        _Refusal("photo-check", "running", "/finish", json={}, status=422),
-        id="finish-without-a-summary",
-    ),
-    pytest.param(
-        _Refusal(
-            "photo-check",
-            "running",
-            "/generate",
-            json={"notes": ""},
-            detail="only a seller session",
-        ),
-        id="generate-off-a-seller-session",
-    ),
-]
-
-
-def _state(workspace: Workspace, run: str) -> tuple[object, ...]:
-    """The run and its order as a refusal must leave them; ``written_at`` notes that the
-    agent wrote at all, refused or not."""
-    record = load_run(workspace, run).model_dump(exclude={"written_at"})
-    return record, OrderStore(workspace).require(RECEIPT)
-
-
-@pytest.mark.parametrize("case", _REFUSALS)
-def test_a_refused_write_answers_its_status_and_changes_nothing(
-    workspace: Workspace, client: TestClient, case: _Refusal
+@pytest.mark.usefixtures("reviewing")
+def test_a_session_picks_the_proof_only_while_one_is_being_chosen(
+    order: BoughtOrder, client: TestClient
 ) -> None:
-    run = _run(workspace, job=case.job, state=case.state)
-    before = _state(workspace, run.id)
+    session = _session(order, client)
 
-    response = client.post(f"/api/design-runs/{run.id}{case.route}", json=case.json)
+    picked = session.post("/pick", {"version": "v2"})
 
-    assert response.status_code == case.status, response.text
-    if case.detail is not None:
-        assert case.detail in response.json()["detail"]
-    assert _state(workspace, run.id) == before
+    assert picked == {"status": "proof_ready", "current_version": "v2"}
+    transitions.proof_sent(order.store, RECEIPT, at=NOW, settings=SETTINGS)
+    _session(order, client).post("/pick", {"version": "v1"}, 409)
+    assert order.part.current_version == "v2"
+
+
+@pytest.mark.usefixtures("reviewing")
+def test_a_session_queues_an_edit_run_on_the_current_version(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    queued = _session(order, client).post("/edit", {"notes": "Make the collar red."}, 201)
+
+    [edit] = [r for r in order.runs if r.job == "edit"]
+    assert (edit.id, edit.state) == (queued["run"], "queued")
+    assert (edit.notes, order.status) == ("Make the collar red.", "generating")
+
+
+@pytest.mark.usefixtures("reviewing")
+def test_a_session_makes_an_extra_revision_anyway(order: BoughtOrder, client: TestClient) -> None:
+    transitions.proof_sent(order.store, RECEIPT, at=NOW, settings=SETTINGS)
+    order.change(revisions_used=99)
+    transitions.reply_classified(
+        order.store, RECEIPT, classification="changes", at=NOW, settings=SETTINGS
+    )
+    assert order.status == "extra_revision_requested"
+
+    queued = _session(order, client).post("/edit", {"notes": ""}, 201)
+
+    [edit] = [r for r in order.runs if r.job == "edit"]
+    assert (edit.id, edit.state, order.status) == (queued["run"], "queued", "generating")
+
+
+@pytest.mark.usefixtures("reviewing")
+def test_a_session_reads_a_buyer_message_again(order: BoughtOrder, client: TestClient) -> None:
+    transitions.proof_sent(order.store, RECEIPT, at=NOW, settings=SETTINGS)
+    said = CapturedMessage(id="1302", sender="buyer", text="Love it!")
+    reports.record_captured(order.workspace, RECEIPT, [said], at=NOW)
+
+    reading = {"message": "1302", "classification": "approval"}
+    _session(order, client).post("/reclassify", reading)
+
+    assert order.status == "approved"
+
+
+def test_a_session_fixes_the_print_file_of_an_approved_order_blocked_on_it(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    blocked_on_its_print_file(order.store, RECEIPT, at=NOW)
+    session = _session(order, client)
+
+    session.add(key_design(), 409)
+    session.upload("/print-file", print_png())
+
+    assert order.status == "finishing"
+
+
+def test_no_session_opens_on_an_approved_order_with_nothing_to_fix(
+    order: BoughtOrder, client: TestClient
+) -> None:
+    approved_order(order.store, RECEIPT, print_key_design())
+
+    Api(client).post("/api/design-runs/sessions", {"owner": str(RECEIPT)}, 409)

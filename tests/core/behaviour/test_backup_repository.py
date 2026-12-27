@@ -1,197 +1,175 @@
-"""Creating, opening and reporting on a workspace's backup repository
-through its configured backup (workspace-backup plan, PR 2): the ``backup:``
-block, the ``.env`` password and the restic binary together, against the
-in-memory repository. Which folders the configuration refuses is
-test_backup_folder_rules.py's.
+"""A workspace's configured backup (workspace-backup spec, *Configuration*): the
+folders it accepts, and creating, opening and reporting on its repository from the
+``backup:`` block, the ``.env`` password and the restic binary together, against the
+in-memory repository. A restore target's refusals are test_backup_restore.py's, through
+the restore that makes them. Paths are templates for ``tests/support/backups.py``'s
+``named_path``.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from pathlib import Path
+import os
 
 import pytest
 
+from etsy_listings.core.application.backup_overview import RepositoryReading
 from etsy_listings.core.application.backup_repository import (
     ResticNotInstalledError,
-    backup_status,
+    backup_settings,
     configured_backup,
     create_repository,
+    has_repository,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
-from etsy_listings.core.backup.repository import WrongPasswordError
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR, MissingCredentialError
+from etsy_listings.core.config.settings import BackupSettings
 from etsy_listings.core.errors import ConflictError, RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.backups import PASSWORD, configure_backups
-from tests.support.restic import InMemoryRestic, snapshot_id
+from tests.support.backups import NOW, PASSWORD, Backups, link_folder, named_path
 
-NOW = datetime(2026, 11, 23, 8, tzinfo=UTC)
-
-
-def _restic() -> InMemoryRestic:
-    return InMemoryRestic(lambda: NOW)
+WINDOWS = pytest.mark.skipif(os.name != "nt", reason="Windows folds the case of paths")
+OVERLAPS = "overlaps"
 
 
 pytestmark = pytest.mark.usefixtures("no_ambient_backup")
 
 
 @pytest.fixture
-def repository(tmp_path: Path, workspace: Workspace) -> Path:
-    """A ``backup:`` block naming a repository under ``tmp_path``, run with a
-    restic named in the setting, so nothing is downloaded."""
-    path = tmp_path / "backups"
-    configure_backups(workspace.root, path, restic_binary=tmp_path / "restic", password=None)
-    return path
+def backups(workspace: Workspace) -> Backups:
+    backups = Backups(workspace)
+    backups.configure(password=None)
+    return backups
 
 
-@pytest.fixture
-def binaries(tmp_path: Path) -> ResticBinaries:
-    return ResticBinaries(home=tmp_path / "home")
+# ------------------------------------------------------------- the folders
 
 
-def _env(workspace: Workspace) -> str:
-    return (workspace.root / layout.ENV_FILE).read_text(encoding="utf-8")
+@pytest.mark.parametrize(
+    ("storage", "destinations", "refused"),
+    [
+        ("{tmp}/backups", ["{tmp}/cloud"], None),
+        ("{tmp}/backups", ["left to the copy"], None),
+        ("backups", [], "not a full backup storage folder"),
+        ("{ws}/backups", [], OVERLAPS),
+        ("{tmp}/shortcut/backups", [], OVERLAPS),
+        ("{tmp}", [], OVERLAPS),
+        ("{ws}", [], OVERLAPS),
+        ("{tmp}/backups", ["{tmp}/backups/copy"], OVERLAPS),
+        ("{tmp}/backups", ["{ws}/copy"], OVERLAPS),
+        ("{tmp}/backups", ["{tmp}/c", "{tmp}/c/nas"], OVERLAPS),
+        ("{tmp}/backups", ["{tmp}/c", "{tmp}/c"], OVERLAPS),
+        pytest.param("{WS}/backups", [], OVERLAPS, marks=WINDOWS),
+        pytest.param("{tmp}/backups", ["{WS}"], OVERLAPS, marks=WINDOWS),
+    ],
+)
+def test_the_configuration_keeps_its_folders_apart(
+    backups: Backups, storage: str, destinations: list[str], refused: str | None
+) -> None:
+    if "shortcut" in storage:
+        link_folder(backups.tmp / "shortcut", backups.workspace.root)
+    settings = BackupSettings(
+        repository=named_path(storage, backups.workspace),
+        destinations=tuple(named_path(path, backups.workspace) for path in destinations),
+    )
+
+    if refused is None:
+        configured_backup(backups.workspace, settings)
+        return
+    with pytest.raises(RefusedError, match=refused):
+        configured_backup(backups.workspace, settings)
 
 
-def _create(
-    workspace: Workspace,
-    binaries: ResticBinaries,
-    restic: InMemoryRestic,
-    password: str = PASSWORD,
-) -> str:
-    backup = configured_backup(workspace, binaries=binaries, restic=restic)
+def test_a_repository_is_present_only_with_its_config_file(backups: Backups) -> None:
+    config = backups.storage / "config"
+    config.mkdir(parents=True)
+    (backups.storage / "data").mkdir()
+    assert not has_repository(backups.storage)
+
+    config.rmdir()
+    assert not has_repository(backups.storage)
+
+    config.write_bytes(b"{}")
+    assert has_repository(backups.storage)
+
+
+# ------------------------------------------------------ creating and opening
+
+
+def _create(backups: Backups, password: str = PASSWORD) -> str:
+    backup = configured_backup(backups.workspace, env=backups.environment)
     return create_repository(backup, password)
 
 
-def test_without_a_backup_block_there_is_nothing_to_create(
-    workspace: Workspace, binaries: ResticBinaries
-) -> None:
-    with pytest.raises(ConflictError, match="backup:"):
-        configured_backup(workspace, binaries=binaries, restic=_restic())
-
-
-def test_creating_initialises_without_storing_the_password(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
+def test_creating_in_an_empty_folder_initialises_without_storing_the_password(
+    backups: Backups,
 ) -> None:
     """Storing it, and taking it back on failure, is provisioning's
     (test_backup_provisioning.py)."""
-    restic = _restic()
-    restic.password = PASSWORD
+    backups.restic.password = PASSWORD
+    backups.storage.mkdir()
 
-    created = _create(workspace, binaries, restic)
+    assert _create(backups) == "f00d"
 
-    assert created == "f00d"
-    env = workspace.root / layout.ENV_FILE
-    assert not env.exists() or BACKUP_PASSWORD_VAR not in _env(workspace)
-    assert restic.operations == ["init"]
-    assert (repository / "config").is_file()
+    assert backups.restic.operations == ["init"]
+    assert has_repository(backups.storage)
+    assert not (backups.workspace.root / layout.ENV_FILE).exists()
 
 
-def test_a_short_password_is_refused_before_anything_is_written(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
-    with pytest.raises(RefusedError, match="12"):
-        _create(workspace, binaries, _restic(), "eleven-char")
+def test_creating_refuses_a_short_password_or_a_folder_holding_files(backups: Backups) -> None:
+    with pytest.raises(RefusedError, match="at least 12"):
+        _create(backups, "eleven-char")
+    with pytest.raises(RefusedError, match="at least 12"):
+        _create(backups, " " * 12)
+    backups.storage.mkdir()
+    (backups.storage / "holiday.jpg").write_bytes(b"\xff\xd8")
+    with pytest.raises(ConflictError) as refused:
+        _create(backups)
 
-    assert not (workspace.root / layout.ENV_FILE).exists()
-
-
-def test_a_folder_holding_files_is_refused(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
-    repository.mkdir()
-    (repository / "holiday.jpg").write_bytes(b"\xff\xd8")
-
-    with pytest.raises(ConflictError, match=str(repository).replace("\\", "\\\\")):
-        _create(workspace, binaries, _restic())
-
-    assert not (workspace.root / layout.ENV_FILE).exists()
+    assert str(backups.storage) in str(refused.value)
+    assert backups.restic.operations == []
 
 
-def test_an_empty_existing_folder_is_used(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
-    repository.mkdir()
-
-    created = _create(workspace, binaries, _restic())
-
-    assert created == "f00d"
-
-
-def test_opening_needs_the_stored_password(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
+def test_opening_needs_the_stored_password(backups: Backups) -> None:
     with pytest.raises(MissingCredentialError) as caught:
-        configured_backup(workspace, binaries=binaries).open()
+        configured_backup(backups.workspace, env=backups.environment).open()
 
     assert caught.value.variable == BACKUP_PASSWORD_VAR
 
 
-def test_opening_never_downloads_restic(
-    workspace: Workspace, tmp_path: Path, binaries: ResticBinaries
-) -> None:
-    configure_backups(workspace.root, tmp_path / "b")
+def test_opening_never_downloads_restic(backups: Backups) -> None:
+    backups.configure(restic_binary=None)
 
     with pytest.raises(ResticNotInstalledError, match="backup init"):
-        configured_backup(workspace, binaries=binaries).open()
+        configured_backup(backups.workspace, env=backups.environment).open()
 
-    assert not (tmp_path / "home").exists()
-
-
-def test_status_of_a_workspace_without_backups_says_they_are_off(
-    workspace: Workspace, binaries: ResticBinaries
-) -> None:
-    status = backup_status(workspace, binaries=binaries, restic=_restic())
-
-    assert status.settings is None
-    assert status.problem is None
+    assert not (backups.tmp / "home").exists()
 
 
-def test_status_lists_the_snapshots_read_without_a_lock(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
-    configure_backups(workspace.root, repository, restic_binary=repository.parent / "restic")
-    restic = _restic()
-    restic.snapshots.append(NOW)
-
-    status = backup_status(workspace, binaries=binaries, restic=restic)
-
-    assert status.problem is None
-    assert status.settings is not None
-    assert status.settings.repository == repository
-    assert status.binary == repository.parent / "restic"
-    assert [s.id for s in status.snapshots or ()] == [snapshot_id(1)]
-    assert (restic.operations, restic.reads_without_lock) == (["snapshots"], 1)
+# --------------------------------------------------------------- the status
 
 
-def test_status_reports_what_stops_the_repository_opening(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
-    configure_backups(
-        workspace.root,
-        repository,
-        restic_binary=repository.parent / "restic",
-        password="not-the-one-at-all",
-    )
-    restic = _restic()
-    restic.password = PASSWORD
-
-    status = backup_status(workspace, binaries=binaries, restic=restic)
-
-    assert status.snapshots is None
-    assert status.problem is not None
-    assert "wrong password" in status.problem
-    assert isinstance(status.error, WrongPasswordError)
-    assert "not-the-one-at-all" not in status.problem
+def _reading(backups: Backups) -> RepositoryReading:
+    settings = backup_settings(backups.workspace)
+    return RepositoryReading.of(backups.workspace, settings, backups.environment)
 
 
-def test_status_reports_a_missing_password_without_running_restic(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
-    status = backup_status(workspace, binaries=binaries, restic=_restic())
+def test_status_lists_the_snapshots_read_without_a_lock(backups: Backups) -> None:
+    backups.configure()
+    backups.restic.add_snapshot(NOW)
 
-    assert status.problem is not None
-    assert BACKUP_PASSWORD_VAR in status.problem
+    assert _reading(backups) == RepositoryReading(False, tuple(backups.restic.snapshots))
+    assert (backups.restic.operations, backups.restic.reads_without_lock) == (["snapshots"], 1)
+
+
+def test_status_reports_what_stops_the_repository_opening(backups: Backups) -> None:
+    unread = _reading(backups)
+    assert BACKUP_PASSWORD_VAR in (unread.problem or "")
+    assert backups.restic.operations == []
+
+    backups.configure(password="not-the-one-at-all")
+    backups.restic.password = PASSWORD
+    wrong = _reading(backups)
+    assert "wrong password" in (wrong.problem or "")
+    assert "not-the-one-at-all" not in (wrong.problem or "")
+    assert wrong.snapshots is None

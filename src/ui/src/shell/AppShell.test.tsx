@@ -12,7 +12,7 @@ import type { BackupStatus } from "../api/backup";
 import { fakeListings } from "../test/listings";
 import { refusal } from "../test/api";
 import { backupsOn, backupWarning } from "../test/backup";
-import { deferred } from "../test/helpers";
+import { deferred, must } from "../test/helpers";
 import { listenForPushOpens } from "../push/useOpenFromPush";
 import { type FakePush, installPush } from "../test/push";
 import { onPhone } from "../test/touch";
@@ -37,6 +37,9 @@ function renderAt(path: string) {
   return render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />);
 }
 
+const HEALTHY = backupsOn();
+const FAILING = backupsOn({ warnings: [backupWarning("failed")] });
+
 beforeEach(() => {
   fakeListings().getWorkspace.mockResolvedValue({
     shop_name: null,
@@ -46,66 +49,43 @@ beforeEach(() => {
   serveOrders();
 });
 
-const HEALTHY = backupsOn();
-const FAILING = backupsOn({ warnings: [backupWarning("failed")] });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
-afterEach(() => vi.restoreAllMocks());
+const links = () => screen.getAllByRole("link");
+const activeItems = () =>
+  links()
+    .filter((link) => link.classList.contains("nav-item--active"))
+    .map((link) => link.textContent);
 
 describe("AppShell", () => {
   it("names the shop this workspace is for", async () => {
     /* One workspace is one shop, and the difference between the test shop and
        the real one is worth seeing before an edit, not after an apply. */
-    fakeListings().getWorkspace.mockResolvedValue({
-      shop_name: "TakeAHikeTees",
-      storage_id: "workspace-1",
-    });
+    const workspace = { shop_name: "TakeAHikeTees", storage_id: "workspace-1" };
+    fakeListings().getWorkspace.mockResolvedValue(workspace);
     renderAt("/");
-
-    await waitFor(() => expect(screen.getByText("TakeAHikeTees")).toBeInTheDocument());
+    expect(await screen.findByText("TakeAHikeTees")).toBeInTheDocument();
   });
 
-  it("says nothing rather than guessing when the shop has no name yet", async () => {
+  it.each([
+    ["has no name yet", () => undefined],
+    ["can't be read", () => fakeListings().getWorkspace.mockResolvedValue(refusal(422, "offline"))],
+  ])("says nothing, and shows no error, when the shop's name %s", async (_, given) => {
+    given();
     renderAt("/");
-    await waitFor(() => expect(screen.getByText("dashboard content")).toBeInTheDocument());
-    expect(screen.queryByText(/shop/i)).not.toBeInTheDocument();
-  });
-
-  it("says nothing, and shows no error, when the shop's name cannot be read", async () => {
-    fakeListings().getWorkspace.mockResolvedValue(refusal(422, "offline"));
-    renderAt("/");
-    await waitFor(() => expect(screen.getByText("dashboard content")).toBeInTheDocument());
+    expect(await screen.findByText("dashboard content")).toBeInTheDocument();
+    await waitFor(() => expect(fakeListings().getWorkspace).toHaveBeenCalled());
+    await act(async () => {});
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/offline|shop/i)).not.toBeInTheDocument();
   });
 
-  it("renders the nav items", () => {
-    renderAt("/");
-    expect(screen.getByRole("link", { name: /Dashboard/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Listings/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Mockup Templates/ })).toBeInTheDocument();
-  });
-
-  it("renders the routed page content in the main area", () => {
-    renderAt("/listings");
-    expect(screen.getByText("listings content")).toBeInTheDocument();
-  });
-
-  it("marks Dashboard active only at the root path", () => {
-    renderAt("/listings");
-    expect(screen.getByRole("link", { name: /Dashboard/ })).not.toHaveClass("nav-item--active");
-    expect(screen.getByRole("link", { name: /Listings/ })).toHaveClass("nav-item--active");
-  });
-
-  it("keeps Listings active while inside the editor", () => {
-    renderAt("/listings/take-a-hike");
-    expect(screen.getByRole("link", { name: /Listings/ })).toHaveClass("nav-item--active");
-    expect(screen.getByText("editor content")).toBeInTheDocument();
-  });
-
   it("puts Pinterest after Orders, then Batches, the two template pages and Graphic components", () => {
     renderAt("/");
-    const names = screen.getAllByRole("link").map((link) => link.textContent);
-    expect(names).toEqual([
+    expect(links().map((link) => link.textContent)).toEqual([
       "Dashboard",
       "Listings",
       "Orders",
@@ -116,173 +96,116 @@ describe("AppShell", () => {
       "Graphic components",
       "Admin",
     ]);
+    expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/admin");
   });
 
   it("counts the orders that need the seller on Orders", async () => {
     serveOrders({ needs_you: 5 });
     renderAt("/");
-
     const orders = screen.getByRole("link", { name: /^Orders/ });
     await waitFor(() => expect(orders).toHaveTextContent("Orders5"));
     expect(screen.getByLabelText("5 orders need you")).toBeInTheDocument();
   });
 
-  it("keeps Orders active on an order's page", () => {
-    renderAt("/orders/4271093384");
-    expect(screen.getByRole("link", { name: /^Orders/ })).toHaveClass("nav-item--active");
-  });
-
-  it("keeps Listing Templates, and only it, active while naming a new one", () => {
-    renderAt("/listing-templates/new");
-    expect(screen.getByRole("link", { name: /Listing Templates/ })).toHaveClass("nav-item--active");
-    expect(screen.getByRole("link", { name: /^Listings$/ })).not.toHaveClass("nav-item--active");
-    expect(screen.getByRole("link", { name: /Mockup Templates/ })).not.toHaveClass(
-      "nav-item--active",
-    );
-  });
-
-  it.each(["/batches", "/batches/new", "/batches/staging/x", "/batches/x"])(
-    "marks Batches, and not Listing Templates, active on %s (spec, Routes and navigation)",
-    (path) => {
-      renderAt(path);
-      expect(screen.getByRole("link", { name: "Batches" })).toHaveClass("nav-item--active");
-      expect(screen.getByRole("link", { name: /Listing Templates/ })).not.toHaveClass(
-        "nav-item--active",
-      );
-    },
-  );
-
-  it("marks Mockup Templates active on /templates", () => {
-    renderAt("/templates");
-    expect(screen.getByRole("link", { name: /Mockup Templates/ })).toHaveClass("nav-item--active");
-  });
-
-  it("replaces the Setup placeholder with Admin at /admin", () => {
-    /* Admin plan, PR 3: the sidebar's bottom entry opens /admin. */
-    renderAt("/admin");
-    const admin = screen.getByRole("link", { name: "Admin" });
-    expect(admin).toHaveAttribute("href", "/admin");
-    expect(admin).toHaveClass("nav-item--active");
-    expect(screen.getByText("admin content")).toBeInTheDocument();
-    expect(screen.queryByText("Setup")).not.toBeInTheDocument();
+  it.each([
+    ["/", "Dashboard", "dashboard content"],
+    ["/listings", "Listings", "listings content"],
+    ["/listings/take-a-hike", "Listings", "editor content"],
+    ["/orders/4271093384", "Orders", "orders content"],
+    ["/listing-templates/new", "Listing Templates", "new listing template"],
+    ["/batches", "Batches", "batches content"],
+    ["/batches/new", "Batches", "batches content"],
+    ["/batches/staging/x", "Batches", "batches content"],
+    ["/batches/x", "Batches", "batches content"],
+    ["/templates", "Mockup Templates", "templates content"],
+    ["/admin", "Admin", "admin content"],
+  ])("shows %s with only %s active (spec, Routes and navigation)", (path, item, content) => {
+    renderAt(path);
+    expect(activeItems()).toEqual([item]);
+    expect(screen.getByText(content)).toBeInTheDocument();
   });
 });
 
-/** Resolves once the provider polls fast. The fast interval is armed only
- * when its effect re-runs on the applied status, and that re-run reads the
- * status at once: a second call proves it, where the first does not. */
-async function untilFastPolling(status: { mock: { calls: unknown[] } }) {
-  await waitFor(() => expect(status.mock.calls.length).toBeGreaterThanOrEqual(1));
-  await act(() => vi.advanceTimersByTimeAsync(FAST_POLL_MS));
-  expect(status.mock.calls.length).toBeGreaterThanOrEqual(2);
-}
-
 describe("AppShell backup warning", () => {
-  it("shows the warning above the page, with Open Backup, and a dot on Admin", async () => {
-    fakeBackup().getBackupStatus.mockResolvedValue(FAILING);
-    renderAt("/listings");
+  const status = () => fakeBackup().getBackupStatus;
+  const reads = () => status().mock.calls.length;
+  const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
+  it("shows the warning above the page, with Open Backup, and a dot on Admin", async () => {
+    status().mockResolvedValue(FAILING);
+    renderAt("/listings");
     const banner = await screen.findByRole("alert");
     expect(banner).toHaveTextContent("Backups need attention.");
     expect(banner).toHaveTextContent("The last backup failed: disk full");
-    expect(screen.getByRole("link", { name: "Open Backup" })).toHaveAttribute(
-      "href",
-      "/admin?section=backup",
-    );
+    const open = screen.getByRole("link", { name: "Open Backup" });
+    expect(open).toHaveAttribute("href", "/admin?section=backup");
     expect(screen.getByRole("img", { name: "Backups need attention" })).toBeInTheDocument();
     expect(screen.getByText("listings content")).toBeInTheDocument();
   });
 
   it("keeps the dot but not the banner on Admin, which has its own warnings", async () => {
-    fakeBackup().getBackupStatus.mockResolvedValue(FAILING);
+    status().mockResolvedValue(FAILING);
     renderAt("/admin");
-
     expect(await screen.findByRole("img", { name: "Backups need attention" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("clears the banner when the problem does", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const status = fakeBackup().getBackupStatus.mockResolvedValue(FAILING);
-      renderAt("/");
-      await screen.findByRole("alert");
-      status.mockResolvedValue(HEALTHY);
-      await vi.advanceTimersByTimeAsync(SLOW_POLL_MS);
-      await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    } finally {
-      vi.useRealTimers();
-    }
+    status().mockResolvedValue(FAILING);
+    renderAt("/");
+    await screen.findByRole("alert");
+    status().mockResolvedValue(HEALTHY);
+    await passes(SLOW_POLL_MS);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("starts no poll while a read is still out, so no answer lands over a newer one", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const slow = deferred<BackupStatus>();
-      const status = fakeBackup()
-        .getBackupStatus.mockResolvedValue(HEALTHY)
-        .mockReturnValueOnce(slow.promise);
-      renderAt("/");
-      await act(() => vi.advanceTimersByTimeAsync(SLOW_POLL_MS * 2));
-      expect(status).toHaveBeenCalledTimes(1);
-
-      await act(async () => slow.resolve(FAILING));
-
-      expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
-    } finally {
-      vi.useRealTimers();
-    }
+    const slow = deferred<BackupStatus>();
+    status().mockReturnValueOnce(slow.promise);
+    renderAt("/");
+    await passes(SLOW_POLL_MS * 2);
+    expect(reads()).toBe(1);
+    await act(async () => slow.resolve(FAILING));
+    expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
   });
 
-  it("polls faster while a backup runs, and stops while the tab is hidden", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    try {
-      const running: BackupStatus = {
-        ...HEALTHY,
-        running: { operation: "backup", started_at: "2026-11-23T10:00:00Z", step: "backing_up" },
-      };
-      const status = fakeBackup().getBackupStatus.mockResolvedValue(running);
-      renderAt("/");
-      await untilFastPolling(status);
-      const before = status.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(FAST_POLL_MS * 2);
-      expect(status.mock.calls.length).toBeGreaterThanOrEqual(before + 2);
-
-      visibility.mockReturnValue("hidden");
-      act(() => void document.dispatchEvent(new Event("visibilitychange")));
-      const hidden = status.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(SLOW_POLL_MS * 2);
-      expect(status.mock.calls).toHaveLength(hidden);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("polls faster while a restore runs", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    try {
-      const restoring: BackupStatus = {
-        ...HEALTHY,
+  const started_at = "2026-11-23T10:00:00Z";
+  it.each<[string, Partial<BackupStatus>]>([
+    ["backup", { running: { operation: "backup", started_at, step: "backing_up" } }],
+    [
+      "restore",
+      {
         restore: {
           snapshot_id: "b".repeat(64),
           snapshot_time: "2026-11-23T08:00:00Z",
           target: "D:/restored",
-          started_at: "2026-11-23T10:00:00Z",
+          started_at,
           outcome: "running",
           fraction: 0.1,
         },
-      };
-      const status = fakeBackup().getBackupStatus.mockResolvedValue(restoring);
-      renderAt("/");
-      await untilFastPolling(status);
-      const before = status.mock.calls.length;
-      await vi.advanceTimersByTimeAsync(FAST_POLL_MS * 2);
-      expect(status.mock.calls.length).toBeGreaterThanOrEqual(before + 2);
-    } finally {
-      vi.useRealTimers();
-    }
+      },
+    ],
+  ])("polls faster while a %s runs, and stops while the tab is hidden", async (_, running) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    status().mockResolvedValue({ ...HEALTHY, ...running });
+    renderAt("/");
+    // The fast interval is armed only when its effect re-runs on the applied status, and that
+    // re-run reads the status at once: a second read proves it, where the first does not.
+    await waitFor(() => expect(reads()).toBeGreaterThanOrEqual(1));
+    await passes(FAST_POLL_MS);
+    expect(reads()).toBeGreaterThanOrEqual(2);
+    const before = reads();
+    await passes(FAST_POLL_MS * 2);
+    expect(reads()).toBeGreaterThanOrEqual(before + 2);
+
+    visibility.mockReturnValue("hidden");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    const hidden = reads();
+    await passes(SLOW_POLL_MS * 2);
+    expect(reads()).toBe(hidden);
   });
 });
 
@@ -345,54 +268,29 @@ describe("the phone's tab bar", () => {
   it("keeps the rarer pages under More, with the backup warning", async () => {
     fakeBackup().getBackupStatus.mockResolvedValue(FAILING);
     renderAt("/");
-
     const more = await screen.findByRole("button", { name: /More/ });
-    await waitFor(() =>
-      expect(within(more).getByLabelText("Backups need attention")).toBeVisible(),
-    );
+    expect(await within(more).findByLabelText("Backups need attention")).toBeVisible();
     fireEvent.click(more);
-    const menu = screen.getByRole("menu");
-    expect(within(menu).getByRole("menuitem", { name: /Pinterest/ })).toHaveAttribute(
-      "href",
-      "/pinterest",
-    );
-    expect(within(menu).getByRole("menuitem", { name: /Mockups/ })).toHaveAttribute(
-      "href",
-      "/templates",
-    );
-    expect(within(menu).getByRole("menuitem", { name: /Listing templates/ })).toHaveAttribute(
-      "href",
-      "/listing-templates",
-    );
-    expect(within(menu).getByRole("menuitem", { name: /Graphic components/ })).toHaveAttribute(
-      "href",
-      "/graphic-components",
-    );
-    fireEvent.click(within(menu).getByRole("menuitem", { name: /Admin/ }));
-
+    const menu = within(screen.getByRole("menu"));
+    for (const [name, href] of [
+      [/Pinterest/, "/pinterest"],
+      [/Mockups/, "/templates"],
+      [/Listing templates/, "/listing-templates"],
+      [/Graphic components/, "/graphic-components"],
+    ] as const)
+      expect(menu.getByRole("menuitem", { name })).toHaveAttribute("href", href);
+    fireEvent.click(menu.getByRole("menuitem", { name: /Admin/ }));
     expect(await screen.findByText("admin content")).toBeInTheDocument();
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("goes on a page below a section, which has only Back", async () => {
-    const { container } = renderAt("/listings/night-hike");
-    await screen.findByText("editor content");
-    expect(container.querySelector(".shell")).toHaveClass("shell--detail");
-  });
-
-  it("keeps the tab bar on Pinterest's tabs, and hides it on a pin's page", async () => {
-    const { container, unmount } = renderAt("/pinterest/year");
-    await screen.findByText("pinterest content");
-    expect(container.querySelector(".shell")).not.toHaveClass("shell--detail");
-    unmount();
-    const pin = renderAt("/pinterest/pin/p1");
-    await screen.findByText("pinterest content");
-    expect(pin.container.querySelector(".shell")).toHaveClass("shell--detail");
-  });
-
-  it("stays on a section's own page", async () => {
-    const { container } = renderAt("/listings");
-    await screen.findByText("listings content");
-    expect(container.querySelector(".shell")).not.toHaveClass("shell--detail");
+  it.each([
+    ["stays on", "a section's own page", "/listings", false],
+    ["stays on", "Pinterest's tabs", "/pinterest/year", false],
+    ["goes on", "a page below a section, which has only Back", "/listings/night-hike", true],
+    ["goes on", "a pin's page", "/pinterest/pin/p1", true],
+  ])("%s %s", (_does, _on, path, detail) => {
+    const { container } = renderAt(path);
+    expect(must(container.querySelector(".shell")).matches(".shell--detail")).toBe(detail);
   });
 });

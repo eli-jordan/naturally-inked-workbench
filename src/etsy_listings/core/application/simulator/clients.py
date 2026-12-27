@@ -14,27 +14,15 @@ from urllib.parse import urlsplit
 from etsy_listings.core.application.dependencies import DEFAULT_CLIENTS, ClientFactories
 from etsy_listings.core.application.simulator.state import SimRecords, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import (
-    RECEIPT_NOT_FOUND,
     FakeEtsyListingClient,
+    FakeEtsyReceiptClient,
     FakeEtsyShopClient,
-    shipped_receipt,
 )
-from etsy_listings.core.clients.etsy.receipts import (
-    AccountName,
-    EtsyReceiptClient,
-    Receipt,
-    ShipmentRequest,
-)
+from etsy_listings.core.clients.etsy.receipts import Receipt
 from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient, ShopReview
-from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.clients.etsy.uploads import fetch_upload
 from etsy_listings.core.clients.printify.fakes import FakePrintifyClient, FakePrintifyOrderClient
-from etsy_listings.core.clients.printify.orders import (
-    Order,
-    OrderLineItem,
-    OrderMetadata,
-    OrderSpec,
-)
+from etsy_listings.core.clients.printify.orders import Order, OrderLineItem, OrderMetadata
 from etsy_listings.core.engine.context import EventSink, RunContext
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -45,56 +33,26 @@ def upload_url(base_url: str, name: str) -> str:
     return f"{base_url.rstrip('/')}{UPLOADS_PATH}{name}"
 
 
-class StoredReceiptClient(EtsyReceiptClient):
+class StoredReceiptClient(FakeEtsyReceiptClient):
     """The fake buyers' receipts, read from the simulator's records on every call, so a
     purchase made through the simulator pages is seen by the next intake run."""
 
     def __init__(self, state: SimulatorState, *, clock: Callable[[], float] = time.time) -> None:
+        super().__init__(clock=clock)
         self._state = state
-        self._clock = clock
 
     @override
-    def receipts_changed_since(self, shop_id: int, since: int) -> list[Receipt]:
+    def held(self, shop_id: int) -> list[Receipt]:
         del shop_id
-        receipts = [Receipt.model_validate(r) for r in self._state.read().receipts]
-        changed = [r for r in receipts if (r.updated_timestamp or 0) >= since]
-        return sorted(changed, key=lambda r: r.created_timestamp or 0, reverse=True)
+        return [Receipt.model_validate(r) for r in self._state.read().receipts]
 
     @override
-    def get_receipt(self, shop_id: int, receipt_id: int) -> Receipt:
+    def seed_receipt(self, shop_id: int, receipt: Receipt) -> None:
         del shop_id
-        found = _find(self._state.read(), receipt_id)
-        if found is None:
-            raise EtsyApiError(404, error=RECEIPT_NOT_FOUND)
-        return Receipt.model_validate(found)
-
-    @override
-    def buyer_name(self, user_id: int) -> AccountName:
-        """The simulator's buyers have no accounts: the ship-to name is theirs."""
-        del user_id
-        return AccountName(first=None, full=None)
-
-    @override
-    def create_receipt_shipment(
-        self, shop_id: int, receipt_id: int, shipment: ShipmentRequest
-    ) -> Receipt:
-        now = int(self._clock())
-
-        def ship(records: SimRecords) -> Receipt:
-            found = _find(records, receipt_id)
-            if found is None:
-                raise EtsyApiError(404, error=RECEIPT_NOT_FOUND)
-            receipt = shipped_receipt(Receipt.model_validate(found), shipment, at=now)
-            found.clear()
-            found.update(receipt.model_dump(mode="json"))
-            return receipt
-
-        del shop_id
-        return self._state.apply(ship)
-
-
-def _find(records: SimRecords, receipt_id: int) -> dict[str, object] | None:
-    return next((r for r in records.receipts if r.get("receipt_id") == receipt_id), None)
+        with self._state.change() as records:
+            stored = records.receipt(receipt.receipt_id)
+            if stored is not None:
+                stored.update(receipt.model_dump(mode="json"))
 
 
 class StoredReviewClient(EtsyReviewClient):
@@ -120,36 +78,13 @@ class StoredPrintifyOrderClient(FakePrintifyOrderClient):
         records = state.read()
         for stored in records.printify_orders:
             shop_id = int(stored["shop_id"])
-            self.seed_order(shop_id, Order.model_validate(stored["order"]))
+            super().seed_order(shop_id, Order.model_validate(stored["order"]))
         self._next = records.printify_next
 
     @override
-    def create_order(self, shop_id: int, spec: OrderSpec) -> str:
-        try:
-            return super().create_order(shop_id, spec)
-        finally:
-            self._save()
-
-    @override
-    def cancel_order(self, shop_id: int, order_id: str) -> Order:
-        try:
-            return super().cancel_order(shop_id, order_id)
-        finally:
-            self._save()
-
-    @override
-    def submit(self, shop_id: int, order_id: str) -> Order:
-        try:
-            return super().submit(shop_id, order_id)
-        finally:
-            self._save()
-
-    @override
-    def ship(self, shop_id: int, order_id: str, *, carrier: str, number: str) -> Order:
-        try:
-            return super().ship(shop_id, order_id, carrier=carrier, number=number)
-        finally:
-            self._save()
+    def seed_order(self, shop_id: int, order: Order) -> None:
+        super().seed_order(shop_id, order)
+        self._save()
 
     def deliver(self, shop_id: int, order_id: str, *, at: str) -> Order:
         """The carrier reports every package delivered; ``at`` is Printify's time format."""
@@ -157,7 +92,6 @@ class StoredPrintifyOrderClient(FakePrintifyOrderClient):
         shipments = tuple(s.model_copy(update={"delivered_at": at}) for s in order.shipments)
         delivered = order.model_copy(update={"shipments": shipments})
         self.seed_order(shop_id, delivered)
-        self._save()
         return delivered
 
     def add_synced(self, shop_id: int, receipt: int, *, quantity: int) -> Order:
@@ -182,7 +116,6 @@ class StoredPrintifyOrderClient(FakePrintifyOrderClient):
             sales_channel_type_id=2,
         )
         self.seed_order(shop_id, order)
-        self._save()
         return order
 
     def _save(self) -> None:

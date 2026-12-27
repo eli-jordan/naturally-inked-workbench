@@ -16,7 +16,6 @@ from etsy_listings.core.layers.images import (
     BrokenLayers,
     DrawableLayers,
     LayeredImages,
-    NoLayers,
 )
 from etsy_listings.core.layers.renderer import LayerRenderError
 from etsy_listings.core.workspace.workspace import Workspace
@@ -126,7 +125,7 @@ def test_a_broken_image_says_why_and_so_does_its_listing(
 
 
 def test_an_image_without_layers_has_none_and_one_that_is_gone_is_refused(root: Path) -> None:
-    assert _images(root).image(BLACK) == NoLayers()
+    assert _images(root).image(BLACK) is None
     with pytest.raises(EntryMissingError):
         _images(root).image("nope")
 
@@ -147,6 +146,15 @@ def test_asking_about_one_image_asks_the_worker_about_no_other(
     _images(root).image(IVORY)
 
     assert calls(fake_layers) == ["issues"]
+
+
+def test_a_kept_answer_with_wrong_values_is_asked_for_again(root: Path, fake_layers: Path) -> None:
+    _images(root).image(IVORY)
+    (file,) = (root / ".cache" / "layers" / "issues").iterdir()
+    file.write_text('{"names": "wrong"}')
+
+    assert _images(root).problems() == []
+    assert calls(fake_layers) == ["issues", "issues"]
 
 
 def test_a_field_name_written_twice_is_a_problem_of_the_listing(root: Path) -> None:

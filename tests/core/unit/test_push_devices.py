@@ -40,7 +40,6 @@ def test_an_added_device_is_kept_and_found_by_its_endpoint(
     assert reopened.by_endpoint("https://web.push.apple.com/QAbc") == added
     assert reopened.by_endpoint("https://web.push.apple.com/other") is None
     assert (workspace_root / ".state" / "state.db").is_file()
-    assert not (workspace_root / ".state" / "push" / "devices.json").exists()
     assert len(added.id) == 12
     assert (added.name, added.origin, added.created_at, added.last_reached_at) == (
         "iPhone",
@@ -124,4 +123,3 @@ def test_concurrent_device_writes_commit_cleanly_under_begin_immediate(
         assert found is not None
         assert found.last_reached_at == TUESDAY
     assert final_store.by_endpoint(shared_endpoint) is not None
-    assert not (workspace_root / ".state" / "push" / "devices.json").exists()

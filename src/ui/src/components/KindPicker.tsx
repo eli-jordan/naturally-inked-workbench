@@ -119,11 +119,7 @@ export function KindPicker({ templateName, onAssigned }: Props) {
         <span className="text-sm text-ink-soft" role="status">
           {status}
         </span>
-        <button
-          type="button"
-          className="btn btn-primary phone:min-h-[46px] phone:flex-1"
-          onClick={handleAssign}
-        >
+        <button type="button" className="btn btn-primary phone:flex-1" onClick={handleAssign}>
           Start calibrating →
         </button>
       </div>

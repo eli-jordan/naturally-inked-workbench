@@ -3,16 +3,15 @@ changes a clean-up keeps, for a print with parts close to the fabric's colour.""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
-from pathlib import Path
+from collections.abc import Callable
 from types import ModuleType
 
 import cv2
 import numpy as np
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / ".claude/skills/create-mockup-template-cc1717/recolour.py"
+from tests.support.scripts import SKILLS, load_script
+
 FABRIC = (196, 24, 50)
 WHITE_PRINT = (250, 250, 250)
 # Under CLEAN_CHANGE on every channel against FABRIC, and close to its lightness.
@@ -28,13 +27,7 @@ PRINT_BOX = (800, 1200, 800, 1200)  # top, bottom, left, right
 
 @pytest.fixture(scope="module")
 def recolour() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("recolour", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["recolour"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "create-mockup-template-cc1717/recolour.py")
 
 
 def fabric(size: int, seed: int, sigma: float = 2) -> np.ndarray:
@@ -58,59 +51,6 @@ def bulb(size: int, centre: tuple[int, int]) -> np.ndarray:
     return mask > 0
 
 
-def test_a_faint_print_item_beyond_the_patch_is_removed(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    item = bulb(size, (1000, 1290))
-    original = with_print(fabric(size, 1))
-    original[item] = FAINT_PRINT
-
-    patches = recolour.edited_patches(original, fabric(size, 2))
-
-    assert len(patches) == 1
-    assert patches[0][item].all()
-
-
-def test_a_redrawn_faint_item_stays_out_of_the_patch(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    item = bulb(size, (1000, 1290))
-    redrawn = bulb(size, (1006, 1294))
-    original = with_print(fabric(size, 1))
-    original[item] = FAINT_PRINT
-    generated = fabric(size, 2)
-    generated[redrawn] = FAINT_PRINT
-
-    patches = recolour.edited_patches(original, generated)
-
-    assert len(patches) == 1
-    assert not patches[0][item].all()
-
-
-def test_a_faint_item_far_from_the_patch_is_left_alone(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    item = bulb(size, (1000, 1700))
-    original = with_print(fabric(size, 1))
-    original[item] = FAINT_PRINT
-
-    patches = recolour.edited_patches(original, fabric(size, 2))
-
-    assert len(patches) == 1
-    assert not patches[0][item].any()
-
-
-def test_a_faint_item_does_not_extend_the_reach_of_the_patch(recolour: ModuleType) -> None:
-    size = recolour.SIZE
-    near = bulb(size, (1000, 1290))
-    beyond = bulb(size, (1000, 1395))
-    original = with_print(fabric(size, 1))
-    original[near | beyond] = FAINT_PRINT
-
-    patches = recolour.edited_patches(original, fabric(size, 2))
-
-    assert len(patches) == 1
-    assert patches[0][near].all()
-    assert not patches[0][beyond].any()
-
-
 def with_gap(pixels: np.ndarray, plain: np.ndarray) -> np.ndarray:
     """The print with a plain gap in it, for an item the print's hull surrounds."""
     printed = with_print(pixels)
@@ -126,20 +66,63 @@ def engrave(pixels: np.ndarray, item: np.ndarray, phase: int) -> None:
     pixels[item & ~stripes] = GOLD
 
 
-def test_a_small_print_item_on_grainy_fabric_is_removed(recolour: ModuleType) -> None:
+Patch = Callable[[np.ndarray, np.ndarray], np.ndarray]
+
+
+@pytest.fixture
+def patch_of(recolour: ModuleType) -> Patch:
+    """The one patch a clean-up keeps."""
+
+    def only(original: np.ndarray, generated: np.ndarray) -> np.ndarray:
+        [patch] = recolour.edited_patches(original, generated)
+        return patch
+
+    return only
+
+
+def test_a_faint_print_item_beyond_the_patch_is_removed_when_near(
+    recolour: ModuleType, patch_of: Patch
+) -> None:
     size = recolour.SIZE
-    item = bulb(size, (1000, 1000))
-    plain = fabric(size, 1, sigma=8)
-    original = with_gap(plain, plain)
-    original[item] = np.clip(plain[item] + STAR_SHIFT, 0, 255).astype(np.uint8)
+    near, far = bulb(size, (1000, 1290)), bulb(size, (1000, 1700))
+    original = with_print(fabric(size, 1))
+    original[near | far] = FAINT_PRINT
 
-    patches = recolour.edited_patches(original, fabric(size, 2, sigma=8))
+    patch = patch_of(original, fabric(size, 2))
 
-    assert len(patches) == 1
-    assert patches[0][item].all()
+    assert patch[near].all()
+    assert not patch[far].any()
 
 
-def test_a_flat_print_item_inside_the_patch_is_removed(recolour: ModuleType) -> None:
+def test_a_redrawn_faint_item_stays_out_of_the_patch(recolour: ModuleType, patch_of: Patch) -> None:
+    size = recolour.SIZE
+    item = bulb(size, (1000, 1290))
+    original = with_print(fabric(size, 1))
+    original[item] = FAINT_PRINT
+    generated = fabric(size, 2)
+    generated[bulb(size, (1006, 1294))] = FAINT_PRINT
+
+    assert not patch_of(original, generated)[item].all()
+
+
+def test_a_faint_item_does_not_extend_the_reach_of_the_patch(
+    recolour: ModuleType, patch_of: Patch
+) -> None:
+    size = recolour.SIZE
+    near, beyond = bulb(size, (1000, 1290)), bulb(size, (1000, 1395))
+    original = with_print(fabric(size, 1))
+    original[near | beyond] = FAINT_PRINT
+
+    patch = patch_of(original, fabric(size, 2))
+
+    assert patch[near].all()
+    assert not patch[beyond].any()
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["grainy", "flat"])
+def test_a_small_print_item_inside_the_patch_is_removed(
+    recolour: ModuleType, patch_of: Patch, *, flat: bool
+) -> None:
     """A flat patch of colour, such as a portrait's cheek blush, has hardly any edges
     inside it, so the fabric grain left in its place keeps them all; it is still a
     removal, because the generator turned it into the fabric around it."""
@@ -147,15 +130,15 @@ def test_a_flat_print_item_inside_the_patch_is_removed(recolour: ModuleType) -> 
     item = bulb(size, (1000, 1000))
     plain = fabric(size, 1, sigma=8)
     original = with_gap(plain, plain)
-    original[item] = BLUSH
+    starred = np.clip(plain[item] + STAR_SHIFT, 0, 255).astype(np.uint8)
+    original[item] = BLUSH if flat else starred
 
-    patches = recolour.edited_patches(original, fabric(size, 2, sigma=8))
-
-    assert len(patches) == 1
-    assert patches[0][item].all()
+    assert patch_of(original, fabric(size, 2, sigma=8))[item].all()
 
 
-def test_a_redrawn_item_inside_the_patch_keeps_the_original(recolour: ModuleType) -> None:
+def test_a_redrawn_item_inside_the_patch_keeps_the_original(
+    recolour: ModuleType, patch_of: Patch
+) -> None:
     size = recolour.SIZE
     item = bulb(size, (1000, 1000))
     plain = fabric(size, 1, sigma=8)
@@ -164,7 +147,4 @@ def test_a_redrawn_item_inside_the_patch_keeps_the_original(recolour: ModuleType
     generated = fabric(size, 2, sigma=8)
     engrave(generated, item, 4)
 
-    patches = recolour.edited_patches(original, generated)
-
-    assert len(patches) == 1
-    assert not patches[0][item].any()
+    assert not patch_of(original, generated)[item].any()

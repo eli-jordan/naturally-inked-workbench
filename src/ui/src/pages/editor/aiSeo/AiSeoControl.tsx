@@ -1,4 +1,6 @@
 import { type ReactNode, useState, type Ref } from "react";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { IconButton } from "../../../components/ui/IconButton";
 import { useNow } from "../../../hooks/useNow";
 import { createPortal } from "react-dom";
 import { useIsPhone } from "../../../phone/usePhone";
@@ -84,9 +86,9 @@ export function AiSeoControl({
             role="alert"
           >
             <p>{failure}</p>
-            <button type="button" aria-label="Dismiss" onClick={() => setDismissed(failure)}>
-              ×
-            </button>
+            <IconButton label="Dismiss" onClick={() => setDismissed(failure)}>
+              <XIcon aria-hidden="true" />
+            </IconButton>
           </div>
         </OnBodyOnPhone>
       )}

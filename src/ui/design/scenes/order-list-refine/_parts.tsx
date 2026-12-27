@@ -18,7 +18,7 @@ import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { useState, type ReactNode } from "react";
 import type { OrderRow, Stage } from "../../../src/api/orders";
 import { BrandIcon } from "../../../src/pages/orders/BrandIcon";
-import { orderActions } from "../../../src/pages/orders/orderSwipe";
+import { orderActions } from "../../../src/pages/orders/stepActions";
 import { daysAfter, monthDay, nextLine, relativeDay } from "../../../src/pages/orders/orderText";
 import { currentStage } from "../../../src/pages/orders/stages";
 import { SwipeReveal } from "../../../src/phone/SwipeReveal";

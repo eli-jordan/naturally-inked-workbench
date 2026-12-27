@@ -20,15 +20,11 @@ from etsy_listings.core.backup.repository import (
     BackupFigures,
     BackupListener,
     BackupSummary,
-    RepositoryCheck,
-    RepositoryLockedError,
-    RepositoryNotFoundError,
     ResticCancelledError,
     ResticError,
     RestoreProgress,
     Snapshot,
     WrongPasswordError,
-    workspace_tag,
 )
 from etsy_listings.core.config.settings import RetentionSettings
 
@@ -58,12 +54,12 @@ open a different repository than the one named with ``--repo``."""
 
 
 _ERRORS: Mapping[int, type[ResticError]] = {
-    10: RepositoryNotFoundError,
-    11: RepositoryLockedError,
     12: WrongPasswordError,
     130: ResticCancelledError,
 }
-"""restic's documented exit codes (restic 0.17 and later)."""
+"""restic's documented exit codes (restic 0.17 and later) that a caller tells apart."""
+
+_WORKSPACE_TAG = "workspace:"
 
 
 class ResticProcess(Protocol):
@@ -80,19 +76,22 @@ Launch = Callable[[Sequence[str], Mapping[str, str]], ResticProcess]
 
 class Restic:
     def __init__(
-        self, binary: Path, repository: Path, password: str, *, launch: Launch | None = None
+        self,
+        binary: Path,
+        repository: Path,
+        password: str,
+        cancel: threading.Event | None = None,
+        *,
+        launch: Launch | None = None,
     ) -> None:
         self.binary = binary
         self.repository = repository
         self._password = password
+        self._cancel = cancel
         self._launch = launch or launch_process
 
     def __repr__(self) -> str:
         return f"Restic({str(self.binary)!r}, {str(self.repository)!r})"
-
-    @property
-    def path(self) -> Path:
-        return self.repository
 
     def init(self) -> str:
         for message in self.run("init"):
@@ -115,40 +114,27 @@ class Restic:
         workspace_id: str,
         excludes: Sequence[str] = (),
         progress: BackupListener | None = None,
-        cancel: threading.Event | None = None,
     ) -> BackupSummary:
-        arguments = ["backup", str(folder), "--tag", workspace_tag(workspace_id)]
+        arguments = ["backup", str(folder), "--tag", _WORKSPACE_TAG + workspace_id]
         for pattern in excludes:
             arguments += ["--exclude", pattern]
         heard = _BackupLines(progress or (lambda _: None))
         try:
-            for line in self.stream(*arguments, cancel=cancel):
+            for line in self.stream(*arguments):
                 heard.hear(line)
         except ResticError as exc:
             if exc.exit_code != PARTIAL_SNAPSHOT_EXIT or heard.snapshot_id is None:
                 raise
         return BackupSummary(heard.snapshot_id, heard.data_added, tuple(heard.warnings))
 
-    def forget(
-        self,
-        retention: RetentionSettings,
-        *,
-        workspace_id: str,
-        cancel: threading.Event | None = None,
-    ) -> None:
-        self.run(*forget_arguments(retention, workspace_id), cancel=cancel)
+    def forget(self, retention: RetentionSettings, *, workspace_id: str) -> None:
+        self.run(*forget_arguments(retention, workspace_id))
 
-    def prune(self, *, cancel: threading.Event | None = None) -> None:
-        self.run("prune", cancel=cancel)
+    def prune(self) -> None:
+        self.run("prune")
 
-    def check(self, *, cancel: threading.Event | None = None) -> RepositoryCheck:
-        try:
-            self.run("check", cancel=cancel)
-        except ResticCancelledError:
-            raise
-        except ResticError as exc:
-            return RepositoryCheck(ok=False, message=str(exc))
-        return RepositoryCheck(ok=True)
+    def check(self) -> None:
+        self.run("check")
 
     def restore(
         self,
@@ -156,10 +142,9 @@ class Restic:
         target: Path,
         *,
         progress: Callable[[RestoreProgress], None] | None = None,
-        cancel: threading.Event | None = None,
     ) -> RestoreProgress:
         figures = RestoreProgress()
-        for line in self.stream(*restore_arguments(snapshot, target), cancel=cancel):
+        for line in self.stream(*restore_arguments(snapshot, target)):
             heard = _restore_figures(figures, line)
             if heard is not None:
                 figures = heard
@@ -170,8 +155,8 @@ class Restic:
     def verify_password(self) -> None:
         self.run("--no-lock", "cat", "config")
 
-    def stream(self, *args: str, cancel: threading.Event | None = None) -> Iterator[Any]:
-        if cancel is not None and cancel.is_set():
+    def stream(self, *args: str) -> Iterator[Any]:
+        if self._cancel is not None and self._cancel.is_set():
             raise ResticCancelledError(f"restic {args[0] if args else ''} was stopped")
         argv = [str(self.binary), "--repo", str(self.repository), "--json", *args]
         logger.debug("running restic: %s", argv)
@@ -179,7 +164,7 @@ class Restic:
             process = self._launch(argv, self._environment())
         except OSError as exc:
             raise ResticError(f"Could not run restic at {self.binary}: {exc}") from exc
-        watch = _stop_on_cancel(process, cancel)
+        watch = _stop_on_cancel(process, self._cancel)
         code: int | None = None
         try:
             yield from _json_lines(process.stdout)
@@ -193,8 +178,8 @@ class Restic:
         if code != 0:
             raise self._failure(code, process.stderr())
 
-    def run(self, *args: str, cancel: threading.Event | None = None) -> list[Any]:
-        return list(self.stream(*args, cancel=cancel))
+    def run(self, *args: str) -> list[Any]:
+        return list(self.stream(*args))
 
     def _environment(self) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if k not in _INHERITED_TO_DROP}
@@ -213,7 +198,7 @@ def forget_arguments(retention: RetentionSettings, workspace_id: str) -> tuple[s
     return (
         "forget",
         "--tag",
-        workspace_tag(workspace_id),
+        _WORKSPACE_TAG + workspace_id,
         "--group-by",
         "tags",
         "--keep-within",
@@ -253,6 +238,7 @@ def restore_arguments(snapshot: Snapshot, target: Path) -> tuple[str, ...]:
 
 def _snapshot(raw: Mapping[str, Any]) -> Snapshot:
     summary = raw.get("summary") or {}
+    tags = [tag for tag in raw.get("tags") or () if tag.startswith(_WORKSPACE_TAG)]
     return Snapshot(
         id=raw["id"],
         short_id=raw["short_id"],
@@ -261,7 +247,7 @@ def _snapshot(raw: Mapping[str, Any]) -> Snapshot:
         hostname=raw.get("hostname", ""),
         files=summary.get("total_files_processed"),
         size=summary.get("total_bytes_processed"),
-        tags=tuple(raw.get("tags") or ()),
+        workspace_id=tags[0].removeprefix(_WORKSPACE_TAG) if tags else None,
     )
 
 

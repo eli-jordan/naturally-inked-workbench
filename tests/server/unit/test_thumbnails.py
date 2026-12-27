@@ -10,8 +10,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from etsy_listings.server.api import files as files_api
+from etsy_listings.server.api import pictures
 from etsy_listings.server.api.files import THUMBNAIL_MAX, thumbnail_response
+from etsy_listings.server.api.pictures import Caching
 
 
 def _design(path: Path, colour: tuple[int, int, int, int] = (200, 30, 30, 255)) -> Path:
@@ -51,12 +52,12 @@ def test_thumbnail_answers_304_for_matching_etag_and_invalidates_when_source_cha
     first = thumbnail_response(source)
     etag = first.headers["etag"]
 
-    not_modified = thumbnail_response(source, if_none_match=etag)
+    not_modified = thumbnail_response(source, caching=Caching(etag))
     assert not_modified.status_code == 304
     assert not_modified.headers["etag"] == etag
 
     _design(source, (30, 200, 30, 255))
-    refreshed = thumbnail_response(source, if_none_match=etag)
+    refreshed = thumbnail_response(source, caching=Caching(etag))
     assert refreshed.status_code == 200
     assert refreshed.headers["etag"] != etag
     assert refreshed.body != first.body
@@ -65,12 +66,12 @@ def test_thumbnail_answers_304_for_matching_etag_and_invalidates_when_source_cha
 def test_thumbnail_reuses_disk_cache_after_memory_eviction(tmp_path: Path) -> None:
     source = _design(tmp_path / "design.png")
     cache_dir = tmp_path / "thumb-cache"
-    first = thumbnail_response(source, cache_dir=cache_dir)
+    first = thumbnail_response(source, caching=Caching(cache_dir=cache_dir))
     cached_files = list(cache_dir.glob("*.png"))
     assert len(cached_files) == 1
 
-    files_api._THUMBNAIL_CACHE.clear()
-    second = thumbnail_response(source, cache_dir=cache_dir)
+    pictures._KEPT.clear()
+    second = thumbnail_response(source, caching=Caching(cache_dir=cache_dir))
     assert second.status_code == 200
     assert second.body == first.body
     assert second.headers["etag"] == first.headers["etag"]

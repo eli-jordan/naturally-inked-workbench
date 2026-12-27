@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Final, override
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.personalization import (
     PersonalizationOption,
@@ -23,7 +23,7 @@ from etsy_listings.core.clients.etsy.personalization import (
 from etsy_listings.core.config.custom_listing import CustomQuestion
 from etsy_listings.core.engine.change import Change, Drift, FieldChange, scalar
 from etsy_listings.core.engine.context import RunContext
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.engine.stages import etsy_target
 from etsy_listings.core.engine.stages.etsy_write import EtsyWriteStage
 from etsy_listings.core.workspace.atomic import write_bytes_atomic
@@ -33,7 +33,7 @@ _log = logging.getLogger(__name__)
 
 NO_SHOP_CONSEQUENCE = "this custom listing's questions will not be set on Etsy"
 
-NO_CUSTOM_BLOCK = Blocked(
+NO_CUSTOM_BLOCK = (
     "this custom listing has no questions to ask: it has no custom: block.\n"
     "Add one on the Customisation tab, or set kind: stock."
 )
@@ -50,9 +50,7 @@ real custom deploy measured on 2026-12-03."""
 GENERATED_KEY: Final = "personalization"
 
 
-class AppliedQuestion(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedQuestion(BaseModel, extra="ignore", frozen=True):
     id: str
     type: str
     """Etsy's question type."""
@@ -63,9 +61,7 @@ class AppliedQuestion(BaseModel):
     options: tuple[str, ...] = ()
 
 
-class AppliedPersonalization(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedPersonalization(BaseModel, extra="ignore", frozen=True):
     questions: tuple[AppliedQuestion, ...]
 
 
@@ -104,14 +100,12 @@ class EtsyPersonalizationStage(
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedPersonalization | None
-    ) -> EtsyPersonalizationDesired | Blocked:
+    ) -> EtsyPersonalizationDesired:
         del applied
-        blocked = etsy_target.check_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
-        if blocked is not None:
-            return blocked
+        etsy_target.require_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
         custom = ctx.workspace.load_listing(listing).custom
         if custom is None:
-            return NO_CUSTOM_BLOCK
+            raise StageBlockedError(NO_CUSTOM_BLOCK)
         return EtsyPersonalizationDesired(
             listing, AppliedPersonalization(questions=tuple(_question(q) for q in custom.questions))
         )

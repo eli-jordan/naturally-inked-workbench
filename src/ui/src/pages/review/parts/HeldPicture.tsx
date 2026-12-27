@@ -21,7 +21,7 @@ export function HeldPicture({
   const { url, picture } = usePictureOf(listing, image);
   const watch = useOnBoard(image.id, picture);
   return (
-    <div className="group relative aspect-square overflow-hidden rounded-[10px] bg-surface">
+    <div className="group relative aspect-square overflow-hidden rounded-md bg-surface">
       {isVideo(image) ? (
         <ClipStill key={picture.key} url={picture.src} place={image.id} onError={picture.onError} />
       ) : (
@@ -40,7 +40,7 @@ export function HeldPicture({
         aria-label={`${describe(image)}, larger`}
         title="Larger"
         onClick={onLarge}
-        className={`group/larger absolute inset-0 cursor-zoom-in rounded-[10px] border-0 bg-transparent p-0 ${RING_IN_PHOTO}`}
+        className={`group/larger absolute inset-0 cursor-zoom-in rounded-md border-0 bg-transparent p-0 ${RING_IN_PHOTO}`}
       >
         <span className="absolute top-[8px] right-[8px] grid size-[30px] place-items-center rounded-[50%] bg-[rgb(255_254_251/92%)] text-[15px] text-text opacity-0 group-hover:opacity-100 group-focus-visible/larger:opacity-100">
           <MagnifyingGlassPlusIcon weight="bold" aria-hidden="true" />

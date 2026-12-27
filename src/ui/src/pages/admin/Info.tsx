@@ -11,7 +11,7 @@ const INFO_BUTTON =
 // On a phone: under its button across the content width (usePhoneCardPlacement), each part on a
 // line of its own, clear of its close button.
 const POPOVER =
-  "absolute z-5 w-[300px] rounded-md border border-divider bg-bg px-4 py-3 text-left text-md leading-[1.5] font-normal whitespace-normal text-text [box-shadow:0_10px_28px_rgb(40_30_20/0.18)] before:absolute before:top-[-6px] before:left-[18px] before:h-[10px] before:w-[10px] before:border-t before:border-l before:border-t-divider before:border-l-divider before:bg-bg before:[transform:rotate(45deg)] phone:top-[calc(100%+10px)] phone:z-25 phone:max-w-none phone:pr-[48px] phone:before:left-[var(--s-info-arrow,18px)] phone:[&>span]:block";
+  "popover z-5 w-[300px] text-left text-md leading-[1.5] font-normal whitespace-normal phone:top-[calc(100%+10px)] phone:z-25 phone:max-w-none phone:pr-[48px] [&>span]:block";
 
 export interface InfoState {
   open: string | null;
@@ -19,7 +19,7 @@ export interface InfoState {
 }
 
 /** Where a phone's card sits: under its button, across the page's content
- * width, its arrow on the button. Measured: the button can sit anywhere in its row. */
+ * width. Measured: the button can sit anywhere in its row. */
 function usePhoneCardPlacement(
   anchor: RefObject<HTMLSpanElement | null>,
   active: boolean,
@@ -36,7 +36,6 @@ function usePhoneCardPlacement(
       setStyle({
         left: content.left - at.left,
         width: content.width,
-        ["--s-info-arrow" as string]: `${at.left - content.left + at.width / 2 - 6}px`,
       });
     };
     place();

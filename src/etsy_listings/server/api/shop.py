@@ -4,20 +4,14 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Header
 
 from etsy_listings.core.application import shop_settings
-from etsy_listings.core.application.refusals import (
-    DocumentRevisionConflictError,
-    InvalidDocumentEditError,
-)
 from etsy_listings.core.application.yaml_documents import DocumentView
 from etsy_listings.core.config.currencies import OFFERED_CURRENCIES
 from etsy_listings.core.config.defaults import Defaults
-from etsy_listings.core.config.errors import ConfigLoadError
-from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import SAVE_REFUSALS, save_refused
+from etsy_listings.server.api.app_state import App, Shop
+from etsy_listings.server.api.refusal_status import loading_config, patching
 from etsy_listings.server.api.schemas import (
     CurrencyOption,
     ShopChanges,
@@ -49,33 +43,26 @@ def _response(view: DocumentView[Defaults]) -> ShopSettingsResponse:
     )
 
 
-@router.get("", response_model=ShopSettingsResponse)
-def read_shop(request: Request) -> ShopSettingsResponse:
-    try:
-        return _response(shop_settings.read_shop(app_state.workspace(request)))
-    except ConfigLoadError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+@router.get("")
+def read_shop(workspace: Shop) -> ShopSettingsResponse:
+    with loading_config():
+        return _response(shop_settings.read_shop(workspace))
 
 
-@router.patch("", response_model=ShopSettingsResponse, responses=SAVE_REFUSALS)
+@router.patch("")
 def edit_shop(
-    request: Request, body: ShopChanges, if_match: Annotated[str, Header()]
-) -> ShopSettingsResponse | JSONResponse:
+    workspace: Shop, body: ShopChanges, if_match: Annotated[str, Header()]
+) -> ShopSettingsResponse:
     """Merge the fields sent into shop.yaml against the ``If-Match`` revision."""
     changes = {_PATHS[field]: value for field, value in body.model_dump(exclude_unset=True).items()}
-    try:
-        view = shop_settings.edit_shop(
-            app_state.workspace(request), expected_revision=if_match, changes=changes
-        )
-    except (DocumentRevisionConflictError, InvalidDocumentEditError) as exc:
-        return save_refused(exc, _PATHS)
+    with patching(_PATHS):
+        view = shop_settings.edit_shop(workspace, expected_revision=if_match, changes=changes)
     return _response(view)
 
 
-@router.get("/connections", response_model=shop_settings.ShopConnections)
-def read_connections(request: Request) -> shop_settings.ShopConnections:
-    workspace = app_state.workspace(request)
-    clients = app_state.services(request).clients
+@router.get("/connections")
+def read_connections(workspace: Shop, services: App) -> shop_settings.ShopConnections:
+    clients = services.clients
     return shop_settings.shop_connections(
         workspace,
         etsy=clients.etsy_shop(workspace.root),
@@ -83,12 +70,11 @@ def read_connections(request: Request) -> shop_settings.ShopConnections:
     )
 
 
-@router.get("/lookups", response_model=shop_settings.ShopLookups)
-def read_lookups(request: Request) -> shop_settings.ShopLookups:
+@router.get("/lookups")
+def read_lookups(workspace: Shop, services: App) -> shop_settings.ShopLookups:
     """Fresh on every call: the page asks again when its window regains
     focus or the seller retries (ADR-0033 forbids a disk cache for Etsy's)."""
-    workspace = app_state.workspace(request)
-    clients = app_state.services(request).clients
+    clients = services.clients
     return shop_settings.shop_lookups(
         workspace,
         etsy=clients.etsy_listing(workspace.root),

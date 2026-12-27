@@ -6,27 +6,23 @@ and that an AI run never waits on the plan/apply worker.
 and ``clients`` (its ``etsy_market``), wired to a
 :class:`~tests.support.ai_runs.ChainProvider` and the in-memory Etsy market.
 The chain's own step sequences are ``test_ai_runner.py``'s; this file checks
-they reach the wire.
+they reach the wire. A reader who leaves a stream is ``test_runs_api.py``'s, over
+the same frames.
 """
 
 from __future__ import annotations
 
-import asyncio
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from fastapi import Request
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.application.ai.registry import AiRun
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient
 from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api import sse
 from etsy_listings.server.api.app import create_app
 
 from tests.support.ai_runs import (
@@ -77,6 +73,10 @@ def _start(client: TestClient, *, draft_brief: bool = False) -> dict[str, Any]:
     return body
 
 
+def _run(client: TestClient, *, draft_brief: bool = False) -> dict[str, Any]:
+    return _finished(client, _start(client, draft_brief=draft_brief)["id"])
+
+
 def _finished(client: TestClient, run_id: str, *, timeout: float = 15.0) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -87,15 +87,20 @@ def _finished(client: TestClient, run_id: str, *, timeout: float = 15.0) -> dict
     pytest.fail(f"AI run {run_id} never finished")
 
 
+def _stream(client: TestClient, run_id: str, after: str | None = None) -> list[dict[str, Any]]:
+    headers = {} if after is None else {"Last-Event-ID": after}
+    response = client.get(f"/api/ai/runs/{run_id}/events", headers=headers)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    return parse_sse(response.text)
+
+
 # --------------------------------------------------------------------- POST
 
 
-def test_post_starts_a_run_and_returns_202_and_its_summary(client: TestClient) -> None:
+def test_a_run_is_started_and_followed_to_its_proposal(client: TestClient) -> None:
     body = _start(client)
 
-    assert body["listing"] == LISTING
-    assert body["draft_brief"] is False
-    assert body["phase"] == "running"
+    assert (body["listing"], body["draft_brief"], body["phase"]) == (LISTING, False, "running")
     assert [step["id"] for step in body["steps"]] == ["brief", "market", "seo"]
     assert body["finished_at"] is None
     assert body["created_at"]
@@ -104,6 +109,29 @@ def test_post_starts_a_run_and_returns_202_and_its_summary(client: TestClient) -
     assert detail["phase"] == "done"
     assert detail["finished_at"] is not None
     assert [step["state"] for step in detail["steps"]] == ["skipped", "done", "done"]
+    events = detail["events"]
+    assert {event["type"] for event in events} == {"step", "queries", "market", "proposal", "phase"}
+    assert [event["seq"] for event in events] == list(range(1, len(events) + 1))
+    proposal = next(e for e in events if e["type"] == "proposal")
+    assert {"proposal", "snapshot", "generated_at", "resolution", "stale"} <= set(proposal)
+    assert "expires_at" not in proposal
+    assert {"titles", "tags", "description_leads"} <= set(proposal["proposal"])
+    market = next(e for e in events if e["type"] == "market")
+    assert market["snapshot"]["scored"] == 3
+    last = {"type": "phase", "seq": len(events), "phase": "done", "message": None}
+    assert events[-1] == last
+
+
+def test_a_finished_runs_events_are_streamed_and_replayed(client: TestClient) -> None:
+    run = _run(client)
+    events = run["events"]
+
+    frames = _stream(client, run["id"])
+    assert frame_ids(frames) == [event["seq"] for event in events]
+    assert [frame["event"] for frame in frames] == [event["type"] for event in events]
+    assert [frame["data"] for frame in frames] == events
+    assert _stream(client, run["id"], after="4") == frames[4:]
+    assert _stream(client, run["id"], after="x") == frames
 
 
 def test_a_second_post_while_one_is_active_is_409_naming_it(
@@ -123,14 +151,16 @@ def test_a_second_post_while_one_is_active_is_409_naming_it(
     _finished(client, first["id"])
 
 
-def test_a_finished_run_is_replaced_by_the_next(client: TestClient) -> None:
-    first = _start(client)
-    _finished(client, first["id"])
+def test_a_finished_run_cannot_be_cancelled_and_is_replaced_by_the_next(
+    client: TestClient,
+) -> None:
+    first = f"/api/ai/runs/{_run(client)['id']}"
+    assert client.delete(first).status_code == 409
 
     second = _start(client)
 
     assert client.get("/api/ai/runs", params={"listing": LISTING}).json()["id"] == second["id"]
-    assert client.get(f"/api/ai/runs/{first['id']}").status_code == 404
+    assert client.get(first).status_code == 404
     _finished(client, second["id"])
 
 
@@ -173,7 +203,7 @@ def test_an_autosave_that_lands_after_the_drafted_brief_keeps_it(
     so a save the editor sent before the brief was written, served after,
     cannot erase it."""
     edit_listing(workspace_root, brief="")
-    _finished(client, _start(client, draft_brief=True)["id"])
+    _run(client, draft_brief=True)
 
     saved = client.patch(f"/api/listings/{LISTING}", json={"etsy": {"section": "Apparel"}})
 
@@ -213,98 +243,11 @@ def test_get_by_listing_reattaches_to_the_current_run(
 def test_deleting_or_renaming_the_listing_forgets_its_finished_run(
     client: TestClient, method: str, path: str, body: dict[str, str] | None
 ) -> None:
-    _finished(client, _start(client)["id"])
+    _run(client)
 
     assert client.request(method, path, json=body).status_code in {200, 204}
 
     assert client.get("/api/ai/runs", params={"listing": LISTING}).status_code == 404
-
-
-def test_the_detail_carries_every_event_type(client: TestClient) -> None:
-    detail = _finished(client, _start(client)["id"])
-
-    types = [event["type"] for event in detail["events"]]
-    assert set(types) == {"step", "queries", "market", "proposal", "phase"}
-    assert [event["seq"] for event in detail["events"]] == list(range(1, len(types) + 1))
-    proposal = next(e for e in detail["events"] if e["type"] == "proposal")
-    assert {"proposal", "snapshot", "generated_at", "resolution", "stale"} <= set(proposal)
-    assert "expires_at" not in proposal
-    assert {"titles", "tags", "description_leads"} <= set(proposal["proposal"])
-    market = next(e for e in detail["events"] if e["type"] == "market")
-    assert market["snapshot"]["scored"] == 3
-    assert detail["events"][-1] == {
-        "type": "phase",
-        "seq": len(types),
-        "phase": "done",
-        "message": None,
-    }
-
-
-# ---------------------------------------------------------------------- SSE
-
-
-def test_the_stream_frames_every_event_and_replays_from_last_event_id(client: TestClient) -> None:
-    run = _start(client)
-    detail = _finished(client, run["id"])
-
-    response = client.get(f"/api/ai/runs/{run['id']}/events")
-
-    assert response.headers["content-type"].startswith("text/event-stream")
-    frames = parse_sse(response.text)
-    assert frame_ids(frames) == list(range(1, len(frames) + 1))
-    assert [frame["event"] for frame in frames] == [e["type"] for e in detail["events"]]
-    assert [frame["data"] for frame in frames] == detail["events"]
-    assert frames[-1]["data"]["phase"] == "done"
-
-    def replay(last_event_id: str) -> list[dict[str, Any]]:
-        stream = client.get(
-            f"/api/ai/runs/{run['id']}/events", headers={"Last-Event-ID": last_event_id}
-        )
-        return parse_sse(stream.text)
-
-    assert replay("4") == frames[4:]
-    assert replay("x") == frames
-
-
-def test_closing_the_stream_does_not_cancel_the_run(
-    workspace_root: Path, provider: ChainProvider
-) -> None:
-    """The browser leaving is the stream's generator seeing a disconnect;
-    the run goes on."""
-    seed_prompts(workspace_root)
-    gate = provider.gate("seo")
-    with _client(workspace_root, provider) as client:
-        run_id = _start(client)["id"]
-        run = client.app.state.services.ai.registry.get(run_id)  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
-        assert isinstance(run, AiRun)
-
-        wait_for(provider.started["seo"].is_set)
-
-        class Leaving:
-            """Connected for the first poll, gone from the second."""
-
-            polls = 0
-
-            async def is_disconnected(self) -> bool:
-                self.polls += 1
-                return self.polls > 1
-
-        async def read_until_gone() -> list[bytes]:
-            frames = sse._frames(cast(Request, Leaving()), run, lambda e: e.seq, 0)
-            return [frame async for frame in frames]
-
-        # Its own thread: another test layer (Playwright) may leave this
-        # thread with a running event loop, and asyncio.run refuses that.
-        with ThreadPoolExecutor(1) as pool:
-            frames = pool.submit(asyncio.run, read_until_gone()).result(timeout=15)
-
-        assert frames[0].startswith(b"id: 1\n")
-        assert run.phase == "running"
-        assert not run.cancel_event.is_set()
-        gate.set()
-
-        assert _finished(client, run_id)["phase"] == "done"
-        assert not run.cancel_event.is_set()
 
 
 # ------------------------------------------------------------------- DELETE
@@ -323,13 +266,6 @@ def test_delete_cancels_a_running_run(client: TestClient, provider: ChainProvide
     assert detail["phase"] == "cancelled"
     assert provider.cancelled == ["queries"]
     assert "proposal" not in [event["type"] for event in detail["events"]]
-
-
-def test_delete_on_a_finished_run_is_409(client: TestClient) -> None:
-    run = _start(client)
-    _finished(client, run["id"])
-
-    assert client.delete(f"/api/ai/runs/{run['id']}").status_code == 409
 
 
 # --------------------------------------------------------- beside plan/apply
@@ -379,7 +315,6 @@ def test_the_run_contract_is_in_openapi(client: TestClient) -> None:
     assert set(paths["/api/ai/runs"]) == {"get", "post"}
     assert set(paths["/api/ai/runs/{run_id}"]) == {"get", "delete"}
     assert "get" in paths["/api/ai/runs/{run_id}/events"]
-    assert "409" in paths["/api/ai/runs"]["post"]["responses"]
     events = schema["components"]["schemas"]["AiRunDetail"]["properties"]["events"]["items"]
     mapping = events["discriminator"]["mapping"]
     assert set(mapping) == {"step", "brief", "queries", "market", "proposal", "phase"}

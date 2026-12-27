@@ -3,8 +3,8 @@
 A scene composed before a restart sits in the scene cache, but finding it
 means knowing its files' pixel digests, which only this process's memory
 held -- so the first view after a restart decoded the photo and every design
-again. ``remembered_scene`` reads the digests kept on disk instead, and
-``remembered_scene_was_wrong`` checks that answer afterwards. Render and
+again. ``full_scene(remembered=True)`` reads the digests kept on disk instead, and
+``FullScene.was_wrong`` checks that answer afterwards. Render and
 deploy go on computing them.
 """
 
@@ -15,22 +15,20 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from etsy_listings.core.application import scene_previews
 from etsy_listings.core.application.listing_reads import listing_scenes
 from etsy_listings.core.application.scene_previews import (
     DISK_IMAGES,
+    FullScene,
     RenderedScene,
     SceneLayers,
-    peek_scene_identity,
-    remembered_scene,
-    remembered_scene_was_wrong,
+    full_scene,
     saved_scene,
 )
 from etsy_listings.core.engine import build_plan, execute
 from etsy_listings.core.engine.stages.render import RenderStage
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.preparation.scene_cache import PIXEL_DIGESTS, RememberedDigests
-from etsy_listings.core.workspace import Workspace, layout
+from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.sqlite import cache_db
 
 from tests.support.builders import FIXTURE_LISTING, a_context, a_lock
@@ -43,10 +41,13 @@ def _layers(workspace: Workspace) -> SceneLayers:
     return SceneLayers("black", listing_scenes(workspace, FIXTURE_LISTING).artwork(None))
 
 
+def _found(workspace: Workspace) -> FullScene:
+    layers = _layers(workspace)
+    return full_scene(workspace, TEMPLATE, layers, images=DISK_IMAGES, remembered=True)
+
+
 def _shown(workspace: Workspace) -> RenderedScene:
-    picture = remembered_scene(workspace, TEMPLATE, _layers(workspace), images=DISK_IMAGES)
-    assert isinstance(picture, RenderedScene)
-    return picture
+    return _found(workspace).render()
 
 
 def _saved(workspace: Workspace) -> RenderedScene:
@@ -94,7 +95,6 @@ def test_after_a_restart_the_preview_finds_its_scene_without_decoding(
     assert shown.png == first.png
     assert shown.render_identity == first.render_identity
     assert shown.remembered
-    assert not workspace.cache(layout.PIXEL_DIGESTS_DIR).exists()
 
 
 def test_a_marigold_scene_after_a_restart_is_found_without_decoding(
@@ -106,9 +106,8 @@ def test_a_marigold_scene_after_a_restart_is_found_without_decoding(
     _restart()
     request.getfixturevalue("no_decoding")
 
-    shown = remembered_scene(workspace, "shirt", layers, images=DISK_IMAGES)
+    shown = full_scene(workspace, "shirt", layers, images=DISK_IMAGES, remembered=True).render()
 
-    assert isinstance(shown, RenderedScene)
     assert isinstance(first, RenderedScene)
     assert shown.render_identity == first.render_identity
     assert shown.remembered
@@ -131,20 +130,17 @@ def test_a_digest_this_process_computed_is_not_reported_as_remembered(workspace_
     _saved(workspace)
 
     assert not _shown(workspace).remembered
-    assert not remembered_scene_was_wrong(
-        workspace, TEMPLATE, _layers(workspace), images=DISK_IMAGES
-    )
+    assert not _found(workspace).was_wrong()
 
 
 def _forge_design_digest(workspace: Workspace, design: Path, digest: str) -> None:
     """Records ``digest`` against the design's *current* stamp: a remembered
     digest gone wrong while the file's stamp still matched."""
-    current = PIXEL_DIGESTS.design(design)
+    current = PIXEL_DIGESTS.digest("design", design)
     assert current is not None
     with cache_db(workspace).write() as conn:
         updated = conn.execute(
-            "UPDATE pixel_digests SET digest = ? WHERE kind = 'design' AND path_key = ? "
-            "AND digest = ?",
+            "UPDATE derived SET value = ? WHERE kind = 'pixels:design' AND key = ? AND value = ?",
             (digest, str(design.resolve()).casefold(), current),
         ).rowcount
     assert updated == 1, "the design's digest was not remembered"
@@ -167,7 +163,7 @@ def test_a_wrong_remembered_digest_is_reported_and_corrected(workspace_root) -> 
     workspace = a_context(workspace_root).workspace
     design = workspace.design_file("take-a-hike")
     before = _saved(workspace)
-    old_digest = PIXEL_DIGESTS.design(design)
+    old_digest = PIXEL_DIGESTS.digest("design", design)
     assert old_digest is not None
     Image.new("RGBA", (16, 16), "red").save(design)
     actual = _saved(workspace)
@@ -175,15 +171,13 @@ def test_a_wrong_remembered_digest_is_reported_and_corrected(workspace_root) -> 
     _restart()
 
     assert _shown(workspace).render_identity == before.render_identity
-    assert remembered_scene_was_wrong(workspace, TEMPLATE, _layers(workspace), images=DISK_IMAGES)
+    assert _found(workspace).was_wrong()
 
     _restart()
     corrected = _shown(workspace)
     assert corrected.render_identity == actual.render_identity
     assert corrected.remembered
-    assert not remembered_scene_was_wrong(
-        workspace, TEMPLATE, _layers(workspace), images=DISK_IMAGES
-    )
+    assert not _found(workspace).was_wrong()
 
 
 def test_apply_renders_from_the_pixels_whatever_was_remembered(workspace_root) -> None:
@@ -191,7 +185,7 @@ def test_apply_renders_from_the_pixels_whatever_was_remembered(workspace_root) -
     workspace = ctx.workspace
     design = workspace.design_file("take-a-hike")
     _saved(workspace)
-    old_digest = PIXEL_DIGESTS.design(design)
+    old_digest = PIXEL_DIGESTS.digest("design", design)
     assert old_digest is not None
     Image.new("RGBA", (16, 16), "red").save(design)
     actual = _saved(workspace)
@@ -211,7 +205,7 @@ def test_a_wrong_remembered_digest_is_reported_after_its_full_scene_is_dropped(
     workspace = a_context(workspace_root).workspace
     design = workspace.design_file("take-a-hike")
     before = _saved(workspace)
-    old_digest = PIXEL_DIGESTS.design(design)
+    old_digest = PIXEL_DIGESTS.digest("design", design)
     assert old_digest is not None
     Image.new("RGBA", (16, 16), "red").save(design)
     actual = _saved(workspace)
@@ -219,38 +213,26 @@ def test_a_wrong_remembered_digest_is_reported_after_its_full_scene_is_dropped(
     for png in workspace.scene_cache_dir().glob("*.png"):
         png.unlink()
     _restart()
-    shown = peek_scene_identity(workspace, TEMPLATE, _layers(workspace))
-    assert shown is not None
+    shown = _found(workspace)
     assert shown.remembered
     assert shown.render_identity == before.render_identity
-    assert not shown.in_cache()
+    assert not shown.cached
 
-    assert remembered_scene_was_wrong(workspace, TEMPLATE, _layers(workspace), images=DISK_IMAGES)
+    assert _found(workspace).was_wrong()
 
     _restart()
-    corrected = peek_scene_identity(workspace, TEMPLATE, _layers(workspace))
-    assert corrected is not None
+    corrected = _found(workspace)
     assert corrected.render_identity == actual.render_identity
-    assert not remembered_scene_was_wrong(
-        workspace, TEMPLATE, _layers(workspace), images=DISK_IMAGES
-    )
+    assert not _found(workspace).was_wrong()
 
 
-def test_a_photo_removed_after_the_remembered_answer_is_missing_not_a_crash(
-    workspace_root, monkeypatch
-) -> None:
+def test_a_photo_removed_after_the_remembered_answer_is_missing_not_a_crash(workspace_root) -> None:
     workspace, _ = listing_with_marigold(workspace_root, prepare=True)
     layers = SceneLayers(None, lambda _colour: workspace.design_file("take-a-hike"))
     saved_scene(workspace, "shirt", layers, size="full", images=DISK_IMAGES)
     _restart()
-    real_peek = scene_previews.peek_scene_identity
-
-    def peek_then_lose_the_photo(*args, **kwargs):
-        shown = real_peek(*args, **kwargs)
-        workspace.scene_photo("shirt", None).path.unlink()
-        return shown
-
-    monkeypatch.setattr(scene_previews, "peek_scene_identity", peek_then_lose_the_photo)
+    shown = full_scene(workspace, "shirt", layers, images=DISK_IMAGES, remembered=True)
+    workspace.scene_photo("shirt", None).path.unlink()
 
     with pytest.raises(MissingError):
-        remembered_scene_was_wrong(workspace, "shirt", layers, images=DISK_IMAGES)
+        shown.was_wrong()

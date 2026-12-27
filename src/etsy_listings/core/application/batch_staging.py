@@ -5,9 +5,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from etsy_listings.core.application.refusals import (
-    AddLabelRefusedError,
-)
 from etsy_listings.core.batches import (
     BatchRecords,
     StagingSession,
@@ -17,7 +14,7 @@ from etsy_listings.core.batches import (
     stage_pngs,
     upload_path,
 )
-from etsy_listings.core.errors import MissingError
+from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.workspace.workspace import Workspace
 
 
@@ -78,7 +75,7 @@ def edit_staging(
     with staging.lock(session_id):
         session = read_staging(workspace, staging, session_id)
         if edit.label is not None and session.batch is not None:
-            raise AddLabelRefusedError
+            raise RefusedError("A batch is renamed from its own page, not while designs are added.")
         try:
             if edit.label is not None:
                 session = session.relabelled(edit.label.strip() or session.label, now=now)

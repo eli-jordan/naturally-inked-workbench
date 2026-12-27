@@ -9,6 +9,7 @@ raise out of ``fetch_variant_costs``.
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from etsy_listings.core.clients.printify.unofficial_variant_costs import fetch_variant_costs
 
@@ -26,50 +27,32 @@ REAL_SHAPED_PAYLOAD = {
 }
 
 
-def _client(handler) -> httpx.Client:
-    return httpx.Client(transport=httpx.MockTransport(handler))
+def _client(seen: Recorder) -> httpx.Client:
+    return httpx.Client(transport=httpx.MockTransport(seen))
 
 
-def test_request_shape_and_decoration_method_param() -> None:
-    seen = Recorder(REAL_SHAPED_PAYLOAD)
-
-    fetch_variant_costs(706, 29, decoration_method="dtg", client=_client(seen))
-
-    assert seen.calls == 1
-    assert seen.path.endswith("/blueprints/706/print-providers/29/variants")
-    assert seen.params["decoration_method"] == "dtg"
-
-
-def test_no_authorization_header_is_sent() -> None:
+def test_the_costs_are_asked_by_decoration_method_and_without_a_token() -> None:
     """Unlike the documented catalog API, this endpoint takes no token --
     confirming that so a future change doesn't accidentally start leaking one."""
     seen = Recorder(REAL_SHAPED_PAYLOAD)
 
-    fetch_variant_costs(706, 29, client=_client(seen))
-    assert [r.headers.get("authorization") for r in seen.requests] == [None]
+    costs = fetch_variant_costs(706, 29, decoration_method="dtg", client=_client(seen))
+
+    assert costs == {148324: 1304}
+    assert seen.calls == 1
+    assert seen.path.endswith("/blueprints/706/print-providers/29/variants")
+    assert dict(seen.params) == {"decoration_method": "dtg"}
+    assert "authorization" not in seen.headers
 
 
-def test_decodes_the_real_captured_shape() -> None:
-    result = fetch_variant_costs(
-        706, 29, client=_client(lambda request: httpx.Response(200, json=REAL_SHAPED_PAYLOAD))
-    )
-    assert result == {148324: 1304}
-
-
-def test_a_non_200_response_returns_empty_not_raises() -> None:
-    result = fetch_variant_costs(
-        999, 999, client=_client(lambda request: httpx.Response(400, text="bad request"))
-    )
-    assert result == {}
-
-
-def test_malformed_json_returns_empty_not_raises() -> None:
-    result = fetch_variant_costs(
-        706, 29, client=_client(lambda request: httpx.Response(200, text="not json"))
-    )
-    assert result == {}
-
-
-def test_a_transport_error_returns_empty_not_raises() -> None:
-    result = fetch_variant_costs(706, 29, client=_client(Recorder(httpx.ConnectError("refused"))))
-    assert result == {}
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(400, json=REAL_SHAPED_PAYLOAD),
+        httpx.Response(200, text="not json"),
+        httpx.ConnectError("refused"),
+    ],
+    ids=["refused", "malformed", "unreachable"],
+)
+def test_no_costs_is_empty_not_an_error(answer: httpx.Response | Exception) -> None:
+    assert fetch_variant_costs(706, 29, client=_client(Recorder(answer))) == {}

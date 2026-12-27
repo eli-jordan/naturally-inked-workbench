@@ -6,26 +6,13 @@ delta a stream sends for one event is the parts that are no longer the same obje
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, computed_field
 
-from etsy_listings.core.application.deploy.events import (
-    AnyRunEvent,
-    ListingFailedEvent,
-    ListingPlannedEvent,
-    PhaseEvent,
-    PlanDTO,
-    PreviewRenderedEvent,
-    ProgressEvent,
-    RunPhase,
-    StageAppliedEvent,
-    StageApplyingEvent,
-    StageCheckingEvent,
-    StageFailedEvent,
-    StagePlannedEvent,
-)
+from etsy_listings.core.application.deploy.events import PlanView, RunPhase
 from etsy_listings.core.application.deploy.run_overview import (
     ListingGroup,
     RunOverview,
@@ -35,7 +22,28 @@ from etsy_listings.core.application.deploy.run_overview import (
     previews_waiting,
     run_overview,
 )
+from etsy_listings.core.engine.events import (
+    EngineListingFailed,
+    EngineListingPlanned,
+    EnginePreviewRendered,
+    EngineProgress,
+    EngineRunEvent,
+    EngineStageApplied,
+    EngineStageApplying,
+    EngineStageChecking,
+    EngineStageFailed,
+    EngineStagePlanned,
+)
+from etsy_listings.core.engine.run import StalePlanError, plan_fingerprint
 from etsy_listings.core.wire import WIRE
+
+
+@dataclass(frozen=True)
+class PhaseChanged:
+    phase: RunPhase
+
+
+RunEvent = EngineRunEvent | PhaseChanged
 
 PlanMode = Literal["replace", "review", "keep-reviewed"]
 """``review``: any plan run, where each fresh plan is also the reviewed plan.
@@ -75,8 +83,8 @@ StageRuntime = Annotated[Applying | Applied | Failed, Field(discriminator="kind"
 class ListingRunView(BaseModel):
     model_config = WIRE
 
-    reviewed_plan: PlanDTO | None = None
-    plan: PlanDTO | None = None
+    reviewed_plan: PlanView | None = None
+    plan: PlanView | None = None
     fingerprint: str | None = None
     plan_failure: str | None = None
     """Why the listing could not be planned, kept only while it has no plan to show."""
@@ -136,7 +144,7 @@ class RunDelta(BaseModel):
     listings: dict[str, dict[str, Any]]
 
 
-def _with_chosen_at_apply(reviewed: PlanDTO | None, fresh: PlanDTO) -> PlanDTO | None:
+def _with_chosen_at_apply(reviewed: PlanView | None, fresh: PlanView) -> PlanView | None:
     if reviewed is None:
         return None
     present = {stage.stage for stage in reviewed.stage_plans}
@@ -160,27 +168,28 @@ def _with_runtime(
     return view.model_copy(update={"stage_runtime": {**view.stage_runtime, stage: runtime}})
 
 
-def _checking(view: ListingRunView, event: StageCheckingEvent) -> ListingRunView:
+def _checking(view: ListingRunView, event: EngineStageChecking) -> ListingRunView:
     return view.model_copy(update={"checking_stage": event.stage})
 
 
-def _stage_planned(view: ListingRunView, event: StagePlannedEvent) -> ListingRunView:
+def _stage_planned(view: ListingRunView, event: EngineStagePlanned) -> ListingRunView:
     if view.checking_stage != event.stage_plan.stage:
         return view
     return view.model_copy(update={"checking_stage": None})
 
 
 def _listing_planned(
-    view: ListingRunView, event: ListingPlannedEvent, mode: PlanMode
+    view: ListingRunView, event: EngineListingPlanned, mode: PlanMode
 ) -> ListingRunView:
+    fresh = PlanView.model_validate(event.plan)
     if mode == "keep-reviewed":
-        plan = _with_chosen_at_apply(view.plan, event.plan)
+        plan = _with_chosen_at_apply(view.plan, fresh)
         return view.model_copy(update={"plan": plan, "plan_failure": None, "checking_stage": None})
     return view.model_copy(
         update={
-            "reviewed_plan": event.plan if mode == "review" else view.reviewed_plan,
-            "plan": event.plan,
-            "fingerprint": event.fingerprint,
+            "reviewed_plan": fresh if mode == "review" else view.reviewed_plan,
+            "plan": fresh,
+            "fingerprint": plan_fingerprint(event.plan),
             "plan_failure": None,
             "checking_stage": None,
             "stale": False,
@@ -188,67 +197,83 @@ def _listing_planned(
     )
 
 
-def _applying(view: ListingRunView, event: StageApplyingEvent) -> ListingRunView:
-    return _with_runtime(view, event.stage, Applying(started_at=event.occurred_at))
+def _applying(view: ListingRunView, event: EngineStageApplying, at: datetime) -> ListingRunView:
+    return _with_runtime(view, event.stage, Applying(started_at=at))
 
 
-def _progress(view: ListingRunView, event: ProgressEvent) -> ListingRunView:
+def _progress(view: ListingRunView, event: EngineProgress) -> ListingRunView:
     current = view.stage_runtime.get(event.stage)
     if not isinstance(current, Applying):
         return view
     return _with_runtime(view, event.stage, current.model_copy(update={"log": event.message}))
 
 
-def _applied(view: ListingRunView, event: StageAppliedEvent) -> ListingRunView:
-    started = _started(view.stage_runtime.get(event.stage), event.occurred_at)
-    return _with_runtime(
-        view, event.stage, Applied(started_at=started, finished_at=event.occurred_at)
-    )
+def _applied(view: ListingRunView, event: EngineStageApplied, at: datetime) -> ListingRunView:
+    started = _started(view.stage_runtime.get(event.stage), at)
+    return _with_runtime(view, event.stage, Applied(started_at=started, finished_at=at))
 
 
-def _stage_failed(view: ListingRunView, event: StageFailedEvent) -> ListingRunView:
-    started = _started(view.stage_runtime.get(event.stage), event.occurred_at)
-    failed = Failed(message=event.message, started_at=started, finished_at=event.occurred_at)
+def _stage_failed(view: ListingRunView, event: EngineStageFailed, at: datetime) -> ListingRunView:
+    started = _started(view.stage_runtime.get(event.stage), at)
+    failed = Failed(message=event.message, started_at=started, finished_at=at)
     return _with_runtime(view, event.stage, failed)
 
 
-def _listing_failed(view: ListingRunView, event: ListingFailedEvent) -> ListingRunView:
+def _listing_failed(view: ListingRunView, event: EngineListingFailed) -> ListingRunView:
+    message = str(event.error)
     update: dict[str, Any] = {
-        "failure_message": event.message,
-        "plan_failure": event.message if view.plan is None else view.plan_failure,
+        "failure_message": message,
+        "plan_failure": message if view.plan is None else view.plan_failure,
     }
-    if event.stale_plan is not None:
-        update |= {"plan": event.stale_plan, "stale": True, "fingerprint": None}
+    if isinstance(event.error, StalePlanError):
+        stale = PlanView.model_validate(event.error.planned.plan)
+        update |= {"plan": stale, "stale": True, "fingerprint": None}
         update["checking_stage"] = None
     return view.model_copy(update=update)
 
 
-def _preview(view: ListingRunView, event: PreviewRenderedEvent) -> ListingRunView:
+def _preview(view: ListingRunView, event: EnginePreviewRendered) -> ListingRunView:
     keys = [key for key in preview_keys(view, event) if key not in view.previews_rendered]
     if not keys:
         return view
     return view.model_copy(update={"previews_rendered": (*view.previews_rendered, *keys)})
 
 
-_LISTING_FOLDS: dict[type[AnyRunEvent], Callable[[ListingRunView, Any], ListingRunView]] = {
-    StageCheckingEvent: _checking,
-    StagePlannedEvent: _stage_planned,
-    StageApplyingEvent: _applying,
-    ProgressEvent: _progress,
-    StageAppliedEvent: _applied,
-    StageFailedEvent: _stage_failed,
-    ListingFailedEvent: _listing_failed,
-    PreviewRenderedEvent: _preview,
+_LISTING_FOLDS: dict[type[RunEvent], Callable[[ListingRunView, Any], ListingRunView]] = {
+    EngineStageChecking: _checking,
+    EngineStagePlanned: _stage_planned,
+    EngineProgress: _progress,
+    EngineListingFailed: _listing_failed,
+    EnginePreviewRendered: _preview,
 }
+_TIMED_FOLDS: dict[type[RunEvent], Callable[[ListingRunView, Any, datetime], ListingRunView]] = {
+    EngineStageApplying: _applying,
+    EngineStageApplied: _applied,
+    EngineStageFailed: _stage_failed,
+}
+
+
+def _folded(
+    view: ListingRunView, event: EngineRunEvent, at: datetime, mode: PlanMode
+) -> ListingRunView:
+    if isinstance(event, EngineListingPlanned):
+        return _listing_planned(view, event, mode)
+    if type(event) in _TIMED_FOLDS:
+        return _TIMED_FOLDS[type(event)](view, event, at)
+    return _LISTING_FOLDS[type(event)](view, event)
+
 
 _RESULT_PHASES = frozenset({"applied", "failed", "stale", "cancelled"})
 _STAGE_EVENTS = (
-    StageCheckingEvent | StageApplyingEvent | ProgressEvent | StageAppliedEvent | StageFailedEvent
+    EngineStageChecking
+    | EngineStageApplying
+    | EngineProgress
+    | EngineStageApplied
+    | EngineStageFailed
 )
 
 
-def _with_phase(view: RunView, event: PhaseEvent) -> dict[str, Any]:
-    at = event.occurred_at
+def _with_phase(view: RunView, event: PhaseChanged, at: datetime) -> dict[str, Any]:
     update: dict[str, Any] = {
         "phase": event.phase,
         "phase_times": {**view.phase_times, event.phase: at},
@@ -261,15 +286,15 @@ def _with_phase(view: RunView, event: PhaseEvent) -> dict[str, Any]:
 
 
 def _where(
-    view: RunView, event: AnyRunEvent, current: ListingRunView, mode: PlanMode
+    view: RunView, event: RunEvent, current: ListingRunView, mode: PlanMode
 ) -> dict[str, Any]:
     """The run-level fields a listing's event moves: where the run is, and review order."""
     if isinstance(event, _STAGE_EVENTS):
         return {"current_listing": event.listing, "current_stage": event.stage}
-    if isinstance(event, ListingFailedEvent):
+    if isinstance(event, EngineListingFailed):
         return {"current_listing": event.listing}
     if (
-        isinstance(event, ListingPlannedEvent)
+        isinstance(event, EngineListingPlanned)
         and mode == "review"
         and current.reviewed_plan is None
     ):
@@ -277,26 +302,22 @@ def _where(
     return {}
 
 
-def _event_update(view: RunView, event: AnyRunEvent, mode: PlanMode) -> dict[str, Any]:
-    if isinstance(event, PhaseEvent):
-        return _with_phase(view, event)
+def _event_update(view: RunView, event: RunEvent, at: datetime, mode: PlanMode) -> dict[str, Any]:
+    if isinstance(event, PhaseChanged):
+        return _with_phase(view, event, at)
     listing = view.listings.get(event.listing)
     current = listing or ListingRunView()
-    folded = (
-        _listing_planned(current, event, mode)
-        if isinstance(event, ListingPlannedEvent)
-        else _LISTING_FOLDS[type(event)](current, event)
-    )
+    folded = _folded(current, event, at, mode)
     update = _where(view, event, current, mode)
     if folded is not listing:
         update["listings"] = {**view.listings, event.listing: folded}
     return update
 
 
-def fold(view: RunView, event: AnyRunEvent, mode: PlanMode) -> RunView:
+def fold(view: RunView, event: RunEvent, version: int, at: datetime, mode: PlanMode) -> RunView:
     """``view`` with ``event`` folded in. Any event naming a listing gives it an entry.
     The overview stays the same object while what it reads is unchanged."""
-    folded = view.model_copy(update={"version": event.id} | _event_update(view, event, mode))
+    folded = view.model_copy(update={"version": version} | _event_update(view, event, at, mode))
     overview = run_overview(folded)
     if overview == view.overview:
         return folded

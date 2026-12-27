@@ -5,7 +5,9 @@ the jobs that notice it, so the follow-ups follow."""
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,13 +21,13 @@ from etsy_listings.core.application.simulator.clients import (
     simulator_clients,
 )
 from etsy_listings.core.clients.printify.orders import Order, OrderLineItem, OrderMetadata
-from etsy_listings.core.orders import OrderStore, transitions
+from etsy_listings.core.orders import transitions
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.simulator import SimulatorMode
 
 from tests.support.builders import FIXTURE_LISTING, set_shop_id
-from tests.support.follow_ups import FollowUps
+from tests.support.custom_order import Api, BoughtOrder
 from tests.support.simulator import STOCK_LISTING, deployed_custom_listing, deployed_stock_listing
 
 BASE = "http://localhost:8100"
@@ -45,8 +47,53 @@ def workspace(workspace_root: Path) -> Workspace:
     return deployed_custom_listing(workspace_root)
 
 
+@dataclass(frozen=True)
+class Simulator:
+    """The simulator's controls, and the orders they drive in the app."""
+
+    workspace: Workspace
+    client: TestClient
+
+    @property
+    def services(self) -> Any:
+        return self.client.app.state.services  # type: ignore[attr-defined]  # -- Starlette's untyped state
+
+    def buy(self, listing: str, **fields: str) -> SimulatedOrder:
+        sale = {"listing": listing, "buyer": "Sam Rivera", "country": "US"}
+        form = {**sale, "colour": "Black", "size": "M", **fields}
+        bought = Api(self.client).ask("POST", "/api/simulator/purchases", data=form)
+        return SimulatedOrder(self.workspace, int(bought["receipt"]), api=Api(self.client))
+
+
+@dataclass(frozen=True)
+class SimulatedOrder(BoughtOrder):
+    api: Api = field(kw_only=True)
+
+    @property
+    def controls(self) -> dict[str, Any]:
+        return self.api.get(f"/api/simulator/orders/{self.receipt}")
+
+    @property
+    def label(self) -> str:
+        """Where its follow-up stands."""
+        return self.controls["follow_up"]["label"]
+
+    @property
+    def actions(self) -> list[str]:
+        return [action["action"] for action in self.controls["actions"]]
+
+    def do(self, *actions: str, **body: object) -> dict[str, Any]:
+        """Each action in turn; the last one's answer."""
+        for action in actions:
+            answer = self.api.post(f"/api/simulator/orders/{self.receipt}/{action}", body or None)
+        return answer
+
+    def message_sent(self, kind: str) -> None:
+        self.api.post(f"/api/follow-ups/{self.receipt}/sent", {"kind": kind})
+
+
 @pytest.fixture
-def client(workspace: Workspace, tmp_path: Path) -> Iterator[TestClient]:
+def simulator(workspace: Workspace, tmp_path: Path) -> Iterator[Simulator]:
     page = tmp_path / "simulator.html"
     page.write_text("<!doctype html>", encoding="utf-8")
     app = create_app(
@@ -56,145 +103,90 @@ def client(workspace: Workspace, tmp_path: Path) -> Iterator[TestClient]:
         simulator=SimulatorMode(base_url=BASE, page=page),
     )
     with TestClient(app) as served:
-        yield served
+        yield Simulator(workspace, served)
 
 
-def _buy(client: TestClient, listing: str, **fields: str) -> int:
-    form = {
-        "listing": listing,
-        "buyer": "Sam Rivera",
-        "country": "US",
-        "colour": "Black",
-        "size": "M",
-        **fields,
+def test_both_kinds_of_listing_can_be_bought(simulator: Simulator) -> None:
+    listings = Api(simulator.client).get("/api/simulator/listings")
+
+    assert {item["name"]: item["custom"] for item in listings} == {
+        FIXTURE_LISTING: True,
+        STOCK_LISTING: False,
     }
-    response = client.post("/api/simulator/purchases", data=form)
-    assert response.status_code == 200, response.text
-    return int(response.json()["receipt"])
 
 
-def _controls(client: TestClient, receipt: int) -> dict:
-    return client.get(f"/api/simulator/orders/{receipt}").json()
+def test_a_stock_order_is_driven_from_purchase_to_review(simulator: Simulator) -> None:
+    order = simulator.buy(STOCK_LISTING)
 
+    def on_its_page() -> dict[str, Any]:
+        return order.api.get(f"/api/orders/{order.receipt}")["follow_up"]
 
-def _actions(client: TestClient, receipt: int) -> list[str]:
-    return [a["action"] for a in _controls(client, receipt)["actions"]]
+    assert (order.controls["custom"], order.controls["etsy"]) == (False, "Paid")
+    assert (order.label, order.actions) == ("Approve in Printify", ["approve", "cancel"])
+    assert order.follow_up.items[0].listing == STOCK_LISTING
+    held = on_its_page()
+    assert held["group"] == "needs_you"
+    url = held["printify_approval_url"]
+    assert url.startswith(f"https://printify.com/app/store/{PRINTIFY_SHOP}/")
+    step = order.api.rows()[order.receipt]["next_step"]
+    assert (step["kind"], step["primary"]["url"]) == ("printify_approval", url)
 
+    order.api.post(f"/api/simulator/orders/{order.receipt}/ship", status=422)
+    order.do("approve")
+    assert (order.label, order.actions) == ("Waiting to ship", ["ship", "cancel"])
+    assert on_its_page()["printify_approval_url"] is None
 
-def _do(client: TestClient, receipt: int, action: str, **body: object) -> dict:
-    response = client.post(f"/api/simulator/orders/{receipt}/{action}", json=body or None)
-    assert response.status_code == 200, response.text
-    return response.json()
+    assert order.do("ship")["ran"] == ["printify_orders", "etsy_receipts", "follow_ups"]
+    assert (order.label, order.actions) == ("Send shipped note", ["deliver", "review", "skip-wait"])
 
+    order.do("deliver")
+    assert order.follow_up.delivered_at is not None
+    assert order.label == "Delivered"
 
-def test_both_kinds_of_listing_can_be_bought(client: TestClient) -> None:
-    listed = {item["name"]: item["custom"] for item in client.get("/api/simulator/listings").json()}
-
-    assert listed == {FIXTURE_LISTING: True, STOCK_LISTING: False}
-
-
-def test_a_stock_order_is_driven_from_purchase_to_review(
-    client: TestClient, workspace: Workspace
-) -> None:
-    receipt = _buy(client, STOCK_LISTING)
-    store = FollowUps(workspace)
-
-    shown = _controls(client, receipt)
-    assert shown["custom"] is False
-    assert shown["etsy"] == "Paid"
-    assert shown["follow_up"]["label"] == "Approve in Printify"
-    assert _actions(client, receipt) == ["approve", "cancel"]
-    assert store.require(receipt).items[0].listing == STOCK_LISTING
-
-    order = client.get(f"/api/orders/{receipt}").json()["follow_up"]
-    assert order["group"] == "needs_you"
-    assert order["printify_approval_url"].startswith(
-        f"https://printify.com/app/store/{PRINTIFY_SHOP}/"
-    )
-    listed = next(
-        row for row in client.get("/api/orders").json()["orders"] if row["receipt"] == receipt
-    )
-    assert listed["next_step"]["kind"] == "printify_approval"
-    assert listed["next_step"]["primary"]["url"] == order["printify_approval_url"]
-
-    assert client.post(f"/api/simulator/orders/{receipt}/ship").status_code == 422
-    _do(client, receipt, "approve")
-    assert _actions(client, receipt) == ["ship", "cancel"]
-    assert _controls(client, receipt)["follow_up"]["label"] == "Waiting to ship"
-    assert client.get(f"/api/orders/{receipt}").json()["follow_up"]["printify_approval_url"] is None
-
-    shipped = _do(client, receipt, "ship")
-    assert shipped["ran"] == ["printify_orders", "etsy_receipts", "follow_ups"]
-    assert _controls(client, receipt)["follow_up"]["label"] == "Send shipped note"
-    assert _actions(client, receipt) == ["deliver", "review", "skip-wait"]
-
-    _do(client, receipt, "deliver")
-    assert store.require(receipt).delivered_at is not None
-    assert _controls(client, receipt)["follow_up"]["label"] == "Delivered"
-
-    _do(client, receipt, "skip-wait")
-    assert _controls(client, receipt)["follow_up"]["label"] == "Send check-in"
-    moved = store.require(receipt)
+    order.do("skip-wait")
+    assert order.label == "Send check-in"
+    moved = order.follow_up
     assert moved.shipped_at is not None
     assert moved.delivered_at is not None
     assert moved.ordered_at <= moved.shipped_at <= moved.delivered_at
 
-    _do(client, receipt, "review", rating=4, text="Lovely")
-    assert store.require(receipt).review is not None
-    assert _controls(client, receipt)["follow_up"]["label"] == "Reviewed"
-    assert "review" not in _actions(client, receipt)
+    order.do("review", rating=4, text="Lovely")
+    assert order.follow_up.review is not None
+    assert order.label == "Reviewed"
+    assert "review" not in order.actions
 
 
-def test_the_reply_wait_and_the_delivery_wait_can_be_skipped(
-    client: TestClient, workspace: Workspace
-) -> None:
-    lost = _buy(client, STOCK_LISTING)
-    _do(client, lost, "approve")
-    _do(client, lost, "ship")
-    client.post(f"/api/follow-ups/{lost}/sent", json={"kind": "shipped"})
-    unanswered = _buy(client, STOCK_LISTING)
-    _do(client, unanswered, "approve")
-    _do(client, unanswered, "ship")
-    _do(client, unanswered, "deliver")
-    _do(client, unanswered, "skip-wait")
-    client.post(f"/api/follow-ups/{unanswered}/sent", json={"kind": "delivered"})
+def test_the_reply_wait_and_the_delivery_wait_can_be_skipped(simulator: Simulator) -> None:
+    lost, unanswered = simulator.buy(STOCK_LISTING), simulator.buy(STOCK_LISTING)
+    lost.do("approve", "ship")
+    lost.message_sent("shipped")
+    unanswered.do("approve", "ship", "deliver", "skip-wait")
+    unanswered.message_sent("delivered")
 
-    _do(client, lost, "skip-wait")
-    _do(client, unanswered, "skip-wait")
+    lost.do("skip-wait")
+    unanswered.do("skip-wait")
 
-    assert _controls(client, lost)["follow_up"]["label"] == "No delivery reported"
-    assert _controls(client, unanswered)["follow_up"]["label"] == "No reply"
+    assert (lost.label, unanswered.label) == ("No delivery reported", "No reply")
 
 
-def test_a_cancelled_stock_order_is_done(client: TestClient) -> None:
-    receipt = _buy(client, STOCK_LISTING)
-    _do(client, receipt, "approve")
+def test_a_cancelled_stock_order_is_done(simulator: Simulator) -> None:
+    order = simulator.buy(STOCK_LISTING)
 
-    cancelled = _do(client, receipt, "cancel")
+    cancelled = order.do("approve", "cancel")
 
-    shown = _controls(client, receipt)
     assert cancelled["text"] == "Etsy cancelled the order; Printify won't cancel one in-production."
+    shown = order.controls
     assert (shown["etsy"], shown["printify"]) == ("Cancelled", "In production")
-    assert shown["follow_up"]["label"] == "Cancelled"
-    assert shown["actions"] == []
-
-
-def test_a_custom_order_can_skip_its_design(client: TestClient, workspace: Workspace) -> None:
-    receipt = _buy(client, FIXTURE_LISTING, skip_design="true")
-
-    order = OrderStore(workspace).require_custom(receipt)
-    assert (order.status, order.current_version) == ("approved", "v1")
-    assert (workspace.order_dir(receipt) / "versions" / "v1.png").is_file()
-    assert _controls(client, receipt)["custom"] is True
+    assert (order.label, order.actions) == ("Cancelled", [])
 
 
 @pytest.mark.parametrize("step", ["intake", "run_requested"])
 def test_a_receipts_run_while_the_design_is_skipped_leaves_the_order_to_the_stand_in(
-    client: TestClient, workspace: Workspace, monkeypatch: pytest.MonkeyPatch, step: str
+    simulator: Simulator, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
     """The receipts job runs on its own schedule, first at start-up: one that reads the
     receipts while the stand-in is approving the order must not take it in as well."""
-    scheduler: Scheduler = client.app.state.services.scheduler  # type: ignore[attr-defined]  # -- Starlette's untyped state
+    scheduler: Scheduler = simulator.services.scheduler
     scheduler.run_now(RECEIPTS_JOB)
     real = getattr(transitions, step)
     ran: list[bool] = []
@@ -205,46 +197,46 @@ def test_a_receipts_run_while_the_design_is_skipped_leaves_the_order_to_the_stan
         return real(*args, **kwargs)
 
     monkeypatch.setattr(transitions, step, receipts_run_first)
-    receipt = _buy(client, FIXTURE_LISTING, skip_design="true")
+    order = simulator.buy(FIXTURE_LISTING, skip_design="true")
 
     assert ran == [True]
-    assert OrderStore(workspace).require_custom(receipt).status == "approved"
+    assert order.status == "approved"
 
 
-def test_a_custom_order_is_approved_in_printify_and_ships_through_the_app(
-    client: TestClient, workspace: Workspace
+def test_a_custom_order_skips_its_design_and_ships_through_printify_and_the_app(
+    simulator: Simulator,
 ) -> None:
-    receipt = _buy(client, FIXTURE_LISTING, skip_design="true")
-    orders = OrderStore(workspace)
-    transitions.print_file_ready(orders, receipt, at=orders.require(receipt).ordered_at)
-    _place_on_hold(client, workspace, receipt)
+    order = simulator.buy(FIXTURE_LISTING, skip_design="true")
+    assert (order.status, order.part.current_version) == ("approved", "v1")
+    assert (order.folder / "versions" / "v1.png").is_file()
+    assert order.controls["custom"] is True
 
-    assert _actions(client, receipt) == ["approve", "cancel"]
-    _do(client, receipt, "approve")
-    assert orders.require_custom(receipt).status == "in_production"
-    _do(client, receipt, "ship")
-    assert orders.require_custom(receipt).status == "shipped"
-    assert _controls(client, receipt)["follow_up"]["label"] == "Send shipped note"
-    _do(client, receipt, "deliver")
-    assert orders.require_custom(receipt).status == "closed"
+    _place_on_hold(simulator, order)
+
+    assert order.actions == ["approve", "cancel"]
+    order.do("approve")
+    assert order.status == "in_production"
+    order.do("ship")
+    assert (order.status, order.label) == ("shipped", "Send shipped note")
+    order.do("deliver")
+    assert order.status == "closed"
 
 
-def _place_on_hold(client: TestClient, workspace: Workspace, receipt: int) -> None:
-    """What the print-file job's step 4 does, without making a print file."""
-    clients: ClientFactories = client.app.state.services.clients  # type: ignore[attr-defined]  # -- Starlette's untyped state
-    printify = clients.printify_orders(workspace)
+def _place_on_hold(simulator: Simulator, order: SimulatedOrder) -> None:
+    """What the print-file job does, without making a print file."""
+    printify = simulator.services.clients.printify_orders(simulator.workspace)
     assert isinstance(printify, StoredPrintifyOrderClient)
     item = OrderLineItem(id="li-1", blueprint_id=1, print_provider_id=1, variant_id=1)
-    order = Order(
+    held = Order(
         id="custom-1",
         app_order_id=f"{PRINTIFY_SHOP}.99",
         status="on-hold",
         line_items=(item,),
-        metadata=OrderMetadata(order_type="api", shop_order_id=str(receipt)),
+        metadata=OrderMetadata(order_type="api", shop_order_id=str(order.receipt)),
     )
-    printify.seed_order(PRINTIFY_SHOP, order)
-    orders = OrderStore(workspace)
-    at = orders.require(receipt).ordered_at
+    printify.seed_order(PRINTIFY_SHOP, held)
+    at = order.store.require(order.receipt).ordered_at
+    transitions.print_file_ready(order.store, order.receipt, at=at)
     transitions.printify_status(
-        orders, receipt, status="on_hold", printify_order_id="custom-1", at=at
+        order.store, order.receipt, status="on_hold", printify_order_id=held.id, at=at
     )

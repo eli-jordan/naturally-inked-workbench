@@ -3,21 +3,20 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Query, UploadFile
 
 from etsy_listings.core.application.common_media import save_common_media
 from etsy_listings.core.config.media import media_kind
 from etsy_listings.core.workspace.listing_documents import ListingDocuments
 from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import NAME_TAKEN, refusals
+from etsy_listings.server.api.app_state import Shop
 from etsy_listings.server.api.schemas import MediaFileSummary
 
 router = APIRouter(tags=["media-files"])
 
 
-@router.get("/api/common-media", response_model=list[MediaFileSummary])
-def list_common_media(request: Request) -> list[MediaFileSummary]:
+@router.get("/api/common-media")
+def list_common_media(workspace: Shop) -> list[MediaFileSummary]:
     """The *Shared* group: files every listing can use -- a sizing chart,
     care instructions, a size-guide video.
 
@@ -25,51 +24,36 @@ def list_common_media(request: Request) -> list[MediaFileSummary]:
     printed, ``test-designs/`` is calibration targets, and these are finished
     files uploaded to Etsy as-is, never rendered onto a garment.
     """
-    workspace = app_state.workspace(request)
     files = workspace.common_media_files()
     return _rows(workspace, workspace.common_media_dir(), files, local=False)
 
 
-@router.post(
-    "/api/common-media",
-    response_model=MediaFileSummary,
-    responses={
-        **NAME_TAKEN,
-        **refusals({400: "Not a name the workspace takes", 422: "Not a picture or a video"}),
-    },
-)
+@router.post("/api/common-media")
 async def upload_common_media(
-    request: Request, file: UploadFile, *, overwrite: Annotated[bool, Query()] = False
+    workspace: Shop, file: UploadFile, *, overwrite: Annotated[bool, Query()] = False
 ) -> MediaFileSummary:
     """Adds a file to the shared ``common-media/`` (the image editor's Upload). A taken name is a
     ``409`` naming a free one and the listings using it, unless ``overwrite`` replaces it."""
-    workspace = app_state.workspace(request)
     payload = await file.read()
     path = save_common_media(workspace, file.filename or "", payload, overwrite=overwrite)
     return _summary(workspace, workspace.common_media_dir(), path, local=False)
 
 
-@router.get(
-    "/api/listings/{listing}/media-files",
-    response_model=list[MediaFileSummary],
-    responses=refusals({404: "No such listing (an empty list is a listing with no files)"}),
-)
-def list_listing_media_files(request: Request, listing: str) -> list[MediaFileSummary]:
+@router.get("/api/listings/{listing}/media-files")
+def list_listing_media_files(workspace: Shop, listing: str) -> list[MediaFileSummary]:
     """The *This listing* group: the listing's own files, each with the
     ``./`` ref that names it."""
-    workspace = app_state.workspace(request)
     if not ListingDocuments(workspace).exists(listing):
         raise HTTPException(status_code=404, detail=f"no listing {listing!r}")
     files = workspace.listing_media_files(listing)
     return _rows(workspace, workspace.listing_dir(listing), files, local=True)
 
 
-@router.get("/api/listing-templates/{template}/media-files", response_model=list[MediaFileSummary])
-def list_listing_template_media_files(request: Request, template: str) -> list[MediaFileSummary]:
+@router.get("/api/listing-templates/{template}/media-files")
+def list_listing_template_media_files(workspace: Shop, template: str) -> list[MediaFileSummary]:
     """The *This template* group (UI doc, *Existing components the template
     editor needs*): the listing template's own files, each with the ``./``
     ref that names it from ``template.yaml``. Scoped to ``assets/``."""
-    workspace = app_state.workspace(request)
     if not workspace.listing_template_file(template).is_file():
         raise HTTPException(status_code=404, detail=f"no listing template {template!r}")
     files = workspace.listing_template_media_files(template)

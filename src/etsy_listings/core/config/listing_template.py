@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, model_validator
+from pydantic import BaseModel, ValidationInfo, model_validator
 
 from etsy_listings.core.config.errors import (
     load_model,
@@ -18,12 +18,10 @@ from etsy_listings.core.config.money import Money
 from etsy_listings.core.config.pricing_plan import PricingPlan
 
 
-class TemplateDescriptionConfig(BaseModel):
+class TemplateDescriptionConfig(BaseModel, extra="forbid"):
     """A description *body*: inline ``text`` or a common-copy ``ref``, and no
     ``lead``. The lead is the opening a shopper reads about one design, so
     every listing made from the template gets its own (spec, copy table)."""
-
-    model_config = ConfigDict(extra="forbid")
 
     text: str | None = None
     ref: str | None = None
@@ -35,10 +33,8 @@ class TemplateDescriptionConfig(BaseModel):
         return self
 
 
-class TemplateEtsyConfig(BaseModel):
+class TemplateEtsyConfig(BaseModel, extra="forbid"):
     """`EtsyListingConfig` without the copy an instance writes for itself."""
-
-    model_config = ConfigDict(extra="forbid")
 
     description: TemplateDescriptionConfig = TemplateDescriptionConfig()
     renewal: Literal["manual", "auto"] | None = None
@@ -47,9 +43,7 @@ class TemplateEtsyConfig(BaseModel):
     variation_images: str | None = None
 
 
-class ListingTemplate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class ListingTemplate(BaseModel, extra="forbid"):
     garment_profile: str
     colors: list[str]
     prices: dict[str, Money] = {}

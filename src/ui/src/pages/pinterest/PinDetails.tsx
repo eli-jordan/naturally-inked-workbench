@@ -35,9 +35,9 @@ export function PinDetails({ pin, sheets }: { pin: Pin; sheets?: Sheets }) {
       {!pin.locked && !editing && <Variants pin={pin} variants={options?.variants ?? []} />}
       {pin.locked && (
         <div>
-          <p className="pp-label">Title and description</p>
+          <p className="eyebrow mt-0 mb-2">Title and description</p>
           <p className="font-semibold">{pin.title}</p>
-          <p className="pp-note">{pin.description}</p>
+          <p className="hint m-0">{pin.description}</p>
         </div>
       )}
       <PromptUsed pin={pin} />

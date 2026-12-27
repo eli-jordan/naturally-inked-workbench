@@ -37,7 +37,7 @@ from etsy_listings.core.application.receipts import readings
 from etsy_listings.core.application.style_references import style_reference_file
 from etsy_listings.core.config.custom_listing import CustomListing
 from etsy_listings.core.conversations.store import ConversationStore
-from etsy_listings.core.errors import ConflictError, RefusedError
+from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
 from etsy_listings.core.imaging.checks import design_problems, print_file_problems
 from etsy_listings.core.imaging.realesrgan import Upscaler
 from etsy_listings.core.orders import transitions
@@ -47,14 +47,13 @@ from etsy_listings.core.orders.runs import (
     BRIEF_FILE,
     BUDGET_FILE,
     LEDGER_FILE,
+    SAMPLES_PREFIX,
+    Owner,
     RunJob,
     RunLogLine,
     RunRecord,
     RunState,
-    is_samples_run,
-    listing_of,
     load_run,
-    receipt_of,
     run_dir,
     save_run,
     update_run,
@@ -99,16 +98,6 @@ def sample_not_named(run: str, *, samples_run: bool) -> RefusedError:
 
 def not_a_design_run(record: RunRecord) -> ConflictError:
     return ConflictError(f"design run {record.id} is a {record.job} run: it makes no designs")
-
-
-class BlankLogLineError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("a log line needs some text")
-
-
-class EmptyPhotoCheckError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("send the crop, the problem with the photo, or both")
 
 
 @dataclass(frozen=True)
@@ -178,17 +167,14 @@ def context(workspace: Workspace, run: str, *, at: datetime | None = None) -> Ru
     proof."""
     read = {"context_read_at": at or datetime.now(UTC)}
     update_run(workspace, run, lambda r: r.model_copy(update=read))
-    if is_samples_run(run):
+    if _of_samples(run):
         return _samples_context(workspace, run)
     store = OrderStore(workspace)
     record = load_run(workspace, run)
     order = store.require_custom(record.order_receipt)
-    folder = run_dir(workspace, record)
+    folder = run_dir(workspace, record.id)
     budget = _shown_budget(workspace, record)
-    try:
-        custom = workspace.load_listing(order.listing).custom
-    except (OSError, ValueError):
-        custom = None
+    custom = workspace.custom_if_readable(order.listing)
     order_dir = workspace.order_dir(order.receipt)
     paths = {
         "order": order_dir,
@@ -212,7 +198,7 @@ def _buyer_messages(workspace: Workspace, receipt: int) -> list[ContextBuyerMess
 
 def _samples_context(workspace: Workspace, run: str) -> RunContext:
     record = load_run(workspace, run)
-    listing = listing_of(run)
+    listing = record.listing or ""
     custom = samples.custom_of(workspace, listing)
     budget = _shown_budget(workspace, record)
     paths = samples.context_paths(workspace, record)
@@ -267,8 +253,8 @@ def add_version(  # noqa: PLR0913 -- the version, and the sample a samples run n
     (:func:`print_ready`), never on its key colour."""
     at = at or datetime.now(UTC)
     problems = design_problems(image)
-    if is_samples_run(run) == (sample is None):
-        raise sample_not_named(run, samples_run=is_samples_run(run))
+    if _of_samples(run) == (sample is None):
+        raise sample_not_named(run, samples_run=_of_samples(run))
     store = OrderStore(workspace)
     record = load_run(workspace, run)
     # Before the upscale, which holds the GPU for half a minute, and again under the lock.
@@ -277,7 +263,7 @@ def add_version(  # noqa: PLR0913 -- the version, and the sample a samples run n
     design = print_ready(workspace, listing, image, upscaler)
     if sample is not None:
         return _add_proof(workspace, run, design, said, sample=sample, problems=problems, at=at)
-    receipt = receipt_of(run)
+    receipt = _receipt(workspace, run)
     with store.lock(receipt):
         record = _designing(store, run, at)
         order = store.require_custom(receipt)
@@ -337,8 +323,9 @@ def _add_proof(  # noqa: PLR0913 -- the proof and what checked it
     problems: list[str],
     at: datetime,
 ) -> Version:
-    with samples.lock(workspace, listing_of(run)):
-        record = _taking_samples(workspace, run, at)
+    owner = Owner.of(workspace, run)
+    with owner.lock():
+        record = _taking(owner, run, at)
         warning = _within_budget(record, said, problems)
         return samples.add_proof(
             workspace,
@@ -352,32 +339,17 @@ def _add_proof(  # noqa: PLR0913 -- the proof and what checked it
         )
 
 
-def _taking_samples(workspace: Workspace, run: str, at: datetime) -> RunRecord:
-    """The samples run, when it takes writes; under the listing's lock."""
-    record = load_run(workspace, run)
-    if record.state not in _TAKING:
-        raise run_not_running(record)
-    if record.state == "interactive":
-        _check_session(workspace, record, None, at)
-    return _written(workspace, record, at)
-
-
 def log(workspace: Workspace, run: str, text: str, *, at: datetime | None = None) -> RunLogLine:
     """A line on the run's timeline step; the run's ``agent_run`` event carries them."""
     at = at or datetime.now(UTC)
     if not text.strip():
-        raise BlankLogLineError
-    if is_samples_run(run):
-        with samples.lock(workspace, listing_of(run)):
-            line = RunLogLine(at=at, text=text.strip())
-            samples.add_log_line(workspace, _taking_samples(workspace, run, at), line)
-            return line
-    store = OrderStore(workspace)
-    with store.lock(receipt_of(run)):
-        record = _taking(store, run, at)
+        raise RefusedError("a log line needs some text")
+    owner = Owner.of(workspace, run)
+    with owner.lock():
+        record = _taking(owner, run, at)
         line = RunLogLine(at=at, text=text.strip())
         save_run(workspace, record.model_copy(update={"log": [*record.log, line]}))
-        store.append(record.order_receipt, new_event(RunProgress(run=run, step=line.text), at))
+        owner.tell(RunProgress(run=run, step=line.text), at)
         return line
 
 
@@ -391,7 +363,7 @@ def print_file(
     at = at or datetime.now(UTC)
     problems = print_file_problems(image)
     store = OrderStore(workspace)
-    receipt = receipt_of(run)
+    receipt = _receipt(workspace, run)
     with store.lock(receipt):
         record = _supplying(store, run, at)
         path = run_outcome.print_file_supplied(workspace, record, image, problems, at=at)
@@ -412,11 +384,11 @@ def photo_crop(
     at = at or datetime.now(UTC)
     problem = (problem or "").strip() or None
     if image is None and problem is None:
-        raise EmptyPhotoCheckError
+        raise RefusedError("send the crop, the problem with the photo, or both")
     store = OrderStore(workspace)
-    receipt = receipt_of(run)
+    receipt = _receipt(workspace, run)
     with store.lock(receipt):
-        record = _taking(store, run, at)
+        record = _taking(Owner.of(store.workspace, run), run, at)
         if record.job == "session":
             return _session_photo_check(store, record, image, problem, at)
         if record.job != "photo-check":
@@ -454,21 +426,25 @@ def _session_photo_check(
     return PhotoCheckSaved(crop=None if crop is None else str(crop), problem=problem)
 
 
-def _taking(store: OrderStore, run: str, at: datetime) -> RunRecord:
-    """The run, when it takes writes; under the order's lock. A run that stopped to ask is
-    recorded as resumed the first time it writes."""
-    record = load_run(store.workspace, run)
+def _taking(owner: Owner, run: str, at: datetime) -> RunRecord:
+    """The run, when it takes writes; under its owner's lock. An order's run that stopped to
+    ask is recorded as resumed the first time it writes."""
+    workspace, receipt = owner.workspace, owner.receipt
+    record = load_run(workspace, run)
     if record.state not in _TAKING and record.job == "session":
         raise session_closed(record, record.summary or record.state)
     if record.state not in _TAKING:
         raise run_not_running(record)
-    order = store.require_custom(record.order_receipt)
+    order = None if receipt is None else OrderStore(workspace).require_custom(receipt)
     if record.state == "interactive":
-        _check_session(store.workspace, record, order, at)
-    if record.state == "asking" and record.resumed_at is None:
-        record = record.model_copy(update={"resumed_at": at})
-        store.append(record.order_receipt, new_event(AppNote(run=run, note=RESUMED), at))
-    return _written(store.workspace, record, at)
+        _check_session(workspace, record, order, at)
+    written: dict[str, object] = {"written_at": at}
+    if order is not None and record.state == "asking" and record.resumed_at is None:
+        written["resumed_at"] = at
+        owner.tell(AppNote(run=run, note=RESUMED), at)
+    record = record.model_copy(update=written)
+    save_run(workspace, record)
+    return record
 
 
 def _check_session(
@@ -479,12 +455,6 @@ def _check_session(
     if why is not None:
         raise session_closed(record, why)
     design_sessions.require_budget(workspace, record)
-
-
-def _written(workspace: Workspace, record: RunRecord, at: datetime) -> RunRecord:
-    written = record.model_copy(update={"written_at": at})
-    save_run(workspace, written)
-    return written
 
 
 def finish(workspace: Workspace, run: str, said: TurnEnd, *, at: datetime | None = None) -> None:
@@ -501,7 +471,7 @@ def request_generate(
     transition table decides whether the order can take it."""
     at = at or datetime.now(UTC)
     store = OrderStore(workspace)
-    with store.lock(receipt_of(run)):
+    with store.lock(_receipt(workspace, run)):
         record = _session(store, run, at)
         return design_runs.request_run(
             workspace, record.order_receipt, job="generate", notes=notes.strip(), at=at
@@ -516,7 +486,7 @@ def request_edit(
     **Make it anyway**, on the change notes the buyer's request was read with."""
     at = at or datetime.now(UTC)
     store = OrderStore(workspace)
-    with store.lock(receipt_of(run)):
+    with store.lock(_receipt(workspace, run)):
         record = _session(store, run, at)
         receipt = record.order_receipt
         notes = notes.strip()
@@ -532,7 +502,7 @@ def pick_version(
     proof sends, as the version strip picks it (only while a proof is being chosen)."""
     at = at or datetime.now(UTC)
     store = OrderStore(workspace)
-    with store.lock(receipt_of(run)):
+    with store.lock(_receipt(workspace, run)):
         record = _session(store, run, at)
         return transitions.version_picked(store, record.order_receipt, version=version, at=at)
 
@@ -549,16 +519,27 @@ def reclassify(
     message (named by its message id) the agent misread; the transition runs again."""
     at = at or datetime.now(UTC)
     store = OrderStore(workspace)
-    with store.lock(receipt_of(run)):
+    with store.lock(_receipt(workspace, run)):
         record = _session(store, run, at)
     receipt = record.order_receipt
     readings.read_as_seller(workspace, receipt, "custom", classification, message=message, at=at)
     return store.require_custom(receipt)
 
 
+def _receipt(workspace: Workspace, run: str) -> int:
+    receipt = Owner.of(workspace, run).receipt
+    if receipt is None:
+        raise MissingError(f"no design run {run!r}")
+    return receipt
+
+
+def _of_samples(run: str) -> bool:
+    return run.startswith(SAMPLES_PREFIX)
+
+
 def _session(store: OrderStore, run: str, at: datetime) -> RunRecord:
     """The run, when it is an open seller session; under the order's lock."""
-    record = _taking(store, run, at)
+    record = _taking(Owner.of(store.workspace, run), run, at)
     if record.job != "session":
         raise ConflictError(
             f"run {record.id} is a {record.job} run: only a seller session takes the seller's "
@@ -574,7 +555,7 @@ def open_session(workspace: Workspace, owner: str, *, at: datetime | None = None
 
 
 def _supplying(store: OrderStore, run: str, at: datetime) -> RunRecord:
-    record = _taking(store, run, at)
+    record = _taking(Owner.of(store.workspace, run), run, at)
     if record.job not in {*_DESIGNING, "print-file"}:
         raise not_a_design_run(record)
     return record
@@ -586,7 +567,7 @@ from before reading turns (ADR-0070) is never sent; neither adds a version or a 
 
 
 def _designing(store: OrderStore, run: str, at: datetime) -> RunRecord:
-    record = _taking(store, run, at)
+    record = _taking(Owner.of(store.workspace, run), run, at)
     if record.job not in _DESIGNING:
         raise not_a_design_run(record)
     return record
@@ -596,7 +577,7 @@ def _shown_budget(workspace: Workspace, record: RunRecord) -> dict[str, JsonValu
     """What ``design context`` shows: the ``budget.json`` the skill's helpers read (prices,
     providers), with the caps the server enforces over it."""
     try:
-        saved = json.loads(read_bytes_retrying(run_dir(workspace, record) / BUDGET_FILE))
+        saved = json.loads(read_bytes_retrying(run_dir(workspace, record.id) / BUDGET_FILE))
     except (OSError, ValueError):
         saved = {}
     caps: dict[str, JsonValue] = record.caps.model_dump(mode="json")

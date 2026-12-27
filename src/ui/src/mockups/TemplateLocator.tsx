@@ -1,3 +1,4 @@
+import { Pill } from "../components/ui/Pill";
 import { type ReactNode, useMemo } from "react";
 import { templateThumbnailUrl } from "../api/calibrator";
 import { holdsLabels } from "../components/labelRules";
@@ -81,7 +82,11 @@ export function TemplateRow({
             {template.labels.length > 0 ? template.labels.join(" · ") : "No labels"}
           </span>
         </span>
-        {badge !== null && <span className="loc-tmpl__count">{badge}</span>}
+        {badge !== null && (
+          <Pill tone="ok" className="whitespace-nowrap">
+            {badge}
+          </Pill>
+        )}
         <span className="text-2xs text-ink-faint" aria-hidden="true">
           {open ? "▾" : "▸"}
         </span>

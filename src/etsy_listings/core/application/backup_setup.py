@@ -9,7 +9,6 @@ from etsy_listings.core.application.backup_provisioning import (
     BackupsSetUpError,
     Connected,
     ConnectPasswordError,
-    DestinationCopy,
     NewBlock,
     PasswordSource,
     Provisioning,
@@ -17,11 +16,14 @@ from etsy_listings.core.application.backup_provisioning import (
     provision,
     source_for,
 )
+from etsy_listings.core.application.backup_repository import (
+    BackupEnvironment,
+    backup_settings,
+    has_repository,
+)
 from etsy_listings.core.application.refusals import InvalidDocumentEditError
-from etsy_listings.core.backup.binary import ResticBinaries
-from etsy_listings.core.backup.repository import OpenRepository
 from etsy_listings.core.config.settings import RetentionSettings
-from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.errors import ConflictError, RefusedError
 from etsy_listings.core.workspace.workspace import Workspace
 
 PASSWORD_FIELD = "password"
@@ -35,6 +37,7 @@ class BackupSetUp:
     interval_hours: int
     retention: RetentionSettings
     password: str
+    expected_revision: str
 
 
 class ExistingBackupPasswordError(InvalidDocumentEditError):
@@ -47,44 +50,33 @@ class ExistingBackupPasswordError(InvalidDocumentEditError):
         self.field_errors = {PASSWORD_FIELD: message}
 
 
-@dataclass(frozen=True)
-class PreparedSetUp:
-    workspace: Workspace
-    answers: BackupSetUp
-    source: Source
-    binaries: ResticBinaries
-    restic: OpenRepository | None = None
+def set_up_source(workspace: Workspace, answers: BackupSetUp) -> Source:
+    if workspace_settings.read_settings(workspace).model.backup is not None:
+        raise BackupsSetUpError
+    return source_for(answers.destinations)
 
-    @property
-    def copies(self) -> tuple[Path, ...]:
-        return self.source.copies if isinstance(self.source, DestinationCopy) else ()
 
-    @property
-    def connects(self) -> bool:
-        return bool(self.copies)
-
-    def run(
-        self, *, expected_revision: str, trying: Callable[[Path], None] | None = None
-    ) -> Connected | None:
-        answers = self.answers
-        asked = Provisioning(
-            storage=answers.repository,
-            source=self.source,
-            password=PasswordSource.typed(answers.password),
-            expected_revision=expected_revision,
-            new_block=NewBlock(answers.destinations, answers.interval_hours, answers.retention),
-        )
-        try:
-            done = provision(
-                self.workspace,
-                asked,
-                binaries=self.binaries,
-                restic=self.restic,
-                trying=None if trying is None else _copies_only(trying),
-            )
-        except ConnectPasswordError as exc:
-            raise ExistingBackupPasswordError(exc.source) from None
-        return done.brought if isinstance(done.brought, Connected) else None
+def set_up_backup(
+    workspace: Workspace,
+    answers: BackupSetUp,
+    source: Source,
+    env: BackupEnvironment,
+    *,
+    trying: Callable[[Path], None] | None = None,
+) -> Connected | None:
+    asked = Provisioning(
+        storage=answers.repository,
+        source=source,
+        password=PasswordSource.typed(answers.password),
+        expected_revision=answers.expected_revision,
+        new_block=NewBlock(answers.destinations, answers.interval_hours, answers.retention),
+    )
+    told = None if trying is None else _copies_only(trying)
+    try:
+        done = provision(workspace, asked, env, trying=told)
+    except ConnectPasswordError as exc:
+        raise ExistingBackupPasswordError(exc.source) from None
+    return done.brought if isinstance(done.brought, Connected) else None
 
 
 def _copies_only(trying: Callable[[Path], None]) -> Callable[[Path | None], None]:
@@ -95,14 +87,27 @@ def _copies_only(trying: Callable[[Path], None]) -> Callable[[Path | None], None
     return told
 
 
-def prepare_set_up(
-    workspace: Workspace,
-    answers: BackupSetUp,
-    *,
-    binaries: ResticBinaries,
-    restic: OpenRepository | None = None,
-) -> PreparedSetUp:
-    if workspace_settings.read_settings(workspace).model.backup is not None:
-        raise BackupsSetUpError
-    source = source_for(answers.destinations)
-    return PreparedSetUp(workspace, answers, source, binaries, restic)
+@dataclass(frozen=True)
+class Replacement:
+    repository: Path
+    password: str | None
+    """Used only when none is stored."""
+    expected_revision: str
+
+
+def replace_missing_repository(
+    workspace: Workspace, source: Source, answers: Replacement, env: BackupEnvironment
+) -> None:
+    settings = backup_settings(workspace)
+    if has_repository(settings.repository):
+        raise ConflictError(
+            f"{settings.repository} already holds the backup repository; there is nothing to "
+            "replace."
+        )
+    asked = Provisioning(
+        storage=answers.repository,
+        source=source,
+        password=PasswordSource.stored_or(lambda _source: answers.password),
+        expected_revision=answers.expected_revision,
+    )
+    provision(workspace, asked, env)

@@ -10,11 +10,10 @@ from pydantic import BaseModel, Field
 
 from etsy_listings.core.application.deploy.events import (
     TERMINAL_PHASES,
-    PlanDTO,
-    PreviewRenderedEvent,
-    RenderStagePlanDTO,
-    StagePlanDTO,
+    AnyStagePlanView,
+    PlanView,
 )
+from etsy_listings.core.engine.events import EnginePreviewRendered
 from etsy_listings.core.engine.stages.render import RenderSceneSnapshot, RenderSnapshot
 from etsy_listings.core.wire import WIRE
 
@@ -95,24 +94,24 @@ class RunOverview(BaseModel):
     """Reviewed listings an apply that publishes would make live."""
 
 
-def _will_run(stage: StagePlanDTO) -> bool:
+def _will_run(stage: AnyStagePlanView) -> bool:
     return stage.outcome.type == "work"
 
 
-def _is_blocked(stage: StagePlanDTO) -> bool:
+def _is_blocked(stage: AnyStagePlanView) -> bool:
     return stage.outcome.type == "blocked"
 
 
-def _only_blocked(plan: PlanDTO) -> bool:
+def _only_blocked(plan: PlanView) -> bool:
     stages = plan.stage_plans
     return not any(_will_run(s) for s in stages) and any(_is_blocked(s) for s in stages)
 
 
-def _is_clean(plan: PlanDTO) -> bool:
+def _is_clean(plan: PlanView) -> bool:
     return not any(_will_run(s) or _is_blocked(s) for s in plan.stage_plans)
 
 
-def shown_plan(view: ListingRunView) -> PlanDTO | None:
+def shown_plan(view: ListingRunView) -> PlanView | None:
     """The plan a listing's row shows: its latest, or the reviewed one until it re-plans."""
     return view.plan if view.plan is not None else view.reviewed_plan
 
@@ -163,7 +162,7 @@ def listing_status(view: ListingRunView) -> str:
 
 def _render_snapshot(view: ListingRunView) -> RenderSnapshot | None:
     plan = shown_plan(view)
-    renders = [s for s in plan.stage_plans if isinstance(s, RenderStagePlanDTO)] if plan else []
+    renders = [s for s in plan.stage_plans if s.stage == "render"] if plan else []
     return renders[0].snapshot if renders else None
 
 
@@ -189,7 +188,7 @@ def _required_previews(view: ListingRunView) -> list[str]:
     ]
 
 
-def preview_keys(view: ListingRunView, event: PreviewRenderedEvent) -> tuple[str, ...]:
+def preview_keys(view: ListingRunView, event: EnginePreviewRendered) -> tuple[str, ...]:
     """What a ``preview_rendered`` event readies, in :func:`previews_waiting`'s keys. An event
     stored before PR 5a names no entries: it readies every entry of its scene."""
     if event.layers:
@@ -230,7 +229,7 @@ def _previews(reviewed: list[ListingRunView]) -> PreviewCounts:
     )
 
 
-def _stage_order(plans: Iterable[PlanDTO]) -> list[str]:
+def _stage_order(plans: Iterable[PlanView]) -> list[str]:
     order: list[str] = list(
         dict.fromkeys(stage.stage for plan in plans for stage in plan.stage_plans)
     )
@@ -276,7 +275,7 @@ def _stage_overview(stage: str, reviewed: Mapping[str, ListingRunView]) -> Stage
     )
 
 
-def _all_applied(plan: PlanDTO, runtime: Mapping[str, StageRuntime]) -> bool:
+def _all_applied(plan: PlanView, runtime: Mapping[str, StageRuntime]) -> bool:
     ran = (runtime.get(s.stage) for s in plan.stage_plans if _will_run(s))
     return all(r is not None and r.kind == "applied" for r in ran)
 
@@ -309,7 +308,7 @@ def _result(view: RunView) -> RunResult:
     )
 
 
-def _work(view: RunView, plans: list[PlanDTO], *, publishing: bool) -> Work:
+def _work(view: RunView, plans: list[PlanView], *, publishing: bool) -> Work:
     changing = sum(
         1
         for plan in plans

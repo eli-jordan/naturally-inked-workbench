@@ -5,8 +5,8 @@ under ``.state/orders/<receipt>/{photo,versions,proofs,print,runs}/``.
 
 Every paid receipt has an order. ``load``, ``require``, ``all``, ``save``, ``update`` and
 ``upsert`` read and write the whole order; the follow-ups read it as ``FollowUp.of``.
-``load_custom``, ``require_custom``, ``all_custom``, ``update_custom``, ``create_custom`` and
-``commit_custom`` read and write a custom order's ``custom`` part, so a regular order is never
+``load_custom``, ``require_custom``, ``all_custom``, ``update_custom`` and ``create_custom``
+read and write a custom order's ``custom`` part, so a regular order is never
 among them. Both write under the order's one lock. A custom-part write can carry ``shared``
 updates to the order's own fields (its parcels, ``shipped_at``, Printify's ids), so a
 transition writes both at once.
@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
@@ -27,7 +27,7 @@ from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.orders.events import StatusChanged
 from etsy_listings.core.orders.facts import facts
 from etsy_listings.core.orders.mockup_watch import tell_if_changed
-from etsy_listings.core.orders.model import SCHEMA, CustomPart, Event, Order, ReceiptFields
+from etsy_listings.core.orders.model import SCHEMA, CustomPart, Event, Order, ReceiptFields, Status
 from etsy_listings.core.workspace.locks import keyed_lock
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -53,8 +53,10 @@ class UnreadableOrderError(RefusedError):
 
 class StatusWriteError(ValueError):
     """A write that would change ``status`` without its status event. Only
-    ``transitions`` changes status, through :meth:`OrderStore.create_custom` and
-    :meth:`OrderStore.commit_custom`."""
+    ``transitions`` changes status."""
+
+
+class _CustomPartExistsError(Exception): ...
 
 
 def _parse_order(receipt: int, payload_json: str) -> Order | None:
@@ -124,34 +126,27 @@ def _append_events(conn: sqlite3.Connection, receipt: int, events: Sequence[Even
     )
 
 
-def _log_missing_facts(
-    conn: sqlite3.Connection, order: Order, *, skip: Set[str] = frozenset()
-) -> None:
-    new = [event for event in facts(order) if event.id not in skip]
+def _log_missing_facts(conn: sqlite3.Connection, order: Order, before: Order | None) -> None:
+    known = {event.id for event in facts(before)} if before is not None else set()
+    new = [event for event in facts(order) if event.id not in known]
     if not new:
         return
     logged = {event.id for _, event in _read_events_after(conn, order.receipt, 0)}
-    if missing := [event for event in new if event.id not in logged]:
-        _append_events(conn, order.receipt, missing)
+    _append_events(conn, order.receipt, [event for event in new if event.id not in logged])
 
 
-def _save_order_in_tx(conn: sqlite3.Connection, order: Order, before: Order | None) -> None:
-    known = {event.id for event in facts(before)} if before is not None else set()
-    _write_order(conn, order)
-    _log_missing_facts(conn, order, skip=known)
+def _custom_part(order: Order | None, receipt: int) -> CustomPart:
+    if order is None or order.custom is None:
+        raise OrderNotFoundError(receipt)
+    return order.custom
 
 
-def _save_custom_in_tx(
-    conn: sqlite3.Connection, custom: CustomPart, shared: Mapping[str, object] | None = None
-) -> None:
-    exists, order = _read_order_row(conn, custom.receipt)
-    if order is None:
-        if exists:
-            raise UnreadableOrderError(custom.receipt)
-        raise OrderNotFoundError(custom.receipt)
+def _with_custom(
+    order: Order, custom: CustomPart, shared: Mapping[str, object] | None = None
+) -> Order:
     changed = order.model_copy(update={**(shared or {}), "custom": custom})
-    validated = Order.model_validate(changed.model_dump(by_alias=True))
-    _save_order_in_tx(conn, validated, order)
+    # model_copy skips validation.
+    return Order.model_validate(changed.model_dump(by_alias=True))
 
 
 class OrderStore:
@@ -172,25 +167,10 @@ class OrderStore:
         with keyed_lock(str(self._workspace.order_dir(receipt).absolute()).casefold()):
             yield
 
-    def receipts(self) -> list[int]:
-        """Every stored receipt id, custom or regular, ascending."""
-        with self._db.read() as conn:
-            rows = conn.execute("SELECT receipt FROM orders ORDER BY receipt").fetchall()
-        return [int(row[0]) for row in rows]
-
     def all_custom(self) -> list[CustomPart]:
         """Every custom order's custom part: queries ``WHERE has_custom = 1`` without scanning
         regular orders (ADR-0078)."""
-        with self._db.read() as conn:
-            rows = conn.execute(
-                "SELECT receipt, payload_json FROM orders WHERE has_custom = 1 ORDER BY receipt"
-            ).fetchall()
-        found: list[CustomPart] = []
-        for receipt, payload_json in rows:
-            order = _parse_order(int(receipt), str(payload_json))
-            if order is not None and order.custom is not None:
-                found.append(order.custom)
-        return found
+        return [order.custom for order in self._all("WHERE has_custom = 1") if order.custom]
 
     def load_custom(self, receipt: int) -> CustomPart | None:
         """The custom part; ``None`` for a regular order and as :meth:`load` says."""
@@ -198,41 +178,30 @@ class OrderStore:
         return order.custom if order is not None else None
 
     def require_custom(self, receipt: int) -> CustomPart:
-        order = self.load_custom(receipt)
-        if order is None:
-            raise OrderNotFoundError(receipt)
-        return order
+        return _custom_part(self.load(receipt), receipt)
 
     def update_custom(
         self,
         receipt: int,
         change: Callable[[CustomPart], CustomPart],
-        *,
+        *events: Event,
         shared: Mapping[str, object] | None = None,
     ) -> CustomPart:
         """Rewrite the custom part with ``change`` applied, and the order's ``shared`` fields,
-        refusing a change of status."""
-        with self.lock(receipt), self._db.write() as conn:
-            exists, order = _read_order_row(conn, receipt)
-            if order is None and exists:
-                raise UnreadableOrderError(receipt)
+        with ``events``. A change of status needs its status event among them."""
+
+        def changed(order: Order | None) -> Order:
             if order is None or order.custom is None:
                 raise OrderNotFoundError(receipt)
-            before = order.custom
-            after = change(before)
-            if after.status != before.status:
-                raise StatusWriteError(
-                    f"order {receipt}: status {before.status} -> {after.status} outside a "
-                    f"transition"
-                )
-            _save_custom_in_tx(conn, after, shared)
-        # Past the transaction, so whoever is told reads the order as saved.
-        tell_if_changed(self._workspace, before, after)
-        return after
+            after = change(order.custom)
+            _check_status_event(order.custom.status, after, events)
+            return _with_custom(order, after, shared)
+
+        return _custom_part(self._write(receipt, changed, *events), receipt)
 
     def create_custom(
         self,
-        order: CustomPart,
+        custom: CustomPart,
         status_event: Event,
         later: Sequence[Event] = (),
         *,
@@ -241,40 +210,27 @@ class OrderStore:
         """Write the custom part, its first status event and the ``later`` events in one
         transaction, only if the order has no custom part yet. ``transitions.intake`` is
         the caller."""
-        _check_status_event(order, status_event)
-        with self.lock(order.receipt), self._db.write() as conn:
-            exists, found = _read_order_row(conn, order.receipt)
-            if (exists and found is None) or (found is not None and found.custom is not None):
-                return False
-            if found is None:
-                start = fields or ReceiptFields(receipt=order.receipt, ordered_at=status_event.at)
-                created = Order.model_validate({**start.model_dump(), "custom": order})
-                _save_order_in_tx(conn, created, None)
-            else:
-                _save_custom_in_tx(conn, order)
-            _append_events(conn, order.receipt, (status_event, *later))
-            return True
+        _check_status_event(None, custom, [status_event])
+        start = fields or ReceiptFields(receipt=custom.receipt, ordered_at=status_event.at)
 
-    def commit_custom(
-        self, order: CustomPart, status_event: Event, *, shared: Mapping[str, object] | None = None
-    ) -> None:
-        """Write a status change with the event that records it, and the order's ``shared``
-        fields the change moves. Only ``transitions`` calls this, holding the order's lock."""
-        _check_status_event(order, status_event)
-        with self.lock(order.receipt), self._db.write() as conn:
-            _save_custom_in_tx(conn, order, shared)
-            _append_events(conn, order.receipt, (status_event,))
+        def created(order: Order | None) -> Order:
+            if order is not None and order.custom is not None:
+                raise _CustomPartExistsError
+            return _with_custom(order or Order.model_validate(start.model_dump()), custom)
+
+        try:
+            self._write(custom.receipt, created, status_event, *later)
+        except (_CustomPartExistsError, UnreadableOrderError):
+            return False
+        return True
 
     def all(self) -> list[Order]:
-        with self._db.read() as conn:
-            rows = conn.execute(
-                "SELECT receipt, payload_json FROM orders ORDER BY receipt"
-            ).fetchall()
-        return [
-            order
-            for receipt, payload_json in rows
-            if (order := _parse_order(int(receipt), str(payload_json))) is not None
-        ]
+        return self._all()
+
+    def _all(self, where: str = "") -> list[Order]:
+        rows = self._db.rows(f"SELECT receipt, payload_json FROM orders {where} ORDER BY receipt")
+        found = (_parse_order(int(receipt), str(payload)) for receipt, payload in rows)
+        return [order for order in found if order is not None]
 
     def load(self, receipt: int) -> Order | None:
         """``None`` for no snapshot, and for one that doesn't read, which is logged: every job
@@ -291,42 +247,44 @@ class OrderStore:
 
     def update(self, receipt: int, change: Callable[[Order], Order]) -> Order:
         """The order rewritten with ``change`` applied, written only when it differs."""
-        with self.lock(receipt), self._db.write() as conn:
-            _, before = _read_order_row(conn, receipt)
-            if before is None:
+
+        def changed(order: Order | None) -> Order:
+            if order is None:
                 raise OrderNotFoundError(receipt, custom=False)
-            after = change(before)
-            if after != before:
-                _save_order_in_tx(conn, after, before)
-            return after
+            return change(order)
+
+        return self._write(receipt, changed)
 
     def upsert(
         self, receipt: int, create: Callable[[], Order], change: Callable[[Order], Order]
     ) -> Order:
         """``change`` applied to the order, or to ``create()`` when there is none; written only
-        when it differs, so a sync that learns nothing new writes nothing. An order that is
-        there but doesn't read is refused, never written over."""
-        with self.lock(receipt), self._db.write() as conn:
-            exists, before = _read_order_row(conn, receipt)
-            if before is None and exists:
-                raise UnreadableOrderError(receipt)
-            after = change(before if before is not None else create())
-            if after != before:
-                _save_order_in_tx(conn, after, before)
-            return after
+        when it differs, so a sync that learns nothing new writes nothing."""
+        return self._write(receipt, lambda order: change(order or create()))
 
     def save(self, order: Order) -> None:
-        """Write the whole order, and log each fact (``facts``) the write makes true in one
-        transaction. The caller holds :meth:`lock` around the read it changed, so a custom part
-        written meanwhile is not lost."""
-        with self.lock(order.receipt), self._db.write() as conn:
-            _, before = _read_order_row(conn, order.receipt)
-            _save_order_in_tx(conn, order, before)
+        """Write the whole order. The caller holds :meth:`lock` around the read it changed, so
+        a custom part written meanwhile is not lost."""
+        self._write(order.receipt, lambda _: order)
 
-    def log_facts(self, order: Order, *, skip: Set[str] = frozenset()) -> None:
-        """Append each of the order's facts its log lacks (ADR-0070, *Consequences*)."""
-        with self.lock(order.receipt), self._db.write() as conn:
-            _log_missing_facts(conn, order, skip=skip)
+    def _write(
+        self, receipt: int, change: Callable[[Order | None], Order], *events: Event
+    ) -> Order:
+        """``change`` gets the order, or None when there is none. What it returns, each fact
+        (``facts``) that makes true and ``events`` are written in one transaction. An order
+        that is there but doesn't read is refused, never written over."""
+        with self.lock(receipt), self._db.write() as conn:
+            exists, before = _read_order_row(conn, receipt)
+            if exists and before is None:
+                raise UnreadableOrderError(receipt)
+            after = change(before)
+            if after != before:
+                _write_order(conn, after)
+                _log_missing_facts(conn, after, before)
+            _append_events(conn, receipt, events)
+        # Past the transaction, so whoever is told reads the order as saved.
+        tell_if_changed(self._workspace, before, after)
+        return after
 
     def append(self, receipt: int, event: Event, *more: Event) -> None:
         """One transaction for every event given, assigning 1-based ``seq`` inside
@@ -344,9 +302,8 @@ class OrderStore:
         return [event for _, event in self.events_after(receipt, 0)]
 
 
-def _check_status_event(order: CustomPart, event: Event) -> None:
-    body = event.body
-    if not isinstance(body, StatusChanged) or body.to != order.status:
-        raise StatusWriteError(
-            f"order {order.receipt}: a {order.status} snapshot needs a status event to it"
-        )
+def _check_status_event(was: Status | None, custom: CustomPart, events: Sequence[Event]) -> None:
+    now = custom.status
+    if was == now or any(isinstance(e.body, StatusChanged) and e.body.to == now for e in events):
+        return
+    raise StatusWriteError(f"order {custom.receipt}: status {was} -> {now} has no status event")

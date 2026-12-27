@@ -8,8 +8,7 @@ state it copies only the confirmed batches and the AI proposals, which hold no b
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable
-from dataclasses import dataclass
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -20,34 +19,16 @@ from pydantic import BaseModel
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, write_json_atomic
-from etsy_listings.core.workspace.sqlite import (
-    backup_sqlite,
-    close_workspace_dbs,
-    export_state_tables,
-)
+from etsy_listings.core.workspace.sqlite import backup_sqlite, close_workspace_dbs, state_db_at
 from etsy_listings.core.workspace.trees import remove_tree
 
-LEFT_OUT: Final = frozenset(
-    {
-        layout.STATE_DIR,
-        layout.AUTH_DIR,
-        layout.SIMULATOR_DIR,
-        ".git",
-    }
-)
+_LEFT_OUT: Final = (layout.STATE_DIR, layout.AUTH_DIR, layout.SIMULATOR_DIR, ".git")
 """Top-level entries never copied. Without ``.auth`` the copy cannot sign in to Etsy, so
 nothing in it can rotate the live shop's refresh token."""
 
-DROPPED_SECRETS: Final = frozenset({"ETSY_LISTINGS_BACKUP_PASSWORD"})
-_LIVE_CACHE_DB_FILES: Final = frozenset(
-    {
-        layout.CACHE_DB_FILE,
-        f"{layout.CACHE_DB_FILE}-wal",
-        f"{layout.CACHE_DB_FILE}-shm",
-    }
-)
-_KEPT_STATE_TABLES: Final[tuple[str, ...]] = ("batches", "batch_rows", "proposals")
-SUFFIX: Final = "-sim"
+_LIVE_CACHE_DB: Final = tuple(layout.CACHE_DB_FILE + suffix for suffix in ("", "-wal", "-shm"))
+_DROPPED_SECRET: Final = "ETSY_LISTINGS_BACKUP_PASSWORD"
+_KEPT_STATE_TABLES: Final = ("batches", "batch_rows", "proposals")
 
 
 class CopyRecord(BaseModel):
@@ -55,30 +36,22 @@ class CopyRecord(BaseModel):
     copied_at: datetime
 
 
-@dataclass(frozen=True)
-class Prepared:
-    root: Path
-    record: CopyRecord
-    copied: bool
-    """True when this call made the copy; False when it reused one."""
-
-
 def default_copy(live: Path) -> Path:
-    return live.with_name(live.name + SUFFIX)
+    return live.with_name(f"{live.name}-sim")
 
 
-def marker(root: Path) -> Path:
+def _marker(root: Path) -> Path:
     return root / layout.SIMULATOR_DIR / layout.SIMULATOR_MARKER_FILE
 
 
 def read_record(root: Path) -> CopyRecord | None:
     try:
-        return CopyRecord.model_validate_json(read_bytes_retrying(marker(root)))
+        return CopyRecord.model_validate_json(read_bytes_retrying(_marker(root)))
     except (OSError, ValueError):
         return None
 
 
-def prepare(live: Path, copy: Path, *, reset: bool, now: datetime) -> Prepared:
+def prepare(live: Path, copy: Path, *, reset: bool, now: datetime) -> CopyRecord:
     """The simulator's workspace at ``copy``: made from ``live`` when missing or when
     ``reset``, otherwise the one already there. A folder that exists but was not made here
     is never deleted or written to."""
@@ -94,60 +67,56 @@ def prepare(live: Path, copy: Path, *, reset: bool, now: datetime) -> Prepared:
                 f"{copy} exists but is not a simulator workspace; choose another --workspace"
             )
         if not reset:
-            return Prepared(copy, record, copied=False)
+            return record
         close_workspace_dbs(copy)
         remove_tree(copy)
     if not (live / layout.SHOP_FILE).is_file():
         raise RefusedError(f"{live} is not a workspace: it has no {layout.SHOP_FILE}")
-    shutil.copytree(live, copy, ignore=_ignored(live))
-    _copy_cache_db(live, copy)
+    left_out = {live: _LEFT_OUT, live / layout.CACHE_DIR: _LIVE_CACHE_DB}
+    shutil.copytree(live, copy, ignore=lambda folder, _names: left_out.get(Path(folder), ()))
     _copy_kept_records(live, copy)
     _drop_backups(copy / layout.SETTINGS_FILE)
-    _drop_secrets(copy / layout.ENV_FILE)
+    _drop_secret(copy / layout.ENV_FILE)
     record = CopyRecord(copied_from=str(live), copied_at=now)
-    write_json_atomic(marker(copy), record.model_dump(mode="json"))
-    return Prepared(copy, record, copied=True)
+    write_json_atomic(_marker(copy), record.model_dump(mode="json"))
+    return record
 
 
-def _copy_cache_db(live: Path, copy: Path) -> None:
-    source = live / layout.CACHE_DIR / layout.CACHE_DB_FILE
-    if source.is_file():
-        backup_sqlite(source, copy / layout.CACHE_DIR / layout.CACHE_DB_FILE)
+def _only_reads_live(
+    action: int, _arg: str | None, _arg2: str | None, db: str | None, _trigger: str | None
+) -> int:
+    writes = db == "live" and action != sqlite3.SQLITE_READ
+    return sqlite3.SQLITE_DENY if writes else sqlite3.SQLITE_OK
+
+
+def _copy_table(conn: sqlite3.Connection, table: str) -> None:
+    """By column name, since the live file may be from an older version."""
+    found = conn.execute(f"SELECT * FROM live.{table} LIMIT 0").description
+    names = ", ".join(column[0] for column in found)
+    conn.execute(f"INSERT INTO main.{table} ({names}) SELECT {names} FROM live.{table}")
 
 
 def _copy_kept_records(live: Path, copy: Path) -> None:
-    """Keep batch asset folders and non-buyer SQLite tables (batches, batch_rows, proposals)
-    while leaving out orders, conversations, push records, watermarks and legacy JSON (ADR-0078)."""
-    batches_dir = live / layout.STATE_DIR / layout.BATCHES_DIR
-    if batches_dir.is_dir():
-        for entry in batches_dir.iterdir():
-            if entry.is_dir():
-                shutil.copytree(
-                    entry,
-                    copy / layout.STATE_DIR / layout.BATCHES_DIR / entry.name,
-                )
-    source_db = live / layout.STATE_DIR / layout.STATE_DB_FILE
-    if source_db.is_file():
-        export_state_tables(
-            source_db,
-            copy / layout.STATE_DIR / layout.STATE_DB_FILE,
-            _KEPT_STATE_TABLES,
-            meta={"legacy_imported": "1"},
-        )
-
-
-def _ignored(live: Path) -> Callable[[str, list[str]], set[str]]:
-    live_cache = live / layout.CACHE_DIR
-
-    def ignore(folder: str, names: list[str]) -> set[str]:
-        current = Path(folder)
-        if current == live:
-            return set(names) & LEFT_OUT
-        if current == live_cache:
-            return set(names) & _LIVE_CACHE_DB_FILES
-        return set()
-
-    return ignore
+    """The cache, the batches' asset folders and the tables that hold no buyer's data, without
+    legacy JSON (ADR-0078)."""
+    cache = Path(layout.CACHE_DIR, layout.CACHE_DB_FILE)
+    if (live / cache).is_file():
+        backup_sqlite(live / cache, copy / cache)
+    batches = Path(layout.STATE_DIR, layout.BATCHES_DIR)
+    for folder in (live / batches).glob("*/"):
+        shutil.copytree(folder, copy / batches / folder.name)
+    state = Path(layout.STATE_DIR, layout.STATE_DB_FILE)
+    if (live / state).is_file():
+        try:
+            with state_db_at(copy / state).read() as conn:
+                conn.execute("ATTACH ? AS live", (str(live / state),))
+                conn.set_authorizer(_only_reads_live)
+                present = {name for (name,) in conn.execute("SELECT name FROM live.sqlite_master")}
+                for table in [kept for kept in _KEPT_STATE_TABLES if kept in present]:
+                    _copy_table(conn, table)
+                conn.execute("INSERT INTO meta (key, value) VALUES ('legacy_imported', '1')")
+        finally:
+            close_workspace_dbs(copy)
 
 
 def _drop_backups(settings: Path) -> None:
@@ -159,9 +128,8 @@ def _drop_backups(settings: Path) -> None:
         settings.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-def _drop_secrets(env: Path) -> None:
-    if not env.is_file():
-        return
-    lines = env.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if line.split("=", 1)[0].strip() not in DROPPED_SECRETS]
-    env.write_text("".join(kept), encoding="utf-8")
+def _drop_secret(env: Path) -> None:
+    if env.is_file():
+        lines = env.read_text(encoding="utf-8").splitlines(keepends=True)
+        kept = [line for line in lines if line.split("=", 1)[0].strip() != _DROPPED_SECRET]
+        env.write_text("".join(kept), encoding="utf-8")

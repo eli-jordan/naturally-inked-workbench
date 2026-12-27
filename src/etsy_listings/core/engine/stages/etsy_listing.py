@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 # jscpd:ignore-start -- S05/S07: the Etsy stages import the same engine names; a shared
 # re-export would hide each stage's dependencies.
@@ -20,26 +20,21 @@ from etsy_listings.core.engine.change import (
 )
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
+from etsy_listings.core.engine.stage import Stage, StageApplyResult
 from etsy_listings.core.engine.stages.etsy_settings import EtsySettings, WantedSettings
 from etsy_listings.core.engine.stages.etsy_target import (
-    check_etsy_shop,
     etsy_listing_id,
     require_etsy_listing_id,
+    require_etsy_shop,
 )
-from etsy_listings.core.engine.stages.gates import (
-    check_garment_profile_chosen,
-    concrete_description,
-)
+from etsy_listings.core.engine.stages.gates import chosen_profile, concrete_description
 
 # jscpd:ignore-end -- dependencies stay explicit in each stage.
 
 NO_SHOP_CONSEQUENCE = "this listing's copy and settings cannot be patched on Etsy"
 
 
-class ReturnPolicyApplied(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class ReturnPolicyApplied(BaseModel, extra="ignore", frozen=True):
     accepts_returns: bool
     accepts_exchanges: bool
     within_days: int | None = None
@@ -61,9 +56,7 @@ class ReturnPolicyApplied(BaseModel):
         return f"{' and '.join(accepted)}{within}"
 
 
-class AppliedEtsyListing(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedEtsyListing(BaseModel, extra="ignore", frozen=True):
     title: str
     description: str
     tags: tuple[str, ...]
@@ -87,56 +80,24 @@ class AppliedEtsyListing(BaseModel):
 
 @dataclass(frozen=True)
 class EtsyListingDesired:
-    title: str
-    description: str
-    tags: tuple[str, ...]
-    materials: tuple[str, ...]
-    shop_section: str | None
-    shop_section_id: int | None
-    shipping_profile: str
-    shipping_profile_id: int
-    return_policy: ReturnPolicyApplied
-    return_policy_id: int
-    who_made: str
-    when_made: str
-    is_supply: bool
-    production_partners: tuple[str, ...]
-    production_partner_ids: tuple[int, ...]
-    should_auto_renew: bool
-    state: Literal["active", "inactive"] | None = None
+    document: AppliedEtsyListing
     catalog: EtsyShopCatalog | None = None
     """Lets :func:`_drift` label a live id from what ``desired()`` already
     fetched; its lookups issue no request, so ``plan()`` stays pure."""
 
-    def applied(self) -> AppliedEtsyListing:
-        return AppliedEtsyListing(**{k: v for k, v in self.__dict__.items() if k != "catalog"})
-
     def patch_body(self) -> dict[str, object]:
-        body: dict[str, object] = {
-            "title": self.title,
-            "description": self.description,
-            "tags": list(self.tags),
-            "materials": list(self.materials),
-            "shipping_profile_id": self.shipping_profile_id,
-            "return_policy_id": self.return_policy_id,
-            "who_made": self.who_made,
-            "when_made": self.when_made,
-            "is_supply": self.is_supply,
-            "should_auto_renew": self.should_auto_renew,
-        }
-        if self.shop_section_id is not None:
-            body["shop_section_id"] = self.shop_section_id
-        if self.production_partner_ids:
-            body["production_partner_ids"] = list(self.production_partner_ids)
-        if self.state is not None:
-            body["state"] = self.state
+        body = self.document.model_dump(
+            mode="json",
+            include={*_SCALARS, *_SEQUENCES, "production_partner_ids"},
+            exclude_none=True,
+        )
+        if not self.document.production_partner_ids:
+            del body["production_partner_ids"]
         return body
 
 
-class EtsyListingFacts(BaseModel):
+class EtsyListingFacts(BaseModel, frozen=True):
     """One side of the review, its section and shipping profile named rather than left as ids."""
-
-    model_config = ConfigDict(frozen=True)
 
     title: str | None = None
     description: str | None = None
@@ -146,9 +107,7 @@ class EtsyListingFacts(BaseModel):
     shipping_profile: str | None = None
 
 
-class EtsyListingSnapshot(BaseModel):
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
-
+class EtsyListingSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     desired: EtsyListingFacts
     live: EtsyListingFacts | None
     """``None`` for a listing with no Etsy id at all, not an empty one."""
@@ -156,47 +115,32 @@ class EtsyListingSnapshot(BaseModel):
 
 class EtsyListingStage(Stage[EtsyListingDesired, AppliedEtsyListing, EtsyListing]):
     name = "etsy_listing"
-    local = False
-    group: str | None = None
     applied_model = AppliedEtsyListing
 
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedEtsyListing | None
-    ) -> EtsyListingDesired | Blocked:
+    ) -> EtsyListingDesired:
         workspace = ctx.workspace
-        blocked = check_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
-        if blocked is not None:
-            return blocked
+        require_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
 
         config = workspace.load_listing(listing)
-        blocked = check_garment_profile_chosen(config.garment_profile)
-        if blocked is not None:
-            return blocked
-        profile = workspace.load_garment_profile(config.garment_profile)
+        profile = chosen_profile(workspace, config)
         description = concrete_description(config.etsy, workspace.compose_description)
-        if isinstance(description, Blocked):
-            return description
 
         listing_defaults = workspace.defaults.etsy.listing_defaults
         settings = EtsySettings.of(ctx).resolve(
             WantedSettings.of(config, profile, listing_defaults), consequence=NO_SHOP_CONSEQUENCE
         )
-        if isinstance(settings, Blocked):
-            return settings
         section, policy, partner = (
             settings.section,
             settings.return_policy,
             settings.production_partner,
         )
-
-        renewal = config.etsy.renewal or listing_defaults.renewal
-        tags = tuple(config.etsy.tags)
-
-        return EtsyListingDesired(
+        document = AppliedEtsyListing(
             title=config.etsy.title,
             description=description,
-            tags=tags,
+            tags=tuple(config.etsy.tags),
             materials=tuple(profile.materials),
             shop_section=section.title if section is not None else None,
             shop_section_id=section.shop_section_id if section is not None else None,
@@ -213,10 +157,10 @@ class EtsyListingStage(Stage[EtsyListingDesired, AppliedEtsyListing, EtsyListing
             is_supply=listing_defaults.is_supply,
             production_partners=(partner.partner_name or "",) if partner is not None else (),
             production_partner_ids=(partner.production_partner_id,) if partner is not None else (),
-            should_auto_renew=renewal == "auto",
+            should_auto_renew=(config.etsy.renewal or listing_defaults.renewal) == "auto",
             state=_desired_state(config.lifecycle, applied),
-            catalog=settings.catalog,
         )
+        return EtsyListingDesired(document=document, catalog=settings.catalog)
 
     @override
     def read_live(
@@ -237,37 +181,23 @@ class EtsyListingStage(Stage[EtsyListingDesired, AppliedEtsyListing, EtsyListing
         applied: AppliedEtsyListing | None,
         live: EtsyListing | None,
     ) -> Verdict:
-        wanted = desired.applied()
-        drift_found = _drift(applied, live, desired.catalog)
-
         if applied is None:
             return Verdict.work(
-                "this listing has never been patched -- writing its copy and settings",
-                drift=drift_found,
+                "this listing has never been patched -- writing its copy and settings"
             )
-        changes = _changes(wanted, applied)
-        if changes:
-            return Verdict.work(
-                "the listing's copy or settings changed", changes=changes, drift=drift_found
-            )
-        if drift_found:
-            return Verdict.work(
-                "Etsy disagrees with what was last applied -- re-asserting", drift=drift_found
-            )
-        return Verdict.no_work(drift=drift_found)
+        changes = _changes(desired.document, applied)
+        return Verdict.reconcile(
+            edited="the listing's copy or settings changed" if changes else None,
+            drifted="Etsy disagrees with what was last applied -- re-asserting",
+            changes=changes,
+            drift=_drift(applied, live, desired.catalog),
+        )
 
     @override
     def snapshot(
         self, desired: EtsyListingDesired, live: EtsyListing | None
     ) -> EtsyListingSnapshot:
-        desired_facts = EtsyListingFacts(
-            title=desired.title,
-            description=desired.description,
-            tags=desired.tags,
-            materials=desired.materials,
-            shop_section=desired.shop_section,
-            shipping_profile=desired.shipping_profile,
-        )
+        desired_facts = EtsyListingFacts.model_validate(desired.document, from_attributes=True)
         live_facts = None
         if live is not None:
             catalog = desired.catalog
@@ -305,7 +235,7 @@ class EtsyListingStage(Stage[EtsyListingDesired, AppliedEtsyListing, EtsyListing
             body.pop("state", None)
         ctx.require_etsy().update_listing(shop_id, listing_id, body)
 
-        return StageApplyResult(applied=desired.applied().model_dump(mode="json"))
+        return StageApplyResult(applied=desired.document.model_dump(mode="json"))
 
 
 def _desired_state(
@@ -320,7 +250,7 @@ def _desired_state(
     return None
 
 
-_FIELDS: tuple[str, ...] = (
+_SCALARS = (
     "title",
     "description",
     "shop_section_id",
@@ -332,15 +262,16 @@ _FIELDS: tuple[str, ...] = (
     "should_auto_renew",
     "state",
 )
+_SEQUENCES = ("tags", "materials")
 
 
 def _changes(wanted: AppliedEtsyListing, was: AppliedEtsyListing) -> tuple[Change, ...]:
     changes: list[Change] = []
-    for path in _FIELDS:
+    for path in _SCALARS:
         change = scalar(path, getattr(wanted, path), getattr(was, path))
         if change is not None:
             changes.append(change)
-    for path in ("tags", "materials"):
+    for path in _SEQUENCES:
         list_change = sequence(path, list(getattr(wanted, path)), list(getattr(was, path)))
         if list_change is not None:
             changes.append(list_change)
@@ -363,29 +294,24 @@ def _drift(
     name beside each id it resolved."""
     if was is None or live is None:
         return ()
-
-    found = [
-        change
-        for change in (*_field_drifts(was, live), *_id_drifts(was, live, catalog))
-        if change is not None
-    ]
-    partners = _partner_drift(was, live)
-    if partners is not None:
-        found.append(partners)
-
-    return tuple(found)
+    found = (
+        *_field_drifts(was, live),
+        *_id_drifts(was, live, catalog),
+        _partner_drift(was, live),
+    )
+    return tuple(each for each in found if each is not None)
 
 
 def _field_drifts(was: AppliedEtsyListing, live: EtsyListing) -> list[Drift | None]:
     return [
-        drift(path, ours, theirs)
-        for path, ours, theirs in (
-            ("title", was.title, live.title),
-            ("who_made", was.who_made, live.who_made),
-            ("when_made", was.when_made, live.when_made),
-            ("is_supply", was.is_supply, live.is_supply),
-            ("should_auto_renew", was.should_auto_renew, live.should_auto_renew),
-            ("description", was.description, live.description),
+        drift(path, getattr(was, path), getattr(live, path))
+        for path in (
+            "title",
+            "who_made",
+            "when_made",
+            "is_supply",
+            "should_auto_renew",
+            "description",
         )
     ]
 
@@ -393,36 +319,30 @@ def _field_drifts(was: AppliedEtsyListing, live: EtsyListing) -> list[Drift | No
 def _id_drifts(
     was: AppliedEtsyListing, live: EtsyListing, catalog: EtsyShopCatalog | None
 ) -> list[Drift | None]:
-    labels = (
-        (
-            catalog.shop_section_title(live.shop_section_id),
-            catalog.shipping_profile_title(live.shipping_profile_id),
-            catalog.return_policy_label(live.return_policy_id),
-        )
-        if catalog
-        else (None, None, None)
-    )
     return [
-        drift(id_path, our_id, their_id, last_applied_label=last_label, live_label=live_label)
-        for (id_path, our_id, their_id, last_label), live_label in zip(
-            (
-                ("shop_section_id", was.shop_section_id, live.shop_section_id, was.shop_section),
-                (
-                    "shipping_profile_id",
-                    was.shipping_profile_id,
-                    live.shipping_profile_id,
-                    was.shipping_profile,
-                ),
-                (
-                    "return_policy_id",
-                    was.return_policy_id,
-                    live.return_policy_id,
-                    was.return_policy.describe(),
-                ),
-            ),
-            labels,
-            strict=True,
-        )
+        drift(
+            "shop_section_id",
+            was.shop_section_id,
+            live.shop_section_id,
+            last_applied_label=was.shop_section,
+            live_label=catalog.shop_section_title(live.shop_section_id) if catalog else None,
+        ),
+        drift(
+            "shipping_profile_id",
+            was.shipping_profile_id,
+            live.shipping_profile_id,
+            last_applied_label=was.shipping_profile,
+            live_label=catalog.shipping_profile_title(live.shipping_profile_id)
+            if catalog
+            else None,
+        ),
+        drift(
+            "return_policy_id",
+            was.return_policy_id,
+            live.return_policy_id,
+            last_applied_label=was.return_policy.describe(),
+            live_label=catalog.return_policy_label(live.return_policy_id) if catalog else None,
+        ),
     ]
 
 

@@ -211,7 +211,7 @@ module, including ones the test never meant to fake, and stops working once a
 caller holds the function rather than the module.
 
 Every seam a host fills lives in `application/dependencies.py`, not beside the
-worker that calls it, because the deploy executor and the AI runner are
+worker that calls it, because the deploy worker and the AI runner are
 implementation-only: a host names the seam without importing the machinery
 behind the coordinator. Everything else an operation coordinates through (the
 AI run registry, the batch queue, AI readiness and the deploy-to-AI handoff) is
@@ -269,10 +269,10 @@ sequenceDiagram
         loop each stage, in pipeline order (ADR-0007)
             Engine->>Lock: parse_applied_for(stage.name, stage.applied_model)
             Engine->>Stage: desired(ctx, listing, applied)
-            alt desired is not Blocked
+            alt the stage doesn't refuse
                 Engine->>Stage: read_live(ctx, listing, lock, applied)
                 Engine->>Stage: plan(desired, applied, live) â†’ Verdict
-            else desired is Blocked
+            else desired raises StageBlockedError
                 Engine->>Engine: record blocked StagePlan without live read
             end
         end
@@ -488,8 +488,8 @@ a separate domain from the listing and listing-template locks. All template-conf
 A folder is absent (no `template.yaml`), unreadable (one that will not load), in
 need of repair (a calibration transaction stands in the way) or loaded, and reading
 that never raises, so one bad template stays that template's problem: the rail
-lists it with its reason, a listing check skips it and the render stage answers
-`Blocked`. A caller names what it needs from the answer: `.config` to skip what
+lists it with its reason, a listing check skips it and the render stage
+refuses. A caller names what it needs from the answer: `.config` to skip what
 will not load, `.reason` to report it, `.require()` for the config or the state's
 refusal. Those refusals carry categories (a missing config is `MissingError`, an
 unreadable one and a needed repair `ConflictError`); routes that answered a
@@ -588,8 +588,8 @@ Two consequences worth knowing:
 main thread, which owns Ctrl-C. `create_app` constructs one
 `ProposalStore`, staging and batch store, `AiCoordinator`
 (`core/application/ai`: run registry, runner and batch queue) and
-`Deployments` (`core/application/deploy`: registry, FIFO executor and review
-check) per server process. Constructing them starts nothing. The lifespan runs `ensure_state_imported` first (importing any legacy `.state/` JSON/JSONL records into `.state/state.db` once), starts preparations, sweeps expired staging, starts deployments, then starts AI work (returning interrupted batch rows to the queue), scene warming, backups and timed jobs. On shutdown it stops the job gate, scheduler, backups, scene warmer, AI work, deployments, preparations, and backdrop measurements, then calls `close_all_dbs()` so every SQLite handle closes cleanly on Windows. uvicorn waits for the lifespan without a timeout.
+`Deployments` (`core/application/deploy`: the runs remembered, their one FIFO worker and the
+review check) per server process. Constructing them starts nothing. The lifespan runs `ensure_state_imported` first (importing any legacy `.state/` JSON/JSONL records into `.state/state.db` once), starts preparations, sweeps expired staging, starts deployments, then starts AI work (returning interrupted batch rows to the queue), scene warming, backups and timed jobs. On shutdown it stops the job gate, scheduler, backups, scene warmer, AI work, deployments, preparations, and backdrop measurements, then calls `close_all_dbs()` so every SQLite handle closes cleanly on Windows. uvicorn waits for the lifespan without a timeout.
 
 FastAPI serves the generated-contract routes and the built SPA. React Router
 provides the dashboard, listings and editor, individual/workspace deployment,
@@ -597,7 +597,7 @@ listing-template editor, the batches index, batch upload/staging/summary/review 
 routes (`src/ui/src/main.tsx`). Setup and authentication remain terminal
 workflows, not a web setup wizard.
 
-Deployment uses one FIFO worker for the workspace. The registry reserves
+Deployment uses one FIFO worker for the workspace. `Deployments` reserves
 listing names when a run is queued; reviewed applies carry fingerprints and
 the exact reviewed listing set, checked by `Deployments.submit` before
 anything is queued (ADR-0039, ADR-0042). Core owns run identity, event
@@ -606,7 +606,7 @@ and `server/api/airuns.py` translate requests into commands, frame events as
 SSE, honour `Last-Event-ID` replay and poll for disconnects. Closing an SSE
 connection never cancels work. AI runs have their own registry and thread per
 run; cancelling one kills the waiting `t3` process tree and discards the answer,
-while the T3 turn itself may still finish in T3 Code (`t3` cannot interrupt one). Both registries
+while the T3 turn itself may still finish in T3 Code (`t3` cannot interrupt one). Both kinds of run
 live in memory and are lost on process restart; listing state, cached
 proposals and batch records persist on disk. There is no run-history recorder.
 
@@ -773,7 +773,7 @@ caller:
   it, because it has nowhere else to wait. The gate keeps the line, so a
   resume that lands just before the run joins it still starts the run.
 - `wait_admit` blocks in line until admitted, and gives up when the gate
-  stops. The deploy executor, the scene warmer loops and each timed job use it.
+  stops. The deploy worker, the scene warmer loops and each timed job use it.
 
 What a ticket is handed to owns it. An AI run, manual or batch, releases its
 ticket in `finish`, after its listeners have written the batch row, and a
@@ -847,7 +847,7 @@ so a reader names its intent rather than deciding the policy. `capture_settings(
 is a run's: it raises, and the run fails with the message; a run reads once, so its
 limits, providers and market weights share a revision (ADR-0057).
 `settings_or_problem()` answers `Settings | SettingsProblem` for a read whose answer
-carries the problem: the render stage's `Blocked`, a listing's issue, AI readiness,
+carries the problem: the render stage's refusal, a listing's issue, AI readiness,
 a route's refusal. `settings_if_readable(skipping=...)` is a best-effort follow-up's
 and logs what it skipped: queueing coverage, or the batch queue's dispatch, which has
 no slots until the file is fixed. `ConfigLoadError` keeps no category for this: the
@@ -999,7 +999,7 @@ and how each message read, is the receipt's conversation's, not the log's (ADR-0
 `.state/orders/<receipt>/{photo,versions,proofs,print,runs}/`. `load`, `require`, `all`, `save`,
 `update` and `upsert` read and write the whole order, and `save` appends to `order_events` each
 fact the write makes true (`core/orders/facts.py`) in the same transaction. The `_custom` methods
-(`load_custom`, `all_custom`, `update_custom`, `create_custom`, `commit_custom`) read and
+(`load_custom`, `all_custom`, `update_custom`, `create_custom`) read and
 write the custom part; `all_custom` queries `WHERE has_custom = 1` without scanning regular orders.
 The follow-ups read an order as `FollowUp.of(order)` (`core/follow_ups/model.py`) and write it
 back with `follow_up.onto(order)`.
@@ -1509,7 +1509,7 @@ versioned `PRAGMA user_version` migrations, and thread-local connection tracking
 
 | Database | Durability & backup | Holds |
 |---|---|---|
-| `.cache/cache.db` | Disposable (`synchronous = OFF`), auto-recreated on corruption, excluded from restic | Stat-stamped `listing_index` + `listing_index_deps` (including `lead_picture_json`), `design_backdrops`, `template_swatches`, `pixel_digests`, `fit_digests`, `printify_catalog`, `market_search`, `market_stats`, `market_snapshots` |
+| `.cache/cache.db` | Disposable (`synchronous = OFF`), auto-recreated on corruption, excluded from restic | `derived`: every answer computed from files, with their stamp (listing rows and lead pictures, backdrops, swatches, pixel and fit digests), and every one fetched from Printify or Etsy, with its time; also each listing's last known Etsy state, and its market snapshot, which nothing fetches again until the seller asks. `pinterest_signals` |
 | `.state/state.db` | Crash-safe (`synchronous = FULL`), never auto-deleted on corruption, snapshotted via `sqlite3.backup()` to `.state/state.snapshot.db` before restic | `meta`, `kv_state` (`schedule`, `receipts_sync`, `intake_health`, `follow_ups_sync`, `extension_health`, `send_watch`), `push_keys`, `push_devices`, `push_notified`, `batches`, `batch_rows`, `proposals`, `orders`, `order_events`, `conversations` |
 
 Seller-edited YAML, `state.lock.json`, and all binary assets stay as plain files on disk.
@@ -1583,7 +1583,7 @@ later. Each traces to a decision.
   carrying on past a failure all live in `core/engine/run.py`, behind
   `plan_listings` / `apply_listings`. An entry point or coordinator supplies
   the listings and handles the resulting `RunReport` or events; the deployment
-  executor drives these same functions rather than a second execution path.
+  worker drives these same functions rather than a second execution path.
   Read-only status queries go through `core/engine/status.py`, which decodes
   remote identities and applied lifecycle so stage persistence stays out of
   application and server code. The engine also exports `build_plan` /
@@ -1612,30 +1612,31 @@ later. Each traces to a decision.
   was two stages' and they disagreed: one caught `ValidationError` and
   answered `None`, the other indexed the dict and raised `KeyError`, which is
   not a `UserFacingError` and so ended a whole `--all` batch.
-- **A refusal is `Blocked`, whichever question produced it.** One vocabulary for
+- **A refusal reaches the plan as `StagePlan.blocked`, whichever question produced it.** One vocabulary for
   "this cannot run", reaching the plan two ways because a refusal has two
   moments. A **pre-flight** refusal — no shop configured, copy still a
-  sentinel, a design too small — is `desired()` returning `Blocked`, before a
+  sentinel, a design too small — is `desired()` raising `StageBlockedError`, before a
   document exists for a run that was never going to happen. A refusal only the
   live state can prove — a retail price below Printify's cost, which needs
   `variants[].cost` and therefore cannot be known before `read_live` (ADR-0020's
   amendment) — is `plan()` returning `Verdict.refused(...)`, which the engine
-  turns into the same `StagePlan.blocked`. Neither may raise, and a stage still
-  never names itself. What is forbidden is the third shape: a stage that will
+  turns into the same `StagePlan.blocked`. `build_plan` catches the error around
+  `desired()` alone, so the other stages keep their plans and an error during
+  apply is never read as a refusal. A stage still never names itself. What is forbidden is the third shape: a stage that will
   not run reporting a `reason` instead. `format_plan` prints a reason only for
   stages that *do* run, so a listing priced under cost skipped `publish` in
   silence, under a plan reading "No changes."
   Missing render templates/photos, template-kind colour mismatches and
-  unresolved artwork use shared config checks and return `Blocked`. Template
+  unresolved artwork use shared config checks and refuse. Template
   load failures are adapted to the same stage refusal. Artwork that cannot
   resolve — no design, an unclassified colour, an empty light/dark slot, a
   colourless `single` scene in light/dark mode, a design ref naming no file —
-  is refused through `gates.check_artwork` and `gates.resolved_design`; no
-  artwork configuration raises out of a stage (`ADR-0053`).
+  is refused through `check_artwork` and `gates.resolved_design`; no artwork
+  configuration ends a run with another error (`ADR-0053`).
 - **One rule behind that vocabulary, not one per reader.**
   `core/config/listing_validation.py` owns every local refusal about a
   listing — predicate, message and all — and `core/engine/stages/gates.py` is
-  the adapter that turns one into a `Blocked` for a stage, exactly as
+  the adapter that turns one into a stage's refusal (`refuse`), exactly as
   `Issue`'s tab and severity turn one into a line in the editor's banner.
   These were once two modules and the garment-profile rule diverged:
   `.strip()` on the engine's side, a bare truth test on the editor's, so a
@@ -2041,7 +2042,6 @@ production graph transitively (ADR-0052):
 | Core is transport-independent | `core` imports nothing from `server`, `cli`, FastAPI, Starlette, uvicorn, Typer or questionary |
 | Server does not depend on the CLI | `server` imports nothing from `cli`, Typer or questionary |
 | Only the launcher reaches the server | `cli` imports nothing from `server`, FastAPI, Starlette or uvicorn, except the single ignored edge `cli.ui -> server.hosting` |
-| Deployment runs go through `Deployments` | `application.deploy.executor` and `.review` are importable only by `application.deploy.deployments` |
 | AI runs go through `AiCoordinator` | `application.ai.runner` is importable only by `application.ai.coordinator` and `application.ai.batch_queue` |
 
 The launcher exception is one import edge, not an exemption for the CLI
@@ -2395,7 +2395,7 @@ stops at the first copy, since every copy has the same keys, and a wrong
 password read from `.env` says how to change it there, because it is never
 asked for again.
 
-A missing repository has two ways back, in `core/application/backup_missing.py`,
+A missing repository has two ways back, in `core/application/backup_setup.py`,
 both refused while the configured folder holds restic's `config`.
 `POST /api/backup/repository` creates one in a new or empty folder and starts
 the first backup. `POST /api/backup/connect` copies an existing one, usually a
@@ -2405,7 +2405,7 @@ destination. Connect holds the backup slot while it copies. The status's
 missing while restic files remain (a `ConflictError`). The ordinary copy also
 stops in these cases.
 
-First-time set-up connects too. `backup_setup.prepare_set_up` refuses what
+First-time set-up connects too. `backup_setup.set_up_source` refuses what
 only set-up refuses, and asks `backup_provisioning.source_for` whether the
 destinations hold a repository: copies of one repository share `config`'s
 bytes, and only a copy holding every file the others hold may be the source.
@@ -2453,8 +2453,8 @@ possibly using what its text names
 
 `core/layers/images.py` is the one way from a listing to its drawn layers. `LayeredImages` opens a
 listing once: it reads `listing.yaml`, each layer file and each graphic component at most once.
-`image(entry_id)` answers `NoLayers`, `BrokenLayers` with the messages that say why, or
-`DrawableLayers`. They are three types so that a broken image can't be taken for one without layers.
+`image(entry_id)` answers `None` for an image without layers, `BrokenLayers` with the messages that
+say why, or `DrawableLayers`, so that a broken image can't be taken for one without layers.
 `DrawableLayers.drawn()` is the only description of what the layers add to a scene: the render
 stage's hash for the layered image and the preview's ETag are both made from it. `draw(base, target)` is the only
 drawing recipe. Validation and deploy ask `problems()`, the render stage and `scene-preview?layers=1`
@@ -2756,7 +2756,7 @@ photo's and design's pixel digest only while its `file_version` stamp is
 unchanged; preview responses carry the identity as their ETag. Those digests
 are also kept on disk (`RememberedDigests`, `.cache/pixel-digests/`, one JSON
 file per file and kind, with its stamp) so the first view after a restart need
-not decode. Only the Listing Images preview reads them (`remembered_scene`,
+not decode. Only the Listing Images preview reads them (`full_scene`,
 for `GET /api/listings/{name}/scene-preview` at full size), and the editor
 then calls `.../scene-preview/check`, which computes the digests, corrects the
 kept ones, and says whether the picture changed so the editor fetches it

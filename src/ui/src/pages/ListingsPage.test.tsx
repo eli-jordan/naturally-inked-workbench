@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useLocation, useParams } from "react-router-dom";
 import { conflict, type FakeRuns, fakeRuns } from "../test/runs";
 import type { ListingDetail, ListingSummary } from "../types";
-import { runSummary } from "../test/helpers";
+import { deferred, must, runSummary } from "../test/helpers";
 import { listingSummary, fakeListings } from "../test/listings";
 import { refusal } from "../test/api";
 import { choiceTexts, pickFilter } from "../test/filters";
@@ -25,28 +25,34 @@ function EditorStub() {
    which is unique and is the affordance a user actually clicks. */
 const findRowLink = (name: string) => screen.findByRole("button", { name });
 const queryRowLink = (name: string) => screen.queryByRole("button", { name });
+const rowOf = (name: string) => must(must(queryRowLink(name)).closest("tr"));
+const rowFor = (name: string) => within(rowOf(name));
 
-function rowFor(name: string): HTMLElement {
-  const row = screen.getByRole("button", { name }).closest("tr");
-  if (row === null) throw new Error(`no row for ${name}`);
-  return row;
-}
-
-function renderPage() {
-  return renderAt("/listings", {
+const renderPage = () =>
+  renderAt("/listings", {
     "/listings": <ListingsPage />,
     "/listings/deploy/:runId": <p>batch review route</p>,
     "/listings/new": <Probe label="new-listing page" />,
     "/orders": <Probe label="orders page" />,
     "/listings/:name": <EditorStub />,
   });
+
+type Row = Partial<ListingSummary> & { name: string };
+
+/** The page over the listings given, once they are there. */
+async function openWith(...rows: [Row, ...Row[]]) {
+  fakeListings().listListings.mockResolvedValue(rows.map((row) => listingSummary(row)));
+  const view = renderPage();
+  await findRowLink(rows[0].name);
+  return view;
 }
+
+const pressIn = (row: string, name: string) =>
+  fireEvent.click(rowFor(row).getByRole("button", { name }));
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-beforeEach(() => {});
 
 let runs: FakeRuns;
 
@@ -56,291 +62,145 @@ beforeEach(() => {
 
 describe("ListingsPage", () => {
   it("mounts the batch candidate control and navigates to a fresh workspace plan", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "new-shirt", status: "draft", etsy_listing_id: null, deploy: "add" }),
-      listingSummary({ name: "dirty-shirt", status: "dirty", deploy: "edit" }),
-    ]);
-    runs.create.mockResolvedValue(
-      runSummary({
-        id: "batch-1",
-        scope: "workspace",
-        listings: ["dirty-shirt", "new-shirt"],
-      }),
+    const listings = ["dirty-shirt", "new-shirt"];
+    runs.create.mockResolvedValue(runSummary({ id: "batch-1", scope: "workspace", listings }));
+    await openWith(
+      { name: "new-shirt", status: "draft", etsy_listing_id: null, deploy: "add" },
+      { name: "dirty-shirt", status: "dirty", deploy: "edit" },
     );
-    renderPage();
-
-    const deploy = await screen.findByRole("button", { name: /Deploy changes/ });
+    const deploy = screen.getByRole("button", { name: /Deploy changes/ });
     expect(deploy).toHaveAccessibleName("Deploy changes: 1 to add, 1 to edit");
     fireEvent.click(deploy);
-
-    await waitFor(() =>
-      expect(runs.create).toHaveBeenCalledWith({
-        kind: "plan",
-        scope: "workspace",
-        publish: false,
-      }),
-    );
     expect(await screen.findByText("batch review route")).toBeInTheDocument();
+    const plan = { kind: "plan", scope: "workspace", publish: false };
+    expect(runs.create).toHaveBeenCalledWith(plan);
   });
 
   it("opens the workspace run named by a conflict instead of retrying", async () => {
-    fakeListings().listListings.mockResolvedValue([listingSummary({ name: "new-shirt" })]);
     runs.create.mockResolvedValue(conflict("batch-2"));
-    renderPage();
-
-    fireEvent.click(await screen.findByRole("button", { name: /Deploy changes/ }));
-
-    await waitFor(() => expect(screen.getByText("batch review route")).toBeInTheDocument());
+    await openWith({ name: "new-shirt" });
+    fireEvent.click(screen.getByRole("button", { name: /Deploy changes/ }));
+    expect(await screen.findByText("batch review route")).toBeInTheDocument();
   });
 
   it.each([
     ["planning", "Planning… · View batch progress →"],
     ["applying", "Deploying… · View batch progress →"],
-  ] as const)("offers to reattach to a workspace run in %s", async (phase, label) => {
-    fakeListings().listListings.mockResolvedValue([listingSummary({ name: "new-shirt" })]);
-    runs.latest.mockResolvedValue(
-      runSummary({
-        id: "batch-3",
-        kind: phase === "applying" ? "apply" : "plan",
-        scope: "workspace",
-        listings: ["new-shirt"],
-        phase,
-        reviewed_run_id: phase === "applying" ? "batch-plan" : null,
-      }),
-    );
-    renderPage();
-
-    expect(await screen.findByRole("button", { name: label })).toBeInTheDocument();
-  });
-
-  it.each([
     ["applied", "Deployed ✓ · View batch result →"],
     ["failed", "Deploy failed · View batch result →"],
     ["stale", "Deploy failed · View batch result →"],
-  ] as const)("surfaces an unseen workspace %s result", async (phase, label) => {
-    fakeListings().listListings.mockResolvedValue([listingSummary({ name: "new-shirt" })]);
-    runs.latest.mockResolvedValue({
-      id: "batch-4",
-      kind: "apply",
-      scope: "workspace",
-      listings: ["new-shirt"],
-      phase,
-      seen: false,
-      reviewed_run_id: "batch-plan",
-      created_at: "2026-09-21T10:00:00Z",
-      publish: false,
-      waiting_for_backup: false,
-      finished: true,
-    });
-    renderPage();
-
-    expect(await screen.findByRole("button", { name: label })).toBeInTheDocument();
+  ] as const)("offers a workspace run in %s, or its unseen result", async (phase, name) => {
+    const planning = phase === "planning";
+    runs.latest.mockResolvedValue(
+      runSummary({
+        id: "batch-3",
+        kind: planning ? "plan" : "apply",
+        scope: "workspace",
+        listings: ["new-shirt"],
+        phase,
+        seen: false,
+        finished: !planning && phase !== "applying",
+        reviewed_run_id: planning ? null : "batch-plan",
+      }),
+    );
+    await openWith({ name: "new-shirt" });
+    expect(await screen.findByRole("button", { name })).toBeInTheDocument();
   });
 
-  it("lists every listing with its garment and status", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "take-a-hike", status: "draft" }),
-      listingSummary({ name: "wildflower-crew", status: "live" }),
-    ]);
-
-    renderPage();
-
-    await findRowLink("take-a-hike");
-    expect(await findRowLink("wildflower-crew")).toBeInTheDocument();
-    expect(screen.getAllByText("comfort-colors-1717").length).toBeGreaterThan(0);
-  });
-
-  it("shows the listing's own artwork on its row", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "take-a-hike", design: "mountain-sunset" }),
-    ]);
-    renderPage();
-    await findRowLink("take-a-hike");
-
+  it("shows each listing's artwork, garment, status and issues, with the rest on a hover card", async () => {
+    await openWith(
+      { name: "take-a-hike", design: "mountain-sunset", colour_count: 4, status: "live" },
+      { name: "two-inks", design: null, colour_count: 1, issue_counts: { block: 2, warn: 0 } },
+    );
     // Queried by tag, not by role: the thumbnail is decorative (`alt=""`,
     // the row's name is right beside it), so it deliberately has no role.
-    expect(rowFor("take-a-hike").querySelector("img")).toHaveAttribute(
+    expect(rowOf("take-a-hike").querySelector("img")).toHaveAttribute(
       "src",
       "/api/files/designs/shop/mountain-sunset?thumbnail=1",
     );
-  });
+    expect(rowOf("two-inks").querySelector("img")).toBeNull();
+    expect(rowFor("two-inks").getByText("2")).toBeInTheDocument();
+    const hint = "Never applied, or edited since the last apply and not yet on Etsy";
+    expect(rowFor("two-inks").getAllByText(hint)).not.toHaveLength(0);
 
-  it("falls back to a placeholder when no single design stands for the listing", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "two-inks", design: null }),
-    ]);
-    renderPage();
-    await findRowLink("two-inks");
-
-    expect(rowFor("two-inks").querySelector("img")).toBeNull();
-  });
-
-  it("carries a detail card with what the row itself has no column for", async () => {
     /* Revealed on hover by CSS alone (no JS state), so what is asserted here
        is that the card's *content* is on the row -- the artwork, the garment
        and the colour count the table has no column for. That it appears on
        hover is a CSS rule, checked in the browser layer. */
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "take-a-hike", colour_count: 4, status: "live" }),
-    ]);
-    renderPage();
-    await findRowLink("take-a-hike");
-
-    const card = rowFor("take-a-hike").querySelector(".listing-popup");
-    expect(card).not.toBeNull();
-    expect(within(card as HTMLElement).getByText("4 colours")).toBeInTheDocument();
-    expect(within(card as HTMLElement).getByText("comfort-colors-1717")).toBeInTheDocument();
-    expect(within(card as HTMLElement).getByText("Live")).toBeInTheDocument();
+    const card = (name: string) =>
+      within(must(rowOf(name).querySelector<HTMLElement>(".listing-popup")));
+    for (const text of ["4 colours", "comfort-colors-1717", "Live"])
+      expect(card("take-a-hike").getByText(text)).toBeInTheDocument();
+    expect(card("two-inks").getByText("1 colour")).toBeInTheDocument();
   });
 
-  it("says «1 colour» rather than «1 colours» on a single-colour listing", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "mono", colour_count: 1 }),
-    ]);
-    renderPage();
-    await findRowLink("mono");
-
-    const card = rowFor("mono").querySelector(".listing-popup");
-    expect(within(card as HTMLElement).getByText("1 colour")).toBeInTheDocument();
-  });
-
-  it("links a row's open-on menu at the listing and product themselves", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({
-        name: "live-one",
-        status: "live",
-        etsy_listing_id: 4572960161,
-        printify_product_id: "6aa332559f8d2ff30103b4c9",
-      }),
-    ]);
-    renderPage();
-    await findRowLink("live-one");
-
-    fireEvent.click(
-      within(rowFor("live-one")).getByRole("button", { name: "Open in Etsy or Printify" }),
+  it("links a row's open-on menu at the listing and product themselves, until clicked away", async () => {
+    const printify_product_id = "6aa332559f8d2ff30103b4c9";
+    await openWith(
+      { name: "live-one", status: "live", etsy_listing_id: 4572960161, printify_product_id },
+      { name: "draft-one", status: "draft" },
     );
-
-    expect(
-      within(rowFor("live-one")).getByRole("menuitem", { name: /Open in Etsy/ }),
-    ).toHaveAttribute("href", "https://www.etsy.com/your/shops/me/listing-editor/edit/4572960161");
-    expect(
-      within(rowFor("live-one")).getByRole("menuitem", { name: /Open in Printify/ }),
-    ).toHaveAttribute("href", "https://printify.com/app/product-details/6aa332559f8d2ff30103b4c9");
-  });
-
-  it("closes the open-on menu when clicking away", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "live-one", status: "live", etsy_listing_id: 555 }),
+    const menu = "Open in Etsy or Printify";
+    expect(rowFor("draft-one").queryByRole("button", { name: menu })).not.toBeInTheDocument();
+    pressIn("live-one", menu);
+    const items = rowFor("live-one").getAllByRole("menuitem");
+    expect(items.map((item) => [item.textContent, item.getAttribute("href")])).toEqual([
+      [
+        expect.stringContaining("Open in Etsy"),
+        "https://www.etsy.com/your/shops/me/listing-editor/edit/4572960161",
+      ],
+      [
+        expect.stringContaining("Open in Printify"),
+        `https://printify.com/app/product-details/${printify_product_id}`,
+      ],
     ]);
-    renderPage();
-    await findRowLink("live-one");
-
-    fireEvent.click(
-      within(rowFor("live-one")).getByRole("button", { name: "Open in Etsy or Printify" }),
-    );
-    expect(
-      within(rowFor("live-one")).getByRole("menuitem", { name: /Open in Etsy/ }),
-    ).toBeVisible();
-
+    expect(items[0]).toBeVisible();
     fireEvent.mouseDown(document.body);
-    expect(
-      within(rowFor("live-one")).queryByRole("menuitem", { name: /Open in Etsy/ }),
-    ).not.toBeInTheDocument();
+    expect(rowFor("live-one").queryByRole("menuitem")).not.toBeInTheDocument();
   });
 
-  it("offers no open menu on a row with nothing to open", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "draft-one", status: "draft" }),
-    ]);
-    renderPage();
-    await findRowLink("draft-one");
-
-    expect(
-      within(rowFor("draft-one")).queryByRole("button", { name: "Open in Etsy or Printify" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows a block-issue badge on a row that has one", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "broken-listing", issue_counts: { block: 2, warn: 0 } }),
-    ]);
-    renderPage();
-    await findRowLink("broken-listing");
-    expect(within(rowFor("broken-listing")).getByText("2")).toBeInTheDocument();
-  });
-
-  it("filters by status from the search's filters", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "draft-one", status: "draft" }),
-      listingSummary({ name: "deployed-one", status: "deployed" }),
-      listingSummary({ name: "live-one", status: "live" }),
-      listingSummary({ name: "dirty-one", status: "dirty" }),
-    ]);
-    renderPage();
-    await findRowLink("draft-one");
-
+  it("filters by status from the search's filters, and by the search box", async () => {
+    await openWith(
+      { name: "draft-one", status: "draft" },
+      { name: "deployed-one", status: "deployed" },
+      { name: "live-one", status: "live" },
+      { name: "dirty-one", status: "dirty" },
+    );
+    const shown = () =>
+      ["draft-one", "deployed-one", "live-one", "dirty-one"].filter((name) => queryRowLink(name));
     pickFilter("Status", "Live");
-    expect(queryRowLink("draft-one")).not.toBeInTheDocument();
-    expect(queryRowLink("live-one")).toBeInTheDocument();
-
+    expect(shown()).toEqual(["live-one"]);
     pickFilter("Status", "Dirty");
-    expect(queryRowLink("live-one")).not.toBeInTheDocument();
-    expect(queryRowLink("dirty-one")).toBeInTheDocument();
-  });
-
-  it("filters by the search box", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "take-a-hike" }),
-      listingSummary({ name: "wildflower-crew" }),
-    ]);
-    renderPage();
-    await findRowLink("take-a-hike");
-
-    fireEvent.change(screen.getByPlaceholderText("Search listings…"), {
-      target: { value: "wild" },
-    });
-
-    expect(queryRowLink("take-a-hike")).not.toBeInTheDocument();
-    expect(queryRowLink("wildflower-crew")).toBeInTheDocument();
+    expect(shown()).toEqual(["dirty-one"]);
+    pickFilter("Status", "Any");
+    const search = screen.getByPlaceholderText("Search listings…");
+    fireEvent.change(search, { target: { value: "draft" } });
+    expect(shown()).toEqual(["draft-one"]);
   });
 
   it("navigates to the editor when a listing row is clicked", async () => {
-    fakeListings().listListings.mockResolvedValue([listingSummary({ name: "take-a-hike" })]);
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "take-a-hike" }));
-
-    await waitFor(() => expect(screen.getByText("editor for take-a-hike")).toBeInTheDocument());
+    await openWith({ name: "take-a-hike" });
+    fireEvent.click(await findRowLink("take-a-hike"));
+    expect(await screen.findByText("editor for take-a-hike")).toBeInTheDocument();
   });
 
   it("says nothing about an empty table until the list has loaded", async () => {
-    let answer: (listings: ListingSummary[]) => void = () => {};
-    fakeListings().listListings.mockReturnValue(
-      new Promise((resolve) => {
-        answer = resolve;
-      }),
-    );
+    const list = deferred<ListingSummary[]>();
+    fakeListings().listListings.mockReturnValue(list.promise);
     renderPage();
-
     expect(screen.queryByText("No listings match.")).not.toBeInTheDocument();
     expect(screen.queryByText(/shown$/)).not.toBeInTheDocument();
-
-    answer([]);
+    list.resolve([]);
     expect(await screen.findByText("No listings match.")).toBeInTheDocument();
     expect(screen.getByText("0 shown")).toBeInTheDocument();
   });
 
   it("draws the last loaded list at once on returning, then refreshes it", async () => {
-    fakeListings().listListings.mockResolvedValue([listingSummary({ name: "take-a-hike" })]);
-    const first = renderPage();
-    await findRowLink("take-a-hike");
+    const first = await openWith({ name: "take-a-hike" });
     first.unmount();
-
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "take-a-hike" }),
-      listingSummary({ name: "wildflower-crew" }),
-    ]);
+    const both = ["take-a-hike", "wildflower-crew"].map((name) => listingSummary({ name }));
+    fakeListings().listListings.mockResolvedValue(both);
     renderPage();
-
     expect(queryRowLink("take-a-hike")).toBeInTheDocument();
     expect(await findRowLink("wildflower-crew")).toBeInTheDocument();
   });
@@ -348,272 +208,95 @@ describe("ListingsPage", () => {
   it("reports a status message when the list fails to load", async () => {
     fakeListings().listListings.mockResolvedValue(refusal(422, "network"));
     renderPage();
-    await waitFor(() => expect(screen.getByText("failed to load listings")).toBeInTheDocument());
+    expect(await screen.findByText("failed to load listings")).toBeInTheDocument();
   });
 
-  it("puts lifecycle buttons in the rightmost column", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "draft-one", gestures: ["delete"] }),
-      listingSummary({ name: "live-one", status: "live", gestures: ["retire"] }),
-    ]);
-    renderPage();
-    await findRowLink("draft-one");
-
-    const deleteBtn = within(rowFor("draft-one")).getByRole("button", { name: "Delete" });
-    const retireBtn = within(rowFor("live-one")).getByRole("button", { name: "Retire" });
-    expect(deleteBtn.closest("td")).toHaveClass("listings__actions");
-    expect(retireBtn.closest("td")).toHaveClass("listings__actions");
-    expect(rowFor("draft-one").querySelector("td:last-child")).toBe(deleteBtn.closest("td"));
+  it("puts lifecycle buttons in the rightmost column, retire and renew when Etsy paused us", async () => {
+    await openWith(
+      { name: "draft-one", gestures: ["delete"] },
+      { name: "paused", status: "inactive", gestures: ["retire", "renew"] },
+    );
+    const offered = (name: string) => {
+      const last = must(rowOf(name).querySelector<HTMLElement>("td:last-child"));
+      expect(last).toHaveClass("listings__actions");
+      return within(last)
+        .getAllByRole("button")
+        .map((button) => button.textContent);
+    };
+    expect(offered("draft-one")).toEqual(["Delete"]);
+    expect(offered("paused")).toEqual(["Retire", "Renew"]);
   });
 
-  it("confirms before deleting and skips when cancelled", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "draft-one", gestures: ["delete"] }),
-    ]);
-    const del = fakeListings().deleteListing.mockResolvedValue(null);
-    renderPage();
-    fireEvent.click(
-      within(await findRowLink("draft-one").then(() => rowFor("draft-one"))).getByRole("button", {
-        name: "Delete",
-      }),
-    );
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveAccessibleName("Are you sure you want to delete draft-one?");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(del).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
+  it.each([
+    [
+      "deletes a listing never pushed",
+      { status: "draft" } as const,
+      "Delete",
+      "Are you sure you want to delete draft-one?",
+      "removed now",
+    ],
+    [
+      "marks a remote draft for deletion",
+      { status: "deployed", etsy_listing_id: 1 } as const,
+      "Mark for deletion",
+      "Are you sure you want to mark draft-one for deletion?",
+      "pending-delete",
+    ],
+  ])(
+    "%s once confirmed, explaining it behind collapsed details",
+    async (_, over, name, title, details) => {
+      const del = fakeListings().deleteListing.mockResolvedValue(null);
+      await openWith({ name: "draft-one", gestures: ["delete"], ...over });
+      pressIn("draft-one", name);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveAccessibleName(title);
+      const explained = must(dialog.querySelector("details"));
+      expect(explained).not.toHaveAttribute("open");
+      fireEvent.click(within(dialog).getByText("Details"));
+      expect(explained).toHaveAttribute("open");
+      expect(dialog).toHaveTextContent(details);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(del).not.toHaveBeenCalled();
 
-  it("deletes after confirm", async () => {
-    fakeListings()
-      .listListings.mockResolvedValueOnce([
-        listingSummary({ name: "draft-one", gestures: ["delete"] }),
-      ])
-      .mockResolvedValueOnce([]);
-    const del = fakeListings().deleteListing.mockResolvedValue(null);
-    renderPage();
-    fireEvent.click(
-      within(await findRowLink("draft-one").then(() => rowFor("draft-one"))).getByRole("button", {
-        name: "Delete",
-      }),
-    );
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(del).toHaveBeenCalledWith("draft-one"));
-  });
-
-  it("labels a remote draft Mark for deletion, with collapsed details", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({
-        name: "deployed-one",
-        status: "deployed",
-        gestures: ["delete"],
-        etsy_listing_id: 4572960161,
-        printify_product_id: "6aa332559f8d2ff30103b4c9",
-      }),
-    ]);
-    renderPage();
-    fireEvent.click(
-      within(await findRowLink("deployed-one").then(() => rowFor("deployed-one"))).getByRole(
-        "button",
-        { name: "Mark for deletion" },
-      ),
-    );
-
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveAccessibleName("Are you sure you want to mark deployed-one for deletion?");
-    const details = dialog.querySelector("details");
-    expect(details).not.toBeNull();
-    expect(details).not.toHaveAttribute("open");
-    fireEvent.click(within(dialog).getByText("Details"));
-    expect(details).toHaveAttribute("open");
-    expect(dialog).toHaveTextContent("pending-delete");
-  });
-
-  it("explains a never-pushed wipe behind collapsed details", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "draft-one", gestures: ["delete"] }),
-    ]);
-    renderPage();
-    fireEvent.click(
-      within(await findRowLink("draft-one").then(() => rowFor("draft-one"))).getByRole("button", {
-        name: "Delete",
-      }),
-    );
-    const dialog = screen.getByRole("dialog");
-    const details = dialog.querySelector("details");
-    expect(details).not.toBeNull();
-    expect(details).not.toHaveAttribute("open");
-    fireEvent.click(within(dialog).getByText("Details"));
-    expect(details).toHaveAttribute("open");
-    expect(dialog).toHaveTextContent("removed now");
-  });
-
-  it("marks for deletion after confirm", async () => {
-    fakeListings()
-      .listListings.mockResolvedValueOnce([
-        listingSummary({
-          name: "deployed-one",
-          status: "deployed",
-          gestures: ["delete"],
-          etsy_listing_id: 1,
-        }),
-      ])
-      .mockResolvedValueOnce([
-        listingSummary({ name: "deployed-one", status: "pending-delete", gestures: ["cancel"] }),
-      ]);
-    const del = fakeListings().deleteListing.mockResolvedValue(
-      listingSummary({ name: "deployed-one", status: "pending-delete", gestures: ["cancel"] }),
-    );
-    renderPage();
-    fireEvent.click(
-      within(await findRowLink("deployed-one").then(() => rowFor("deployed-one"))).getByRole(
-        "button",
-        { name: "Mark for deletion" },
-      ),
-    );
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Mark for deletion" }),
-    );
-    await waitFor(() => expect(del).toHaveBeenCalledWith("deployed-one"));
-  });
+      pressIn("draft-one", name);
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
+      await waitFor(() => expect(del).toHaveBeenCalledWith("draft-one"));
+    },
+  );
 
   it("puts an undo control next to pending-delete instead of a Cancel button", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({
-        name: "deployed-one",
-        status: "pending-delete",
-        gestures: ["cancel"],
-        etsy_listing_id: 1,
-        printify_product_id: "abc",
-      }),
-    ]);
     const patch = fakeListings().patchListing.mockResolvedValue({} as ListingDetail);
-    renderPage();
-    await findRowLink("deployed-one");
-
-    expect(within(rowFor("deployed-one")).queryByRole("button", { name: "Cancel" })).toBeNull();
-    const undo = within(rowFor("deployed-one")).getByRole("button", {
-      name: "Undo mark for delete",
-    });
-    expect(within(rowFor("deployed-one")).getByText("Undo mark for delete")).toBeInTheDocument();
+    const name = "deployed-one";
+    await openWith({ name, status: "pending-delete", gestures: ["cancel"], etsy_listing_id: 1 });
+    expect(rowFor(name).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(rowFor(name).getByText("Undo mark for delete")).toBeInTheDocument();
+    const undo = rowFor(name).getByRole("button", { name: "Undo mark for delete" });
     expect(undo.closest("td")).not.toHaveClass("listings__actions");
-
     fireEvent.click(undo);
-    await waitFor(() => expect(patch).toHaveBeenCalledWith("deployed-one", { lifecycle: null }));
-  });
-
-  it("explains the status badge in a hover hint", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "draft-one", status: "draft" }),
-    ]);
-    renderPage();
-    await findRowLink("draft-one");
-    expect(
-      within(rowFor("draft-one")).getAllByText(
-        "Never applied, or edited since the last apply and not yet on Etsy",
-      ).length,
-    ).toBeGreaterThan(0);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(name, { lifecycle: null }));
   });
 
   it("retires without a confirm dialog", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "live-one", status: "live", gestures: ["retire"] }),
-    ]);
     const patch = fakeListings().patchListing.mockResolvedValue({} as ListingDetail);
-    renderPage();
-    fireEvent.click(
-      within(await findRowLink("live-one").then(() => rowFor("live-one"))).getByRole("button", {
-        name: "Retire",
-      }),
-    );
+    await openWith({ name: "live-one", status: "live", gestures: ["retire"] });
+    pressIn("live-one", "Retire");
     await waitFor(() => expect(patch).toHaveBeenCalledWith("live-one", { lifecycle: "retired" }));
   });
 
-  it("offers retire and renew when Etsy paused us", async () => {
-    fakeListings().listListings.mockResolvedValue([
-      listingSummary({ name: "paused", status: "inactive", gestures: ["retire", "renew"] }),
-    ]);
-    renderPage();
-    await findRowLink("paused");
-    expect(within(rowFor("paused")).getByRole("button", { name: "Retire" })).toBeInTheDocument();
-    expect(within(rowFor("paused")).getByRole("button", { name: "Renew" })).toBeInTheDocument();
-  });
-
   it("+ New listing opens the new-listing page straight away, with no menu", async () => {
-    fakeListings().listListings.mockResolvedValue([]);
     renderPage();
     const button = await screen.findByRole("button", { name: "+ New listing" });
     expect(button).not.toHaveAttribute("aria-haspopup");
     fireEvent.click(button);
-
     expect(await screen.findByText("new-listing page")).toBeInTheDocument();
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
-});
-
-describe("custom listings on the Listings page", () => {
-  const ROWS = [
-    listingSummary({ name: "Western Pet Portrait Tee", kind: "custom", status: "dirty" }),
-    listingSummary({ name: "Camp Coffee Tee", status: "live" }),
-    listingSummary({ name: "Metal Pet Tee", kind: "custom", status: "live" }),
-  ];
-
-  beforeEach(() => {
-    fakeListings().listListings.mockResolvedValue(ROWS);
-    serveOrders({
-      needs_you: 2,
-      orders: [
-        orderRow({ receipt: 1, listing: "Western Pet Portrait Tee", group: "needs_you" }),
-        orderRow({ receipt: 2, listing: "Western Pet Portrait Tee", group: "needs_you" }),
-        orderRow({ receipt: 3, listing: "Western Pet Portrait Tee", group: "waiting" }),
-        orderRow({ receipt: 4, listing: "Western Pet Portrait Tee", group: "waiting" }),
-        orderRow({ receipt: 5, listing: "Western Pet Portrait Tee", group: "done" }),
-      ],
-    });
-  });
-
-  it("tags custom listings Custom", async () => {
-    renderPage();
-    await findRowLink("Camp Coffee Tee");
-    expect(within(rowFor("Western Pet Portrait Tee")).getByText("Custom")).toBeInTheDocument();
-    expect(within(rowFor("Camp Coffee Tee")).queryByText("Custom")).toBeNull();
-  });
-
-  it("filters by type", async () => {
-    renderPage();
-    await findRowLink("Camp Coffee Tee");
-    expect(choiceTexts("Type")).toEqual(["Any3", "Stock1", "Custom2"]);
-
-    pickFilter("Type", "Custom");
-    expect(queryRowLink("Camp Coffee Tee")).toBeNull();
-    expect(queryRowLink("Metal Pet Tee")).toBeInTheDocument();
-    expect(screen.getByText("2 shown")).toBeInTheDocument();
-
-    pickFilter("Type", "Stock");
-    expect(queryRowLink("Metal Pet Tee")).toBeNull();
-    expect(queryRowLink("Camp Coffee Tee")).toBeInTheDocument();
-  });
-
-  it("links a custom listing's open orders, saying how many need you", async () => {
-    renderPage();
-    const link = await screen.findByRole("button", { name: "4 orders · 2 need you" });
-    expect(within(rowFor("Western Pet Portrait Tee")).getByText("2 need you")).toBeInTheDocument();
-    // No open orders, no link.
-    expect(within(rowFor("Metal Pet Tee")).queryByText(/orders/)).toBeNull();
-
-    fireEvent.click(link);
-    expect(
-      await screen.findByText("orders page ?listing=Western+Pet+Portrait+Tee"),
-    ).toBeInTheDocument();
-  });
 
   it("prefetches a listing on hover pause and cancels when the pointer leaves early", async () => {
-    const get = fakeListings().getListing.mockResolvedValue({
-      name: "Camp Coffee Tee",
-    } as ListingDetail);
-    renderPage();
-    const rowLink = await findRowLink("Camp Coffee Tee");
-
+    const get = fakeListings().getListing.mockResolvedValue({ name: "tee" } as ListingDetail);
+    await openWith({ name: "tee" });
+    const rowLink = await findRowLink("tee");
     vi.useFakeTimers();
     try {
       fireEvent.mouseEnter(rowLink);
@@ -621,12 +304,51 @@ describe("custom listings on the Listings page", () => {
       fireEvent.mouseLeave(rowLink);
       await vi.advanceTimersByTimeAsync(100);
       expect(get).not.toHaveBeenCalled();
-
       fireEvent.mouseEnter(rowLink);
       await vi.advanceTimersByTimeAsync(80);
-      expect(get).toHaveBeenCalledWith("Camp Coffee Tee");
+      expect(get).toHaveBeenCalledWith("tee");
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("custom listings on the Listings page", () => {
+  const PORTRAIT = "Western Pet Portrait Tee";
+  const COFFEE = "Camp Coffee Tee";
+  const METAL = "Metal Pet Tee";
+  const openCustom = () =>
+    openWith(
+      { name: PORTRAIT, kind: "custom", status: "dirty" },
+      { name: COFFEE, status: "live" },
+      { name: METAL, kind: "custom", status: "live" },
+    );
+
+  it("tags custom listings Custom, and filters by type", async () => {
+    await openCustom();
+    expect(rowFor(PORTRAIT).getByText("Custom")).toBeInTheDocument();
+    expect(rowFor(COFFEE).queryByText("Custom")).toBeNull();
+    expect(choiceTexts("Type")).toEqual(["Any3", "Stock1", "Custom2"]);
+    pickFilter("Type", "Custom");
+    expect(queryRowLink(COFFEE)).toBeNull();
+    expect(queryRowLink(METAL)).toBeInTheDocument();
+    expect(screen.getByText("2 shown")).toBeInTheDocument();
+    pickFilter("Type", "Stock");
+    expect(queryRowLink(METAL)).toBeNull();
+    expect(queryRowLink(COFFEE)).toBeInTheDocument();
+  });
+
+  it("links a custom listing's open orders, saying how many need you", async () => {
+    const groups = ["needs_you", "needs_you", "waiting", "waiting", "done"] as const;
+    const orders = groups.map((group, i) => orderRow({ receipt: i + 1, listing: PORTRAIT, group }));
+    serveOrders({ needs_you: 2, orders });
+    await openCustom();
+    const link = await screen.findByRole("button", { name: "4 orders · 2 need you" });
+    expect(rowFor(PORTRAIT).getByText("2 need you")).toBeInTheDocument();
+    // No open orders, no link.
+    expect(rowFor(METAL).queryByText(/orders/)).toBeNull();
+    fireEvent.click(link);
+    const landed = await screen.findByText("orders page ?listing=Western+Pet+Portrait+Tee");
+    expect(landed).toBeInTheDocument();
   });
 });

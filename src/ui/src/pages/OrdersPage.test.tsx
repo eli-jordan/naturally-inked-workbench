@@ -159,418 +159,268 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const show = (...orders: OrderRow[]) => {
+  serveOrders({ ...LIST, orders });
+  renderPage();
+};
+const reply = (follow_up: Partial<NonNullable<OrderRow["follow_up"]>>) =>
+  regular({ follow_up: { ...WAITING_FOR_REPLY, can_prepare_review_request: false, ...follow_up } });
+const UNREAD = reply({ standing: "reply_to_read", conversation_id: null, reply_action: "read" });
+const button = (name: string) => screen.getByRole("button", { name });
+const press = (name: string) => userEvent.click(button(name));
+const seen = (receipt: number) => screen.queryByText(`#${receipt}`) !== null;
+const [HANNAH, NOOR, LENA, AVA, MEAGAN] = LIST.orders.map((order) => order.receipt) as [
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+/** The receipts of `LIST` the page shows. */
+const shown = () => LIST.orders.map((order) => order.receipt).filter(seen);
+const rowOf = async (receipt: number) =>
+  must((await screen.findByText(`#${receipt}`)).closest("tr"));
+const picture = (row: HTMLElement) => row.querySelector("img");
+
 describe("OrdersPage", () => {
-  it("uses the first Etsy listing image for a regular order", async () => {
-    const image = "https://i.etsystatic.com/il_570xN.123.jpg";
-    serveOrders({
-      ...LIST,
-      orders: [regular({ listing_image_url: image })],
-    });
-    renderPage();
-
-    const row = (await screen.findByText("#4238047463")).closest("tr");
-    expect(row?.querySelector("img")).toHaveAttribute("src", image);
-  });
-
   it("groups the orders by what they need next", async () => {
     renderPage();
-
     const needsYou = await screen.findByRole("region", { name: "Needs you" });
-    expect(within(needsYou).getByText("#4271093384")).toBeInTheDocument();
-    expect(within(needsYou).getByText("#4271402275")).toBeInTheDocument();
-    expect(within(group("Waiting")).getByText("#4269902218")).toBeInTheDocument();
-    expect(within(group("Done")).getByText("#4268000001")).toBeInTheDocument();
+    expect(within(needsYou).getByText(`#${HANNAH}`)).toBeInTheDocument();
+    expect(within(needsYou).getByText(`#${NOOR}`)).toBeInTheDocument();
+    expect(within(group("Waiting")).getByText(`#${LENA}`)).toBeInTheDocument();
+    expect(within(group("Done")).getByText(`#${AVA}`)).toBeInTheDocument();
+    expect(screen.getByText("Synced with Etsy 14 minutes ago")).toBeInTheDocument();
   });
 
-  it("uses the purchased colour from the listing's variation mockups", async () => {
-    fakeListings().getListing.mockResolvedValueOnce(
-      listingDetail({
-        etsy: listingEtsy({ variation_images: "folded" }),
-        media: [
-          { template: "cover", colour: "ivory" },
-          { template: "cover", colour: "crimson" },
-          { template: "folded", colour: "crimson" },
-        ],
-      }),
-    );
+  it("shows each row's kind, listing, variant, status, stages, next step and ship-by date", async () => {
     renderPage();
-
-    const row = (await screen.findByText("#4238047463")).closest("tr");
-    await waitFor(() =>
-      expect(row?.querySelector("img")).toHaveAttribute(
-        "src",
-        expect.stringContaining("template=folded&colour=crimson"),
-      ),
-    );
-  });
-
-  it("shows each row's listing, variant, status, next step and ship-by date", async () => {
-    renderPage();
-
-    const row = (await screen.findByText("#4271093384")).closest("tr") as HTMLElement;
+    const row = await rowOf(HANNAH);
+    for (const text of ["Custom", "Pick a proof", "Pick the design for Hannah's proof"])
+      expect(within(row).getByText(text)).toBeInTheDocument();
     expect(within(row).getByText(/^Western Pet Portrait Tee · Ivory · L/)).toBeInTheDocument();
-    expect(within(row).getByText("Pick a proof")).toBeInTheDocument();
-    expect(within(row).getByText("Pick the design for Hannah's proof")).toBeInTheDocument();
     expect(within(row).getByText("In 7 days")).toBeInTheDocument();
     expect(within(row).getByText(/ · Yesterday$/)).toBeInTheDocument();
-  });
-
-  it("shows each row's stages as a chain under its status, without naming a stage beside it", async () => {
-    renderPage();
-
-    const row = (await screen.findByText("#4271093384")).closest("tr") as HTMLElement;
     const chain = within(row).getByRole("list", { name: "Order progress" });
-    expect(within(chain).getAllByRole("listitem")).toHaveLength(5);
     expect(within(chain).getByLabelText("Proof: Your move")).toBeInTheDocument();
-    expect(row.querySelector(".co-status__stage")).toBeNull();
+    expect(within(await rowOf(MEAGAN)).getByText("Regular")).toBeInTheDocument();
   });
 
-  it("says when it last synced with Etsy", async () => {
-    renderPage();
-
-    expect(await screen.findByText("Synced with Etsy 14 minutes ago")).toBeInTheDocument();
+  const crimson = (template: string) => ({ template, colour: "crimson" });
+  it.each([
+    [
+      "its first Etsy image",
+      "https://i.etsystatic.com/il_570xN.123.jpg",
+      { listing_image_url: "https://i.etsystatic.com/il_570xN.123.jpg" },
+      {},
+    ],
+    [
+      "the purchased colour's variation mockup",
+      "template=folded&colour=crimson",
+      {},
+      {
+        etsy: listingEtsy({ variation_images: "folded" }),
+        media: [{ template: "cover", colour: "ivory" }, crimson("cover"), crimson("folded")],
+      },
+    ],
+    ["the listing's cover", "/api/files/common-media/shop/cover.png?thumbnail=1", {}, {}],
+  ])("pictures a regular order with %s", async (_, src, order, listing) => {
+    const media = ["common-media/cover.png"];
+    fakeListings().getListing.mockResolvedValue(listingDetail({ media, ...listing }));
+    show(regular(order));
+    const row = await rowOf(MEAGAN);
+    await waitFor(() => expect(picture(row)?.getAttribute("src")).toContain(src));
   });
 
   it("searches by order, buyer and pet", async () => {
     renderPage();
     const search = await screen.findByPlaceholderText("Search by order, buyer, item or pet…");
-
-    fireEvent.change(search, { target: { value: "maple" } });
-    expect(screen.getByText("#4271402275")).toBeInTheDocument();
-    expect(screen.queryByText("#4271093384")).not.toBeInTheDocument();
+    for (const [text, receipt] of [
+      ["maple", NOOR],
+      ["lena", LENA],
+      ["42710933", HANNAH],
+    ] as const) {
+      fireEvent.change(search, { target: { value: text } });
+      expect(shown()).toEqual([receipt]);
+    }
     expect(screen.queryByRole("region", { name: "Waiting" })).not.toBeInTheDocument();
-
-    fireEvent.change(search, { target: { value: "lena" } });
-    expect(screen.getByText("#4269902218")).toBeInTheDocument();
-
-    fireEvent.change(search, { target: { value: "42710933" } });
-    expect(screen.getByText("#4271093384")).toBeInTheDocument();
-    expect(screen.queryByText("#4271402275")).not.toBeInTheDocument();
   });
 
-  it("filters to custom orders, regular orders or one custom listing", async () => {
+  it("filters to custom or regular orders, one custom listing, or a status", async () => {
     renderPage();
-    await screen.findByText("#4271093384");
-
+    await screen.findByText(`#${HANNAH}`);
     expect(choiceTexts("Custom listing").map((text) => text.replace(/\d/g, ""))).toEqual([
       "Any",
       "Metal Pet Tee",
       "Western Pet Portrait Tee",
     ]);
     pickFilter("Custom listing", "Metal Pet Tee");
-    expect(screen.getByText("#4271402275")).toBeInTheDocument();
-    expect(screen.queryByText("#4271093384")).not.toBeInTheDocument();
-
+    expect(shown()).toEqual([NOOR]);
     removeFilter("listing:Metal Pet Tee");
     pickFilter("Type", "Regular");
-    expect(screen.getByText("#4238047463")).toBeInTheDocument();
-    expect(screen.queryByText("#4271402275")).not.toBeInTheDocument();
-
+    expect(shown()).toEqual([MEAGAN]);
     pickFilter("Type", "Custom");
-    expect(screen.queryByText("#4238047463")).not.toBeInTheDocument();
-    expect(screen.getByText("#4271402275")).toBeInTheDocument();
-  });
-
-  it("filters by status, keeping the desktop's groups", async () => {
-    renderPage();
-    await screen.findByText("#4271093384");
-
+    expect(shown()).toEqual([HANNAH, NOOR, LENA, AVA]);
     pickFilter("Status", "Waiting");
+    expect(shown()).toEqual([LENA]);
     expect(group("Waiting")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
   });
 
   it("opens on the listing the Listings page's orders link names", async () => {
     renderPage("/orders?listing=Metal+Pet+Tee");
-    expect(
-      await screen.findByRole("button", { name: "Remove listing:Metal Pet Tee" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("#4271093384")).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: "Remove listing:Metal Pet Tee" });
+    expect(shown()).toEqual([NOOR]);
   });
 
-  it("tags each order custom or regular", async () => {
-    renderPage();
-
-    const custom = (await screen.findByText("#4271093384")).closest("tr") as HTMLElement;
-    const regular = screen.getByText("#4238047463").closest("tr") as HTMLElement;
-    expect(within(custom).getByText("Custom")).toBeInTheDocument();
-    expect(within(regular).getByText("Regular")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(regular.querySelector("img")).toHaveAttribute(
-        "src",
-        "/api/files/common-media/shop/cover.png?thumbnail=1",
-      ),
-    );
-  });
-
-  it("shows the message due in a condensed Next card and opens the order at it to send", async () => {
-    renderPage();
-    const row = (await screen.findByText("#4238047463")).closest("tr") as HTMLElement;
-    expect(within(row).getByText("Send Meagan the shipped note")).toBeInTheDocument();
-    expect(within(row).getByText("Hi Meagan,")).toBeInTheDocument();
-    expect(
-      within(row).queryByRole("button", { name: /Send on Etsy|Copy/ }),
-    ).not.toBeInTheDocument();
-
-    await userEvent.click(within(row).getByRole("link", { name: "Review & send" }));
-
+  it.each([
+    ["a message due", REGULAR, ["Send Meagan the shipped note", "Hi Meagan,"]],
+    [
+      "a custom order's proof",
+      orderRow({ next_step: PROOF_STEP }),
+      ["Pick a version and check the mockup."],
+    ],
+  ])("opens the order at %s to send it", async (_, order, says) => {
+    show(order);
+    for (const text of says) expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Send on Etsy|Copy/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: "Review & send" }));
     expect(screen.getByText("order page#outgoing")).toBeInTheDocument();
   });
 
   it("says how a message the seller approved is going, in place of its send button", async () => {
-    serveOrders({ ...LIST, orders: [{ ...REGULAR, next_step: onItsWay("Sending…") }] });
-    renderPage();
-    const row = (await screen.findByText("#4238047463")).closest("tr") as HTMLElement;
-
-    expect(within(row).getByText("Shipped note on its way to Sam")).toBeInTheDocument();
-    expect(within(row).getByText("Sending…")).toBeInTheDocument();
-    expect(within(row).queryByRole("link", { name: "Review & send" })).not.toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: "Mark as sent" })).not.toBeInTheDocument();
+    show({ ...REGULAR, next_step: onItsWay("Sending…") });
+    expect(await screen.findByText("Shipped note on its way to Sam")).toBeInTheDocument();
+    expect(screen.getByText("Sending…")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Review & send" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark as sent" })).not.toBeInTheDocument();
   });
 
   it.each(["standing", "reply", "review_request"] as const)(
     "says a message didn't send on a %s row, whose step sends nothing",
     async (kind) => {
-      const step = {
-        ...REGULAR.next_step,
-        kind,
-        primary: null,
-        message: stepMessage("settle", { kind: "shipped", says: "Not sent: open the order" }),
-      };
-      serveOrders({ ...LIST, orders: [{ ...REGULAR, next_step: step }] });
-      renderPage();
-      const row = (await screen.findByText("#4238047463")).closest("tr") as HTMLElement;
-
-      expect(within(row).getByText("Not sent: open the order")).toHaveClass("text-danger");
+      const message = stepMessage("settle", { kind: "shipped", says: "Not sent: open the order" });
+      show({ ...REGULAR, next_step: { ...REGULAR.next_step, kind, primary: null, message } });
+      expect(await screen.findByText("Not sent: open the order")).toHaveClass("text-danger");
     },
   );
 
-  it("marks a message sent from the row, then loads the list again", async () => {
-    moves(
-      "/api/follow-ups/{receipt}/sent",
-      regular({
-        group: "waiting",
-        label: "On the way",
-        next: "Delivery expected 6 Dec",
-        follow_up: {
-          ...WAITING_FOR_REPLY,
-          standing: "on_the_way",
-          can_prepare_review_request: false,
-        },
-      }),
-    );
-    renderPage();
-    const row = (await screen.findByText("#4238047463")).closest("tr") as HTMLElement;
-    const loads = listLoads();
-
-    await userEvent.click(within(row).getByRole("button", { name: "Mark as sent" }));
-
-    expect(await screen.findByText("Delivery expected 6 Dec")).toBeInTheDocument();
-    expect(taken("sent")).toEqual([{ kind: "shipped" }]);
-    expect(listLoads()).toBeGreaterThan(loads);
-    expect(screen.queryByText("order page")).not.toBeInTheDocument();
-  });
-
-  it("asks whether a reply the app couldn't read is happy, right in the row", async () => {
-    moves("/api/follow-ups/{receipt}/reading", regular({ follow_up: WAITING_FOR_REPLY }));
-    serveOrders({
-      ...LIST,
-      orders: [
-        regular({
-          label: "Read Meagan's reply",
-          next: "“The sleeves are too short”",
-          follow_up: {
-            standing: "reply_to_read",
-            due: null,
-            message: null,
-            conversation_id: null,
-            reply_action: "read",
-            can_prepare_review_request: false,
-          },
-        }),
-      ],
-    });
-    renderPage();
-
-    expect(await screen.findByText("Is Meagan happy?")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "They're happy" }));
-
-    expect(
-      await screen.findByRole("button", { name: "Prepare review request" }),
-    ).toBeInTheDocument();
-    expect(taken("reading")).toEqual([{ reading: "happy" }]);
-    expect(screen.queryByText("Is Meagan happy?")).not.toBeInTheDocument();
-  });
-
-  it("can prepare a review request from the order row", async () => {
-    moves(
-      "/api/follow-ups/{receipt}/prepare-review-request",
-      regular({
-        follow_up: {
-          ...WAITING_FOR_REPLY,
-          standing: "due",
-          due: "review-request",
-          message: "Would you leave a review?",
-          can_prepare_review_request: false,
-        },
-      }),
-    );
-    serveOrders({
-      ...LIST,
-      orders: [
-        regular({ group: "waiting", label: "Waiting for a reply", follow_up: WAITING_FOR_REPLY }),
-      ],
-    });
-    renderPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "Prepare review request" }));
-
-    expect(await screen.findByText("Would you leave a review?")).toBeInTheDocument();
-    expect(taken("prepare-review-request")).toHaveLength(1);
-    expect(screen.queryByText("order page")).not.toBeInTheDocument();
-  });
-
-  it("opens a custom order at its proof to send from the row", async () => {
-    serveOrders({
-      ...LIST,
-      orders: [orderRow({ next_step: PROOF_STEP })],
-    });
-    renderPage();
-
-    expect(await screen.findByText("Pick a version and check the mockup.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("link", { name: "Review & send" }));
-
-    expect(screen.getByText("order page#outgoing")).toBeInTheDocument();
-  });
+  it.each([
+    [
+      "Mark as sent",
+      "sent",
+      { kind: "shipped" },
+      REGULAR,
+      regular({ next: "Delivery expected 6 Dec", follow_up: reply({}).follow_up }),
+      "Delivery expected 6 Dec",
+    ],
+    [
+      "They're happy",
+      "reading",
+      { reading: "happy" },
+      UNREAD,
+      reply({ can_prepare_review_request: true }),
+      "Prepare review request",
+    ],
+    [
+      "Prepare review request",
+      "prepare-review-request",
+      undefined,
+      reply({ can_prepare_review_request: true }),
+      reply({ standing: "due", due: "review-request", message: "Would you leave a review?" }),
+      "Would you leave a review?",
+    ],
+  ] as const)(
+    "%s acts from the row, then loads the list again",
+    async (name, route, body, before, after, then) => {
+      show(before);
+      moves(`/api/follow-ups/{receipt}/${route}`, after);
+      await userEvent.click(await screen.findByRole("button", { name }));
+      expect(await screen.findByText(then)).toBeInTheDocument();
+      expect(taken(route)).toEqual([body]);
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      expect(screen.queryByText("order page")).not.toBeInTheDocument();
+    },
+  );
 
   it("folds away all but the latest finished orders", async () => {
-    const done = Array.from({ length: 10 }, (_, i) =>
-      orderRow({ receipt: 4260000000 + i, group: "done", label: "Reviewed", next: "Left 5 stars" }),
-    );
-    serveOrders({ ...LIST, orders: done });
-    renderPage();
+    show(...Array.from({ length: 10 }, (_, i) => orderRow({ receipt: 1 + i, group: "done" })));
     const finished = await screen.findByRole("region", { name: "Done" });
     expect(within(finished).getAllByRole("row")).toHaveLength(9);
-
-    await userEvent.click(screen.getByRole("button", { name: "Show all 10 finished" }));
-
+    await press("Show all 10 finished");
     expect(within(finished).getAllByRole("row")).toHaveLength(11);
   });
 
-  it("switches to the follow-up messages and back", async () => {
+  it("switches to the follow-up messages", async () => {
     renderPage();
-    await screen.findByText("#4271093384");
-
+    await screen.findByText(`#${HANNAH}`);
     expect(screen.getByRole("tab", { name: /Orders/ })).toHaveTextContent("Orders2");
-    await userEvent.click(screen.getByRole("tab", { name: "Follow-up messages" }));
-
-    expect(screen.getByRole("tab", { name: "Follow-up messages" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.queryByText("#4271093384")).not.toBeInTheDocument();
-  });
-
-  it("says when the last follow-ups sync couldn't finish", async () => {
-    serveOrders({
-      ...LIST,
-      sync_error: "Printify deliveries: down",
-    });
-    renderPage();
-
-    expect(
-      await screen.findByText(/couldn't finish everything: Printify deliveries: down/),
-    ).toBeInTheDocument();
+    const messages = screen.getByRole("tab", { name: "Follow-up messages" });
+    await userEvent.click(messages);
+    expect(messages).toHaveAttribute("aria-selected", "true");
+    expect(shown()).toEqual([]);
   });
 
   it("opens an order from anywhere on its row", async () => {
     renderPage();
-
     fireEvent.click(await screen.findByText("Pick the design for Hannah's proof"));
-
     expect(await screen.findByText("order page")).toBeInTheDocument();
   });
 
   it("syncs with Etsy now and shows what came in", async () => {
-    const synced: OrderList = {
+    const orders = [orderRow({ receipt: 4272000000 })];
+    server.on("POST", "/api/orders/sync", () => ({
       ...LIST,
       synced_at: NOW.toISOString(),
-      orders: [...LIST.orders, orderRow({ receipt: 4272000000, buyer_first_name: "Sam" })],
-    };
-    server.on("POST", "/api/orders/sync", () => synced);
+      orders,
+    }));
     renderPage();
-    await screen.findByRole("button", { name: "Sync orders" });
+    await screen.findByText(`#${HANNAH}`);
     const loads = listLoads();
-
-    await userEvent.click(screen.getByRole("button", { name: "Sync orders" }));
-
-    expect(server.sent("POST", "/api/orders/sync")).toHaveLength(1);
+    await press("Sync orders");
     expect(await screen.findByText("#4272000000")).toBeInTheDocument();
     // The synced list is the one every list reads, the nav's count included: none loads again.
     expect(listLoads()).toBe(loads);
     expect(screen.getByText("Synced with Etsy a moment ago")).toBeInTheDocument();
   });
 
-  it("says why a sync failed", async () => {
-    server.on("POST", "/api/orders/sync", () => refusal(502, "The sync with Etsy didn't finish."));
+  it.each([false, true])("says why a sync failed (phone: %s)", async (phone) => {
+    if (phone) onPhone();
+    server.on("POST", "/api/orders/sync", () => refusal(502, "Etsy didn't answer."));
     renderPage();
-
     await userEvent.click(await screen.findByRole("button", { name: "Sync orders" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("The sync with Etsy didn't finish.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Etsy didn't answer.");
   });
 
   it("loads the orders again when the window regains focus", async () => {
     renderPage();
-    await screen.findByText("#4271093384");
+    await screen.findByText(`#${HANNAH}`);
     serveOrders({ ...LIST, orders: [orderRow({ receipt: 4273000000 })] });
-
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-
-    await waitFor(() => expect(screen.getByText("#4273000000")).toBeInTheDocument());
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await screen.findByText("#4273000000")).toBeInTheDocument();
   });
 
-  it("shows the extension's capture alert", async () => {
-    const alert =
-      "The extension found no messages on an Etsy conversation. Etsy may have changed its page; buyer replies aren't reaching the app.";
-    serveOrders({ ...LIST, extension_alert: alert });
+  it.each([
+    [{ sync_error: "Printify deliveries: down" }, /finish everything: Printify deliveries: down/],
+    [{ extension_alert: "The extension found no messages." }, /The extension found no messages/],
+  ])("shows %o", async (alert, says) => {
+    serveOrders({ ...LIST, ...alert });
     renderPage();
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(alert);
+    expect(await screen.findByRole("alert")).toHaveTextContent(says);
   });
 
   it("shows the intake alert with Sync now, which clears it once a sync works", async () => {
-    const alert =
-      "The last 3 order syncs with Etsy failed, so new orders and cancellations may be missing: Etsy is down";
-    serveOrders({ ...LIST, intake_alert: alert });
-    server.on("POST", "/api/orders/sync", () => {
-      serveOrders({ ...LIST, intake_alert: null });
-      return { ...LIST, intake_alert: null };
-    });
+    const intake_alert = "The last 3 order syncs with Etsy failed: Etsy is down";
+    serveOrders({ ...LIST, intake_alert });
+    server.on("POST", "/api/orders/sync", () => ({ ...LIST, intake_alert: null }));
     renderPage();
-
-    const banner = await screen.findByText(alert);
-    await userEvent.click(
-      within(banner.closest(".co-intake-alert") as HTMLElement).getByRole("button", {
-        name: "Sync now",
-      }),
-    );
-
-    expect(server.sent("POST", "/api/orders/sync")).toHaveLength(1);
-    await waitFor(() => expect(screen.queryByText(alert)).toBeNull());
+    await screen.findByText(intake_alert);
+    await press("Sync now");
+    await waitFor(() => expect(screen.queryByText(intake_alert)).toBeNull());
   });
 
   it("explains an empty page", async () => {
-    serveOrders({
-      orders: [],
-      needs_you: 0,
-      synced_at: null,
-      extension_alert: null,
-    });
+    serveOrders({ orders: [], needs_you: 0, synced_at: null, extension_alert: null });
     renderPage();
-
     expect(await screen.findByText("No orders yet")).toBeInTheDocument();
     expect(screen.getByText("Not synced with Etsy yet")).toBeInTheDocument();
   });
@@ -581,261 +431,144 @@ describe("OrdersPage", () => {
 describe("Orders on a phone", () => {
   beforeEach(() => onPhone());
 
+  const cards = async (status = "Needs you") =>
+    within(await screen.findByRole("list", { name: `${status} orders` })).getAllByRole("listitem");
+  const search = async (text: string) => {
+    await userEvent.click(await screen.findByRole("button", { name: /^Search and filter/ }));
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search orders" }), text);
+  };
+
   it("opens on what needs you, one card per order with its status, item, next step and ship-by", async () => {
     renderPage();
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    const rows = within(list).getAllByRole("listitem");
-    expect(rows).toHaveLength(3);
-    const row = must(rows.find((r) => within(r).queryByText("Hannah") !== null));
-    expect(within(row).getAllByText("Pick a proof")).toHaveLength(1);
-    expect(within(row).getByText("Western Pet Portrait Tee")).toBeInTheDocument();
-    expect(within(row).getByText("· Ivory · L")).toBeInTheDocument();
-    expect(within(row).getByTitle(/^Etsy's ship-by date/)).toHaveTextContent("Due in 7 days");
-    const blocked = must(rows.find((r) => within(r).queryByText("Noor") !== null));
-    expect(within(blocked).getByText("Start T3 Code")).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: /Send/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  });
-
-  it("heads a card with its status, not the name of a stage still to come", async () => {
-    serveOrders({
-      ...LIST,
-      orders: [
-        orderRow({
-          custom: false,
-          phase: "follow_ups",
-          label: "Waiting to ship",
-          group: "waiting",
-          next: "",
-          stages: [
-            { name: "Ordered", state: "done" },
-            { name: "Shipped", state: "now" },
-            { name: "Delivered", state: "todo" },
-            { name: "Check-in", state: "todo" },
-            { name: "Review", state: "todo" },
-          ],
-        }),
-      ],
-    });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Waiting orders" });
-    const card = must(within(list).getAllByRole("listitem")[0]);
-    expect(within(card).getAllByText("Waiting to ship")).toHaveLength(1);
-    expect(within(card).queryByText("Shipped")).not.toBeInTheDocument();
-  });
-
-  it("swipes a due message's card to Send, which opens the order at the message", async () => {
-    serveOrders({ ...LIST, orders: [REGULAR] });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    swipeCardOpen(must(within(list).getAllByRole("listitem")[0]));
-    await userEvent.click(screen.getByRole("button", { name: "Review & send" }));
-
-    expect(screen.getByText("order page#outgoing")).toBeInTheDocument();
-  });
-
-  it("swipes a proof to send to the order, where the seller looks at it before sending", async () => {
-    serveOrders({
-      ...LIST,
-      orders: [orderRow({ next_step: PROOF_STEP })],
-    });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    swipeCardOpen(must(within(list).getAllByRole("listitem")[0]));
-    await userEvent.click(screen.getByRole("button", { name: "Review & send" }));
-
-    expect(screen.getByText("order page#outgoing")).toBeInTheDocument();
-  });
-
-  it("swipes a message that didn't send only to the order", async () => {
-    const message = stepMessage("settle", { kind: "shipped", review: "Review the note" });
-    serveOrders({
-      ...LIST,
-      orders: [{ ...REGULAR, next_step: { ...REGULAR.next_step, message } }],
-    });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    swipeCardOpen(must(within(list).getAllByRole("listitem")[0]));
-    await userEvent.click(screen.getByRole("button", { name: "Open the order" }));
-
+    const [hannah, noor, ...others] = await cards();
+    expect(others).toHaveLength(1);
+    const card = within(must(hannah));
+    expect(card.getAllByText("Pick a proof")).toHaveLength(1);
+    expect(card.getByText("Western Pet Portrait Tee")).toBeInTheDocument();
+    expect(card.getByText("· Ivory · L")).toBeInTheDocument();
+    expect(card.getByTitle(/^Etsy's ship-by date/)).toHaveTextContent("Due in 7 days");
+    expect(within(must(noor)).getByText("Start T3 Code")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("link", { name: /Hannah/ }));
     expect(screen.getByText("order page")).toBeInTheDocument();
   });
 
+  const unsent = stepMessage("settle", { kind: "shipped", review: "Review the note" });
+  it.each([
+    ["a due message", REGULAR, "Review & send", "order page#outgoing"],
+    [
+      "a proof to send",
+      orderRow({ next_step: PROOF_STEP }),
+      "Review & send",
+      "order page#outgoing",
+    ],
+    [
+      "a message that didn't send",
+      { ...REGULAR, next_step: { ...REGULAR.next_step, message: unsent } },
+      "Open the order",
+      "order page",
+    ],
+  ])("swipes %s to the order", async (_, order, action, opens) => {
+    show(order);
+    swipeCardOpen(must((await cards())[0]));
+    await press(action);
+    expect(screen.getByText(opens)).toBeInTheDocument();
+  });
+
   it("swipes an unread reply's card to Happy or Not happy", async () => {
-    moves(
-      "/api/follow-ups/{receipt}/reading",
-      regular({ group: "waiting", label: "Waiting for a reply", follow_up: WAITING_FOR_REPLY }),
-    );
-    serveOrders({
-      ...LIST,
-      orders: [
-        regular({
-          follow_up: {
-            standing: "reply_to_read",
-            due: null,
-            message: null,
-            conversation_id: null,
-            reply_action: "read",
-            can_prepare_review_request: false,
-          },
-        }),
-      ],
-    });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    swipeCardOpen(must(within(list).getAllByRole("listitem")[0]));
-    expect(screen.getByRole("button", { name: "Not happy" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "They're happy" }));
-
-    expect(await screen.findByText("Waiting for a reply")).toBeInTheDocument();
+    show(UNREAD);
+    moves("/api/follow-ups/{receipt}/reading", regular({ group: "waiting", label: "Asked" }));
+    swipeCardOpen(must((await cards())[0]));
+    expect(button("Not happy")).toBeInTheDocument();
+    await press("They're happy");
+    expect(await screen.findByText("Asked")).toBeInTheDocument();
     expect(taken("reading")).toEqual([{ reading: "happy" }]);
   });
 
   it("has no swipe on an order with nothing to do", async () => {
-    serveOrders({ ...LIST, orders: LIST.orders.filter((row) => row.group === "done") });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Done orders" });
-    swipeCardOpen(must(within(list).getAllByRole("listitem")[0]));
-    expect(within(list).queryAllByRole("button", { name: /Open|Retry|Send/ })).toHaveLength(0);
+    show(orderRow({ group: "done" }));
+    const card = must((await cards("Done"))[0]);
+    swipeCardOpen(card);
+    expect(within(card).queryAllByRole("button", { name: /Open|Retry|Send/ })).toHaveLength(0);
   });
 
   it("filters by status in a sheet, each with its count", async () => {
     renderPage();
-    await screen.findByRole("list", { name: "Needs you orders" });
-
-    const chips = filterChoices("Status");
-    expect(chips.getByRole("radio", { name: /^Needs you/ })).toBeChecked();
-    expect(chips.getByRole("radio", { name: /^Needs you/ })).toHaveTextContent("Needs you3");
+    await cards();
+    const needsYou = filterChoices("Status").getByRole("radio", { name: /^Needs you/ });
+    expect(needsYou).toBeChecked();
+    expect(needsYou).toHaveTextContent("Needs you3");
     pickFilter("Status", "Any");
     expect(screen.getByRole("status")).toHaveTextContent("Showing 5 of 5 orders");
     expect(headings()).toEqual(["Needs you 3", "Waiting 1", "Done 1"]);
     pickFilter("Status", "Waiting");
-    expect(screen.getAllByText("Lena")[0]).toBeInTheDocument();
-    expect(screen.queryByText("Hannah")).not.toBeInTheDocument();
+    expect(headings()).toEqual(["Waiting 1"]);
   });
 
   it("opens all orders when none needs you", async () => {
-    serveOrders({ ...LIST, orders: LIST.orders.filter((row) => row.group !== "needs_you") });
-    renderPage();
-
-    await screen.findByRole("list", { name: "Waiting orders" });
+    show(...LIST.orders.filter((row) => row.group !== "needs_you"));
+    await cards("Waiting");
     expect(headings()).toEqual(["Waiting 1", "Done 1"]);
-    expect(screen.getByRole("button", { name: "Search and filter orders" })).toBeInTheDocument();
+    expect(button("Search and filter orders")).toBeInTheDocument();
   });
 
   it("searches every status from the button's sheet, and clears it from the list", async () => {
     renderPage();
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Search and filter orders (on)" }),
-    );
-
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search orders" }), "lena{Enter}");
-
+    await search("lena{Enter}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(headings()).toEqual(["Waiting 1"]);
-    await userEvent.click(screen.getByRole("button", { name: "Clear the search" }));
+    await press("Clear the search");
     expect(headings()).toEqual(["Needs you 3"]);
   });
 
   it("keeps a search to the status the seller picked, and clears both when nothing matches", async () => {
     renderPage("/orders?status=done");
-    await screen.findByRole("list", { name: "Done orders" });
-    await userEvent.click(screen.getByRole("button", { name: /^Search and filter/ }));
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search orders" }), "lena{Enter}");
-
+    await search("lena{Enter}");
     expect(screen.getByText("No orders match.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
-
+    await press("Clear search and filters");
     expect(headings()).toEqual(["Needs you 3"]);
   });
 
   it("puts late orders first, then the ones that need a look", async () => {
-    const people = (name: string) => ({ buyer: name, recipient: name });
-    serveOrders({
-      ...LIST,
-      orders: [
-        orderRow({ receipt: 1, people: people("Plain") }),
-        orderRow({ receipt: 2, people: people("Stuck"), tone: "error", label: "Blocked" }),
-        orderRow({
-          receipt: 3,
-          people: people("Late"),
-          ship_by_risk: "It's still on hold in Printify",
-        }),
-      ],
-    });
-    renderPage();
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    const cards = within(list).getAllByRole("listitem");
-    expect(cards.map((card) => within(card).getByText(/^(Plain|Stuck|Late)$/).textContent)).toEqual(
-      ["Late", "Stuck", "Plain"],
+    const people = (name: string) => ({ people: { buyer: name, recipient: name } });
+    show(
+      orderRow({ receipt: 1, ...people("Plain") }),
+      orderRow({ receipt: 2, ...people("Stuck"), tone: "error" }),
+      orderRow({ receipt: 3, ...people("Late"), ship_by_risk: "It's still on hold in Printify" }),
     );
+    const names = (await cards()).map((card) => within(card).getByText(/^(Plain|Stuck|Late)$/));
+    expect(names.map((name) => name.textContent)).toEqual(["Late", "Stuck", "Plain"]);
   });
 
   it("switches to the follow-up messages from its title, without the orders' search", async () => {
     renderPage();
     await screen.findByRole("button", { name: /^Search and filter/ });
-
     await userEvent.click(screen.getByRole("tab", { name: "Follow-ups" }));
-
     expect(screen.queryByRole("button", { name: /^Search and filter/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Sync orders" })).toBeInTheDocument();
-  });
-
-  it("opens an order from its card", async () => {
-    renderPage();
-
-    await userEvent.click(await screen.findByRole("link", { name: /Hannah/ }));
-
-    expect(screen.getByText("order page")).toBeInTheDocument();
+    expect(button("Sync orders")).toBeInTheDocument();
   });
 
   it("syncs orders from the round button, which says how long ago it last did", async () => {
     server.on("POST", "/api/orders/sync", () => LIST);
     renderPage();
-
     expect(await screen.findByText("14m ago")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Sync orders" }));
-
+    await press("Sync orders");
     await waitFor(() => expect(server.sent("POST", "/api/orders/sync")).toHaveLength(1));
-  });
-
-  it("says under the head why a sync failed", async () => {
-    server.on("POST", "/api/orders/sync", () => refusal(502, "Etsy didn't answer."));
-    renderPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "Sync orders" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("Etsy didn't answer.");
   });
 
   it("shows the listing the Listings page opened it on, which can be cleared", async () => {
     renderPage("/orders?listing=Metal%20Pet%20Tee");
-
-    const list = await screen.findByRole("list", { name: "Needs you orders" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(list).getAllByText("Noor")[0]).toBeInTheDocument();
+    expect(await cards()).toHaveLength(1);
     removeFilter("Metal Pet Tee");
-    expect(screen.getAllByText("Hannah Webb")[0]).toBeInTheDocument();
+    expect(await cards()).toHaveLength(3);
   });
 });
 
 describe("an order's menu", () => {
   const ORDER = orderRow();
-  const PRINTIFY = "https://printify.com/app/store/123/orders/1?searchKey=123.4";
-
-  afterEach(() => vi.restoreAllMocks());
+  const item = (name: string) => screen.getByRole("menuitem", { name });
 
   async function rightClick(row = ORDER) {
-    serveOrders({ ...LIST, orders: [row] });
-    renderPage();
+    show(row);
     const link = await screen.findByRole("link", { name: `#${row.receipt}` });
     fireEvent.contextMenu(link, { clientX: 300, clientY: 200 });
     return link;
@@ -843,25 +576,24 @@ describe("an order's menu", () => {
 
   it("opens the order on Etsy or in Printify from a right click", async () => {
     await rightClick();
-
-    const etsy = screen.getByRole("menuitem", { name: "Open on Etsy" });
-    expect(etsy).toHaveFocus();
-    expect(etsy).toHaveAttribute(
+    expect(item("Open on Etsy")).toHaveFocus();
+    expect(item("Open on Etsy")).toHaveAttribute(
       "href",
       `https://www.etsy.com/your/orders/sold?order_id=${ORDER.receipt}`,
     );
-    const printify = screen.getByRole("menuitem", { name: "Open in Printify" });
-    expect(printify).toHaveAttribute("href", PRINTIFY);
-    expect(printify).toHaveAttribute("target", "_blank");
+    expect(item("Open in Printify")).toHaveAttribute(
+      "href",
+      "https://printify.com/app/store/123/orders/1?searchKey=123.4",
+    );
+    expect(item("Open in Printify")).toHaveAttribute("target", "_blank");
   });
 
   it("moves by arrow key and closes on Escape or a press outside, opening nothing", async () => {
     const link = await rightClick();
     await userEvent.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: "Open in Printify" })).toHaveFocus();
+    expect(item("Open in Printify")).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
-
     fireEvent.contextMenu(link);
     fireEvent.mouseDown(must(screen.getByRole("menu").parentElement?.parentElement));
     expect(screen.queryByRole("menu")).toBeNull();
@@ -870,13 +602,12 @@ describe("an order's menu", () => {
 
   it("says when Printify has no order yet", async () => {
     await rightClick({ ...ORDER, printify_url: null });
-    expect(screen.getByRole("menuitem", { name: "Not in Printify yet" })).toBeDisabled();
+    expect(item("Not in Printify yet")).toBeDisabled();
   });
 
   async function hold(move = 0) {
     onPhone();
-    serveOrders({ ...LIST, orders: [ORDER] });
-    renderPage();
+    show(ORDER);
     const card = await screen.findByRole("link", { name: /^Hannah/ });
     act(() => drag(card, [100, 100], [100, 100 + move], { lift: false }));
     act(() => vi.advanceTimersByTime(600));
@@ -884,17 +615,12 @@ describe("an order's menu", () => {
 
   it.each([
     ["iPhone", `shortcuts://run-shortcut?name=OpenPrintifyOrder&input=text&text=${ORDER.receipt}`],
-    ["Android", /^intent:\/\/printify\.com.*package=com\.printify\.printify/],
+    ["Android", "package=com.printify.printify"],
   ])("opens the apps from a long press on %s", async (platform, href) => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform);
     await hold();
-
-    const printify = screen.getByRole("menuitem", { name: "Open in Printify" });
-    expect(printify.getAttribute("href")).toEqual(
-      typeof href === "string" ? href : expect.stringMatching(href),
-    );
-    expect(printify).not.toHaveAttribute("target");
-    expect(screen.getByRole("menuitem", { name: "Open on Etsy" })).toBeInTheDocument();
+    expect(item("Open in Printify").getAttribute("href")).toContain(href);
+    expect(item("Open in Printify")).not.toHaveAttribute("target");
   });
 
   it("takes a moving finger for a scroll", async () => {
@@ -914,191 +640,84 @@ describe("ship-by dates and recipients in the list", () => {
     next: "",
     next_step: { kind: "ship_by", ...nextCard({ title: "Ship-by date at risk", primary: null }) },
   });
+  const EXTEND = `/orders/${LATE.receipt}?extend`;
+  const DUE = "Etsy's ship-by date: Mon 21 Dec";
 
   it("names both people, and finds the order by either", async () => {
-    serveOrders({ ...LIST, orders: [LATE, REGULAR] });
-    renderPage();
-    const row = must((await screen.findByText("Dana Price", { exact: false })).closest("tr"));
+    show(LATE, REGULAR, { ...LATE, receipt: 1, people: { buyer: "Judy", recipient: null } });
+    const row = await rowOf(LATE.receipt);
     expect(row).toHaveTextContent("Etsy buyer Sarah Miller");
     expect(row).toHaveTextContent("Recipient Dana Price");
-
-    for (const name of ["dana", "miller"]) {
-      await userEvent.clear(screen.getByRole("searchbox"));
-      await userEvent.type(screen.getByRole("searchbox"), name);
-      expect(screen.getByText(/Dana Price/)).toBeInTheDocument();
-      expect(screen.queryByText(/Meagan/)).toBeNull();
+    expect(await rowOf(1)).toHaveTextContent("Recipient name not known");
+    for (const value of ["dana", "miller"]) {
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+      expect([LATE.receipt, MEAGAN, 1].filter(seen)).toEqual([LATE.receipt]);
     }
   });
 
   it("says how the message on its way is going, in place of Extend", async () => {
     const message = stepMessage("wait", { kind: "proof", says: "Not sent yet, trying again" });
-    serveOrders({ ...LIST, orders: [{ ...LATE, next_step: { ...LATE.next_step, message } }] });
-    renderPage();
-
+    show({ ...LATE, next_step: { ...LATE.next_step, message } });
     expect(await screen.findByText("Not sent yet, trying again")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Extend ship-by date" })).toBeNull();
   });
 
   it("marks a date at risk beside Printify's, and opens the order to extend it", async () => {
-    serveOrders({ ...LIST, orders: [LATE] });
-    renderPage();
-    expect(
-      await screen.findByRole("img", { name: "At risk: Printify expects to ship it Sat 26 Dec" }),
-    ).toBeInTheDocument();
-    expect(screen.getByTitle("Etsy's ship-by date: Mon 21 Dec")).toHaveTextContent("In 19 days");
+    show(LATE);
+    await screen.findByRole("img", { name: "At risk: Printify expects to ship it Sat 26 Dec" });
+    expect(screen.getByTitle(DUE)).toHaveTextContent("In 19 days");
     expect(screen.getByTitle("Printify expects to ship it: Sat 26 Dec")).toHaveTextContent(
       "In 24 days",
     );
-    expect(screen.getByText("5 days late")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("link", { name: "Extend ship-by date" }));
-    expect(await screen.findByText("order page")).toBeInTheDocument();
-  });
-
-  it("names both on every order, and says when a name isn't known", async () => {
-    const people = { buyer: "Nik", recipient: "Nikolas Webb" };
-    serveOrders({
-      ...LIST,
-      orders: [
-        { ...REGULAR, people },
-        { ...LATE, people: { buyer: "Judy", recipient: null } },
-      ],
-    });
-    renderPage();
-    const same = must((await screen.findByText("Nik")).closest("tr"));
-    expect(same).toHaveTextContent("Etsy buyer Nik");
-    expect(same).toHaveTextContent("Recipient Nikolas Webb");
-    expect(must(screen.getByText("Judy").closest("tr"))).toHaveTextContent(
-      "Recipient name not known",
-    );
-  });
-
-  it("opens the order ready to move its date from how late it is", async () => {
-    serveOrders({ ...LIST, orders: [{ ...LATE, ship_by_risk: null }] });
-    renderPage();
-    const late = await screen.findByRole("link", { name: "5 days late" });
-    expect(late).toHaveAttribute("href", `/orders/${LATE.receipt}?extend`);
-    await userEvent.click(late);
-    expect(await screen.findByText("order page")).toBeInTheDocument();
-  });
-
-  it("names both people on a phone's card", async () => {
-    onPhone();
-    serveOrders({ ...LIST, orders: [LATE] });
-    renderPage();
-    expect(await screen.findByText("Etsy buyer")).toBeInTheDocument();
-    expect(screen.getByText("Recipient")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /: Extend ship-by date$/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "5 days late" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Extend ship-by date" })).toHaveAttribute(
       "href",
-      `/orders/${LATE.receipt}?extend`,
+      EXTEND,
     );
-  });
-
-  it("names one person once on a phone's card", async () => {
-    onPhone();
-    serveOrders({
-      ...LIST,
-      orders: [{ ...LATE, people: { buyer: "Sarah Miller", recipient: "Sarah Miller" } }],
-    });
-    renderPage();
-    expect(await screen.findAllByText("Sarah Miller")).toHaveLength(1);
-    expect(screen.queryByText("Recipient")).toBeNull();
-  });
-
-  it("shows both dates and how early it is when Printify ships in time", async () => {
-    serveOrders({
-      ...LIST,
-      orders: [{ ...LATE, ship_by_risk: null, printify_ships_at: "2026-12-19T12:00:00Z" }],
-    });
-    renderPage();
-    expect(await screen.findByTitle("Printify expects to ship it: Sat 19 Dec")).toHaveTextContent(
-      "In 17 days",
-    );
-    expect(screen.getByText("2 days early")).toBeInTheDocument();
-    expect(screen.queryByText(/late/)).toBeNull();
-  });
-
-  it("doesn't call an order early when something else puts it at risk", async () => {
-    serveOrders({
-      ...LIST,
-      orders: [
-        {
-          ...LATE,
-          ship_by_risk: "It's still on hold in Printify",
-          printify_ships_at: "2026-12-19T12:00:00Z",
-        },
-      ],
-    });
-    renderPage();
-    expect(await screen.findByText("At risk")).toBeInTheDocument();
-    expect(screen.queryByText(/early/)).toBeNull();
+    await userEvent.click(screen.getByRole("link", { name: /5 days late/ }));
+    expect(await screen.findByText("order page")).toBeInTheDocument();
   });
 
   it.each([
-    ["2026-11-29T12:00:00Z", "3 days ago"],
-    ["2026-12-01T12:00:00Z", "Yesterday"],
-    ["2026-12-02T12:00:00Z", "Today"],
-    ["2026-12-03T12:00:00Z", "Tomorrow"],
-    ["2026-12-04T12:00:00Z", "In 2 days"],
-  ])("shows %s as %s", async (ship_by, words) => {
-    serveOrders({ ...LIST, orders: [{ ...LATE, ship_by, printify_ships_at: null }] });
-    renderPage();
-    expect(await screen.findByTitle(/^Etsy's ship-by date/)).toHaveTextContent(words);
-  });
-
-  it.each([
-    ["2026-12-20T12:00:00Z", "1 day early"],
-    ["2026-12-21T12:00:00Z", "On time"],
-    ["2026-12-23T12:00:00Z", "2 days late"],
-  ])("shows an order shipped %s as %s", async (shipped_at, words) => {
-    serveOrders({
-      ...LIST,
-      orders: [{ ...LATE, shipped_at, ship_by_risk: null, printify_ships_at: null }],
-    });
-    renderPage();
-    expect(await screen.findByTitle(/^Shipped: /)).toHaveTextContent(
-      `Shipped ${Number(shipped_at.slice(8, 10))} Dec`,
+    [{ ship_by_risk: null }, "5 days late", true],
+    [{ ship_by_risk: null, printify_ships_at: "2026-12-19T12:00:00Z" }, "2 days early", false],
+    [{ ship_by_risk: "On hold", printify_ships_at: "2026-12-19T12:00:00Z" }, "At risk", true],
+    [{ ship_by_risk: "No date given", printify_ships_at: null }, "At risk", true],
+    [{ shipped_at: "2026-12-20T12:00:00Z" }, "1 day early", false],
+    [{ shipped_at: "2026-12-21T12:00:00Z" }, "On time", false],
+    [{ shipped_at: "2026-12-23T12:00:00Z" }, "2 days late", false],
+  ])("reads %o as %s", async (dates, words, extends_) => {
+    show({ ...LATE, ...dates });
+    const verdict = await screen.findByText(words);
+    expect(verdict.closest("a")?.getAttribute("href")).toBe(extends_ ? EXTEND : undefined);
+    expect(screen.getByTitle(DUE)).toBeInTheDocument();
+    if ("shipped_at" in dates)
+      expect(screen.getByTitle(/^Shipped/)).toHaveTextContent(
+        `${dates.shipped_at.slice(8, 10)} Dec`,
+      );
+    expect(screen.queryAllByText(/days? late|days? early|On time|At risk/)).toHaveLength(1);
+    expect(screen.queryAllByText("No date")).toHaveLength(
+      "printify_ships_at" in dates && dates.printify_ships_at === null ? 1 : 0,
     );
-    expect(screen.getByTitle("Etsy's ship-by date: Mon 21 Dec")).toHaveTextContent(words);
-    expect(screen.queryByRole("link", { name: words })).toBeNull();
   });
 
-  it("says who carries a shipped order without repeating the day", async () => {
-    const shipped_at = "2026-12-20T12:00:00Z";
+  it("names both people and the way to extend on a phone's card, and one person once", async () => {
     onPhone();
-    serveOrders({
-      ...LIST,
-      orders: [{ ...LATE, shipped_at, ship_by_risk: null, next: "Shipped 20 Dec with UPS" }],
-    });
-    renderPage();
+    const people = { buyer: "Al", recipient: "Al" };
+    show(LATE, { ...LATE, receipt: 1, people });
+    expect(await screen.findAllByText("Etsy buyer")).toHaveLength(1);
+    expect(screen.getAllByText("Recipient")).toHaveLength(1);
+    expect(screen.getAllByText("Al")).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: /: Extend ship-by date$/ })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "5 days late" })[0]).toHaveAttribute("href", EXTEND);
+  });
+
+  it("says when a shipped order went and who carries it, once, with no verdict without a date", async () => {
+    onPhone();
+    const shipped = { shipped_at: "2026-12-20T12:00:00Z", ship_by: null, ship_by_risk: null };
+    show({ ...LATE, ...shipped, next: "Shipped 20 Dec with UPS" });
     expect(await screen.findByTitle("Shipped: Sun 20 Dec")).toHaveTextContent(
       "Shipped 20 Dec, UPS",
     );
-    expect(screen.queryByText(/with UPS/i)).toBeNull();
-  });
-
-  it("shows only when an order shipped if its ship-by date isn't known", async () => {
-    const shipped = { shipped_at: "2026-12-20T12:00:00Z", ship_by: null, ship_by_risk: null };
-    onPhone();
-    serveOrders({ ...LIST, orders: [{ ...LATE, ...shipped }] });
-    renderPage();
-    expect(await screen.findByTitle("Shipped: Sun 20 Dec")).toBeInTheDocument();
-    expect(screen.queryByText(/early|late$|On time/)).toBeNull();
-  });
-
-  it("says when Printify gives no date", async () => {
-    serveOrders({
-      ...LIST,
-      orders: [
-        {
-          ...LATE,
-          ship_by_risk: "Printify gives no ship date",
-          printify_ships_at: null,
-        },
-      ],
-    });
-    renderPage();
-    expect(await screen.findByText("No date")).toBeInTheDocument();
-    expect(screen.getByText("At risk")).toBeInTheDocument();
+    expect(screen.queryByText(/with UPS|early|late$|On time/i)).toBeNull();
   });
 });

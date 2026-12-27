@@ -21,7 +21,7 @@ from etsy_listings.server.api.app import create_app
 
 from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.builders import a_context, a_lock
-from tests.support.scenes import expected_scene
+from tests.support.scenes import expected_scene, refuse_to_draw
 
 DESIGN = "designs/take-a-hike.png"
 URL = f"/api/listings/{LISTING}/scene-preview"
@@ -121,8 +121,8 @@ def test_photo_warp_tile_and_editor_previews_cache_with_etag_and_immutable(
 
     from PIL import Image
 
-    from etsy_listings.server.api import scene_responses
-    from etsy_listings.server.api.scene_responses import IMMUTABLE_CACHE_CONTROL, TILE_MAX_EDGE
+    from etsy_listings.server.api.pictures import IMMUTABLE_CACHE_CONTROL
+    from etsy_listings.server.api.scene_responses import TILE_MAX_EDGE
 
     params = {
         "template": "flat-lay-01",
@@ -143,10 +143,7 @@ def test_photo_warp_tile_and_editor_previews_cache_with_etag_and_immutable(
     not_modified = client.get(URL, params=params, headers={"If-None-Match": etag})
     assert not_modified.status_code == 304
 
-    def fail_compose(*_args, **_kwargs):
-        raise AssertionError("cached photo-warp preview should not re-compose")
-
-    monkeypatch.setattr(scene_responses, "remembered_scene", fail_compose)
+    refuse_to_draw(monkeypatch)
     second = client.get(URL, params=params)
     assert second.status_code == 200
     assert second.content == first.content

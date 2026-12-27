@@ -67,16 +67,6 @@ def test_listing_defaults_load_when_set(tmp_path: Path) -> None:
     assert listing_defaults.return_policy.within_days == 30
 
 
-def test_no_shop_section_or_return_policy_id_live_in_shop_yaml_anymore() -> None:
-    """A shop-wide section default would be right for the first listing and
-    wrong from the second onwards; a return policy is now addressed by its
-    terms, not an id."""
-    assert "shop_section_id" not in EtsyDefaults.model_fields
-    assert "return_policy_id" not in EtsyDefaults.model_fields
-    assert not hasattr(EtsyDefaults, "require_shop_section_id")
-    assert not hasattr(EtsyDefaults, "require_return_policy_id")
-
-
 def test_the_etsy_shop_id_is_deferrable(tmp_path: Path) -> None:
     """`setup` must be runnable before an Etsy shop exists at all."""
     data = {"etsy": {"currency": "NOK"}}

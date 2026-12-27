@@ -1,42 +1,9 @@
-/* The reply-box assist and the popup: the app's tokens (src/ui/src/index.css) and direction B
+/* The reply-box assist and the popup: the app's tokens and direction B
    of the marver board chrome-extension (src/ui/design/scenes/chrome-extension/_b.css). The
    chip and the tray each load this inside a shadow root, so Etsy's CSS can't reach them and
    they can't reach Etsy's page. */
-:host,
-:root {
-  --color-bg: #fbf6ec;
-  --color-surface: #f3e8d5;
-  --color-text: #201e1d;
-  --color-accent: #ad541c;
-  --color-divider: color-mix(in srgb, #201e1d 16%, transparent);
-  --ink-muted: #4f4943;
-  --ink-soft: #645d55;
-  --color-neutral-200: #f3ecdf;
-  --color-neutral-300: #dcd3c4;
-  --color-neutral-500: #a19786;
-  --color-neutral-800: #474238;
-  --color-accent-100: #fff2eb;
-  --color-accent-200: #ffe1d0;
-  --color-accent-600: #96450f;
-  --color-accent-700: #7d3a0d;
-  --color-accent-800: #643312;
-  --color-accent-2-100: #f0fae1;
-  --color-accent-2-200: #e1eecc;
-  --color-accent-2-500: #8fa073;
-  --color-accent-2-700: #56633f;
-  --color-accent-2-800: #3d472b;
-  --color-accent-2-900: #272e1b;
-  --color-danger: #b23a2d;
-  --color-danger-700: #7d2617;
-  --font-heading: "Zilla Slab", system-ui, sans-serif;
-  --font-body: "Figtree", system-ui, sans-serif;
-  --space-1: 4.4px;
-  --space-2: 8.8px;
-  --space-3: 13.2px;
-  --space-4: 17.6px;
-  --radius-sm: 4px;
-  --shadow-lg: 0 12px 32px color-mix(in srgb, #2e2b25 22%, transparent);
-}
+@import "../../../ui/src/tokens.css";
+
 * { box-sizing: border-box; }
 :host { display: block; max-width: 100%; }
 /* The chip sits in Etsy's toolbar row, after its icon buttons: a small inline control. */

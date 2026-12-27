@@ -186,7 +186,7 @@ def never_refresh_sign_in() -> None:
 
     def take_live_token(refresh_token: str) -> TokenResponse:
         del refresh_token
-        live = StoredTokens.parse(json.loads(LIVE_TOKENS.read_bytes()))
+        live = StoredTokens.read(LIVE_TOKENS)
         now = datetime.now(UTC)
         if live is None or not live.is_fresh(now):
             expired = f"{live.expires_at:%H:%M} UTC" if live else "an unreadable time"

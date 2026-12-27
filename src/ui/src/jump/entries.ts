@@ -5,6 +5,7 @@ import { destination } from "../pages/batches/batchIndex";
 import { needingOrders } from "../pages/orders/needsYouQueue";
 import { buyerName } from "../pages/orders/orderText";
 import { plural } from "../plural";
+import { PAGES } from "../shell/pages";
 import type { ListingSummary } from "../types";
 import { thingAt } from "./recents";
 
@@ -56,17 +57,7 @@ const plain = (group: string, to: string, label: string, id = to): Entry => ({
   text: findable(label),
 });
 
-const PAGES: Entry[] = [
-  plain("Go to", "/", "Dashboard"),
-  plain("Go to", "/listings", "Listings"),
-  plain("Go to", "/orders", "Orders"),
-  plain("Go to", "/pinterest", "Pinterest"),
-  plain("Go to", "/batches", "Batches"),
-  plain("Go to", "/listing-templates", "Listing Templates"),
-  plain("Go to", "/templates", "Mockup Templates"),
-  plain("Go to", "/graphic-components", "Graphic components"),
-  plain("Go to", "/admin", "Admin"),
-];
+const GO_TO = Object.entries(PAGES).map(([to, { label }]) => plain("Go to", to, label));
 
 const ACTIONS: Entry[] = [
   plain("Do", "/listings/new", "New listing"),
@@ -146,7 +137,7 @@ export function prepare({ orders, listings, batches }: Lists): Entry[] {
     ...orders.map((row) => orderEntry(row, byName)),
     ...listings.map(listingEntry),
     ...batches.map(batchEntry),
-    ...PAGES,
+    ...GO_TO,
     ...ACTIONS,
   ];
 }

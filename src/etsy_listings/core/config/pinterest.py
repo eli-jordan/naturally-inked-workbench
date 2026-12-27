@@ -11,14 +11,9 @@ import re
 from typing import Annotated, Final, Literal
 
 import yaml
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    ValidationInfo,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+
+from etsy_listings.core.blank import list_or_empty, section_or_empty
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAYS: Final[tuple[Weekday, ...]] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -30,8 +25,8 @@ _HH_MM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _OCCASION_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
+class _Model(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
+    pass
 
 
 class FixedRule(_Model):
@@ -328,16 +323,11 @@ class PinterestSettings(_Model):
     """Workspace-relative."""
     occasions: tuple[Occasion, ...] = SEEDED_OCCASIONS
 
-    @field_validator("schedule", "balance", "mix", "scenes", "agent", "posting", mode="before")
-    @classmethod
-    def absent_is_empty(cls, value: object) -> object:
-        return {} if value is None else value
-
-    @field_validator("occasions", mode="before")
-    @classmethod
-    def absent_is_none(cls, value: object) -> object:
-        # ``occasions:`` written empty means none, not the seeded ones.
-        return () if value is None else value
+    _blank = field_validator(
+        "schedule", "balance", "mix", "scenes", "agent", "posting", mode="before"
+    )(section_or_empty)
+    # ``occasions:`` written empty means none, not the seeded ones.
+    _no_occasions = field_validator("occasions", mode="before")(list_or_empty)
 
     @field_validator("occasions")
     @classmethod

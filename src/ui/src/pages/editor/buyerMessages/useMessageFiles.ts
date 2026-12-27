@@ -7,6 +7,7 @@ import {
 } from "../../../api/messageFiles";
 import { ApiError } from "../../../api/client";
 import type { SaveStatus } from "../../../components/ui/SaveState";
+import { Listeners } from "../../../hooks/listeners";
 import { WRITTEN, WriteLoop } from "../../../hooks/writeLoop";
 import { without } from "./model";
 
@@ -30,7 +31,7 @@ function failure(error: unknown): string {
 /** Outside React, so a write that answers late reads the files as they are now. */
 class MessageFileWrites {
   private view: View = { files: {}, drafts: {}, status: { kind: "idle" } };
-  private listeners = new Set<() => void>();
+  private readonly listeners = new Listeners();
   private readonly loop = new WriteLoop<Texts>({
     send: (texts) => this.send(texts),
     merge: (older, newer) => ({ ...older, ...newer }),
@@ -43,10 +44,7 @@ class MessageFileWrites {
 
   constructor(private readonly family: MessageFamily) {}
 
-  subscribe = (listener: () => void) => {
-    this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
-  };
+  subscribe = this.listeners.subscribe;
 
   snapshot = () => this.view;
 
@@ -114,31 +112,48 @@ class MessageFileWrites {
 
   private show(next: Partial<View>) {
     this.view = { ...this.view, ...next };
-    for (const listener of this.listeners) listener();
+    this.listeners.notify();
   }
 }
 
 /**
- * A family's message files, the seller's unsaved edits to them, and their saves. A text saves
- * when the seller leaves it, through the autosave's write loop: one write at a time, each over
- * the revision last read, and a failed edit held to go with the next. A stale write overwrites
- * nothing and calls `onStale` to read the files again. `listing` names the custom listing whose
- * buyer messages these are.
+ * A family's message files as `load` reads them (`data` is all it answers), the seller's
+ * unsaved edits to them, and their saves. A text saves when the seller leaves it, through the
+ * autosave's write loop: one write at a time, each over the revision last read, and a failed
+ * edit held to go with the next. A stale write overwrites nothing and has the files read again.
+ * `listing` names the custom listing whose buyer messages these are.
  */
-export function useMessageFiles(family: MessageFamily, onStale: () => void, listing?: string) {
+export function useMessageFiles<Read extends { files: readonly MessageFile[] }>(
+  family: MessageFamily,
+  load: () => Promise<Read>,
+  listing?: string,
+) {
   const [writes] = useState(() => new MessageFileWrites(family));
   const { files, drafts, status } = useSyncExternalStore(writes.subscribe, writes.snapshot);
-  useEffect(() => writes.connect(listing, onStale), [writes, listing, onStale]);
+  const [data, setData] = useState<Read | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
+  useEffect(() => writes.connect(listing, () => setReads((n) => n + 1)), [writes, listing]);
+  useEffect(() => {
+    load().then(
+      (read) => {
+        setData(read);
+        writes.replace(read.files);
+      },
+      (error: unknown) => setLoadError(failure(error)),
+    );
+  }, [load, reads, writes]);
 
   /** What `ref` reads now: its unsaved edit, else its body, else `fallback`. */
   const textOf = (ref: string, fallback = "") => drafts[ref] ?? files[ref]?.body ?? fallback;
 
   return {
+    data,
+    loadError,
     files,
     status,
     textOf,
     setStatus: writes.setStatus,
-    replace: writes.replace,
     edit: writes.edit,
     /** Writes `text` to `ref` unless it already reads that (`fallback` while unwritten). */
     commit: (ref: string, text = textOf(ref), fallback = "") => writes.commit(ref, text, fallback),
@@ -147,4 +162,4 @@ export function useMessageFiles(family: MessageFamily, onStale: () => void, list
   };
 }
 
-export type MessageFiles = ReturnType<typeof useMessageFiles>;
+export type MessageFiles = Omit<ReturnType<typeof useMessageFiles>, "data">;

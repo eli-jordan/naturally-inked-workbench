@@ -73,16 +73,6 @@ def test_stopping_before_the_first_stage_records_nothing(workspace_root: Path) -
     assert result.stages_completed == []
 
 
-def test_execute_without_should_stop_runs_every_stage(workspace_root: Path) -> None:
-    ctx = a_context(workspace_root)
-
-    result = execute(
-        ctx, planned_run(ScriptedStage("render"), ScriptedStage("printify_product")), a_lock()
-    )
-
-    assert result.stages_completed == ["render", "printify_product"]
-
-
 # --------------------------------------------------------- `plan_listings`
 
 
@@ -122,16 +112,6 @@ def test_apply_listings_should_stop_before_any_listing_applies_nothing(
 
     assert report.outcomes == ()
     assert not (workspace_root / "listings" / LISTING / "state.lock.json").is_file()
-
-
-def test_apply_listings_without_should_stop_behaves_as_before(workspace_root: Path) -> None:
-    ctx = a_context(workspace_root)
-
-    report = apply_listings(ctx, [LISTING], [ScriptedStage("render")])
-
-    assert not report.failed
-    workspace = Workspace.discover(root_override=workspace_root)
-    assert workspace.lock_file(LISTING).is_file()
 
 
 def test_a_stop_before_etsy_listing_does_not_consume_renew(workspace_root: Path) -> None:

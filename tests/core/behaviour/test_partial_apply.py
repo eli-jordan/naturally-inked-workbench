@@ -122,16 +122,6 @@ def test_a_run_with_nothing_left_to_do_still_clears_a_stale_marker(workspace_roo
     assert recorded[0].incomplete is None
 
 
-def test_execute_without_a_record_callback_still_runs(workspace_root: Path) -> None:
-    """Every existing direct caller of `execute` passes no `record` at all --
-    that has to keep working unmodified."""
-    ctx = a_context(workspace_root)
-
-    result = execute(ctx, planned_run(ScriptedStage("render")), a_lock())
-
-    assert result.stages_completed == ["render"]
-
-
 # -------------------------------------------------------- through `apply_listings`
 
 

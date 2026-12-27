@@ -35,7 +35,3 @@ export function useIsPhone(): boolean {
   const isLaidOut = useContext(PhoneLayout);
   return useMedia(PHONE_QUERY) || isLaidOut;
 }
-
-export function useIsPhoneLandscape(): boolean {
-  return useMedia(PHONE_LANDSCAPE_QUERY);
-}

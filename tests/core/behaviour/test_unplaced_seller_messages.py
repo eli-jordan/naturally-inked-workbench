@@ -5,218 +5,160 @@ its kind, three silent turns hand the question to the seller, and the seller's a
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
-from etsy_listings.core.application.receipts import readings, receipt, sent
+from etsy_listings.core.application.receipts import receipt, sent
 from etsy_listings.core.application.receipts.readings import (
     READ_WAIT,
+    read_as_seller,
     record_reading,
     send_readings,
 )
-from etsy_listings.core.application.receipts.reports import SentReport, record_captured, record_sent
+from etsy_listings.core.application.receipts.receipt import Receipt
 from etsy_listings.core.application.receipts.shown import waiting_on_seller
-from etsy_listings.core.clients.t3 import ThreadRun, ThreadStart
-from etsy_listings.core.conversations import ConversationStore
+from etsy_listings.core.conversations import Sent
 from etsy_listings.core.errors import MissingError, RefusedError
-from etsy_listings.core.orders import (
-    OrderStore,
-)
 from etsy_listings.core.orders.events import AppNote
 from etsy_listings.core.orders.log import OrderLog
-from etsy_listings.core.orders.model import MAX_READ_ATTEMPTS, ReplyTurn
-from etsy_listings.core.workspace.workspace import Workspace
+from etsy_listings.core.orders.model import MAX_READ_ATTEMPTS
 
-from tests.support.builders import edit_listing, set_follow_up_message
-from tests.support.follow_ups import FollowUps
-from tests.support.orders import (
-    advance_to,
-    delivered_regular_order,
-)
+from tests.support.builders import set_follow_up_message
+from tests.support.custom_order import RECEIPT, BoughtOrder, custom_shop
+from tests.support.orders import advance_to, delivered_regular_order
+from tests.support.t3 import ScriptedThreads
 
-RECEIPT = 4269902218
 ORDERED = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 2, 18, 30, tzinfo=UTC)
-MODEL = "nano-banana-2.1"
 REWRITTEN = "Here's your first look! Tell me what you think, happy to tweak anything at all."
 CHECK_IN = "Did it arrive?"
 
 
-@dataclass
-class ScriptedThreads:
-    started: list[ThreadStart] = field(default_factory=list)
-    sent: list[str] = field(default_factory=list)
-
-    def start_thread(self, start: ThreadStart) -> ThreadRun:
-        self.started.append(start)
-        return ThreadRun("started", "thread-1", "http://t3/thread-1")
-
-    def send(self, thread_id: str, message: str) -> ThreadRun:
-        self.sent.append(message)
-        return ThreadRun("started", thread_id)
-
-    @property
-    def briefs(self) -> list[str]:
-        return [s.brief for s in self.started] + self.sent
+@pytest.fixture
+def shop(workspace_root: Path) -> BoughtOrder:
+    """The receipt's order, not taken in yet."""
+    set_follow_up_message(workspace_root, "delivered", CHECK_IN)
+    return BoughtOrder(custom_shop(workspace_root))
 
 
 @pytest.fixture
-def workspace(workspace_root: Path) -> Workspace:
-    edit_listing(workspace_root, kind="custom", custom={"proofs": [{"model": MODEL}]})
-    set_follow_up_message(workspace_root, "delivered", CHECK_IN)
-    return Workspace.discover(root_override=workspace_root)
+def order(shop: BoughtOrder) -> BoughtOrder:
+    """A custom order with its proof ready to send."""
+    advance_to(shop.store, RECEIPT, "awaiting_review", at=ORDERED)
+    return shop
 
 
-def _proof_ready(workspace: Workspace) -> OrderStore:
-    store = OrderStore(workspace)
-    advance_to(store, RECEIPT, "awaiting_review", at=ORDERED, model=MODEL)
-    return store
-
-
-def _delivered(workspace: Workspace) -> OrderStore:
-    store = OrderStore(workspace)
-    delivered_regular_order(store, RECEIPT, at=ORDERED)
-    return store
-
-
-def _seller_sends(workspace: Workspace, text: str, message_id: str = "s1") -> None:
-    said = CapturedMessage(id=message_id, sender="seller", text=text, at=NOW)
-    record_captured(workspace, RECEIPT, [said], at=NOW)
-
-
-def _turn(store: OrderStore, message_id: str = "s1") -> ReplyTurn:
-    return next(t for t in store.require(RECEIPT).replies if t.message_id == message_id)
-
-
-def _silent_turns(workspace: Workspace, threads: ScriptedThreads) -> None:
-    for attempt in range(MAX_READ_ATTEMPTS + 1):
-        send_readings(workspace, threads, now=NOW + attempt * (READ_WAIT + timedelta(minutes=1)))
-
-
-def _status(store: OrderStore) -> str:
-    return store.require_custom(RECEIPT).status
-
-
-def test_a_rewritten_message_gets_a_turn_whose_answer_moves_the_order(
-    workspace: Workspace,
-) -> None:
-    store = _proof_ready(workspace)
-    _seller_sends(workspace, REWRITTEN)
-    assert _status(store) == "awaiting_review"
-    assert _turn(store).vocabulary == "sent"
-    assert _turn(store).kinds == ["proof", "own_words"]
-
-    threads = ScriptedThreads()
-    assert send_readings(workspace, threads, now=NOW) == 1
-    brief = threads.briefs[0]
-    assert REWRITTEN in brief
-    found = receipt.load(workspace, RECEIPT)
+def _loaded(order: BoughtOrder) -> Receipt:
+    found = receipt.load(order.workspace, RECEIPT)
     assert found is not None
-    proof = sent.candidate(workspace, found, "proof")
+    return found
+
+
+def _proof_draft(order: BoughtOrder) -> str:
+    """The words the app would send with the proof."""
+    proof = sent.candidate(order.workspace, _loaded(order), "proof")
     assert proof is not None
     assert proof.draft is not None
-    assert proof.draft.splitlines()[0] in brief
+    return proof.draft
+
+
+def _read(order: BoughtOrder, value: str) -> str:
+    return record_reading(order.workspace, RECEIPT, message="s1", value=value, note="", at=NOW)
+
+
+def _seller_reads(order: BoughtOrder, value: str) -> None:
+    read_as_seller(order.workspace, RECEIPT, "sent", value, message="s1", at=NOW)
+
+
+def _send_of_s1(order: BoughtOrder) -> Sent:
+    message = order.conversation.message("s1")
+    assert message is not None
+    send = order.conversation.send_of(message)
+    assert send is not None
+    return send
+
+
+def test_a_rewritten_message_gets_a_turn_whose_answer_moves_the_order(order: BoughtOrder) -> None:
+    order.said("s1", REWRITTEN, NOW, sender="seller")
+    assert order.status == "awaiting_review"
+    turn = order.turn("s1")
+    assert (turn.vocabulary, turn.kinds) == ("sent", ["proof", "own_words"])
+
+    threads = ScriptedThreads()
+    assert send_readings(order.workspace, threads, now=NOW) == 1
+    brief = threads.briefs[0]
+    assert REWRITTEN in brief
+    assert _proof_draft(order).splitlines()[0] in brief
     assert f"etsy-listings design reading {RECEIPT} s1 <proof|own_words>" in brief
 
-    assert record_reading(workspace, RECEIPT, message="s1", value="proof", note="", at=NOW) == (
-        "sent"
-    )
-    assert _status(store) == "proof_sent"
-    send = ConversationStore(workspace).load(RECEIPT).sends()[-1]
+    assert _read(order, "proof") == "sent"
+    assert order.status == "proof_sent"
+    send = order.conversation.sends()[-1]
     assert (send.kind, send.how) == ("proof", "ai")
-    assert send_readings(workspace, threads, now=NOW + READ_WAIT * 2) == 0
+    assert send_readings(order.workspace, threads, now=NOW + READ_WAIT * 2) == 0
 
 
 def test_an_answer_the_message_could_not_be_or_an_unknown_message_is_refused(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    store = _proof_ready(workspace)
-    _seller_sends(workspace, REWRITTEN)
+    order.said("s1", REWRITTEN, NOW, sender="seller")
     with pytest.raises(RefusedError, match="isn't what this message could be"):
-        record_reading(workspace, RECEIPT, message="s1", value="reminder", note="", at=NOW)
+        _read(order, "reminder")
     with pytest.raises(MissingError, match="has no seller message 'nope'"):
-        sent.tag(workspace, RECEIPT, "nope", "own_words", how="seller", at=NOW)
-    assert _status(store) == "awaiting_review"
+        sent.tag(order.workspace, RECEIPT, "nope", "own_words", how="seller", at=NOW)
+    assert order.status == "awaiting_review"
 
 
 def test_three_silent_turns_ask_the_seller_and_the_sellers_answer_moves_the_order(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    store = _proof_ready(workspace)
-    _seller_sends(workspace, REWRITTEN)
-    found = receipt.load(workspace, RECEIPT)
-    assert found is not None
-    assert found.asking is None
+    order.said("s1", REWRITTEN, NOW, sender="seller")
+    assert _loaded(order).asking is None
 
     threads = ScriptedThreads()
-    _silent_turns(workspace, threads)
+    for attempt in range(MAX_READ_ATTEMPTS + 1):
+        later = NOW + attempt * (READ_WAIT + timedelta(minutes=1))
+        send_readings(order.workspace, threads, now=later)
     assert len(threads.briefs) == MAX_READ_ATTEMPTS
-    found = receipt.load(workspace, RECEIPT)
-    assert found is not None
-    question = found.asking
+    question = _loaded(order).asking
     assert question is not None
-    assert (question.message_id, question.text, question.kinds) == (
-        "s1",
-        REWRITTEN,
-        ["proof", "own_words"],
-    )
-    waiting = waiting_on_seller(workspace, now=NOW)
+    assert (question.message_id, question.text) == ("s1", REWRITTEN)
+    assert question.kinds == ["proof", "own_words"]
+    waiting = waiting_on_seller(order.workspace, now=NOW)
     assert [(w.receipt.receipt, w.label) for w in waiting] == [(RECEIPT, "What was this message?")]
 
-    readings.read_as_seller(workspace, RECEIPT, "sent", "proof", message="s1", at=NOW)
-    assert _status(store) == "proof_sent"
-    found = receipt.load(workspace, RECEIPT)
-    assert found is not None
-    assert found.asking is None
-    assert ConversationStore(workspace).load(RECEIPT).sends()[-1].how == "seller"
+    _seller_reads(order, "proof")
+    assert order.status == "proof_sent"
+    assert _loaded(order).asking is None
+    assert order.conversation.sends()[-1].how == "seller"
 
 
-def test_not_right_on_a_check_in_unmarks_it_and_tags_the_message_again(
-    workspace: Workspace,
-) -> None:
-    _delivered(workspace)
-    report = SentReport(receipt=RECEIPT, message_id="s1", kind=None, text=CHECK_IN, at=NOW)
-    record_sent(workspace, report, now=NOW)
-    assert FollowUps(workspace).require(RECEIPT).message("delivered").sent_at is not None
+def test_not_right_on_a_check_in_unmarks_it_and_tags_the_message_again(shop: BoughtOrder) -> None:
+    delivered_regular_order(shop.store, RECEIPT, at=ORDERED)
+    shop.reported("s1", CHECK_IN, NOW)
+    assert shop.follow_up.message("delivered").sent_at is not None
 
-    readings.read_as_seller(workspace, RECEIPT, "sent", "own_words", message="s1", at=NOW)
+    _seller_reads(shop, "own_words")
 
-    assert FollowUps(workspace).require(RECEIPT).message("delivered").sent_at is None
-    conversation = ConversationStore(workspace).load(RECEIPT)
-    message = conversation.message("s1")
-    assert message is not None
-    send = conversation.send_of(message)
-    assert send is not None
+    assert shop.follow_up.message("delivered").sent_at is None
+    send = _send_of_s1(shop)
     assert (send.kind, send.how) == (None, "seller")
-    assert [s.kind for s in conversation.sends()] == [None]
+    assert [s.kind for s in shop.conversation.sends()] == [None]
 
 
 def test_not_right_on_a_proof_keeps_the_order_where_it_moved_and_says_so(
-    workspace: Workspace,
+    order: BoughtOrder,
 ) -> None:
-    store = _proof_ready(workspace)
-    found = receipt.load(workspace, RECEIPT)
-    assert found is not None
-    proof = sent.candidate(workspace, found, "proof")
-    assert proof is not None
-    assert proof.draft is not None
-    _seller_sends(workspace, proof.draft)
-    assert _status(store) == "proof_sent"
+    order.said("s1", _proof_draft(order), NOW, sender="seller")
+    assert order.status == "proof_sent"
 
-    readings.read_as_seller(workspace, RECEIPT, "sent", "own_words", message="s1", at=NOW)
+    _seller_reads(order, "own_words")
 
-    assert _status(store) == "proof_sent"
-    notes = [e.body for e in OrderLog(store.events(RECEIPT)) if isinstance(e.body, AppNote)]
-    assert [n.detail for n in notes if n.title == "Your message re-tagged"] == [
+    assert order.status == "proof_sent"
+    notes = OrderLog(order.store.events(RECEIPT)).of(AppNote)
+    assert [n.body.detail for n in notes if n.body.title == "Your message re-tagged"] == [
         "Your own words instead of Proof. The order stays where Proof moved it."
     ]
-    conversation = ConversationStore(workspace).load(RECEIPT)
-    message = conversation.message("s1")
-    assert message is not None
-    send = conversation.send_of(message)
-    assert send is not None
-    assert send.kind is None
+    assert _send_of_s1(order).kind is None

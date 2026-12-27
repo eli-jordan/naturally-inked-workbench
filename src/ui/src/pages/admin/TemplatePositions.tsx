@@ -5,7 +5,7 @@ import type {
   TemplatePositionLimits,
   WorkspaceSettings,
 } from "../../api/workspaceSettings";
-import type { FileSave } from "../../hooks/useSettingsFile";
+import type { FileSave } from "../../hooks/useDocument";
 import { TemplateLimitsDialog } from "./TemplateLimitsDialog";
 import { ROWS, toDraft, toLimits } from "./templateLimits";
 import { Panel } from "./Panel";
@@ -13,7 +13,7 @@ import { Range, SLIDER, SLIDER_STRONG, SLIDER_VALUE } from "./Range";
 import { Alert } from "../../components/ui/Alert";
 import { SaveState } from "../../components/ui/SaveState";
 
-const FOOT_BUTTON = "phone:min-h-[44px] phone:flex-[1_1_0] phone:justify-center";
+const FOOT_BUTTON = "phone:flex-[1_1_0] phone:justify-center";
 
 type Confirmed = Promise<FileSave<WorkspaceSettings> | null>;
 
@@ -95,10 +95,7 @@ export function TemplatePositions({
               value={draft[row.key]}
               aria-label={row.label}
               aria-valuetext={`${draft[row.key]}${row.unit} ${row.hint}`}
-              fill={((draft[row.key] - row.min) / (row.max - row.min)) * 100}
-              onChange={(event) =>
-                setDraft((current) => ({ ...current, [row.key]: Number(event.target.value) }))
-              }
+              onChange={(value) => setDraft((current) => ({ ...current, [row.key]: value }))}
             />
           </div>
         </div>

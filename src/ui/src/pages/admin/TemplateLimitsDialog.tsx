@@ -6,7 +6,7 @@ import {
 import { errorMessage } from "../../errors";
 import { useData } from "../../shell/query";
 import { type LimitDraft, ROWS, toLimits } from "./templateLimits";
-import { AlarmDialog, DIALOG_BODY, DIALOG_BUTTON, DIALOG_FACTS, DIALOG_FOOT } from "./AlarmDialog";
+import { AlarmDialog, DIALOG_FACTS } from "./AlarmDialog";
 import type { SubmitFailure } from "./backup/backupText";
 import { ErrorText } from "../../components/ui/ErrorText";
 
@@ -66,7 +66,6 @@ export function TemplateLimitsDialog({
 
   return (
     <AlarmDialog
-      titleId="tl-confirm"
       title={inference.length > 0 ? `Refit ${templates(inference.length)}?` : "Save new limits?"}
       lede={
         inference.length > 0
@@ -75,7 +74,7 @@ export function TemplateLimitsDialog({
       }
       onCancel={onCancel}
     >
-      <div className={DIALOG_BODY}>
+      <div className="text-md">
         <ul className={DIALOG_FACTS}>
           <li>
             <strong>{changes.join("; ")}.</strong>
@@ -94,18 +93,13 @@ export function TemplateLimitsDialog({
         </ul>
         {error !== null && <ErrorText>{error}</ErrorText>}
       </div>
-      <div className={DIALOG_FOOT}>
-        <button
-          ref={keep}
-          type="button"
-          className={`btn btn-ghost ${DIALOG_BUTTON}`}
-          onClick={onCancel}
-        >
+      <div className="confirm-dialog__actions">
+        <button ref={keep} type="button" className="btn btn-ghost" onClick={onCancel}>
           Keep current limits
         </button>
         <button
           type="button"
-          className={`btn btn-primary ${DIALOG_BUTTON}`}
+          className="btn btn-primary"
           disabled={busy || impact.kind === "loading"}
           onClick={() => void confirm()}
         >

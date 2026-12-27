@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Protocol
-
 from etsy_listings.core.clients.etsy.models import ReturnPolicy, Shop, ShopSection
 from etsy_listings.core.clients.etsy.transport import (
     HTTP_NOT_FOUND,
@@ -13,19 +11,7 @@ from etsy_listings.core.clients.etsy.transport import (
 )
 
 
-class ShopMetadataClient(Protocol):
-    def shop_sections(self, shop_id: int) -> list[ShopSection]: ...
-
-    def return_policies(self, shop_id: int) -> list[ReturnPolicy]: ...
-
-
-class EtsyShopClient(ShopMetadataClient, Protocol):
-    def find_shops(self, name: str) -> list[Shop]: ...
-
-    def shop_by_owner(self, user_id: int) -> Shop | None: ...
-
-
-class ShopMetadataReads:
+class ShopMetadata:
     _transport: Transport
 
     def shop_sections(self, shop_id: int) -> list[ShopSection]:
@@ -37,7 +23,7 @@ class ShopMetadataReads:
         return [ReturnPolicy.model_validate(row) for row in results_of(response.json())]
 
 
-class HttpEtsyShopClient(ShopMetadataReads):
+class EtsyShopClient(ShopMetadata):
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 

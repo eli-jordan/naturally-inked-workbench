@@ -13,7 +13,6 @@ from etsy_listings.core.clients.printify.models import (
     Shop,
     Upload,
 )
-from etsy_listings.core.clients.printify.protocol import PrintifyClient
 from etsy_listings.core.clients.printify.transport import (
     HTTP_NOT_FOUND,
     WRONG_SHOP_CODE,
@@ -24,15 +23,21 @@ from etsy_listings.core.clients.printify.transport import (
 PRODUCTS_PAGE_SIZE = 50
 
 
-class HttpPrintifyClient(PrintifyClient):
+class PrintifyClient:
+    """``update_product`` takes the ``live`` product because Printify's update
+    coverage rule needs every variant it carries."""
+
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 
     def shops(self) -> list[Shop]:
+        """Every shop the token can reach; the one call not shop-scoped."""
         response = self._transport.request("GET", "/v1/shops.json")
         return [Shop.model_validate(item) for item in response.json()]
 
     def upload_image(self, file_name: str, contents: bytes) -> Upload:
+        """Upload a print file. Printify content-addresses uploads, so a repeat
+        returns the same id."""
         response = self._transport.request(
             "POST",
             "/v1/uploads/images.json",
@@ -102,11 +107,15 @@ class HttpPrintifyClient(PrintifyClient):
         )
 
     def publish(self, shop_id: int, product_id: str, sync_flags: dict[str, bool]) -> None:
+        """Ask Printify to push this product to its sales channel. Printify
+        answers `200 {}` at once and publishes behind `is_locked`; the caller polls."""
         self._transport.request(
             "POST", f"/v1/shops/{shop_id}/products/{product_id}/publish.json", json=sync_flags
         )
 
     def publishing_failed(self, shop_id: int, product_id: str, *, reason: str) -> None:
+        """Clear a publish lock stuck `is_locked: true`. Unverified against a
+        genuinely stuck publish."""
         self._transport.request(
             "POST",
             f"/v1/shops/{shop_id}/products/{product_id}/publishing_failed.json",
@@ -114,35 +123,18 @@ class HttpPrintifyClient(PrintifyClient):
         )
 
     def find_product_by_copy(self, shop_id: int, *, title: str, description: str) -> str | None:
-        page = 1
-        while True:
-            response = self._transport.request(
-                "GET",
-                f"/v1/shops/{shop_id}/products.json",
-                params={"page": page, "limit": PRODUCTS_PAGE_SIZE},
-            )
-            body = response.json()
-            found = _product_with_copy(body.get("data", []), title=title, description=description)
-            if found is not None:
-                return found
-            if page >= int(body.get("last_page", page)):
-                return None
-            page += 1
+        path = f"/v1/shops/{shop_id}/products.json"
+        for rows in self._transport.pages(path, limit=PRODUCTS_PAGE_SIZE):
+            for row in rows:
+                if row.get("is_deleted"):
+                    continue
+                if row.get("title") == title and row.get("description") == description:
+                    return str(row["id"])
+        return None
 
 
 def _is_absent(exc: PrintifyApiError) -> bool:
     return exc.status_code == HTTP_NOT_FOUND or exc.code == WRONG_SHOP_CODE
-
-
-def _product_with_copy(
-    products: list[dict[str, Any]], *, title: str, description: str
-) -> str | None:
-    for raw in products:
-        if raw.get("is_deleted"):
-            continue
-        if raw.get("title") == title and raw.get("description") == description:
-            return str(raw["id"])
-    return None
 
 
 def _variant_bodies(variants: dict[int, int], *, retiring: dict[int, int]) -> list[dict[str, Any]]:

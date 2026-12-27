@@ -44,11 +44,6 @@ NOT_TRANSPARENT: Final = (
 )
 
 
-class UnreadableImageError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("The file is not an image the app can read.")
-
-
 def key_colour(pixels: np.ndarray) -> tuple[int, int, int]:
     """The key colour in an RGB array's corners: green or magenta, else ``ValueError``."""
     corners = pixels[[8, 8, -9, -9], [8, -9, 8, -9]].astype(float).mean(axis=0)
@@ -124,7 +119,7 @@ def _read(data: bytes) -> Image.Image:
         with Image.open(io.BytesIO(data)) as opened:
             image: Image.Image = opened.convert("RGBA")
     except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise UnreadableImageError from exc
+        raise RefusedError("The file is not an image the app can read.") from exc
     return image
 
 

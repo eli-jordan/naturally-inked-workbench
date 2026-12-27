@@ -169,7 +169,7 @@ export function PrintsCard({
   const own = resolution.kind === "resolved" && resolution.source === "colour";
   return (
     <div
-      className={`color-prints ${resolution.kind === "unclassified" ? "color-prints--blocked" : ""} phone-landscape:flex-none phone-landscape:flex-wrap phone-landscape:gap-2 phone-landscape:p-2`}
+      className={`card color-prints flex-row ${resolution.kind === "unclassified" ? "color-prints--blocked" : ""} phone-landscape:flex-none phone-landscape:flex-wrap phone-landscape:gap-2 phone-landscape:p-2`}
     >
       {file !== null ? (
         <span

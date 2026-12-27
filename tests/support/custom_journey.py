@@ -26,7 +26,7 @@ from PIL import Image
 from etsy_listings.core.application.custom_design_jobs import custom_design_jobs
 from etsy_listings.core.application.orders.design_runs import DesignRuns
 from etsy_listings.core.application.receipts.readings import send_readings
-from etsy_listings.core.clients.etsy.listings import EtsyDeployClient
+from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.models import InventoryProduct
 from etsy_listings.core.clients.etsy.personalization import PersonalizationQuestion
 from etsy_listings.core.clients.etsy.receipts import Receipt
@@ -162,7 +162,7 @@ class CustomOrderApp:
         self,
         workspace: Workspace,
         clients: FakeClients,
-        etsy: EtsyDeployClient,
+        etsy: EtsyListingClient,
         *,
         receipt: int,
         extension_dir: Path,
@@ -361,7 +361,7 @@ def offering_for(products: tuple[InventoryProduct, ...], cell: tuple[str, str]) 
 
 
 def _bought_from(
-    etsy: EtsyDeployClient,
+    etsy: EtsyListingClient,
     listing_id: int,
     transaction: dict[str, Any],
     cell: tuple[str, str],

@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import re
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, field_validator
 
 _HH_MM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
 
-class NotificationsSettings(BaseModel):
+class NotificationsSettings(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     """Every device gets the same pushes. A kind switched off still counts in the badge."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
 
     orders: bool = True
     """Orders that need the seller."""

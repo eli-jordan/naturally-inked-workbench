@@ -4,6 +4,7 @@ didn't make."""
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from etsy_listings.core.ai.proposals import (
     ProposalStore,
     SeoProposalSnapshot,
 )
+from etsy_listings.core.application.simulator import workspace_copy
 from etsy_listings.core.application.simulator.workspace_copy import (
     default_copy,
     prepare,
@@ -27,15 +29,18 @@ from etsy_listings.core.orders import CustomPart, OrderStore, Variant, new_event
 from etsy_listings.core.push.devices import DeviceStore, Subscription, SubscriptionKeys
 from etsy_listings.core.push.keys import vapid_keys
 from etsy_listings.core.workspace import Workspace
+from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.sqlite import (
-    CACHE_MIGRATIONS,
     KV_EXTENSION_HEALTH,
     KV_FOLLOW_UPS_SYNC,
     KV_INTAKE_HEALTH,
     KV_RECEIPTS_SYNC,
     KV_SCHEDULE,
     KV_SEND_WATCH,
+    STATE_MIGRATIONS,
     WorkspaceDb,
+    cache_db_at,
+    close_workspace_dbs,
     kv_set,
     state_db,
     state_db_at,
@@ -77,11 +82,10 @@ def live(tmp_path: Path) -> Path:
 def test_copies_the_workspace_and_its_caches_without_what_could_reach_the_live_shop(
     live: Path,
 ) -> None:
-    prepared = prepare(live, default_copy(live), reset=False, now=NOW)
+    copy = default_copy(live)
+    prepare(live, copy, reset=False, now=NOW)
 
-    copy = prepared.root
-    assert prepared.copied
-    assert copy == live.with_name("shop-workspace-sim").resolve()
+    assert copy == live.with_name("shop-workspace-sim")
     assert (copy / "listings" / "tee" / "listing.yaml").is_file()
     for left_out in (".state/orders", ".state/conversations", ".state/proposals", ".auth"):
         assert not (copy / left_out).exists(), left_out
@@ -104,13 +108,11 @@ def test_reuses_the_copy_until_reset(live: Path) -> None:
     (copy / "orders").mkdir()
 
     again = prepare(live, copy, reset=False, now=LATER)
-    assert not again.copied
-    assert again.record.copied_at == NOW
+    assert again.copied_at == NOW
     assert (copy / "orders").is_dir()
 
     fresh = prepare(live, copy, reset=True, now=LATER)
-    assert fresh.copied
-    assert fresh.record.copied_at == LATER
+    assert fresh.copied_at == LATER
     assert not (copy / "orders").exists()
 
 
@@ -136,46 +138,24 @@ def test_refuses_a_folder_that_is_not_a_workspace(tmp_path: Path) -> None:
 
 
 def test_snapshots_cache_db_cleanly_without_wal_or_shm_artifacts(live: Path) -> None:
-    live_db = WorkspaceDb(
-        live / ".cache" / "cache.db",
-        role="cache",
-        synchronous="OFF",
-        migrations=CACHE_MIGRATIONS,
-        recover_on_corrupt=True,
-    )
-    with live_db.write() as conn:
-        conn.execute(
-            "INSERT INTO design_backdrops (path_key, file_stamp, backdrop) VALUES (?, ?, ?)",
-            ("art.png", "v1", "dark"),
-        )
+    live_db = cache_db_at(live / ".cache" / "cache.db")
+    Derived(live_db, "backdrop").put("art.png", "dark", "v1")
 
     copy = default_copy(live)
     # Keep a live read handle open while copying so -wal and -shm exist in live/.cache/.
     with live_db.read():
         assert (live / ".cache" / "cache.db-wal").is_file()
-        prepared = prepare(live, copy, reset=False, now=NOW)
+        prepare(live, copy, reset=False, now=NOW)
 
-    assert prepared.copied
     assert (copy / ".cache" / "cache.db").is_file()
     assert not (copy / ".cache" / "cache.db-wal").exists()
     assert not (copy / ".cache" / "cache.db-shm").exists()
 
-    copy_db = WorkspaceDb(
-        copy / ".cache" / "cache.db",
-        role="cache",
-        synchronous="OFF",
-        migrations=CACHE_MIGRATIONS,
-        recover_on_corrupt=True,
-    )
-    with copy_db.read() as conn:
-        row = conn.execute(
-            "SELECT backdrop FROM design_backdrops WHERE path_key = 'art.png'"
-        ).fetchone()
-    assert row == ("dark",)
+    copy_db = cache_db_at(copy / ".cache" / "cache.db")
+    assert Derived(copy_db, "backdrop").get("art.png", "v1") == "dark"
 
     # Resetting closes copy's open SQLite handles before removing the directory on Windows.
-    reset = prepare(live, copy, reset=True, now=LATER)
-    assert reset.copied
+    prepare(live, copy, reset=True, now=LATER)
     assert not (copy / ".cache" / "cache.db-wal").exists()
     assert not (copy / ".cache" / "cache.db-shm").exists()
 
@@ -274,9 +254,8 @@ def test_exports_only_batches_and_proposals_into_simulator_state_db(live: Path) 
     copy = default_copy(live)
 
     with state_db(live_ws).read():
-        prepared = prepare(live, copy, reset=False, now=NOW)
+        prepare(live, copy, reset=False, now=NOW)
 
-    assert prepared.copied
     assert (copy / ".state" / "state.db").is_file()
     assert not (copy / ".state" / "state.db-wal").exists()
     assert not (copy / ".state" / "state.db-shm").exists()
@@ -304,7 +283,70 @@ def test_exports_only_batches_and_proposals_into_simulator_state_db(live: Path) 
         assert conn.execute("SELECT COUNT(*) FROM order_events").fetchone() == (0,)
         assert conn.execute("SELECT COUNT(*) FROM conversations").fetchone() == (0,)
 
-    reset = prepare(live, copy, reset=True, now=LATER)
-    assert reset.copied
+    prepare(live, copy, reset=True, now=LATER)
     assert not (copy / ".state" / "state.db-wal").exists()
     assert not (copy / ".state" / "state.db-shm").exists()
+
+
+def _live_state(live: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in (live / ".state").glob("state.db*")}
+
+
+def test_the_copying_connection_cannot_write_to_the_live_state_db(
+    live: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_live_state_db(live)
+    refused: list[str] = []
+
+    def write_to_live(copy: Path) -> None:
+        with state_db_at(copy / ".state" / "state.db").read() as conn:
+            with pytest.raises(sqlite3.DatabaseError) as error:
+                conn.execute("DELETE FROM live.batches")
+            refused.append(str(error.value))
+        close_workspace_dbs(copy)
+
+    monkeypatch.setattr(workspace_copy, "close_workspace_dbs", write_to_live)
+    prepare(live, default_copy(live), reset=False, now=NOW)
+
+    assert refused == ["not authorized"]
+
+
+def test_a_copy_that_fails_leaves_the_live_state_db_as_it_was(live: Path) -> None:
+    _seed_live_state_db(live)
+    close_workspace_dbs(live)
+    with sqlite3.connect(live / ".state" / "state.db") as conn:
+        conn.execute("INSERT INTO batch_rows VALUES ('gone', 'r1', 0, 'tee', '{}')")
+    conn.close()
+    before = _live_state(live)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        prepare(live, default_copy(live), reset=False, now=NOW)
+
+    assert _live_state(live) == before
+
+
+def test_the_copy_reads_a_live_file_whose_columns_are_in_another_order(live: Path) -> None:
+    _seed_live_state_db(live)
+    close_workspace_dbs(live)
+    with sqlite3.connect(live / ".state" / "state.db") as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(proposals)")]
+        conn.execute(f"CREATE TABLE turned AS SELECT {', '.join(reversed(columns))} FROM proposals")
+        conn.execute("DROP TABLE proposals")
+        conn.execute("ALTER TABLE turned RENAME TO proposals")
+    conn.close()
+
+    prepare(live, default_copy(live), reset=False, now=NOW)
+
+    copied = ProposalStore(Workspace.discover(root_override=default_copy(live))).load("tee")
+    assert copied is not None
+    assert copied.listing == "tee"
+
+
+def test_a_live_file_from_before_the_batches_is_copied_and_not_upgraded(live: Path) -> None:
+    older = WorkspaceDb(live / ".state" / "state.db", STATE_MIGRATIONS[:2])
+    older.execute("INSERT INTO meta VALUES ('live_only', 'yes')")
+
+    prepare(live, default_copy(live), reset=False, now=NOW)
+
+    assert BatchStore(Workspace.discover(root_override=default_copy(live))).all() == []
+    assert older.rows("PRAGMA user_version") == [(2,)]

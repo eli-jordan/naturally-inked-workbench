@@ -12,12 +12,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.engine.change import Action, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile, StageApplyResult
-from etsy_listings.core.engine.stage import Blocked, Stage
+from etsy_listings.core.engine.stage import Stage
 from etsy_listings.core.engine.stages.etsy_target import etsy_listing_id
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
 from etsy_listings.core.errors import UserFacingError
@@ -30,9 +30,7 @@ already happened, not an in-progress job like `publish`'s. A listing genuinely
 left behind should fail promptly, not after minutes of retrying."""
 
 
-class AppliedRetract(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedRetract(BaseModel, extra="ignore", frozen=True):
     retracted: bool = True
 
 
@@ -49,8 +47,6 @@ class RetractLive:
 
 class RetractStage(Stage[RetractDesired, AppliedRetract, RetractLive]):
     name = "retract"
-    local = False
-    group: str | None = None
     applied_model = AppliedRetract
 
     def __init__(
@@ -71,7 +67,7 @@ class RetractStage(Stage[RetractDesired, AppliedRetract, RetractLive]):
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedRetract | None
-    ) -> RetractDesired | Blocked:
+    ) -> RetractDesired:
         del ctx, listing, applied
         return RetractDesired()
 

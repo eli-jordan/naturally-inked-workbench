@@ -6,15 +6,16 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from etsy_listings.core.pinterest.model import MockupSource, Pin, PinWeek, Remaking
+from etsy_listings.core.pinterest.model import PinWeek, Remaking
 from etsy_listings.core.pinterest.scenes import scene_budget, use_scene
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
+from tests.support.pinterest import WEEK, make_pin
+
 DEC = datetime(2026, 12, 14, 12, 0).astimezone()
 LAST_OF_DEC = datetime(2026, 12, 31, 23, 30).astimezone()
 FIRST_OF_JAN = datetime(2027, 1, 1, 0, 30).astimezone()
-WEEK = date(2026, 12, 28)
 
 
 def test_each_scene_uses_one_of_the_month_s_budget(ws: Workspace) -> None:
@@ -43,21 +44,8 @@ def test_the_count_starts_again_when_the_month_changes(ws: Workspace) -> None:
 def test_a_remake_on_its_way_holds_a_scene_back(ws: Workspace) -> None:
     store = PinterestStore(ws)
     store.put_week(PinWeek(id=WEEK, status="ready", created_at=DEC))
-    store.put_pin(
-        Pin(
-            id=f"{WEEK.isoformat()}-1",
-            week_id=WEEK,
-            slot_at=None,
-            listing_name="moss",
-            status="pending",
-            pattern="mockup",
-            source=MockupSource(mockup="m.png"),
-            title="t",
-            description="d",
-            board="b",
-            remaking=Remaking(pattern="model", prompt="Setting: a park", sent_at=DEC),
-        )
-    )
+    remaking = Remaking(pattern="model", prompt="Setting: a park", sent_at=DEC)
+    store.put_pin(make_pin(slot_at=None, remaking=remaking))
     use_scene(ws, now=DEC)
 
     budget = scene_budget(ws, 3, now=DEC)

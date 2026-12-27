@@ -175,7 +175,7 @@ function linkClass(previous: Stage | undefined, size: Size): string | null {
 }
 
 function nodeClass(state: Shown, size: Size): string {
-  return `stage-chain__node group relative grid hover:z-30 focus:z-30 focus-visible:[outline:2px_solid_var(--color-accent)] focus-visible:outline-offset-2 flex-none place-items-center rounded-[50%] ${NODE[size]} ${NODE_STATE[state]}`;
+  return `stage-chain__node group relative grid hover:z-30 focus:z-30 flex-none place-items-center rounded-[50%] ${NODE[size]} ${NODE_STATE[state]}`;
 }
 
 /** An order's stages as linked icons, the current one picked out; each node's hover or focus

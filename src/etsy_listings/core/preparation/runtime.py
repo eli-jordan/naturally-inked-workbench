@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, NoReturn, Protocol
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from etsy_listings.core.preparation.worker_client import WarmWorker
 from etsy_listings.core.user_directory import user_directory
@@ -56,8 +56,7 @@ class Capability:
         return self.available and self.engine_version != self.required_engine
 
 
-class InstallationPointer(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class InstallationPointer(BaseModel, extra="forbid", frozen=True):
     schema_version: Literal[1]
     engine_version: str
     installation_id: str

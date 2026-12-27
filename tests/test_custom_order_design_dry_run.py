@@ -4,9 +4,7 @@ stubbed, and the turn ended with ``design finish``, which moves the order on."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -27,9 +25,9 @@ from etsy_listings.server.api.app import create_app
 from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.builders import edit_listing
 from tests.support.clients import FakeClients
+from tests.support.scripts import SKILLS, load_script
 from tests.support.t3 import key_design
 
-HELPER = Path(__file__).parents[1] / ".claude/skills/custom-order-design/kie_designs.py"
 RECEIPT = 4270811257
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 PROOFS = ["nano-banana-2.1", "gpt-image-2"]
@@ -39,13 +37,7 @@ runner = CliRunner()
 
 @pytest.fixture(scope="module")
 def helper() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("kie_designs", HELPER)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["kie_designs"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "custom-order-design/kie_designs.py")
 
 
 @pytest.fixture

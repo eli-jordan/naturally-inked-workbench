@@ -18,7 +18,7 @@ from etsy_listings.core.config.follow_ups import (
 from etsy_listings.core.follow_ups.model import FollowUp, Reading
 from etsy_listings.core.follow_ups.replies import Reply
 from etsy_listings.core.orders.model import MAX_READ_ATTEMPTS
-from etsy_listings.core.orders.presentation import NextAction, Tone
+from etsy_listings.core.orders.presentation import NextAction, Tone, possessive
 
 Group = Literal["needs_you", "waiting", "done"]
 StepState = Literal["done", "now", "skipped", "todo"]
@@ -284,7 +284,7 @@ def _outcome(f: FollowUp, reply: Reply | None, *, replied: bool) -> _Shown | Non
     if reply is not None:
         return _Shown("happy", "Buyer happy", f"{name} is happy")
     if f.handled_at is not None and replied:
-        return _Shown("handled", "Handled", f"You answered {_possessive(name)} reply")
+        return _Shown("handled", "Handled", f"You answered {possessive(name)} reply")
     return None
 
 
@@ -292,7 +292,7 @@ def _reply_standing(f: FollowUp, reply: Reply) -> _Shown:
     """A reply that doesn't read as happy closes the order: no review request goes out. The
     seller answers the buyer on Etsy as with any message."""
     name = f.buyer_first_name or "The buyer"
-    whose = f"{_possessive(name)} reply"
+    whose = f"{possessive(name)} reply"
     if reply.reading is None:
         if reply.read_attempts < MAX_READ_ATTEMPTS:
             return _Shown("reading", "Reading reply", f"Reading {whose}")
@@ -350,10 +350,6 @@ def _quote(text: str) -> str:
 
 def _day(at: datetime | None) -> str:
     return f"{at.day} {at:%b}" if at else ""
-
-
-def _possessive(name: str) -> str:
-    return f"{name}'" if name.endswith("s") else f"{name}'s"
 
 
 def _steps(

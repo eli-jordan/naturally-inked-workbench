@@ -78,7 +78,7 @@ function labelLook(named: boolean, active: boolean): string {
 }
 
 /** The phone's row of box actions, under the photo; a size up from the Marigold frame's buttons. */
-const PHONE_ACTION = "min-h-[44px] flex-1 px-2 py-0 [.mg-frame_&]:text-md";
+const PHONE_ACTION = "min-h-[44px] flex-auto px-2 py-0 [.mg-frame_&]:text-md";
 
 function useTouchClaim(
   svg: SVGSVGElement | null,
@@ -165,7 +165,11 @@ function BoxActions({
       aria-label="Boxes"
     >
       {onAdd && (
-        <button type="button" className={`btn btn-primary ${PHONE_ACTION}`} onClick={onAdd}>
+        <button
+          type="button"
+          className={`btn btn-primary whitespace-nowrap ${PHONE_ACTION}`}
+          onClick={onAdd}
+        >
           + Add box
         </button>
       )}

@@ -1,5 +1,6 @@
 """The per-edit agent hook (spec S06, S07), driven through its stdin payload and exit code."""
 
+import importlib
 import json
 import os
 import shutil
@@ -32,9 +33,12 @@ def scratch() -> Iterator[Path]:
     shutil.rmtree(directory)
 
 
-def run_hook(payload: dict[str, object], **env: str) -> subprocess.CompletedProcess[str]:
+def run_hook(
+    payload: dict[str, object], *args: str, script: Path = HOOK, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """The hook in the mode ``args`` names (``edit`` unless given), read this payload."""
     return subprocess.run(
-        [sys.executable, str(HOOK), "edit"],
+        [sys.executable, str(script), *(args or ("edit",))],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -48,27 +52,7 @@ def edited(path: Path) -> dict[str, object]:
     return {"tool_name": "Edit", "tool_input": {"file_path": str(path)}, "cwd": str(ROOT)}
 
 
-def test_a_clean_python_file_passes(scratch: Path) -> None:
-    source = scratch / "clean.py"
-    source.write_text('def greet(name: str) -> str:\n    return f"hello {name}"\n')
-
-    result = run_hook(edited(source))
-
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
-
-
-def test_a_lint_error_is_reported_back_with_exit_2(scratch: Path) -> None:
-    source = scratch / "broken.py"
-    source.write_text("def total(values: list[int]) -> int:\n    return sum(valuez)\n")
-
-    result = run_hook(edited(source))
-
-    assert result.returncode == 2
-    assert "broken.py:2:" in result.stderr
-    assert "F821" in result.stderr
-
-
+MISTYPED = "def total(values: list[int]) -> int:\n    return sum(valuez)\n"
 # Five nested branches: cognitive complexity 1+2+3+4+5 = 15, over S02's 10,
 # while its cyclomatic complexity (6) stays under ruff's C901 limit of 8, so
 # only the complexipy step can report it.
@@ -84,17 +68,37 @@ NESTED = """def deep(rows: list[list[int]]) -> int:
                     bits >>= 1
     return total
 """
+REASONED = """import os  # noqa: F401 -- re-exported for callers
 
 
-def test_a_function_over_the_cognitive_complexity_limit_is_reported(scratch: Path) -> None:
-    source = scratch / "nested.py"
-    source.write_text(NESTED)
+def width() -> int:
+    return "80"  # type: ignore[return-value]  # -- mypy wants the reason apart
+"""
 
-    result = run_hook(edited(source))
 
-    assert result.returncode == 2, result.stderr
-    assert "deep has cognitive complexity 15 (limit 10)" in result.stderr
+@pytest.mark.parametrize(
+    ("source", "reported"),
+    [
+        (MISTYPED, ["edited.py:2:", "F821"]),
+        (NESTED, ["deep has cognitive complexity 15 (limit 10)"]),
+        # The marker is split so this file's own added lines are not suppressions.
+        ("import os  # " + "noqa: F401\n", ["edited.py:1:", " -- <reason>"]),
+        (REASONED, []),
+    ],
+    ids=["a lint error", "too complex", "a bare suppression", "suppressions with reasons"],
+)
+def test_what_an_edit_leaves_wrong_is_reported_back_with_exit_2(
+    scratch: Path, source: str, reported: list[str]
+) -> None:
+    path = scratch / "edited.py"
+    path.write_text(source)
+
+    result = run_hook(edited(path))
+
+    assert result.returncode == (2 if reported else 0), result.stderr
+    assert [text for text in reported if text not in result.stderr] == []
     assert "C901" not in result.stderr
+    assert reported or result.stderr == ""
 
 
 def test_auto_fixable_problems_are_fixed_in_place(scratch: Path) -> None:
@@ -108,49 +112,20 @@ def test_auto_fixable_problems_are_fixed_in_place(scratch: Path) -> None:
     result = run_hook(edited(source))
 
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     assert source.read_text() == (
         "import os\nimport sys\n\n\ndef where() -> str:\n    return os.sep + sys.prefix\n"
     )
 
 
-def test_a_file_that_is_not_python_or_typescript_is_ignored(scratch: Path) -> None:
-    notes = scratch / "notes.md"
-    notes.write_text("def broken(:\n")
+@pytest.mark.parametrize("name", ["notes.md", "../elsewhere.py"])
+def test_a_file_that_is_not_source_of_this_repository_is_ignored(
+    scratch: Path, tmp_path: Path, name: str
+) -> None:
+    path = scratch / name if name == "notes.md" else tmp_path / "elsewhere.py"
+    path.write_text("print(undefined_name\n")
 
-    assert run_hook(edited(notes)).returncode == 0
-
-
-def test_a_file_outside_the_repository_is_ignored(tmp_path: Path) -> None:
-    source = tmp_path / "elsewhere.py"
-    source.write_text("print(undefined_name)\n")
-
-    result = run_hook(edited(source))
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_a_new_suppression_without_a_reason_is_rejected(scratch: Path) -> None:
-    source = scratch / "suppressed.py"
-    source.write_text("import os  # noqa: F401\n")
-
-    result = run_hook(edited(source))
-
-    assert result.returncode == 2
-    assert "suppressed.py:1:" in result.stderr
-    assert " -- <reason>" in result.stderr
-
-
-def test_a_suppression_with_a_reason_is_accepted(scratch: Path) -> None:
-    source = scratch / "suppressed.py"
-    source.write_text(
-        "import os  # noqa: F401 -- re-exported for callers\n"
-        "\n"
-        "\n"
-        "def width() -> int:\n"
-        '    return "80"  # type: ignore[return-value]  # -- mypy wants the reason apart\n'
-    )
-
-    result = run_hook(edited(source))
+    result = run_hook(edited(path))
 
     assert result.returncode == 0, result.stderr
 
@@ -173,21 +148,25 @@ def test_output_is_capped_at_twenty_findings_with_a_count_of_the_rest(scratch: P
     assert "10 more findings omitted" in result.stderr
 
 
-def test_only_suppressions_the_edit_adds_need_a_reason() -> None:
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["LF", "CRLF"])
+def test_only_suppressions_the_edit_adds_need_a_reason(newline: bytes) -> None:
     # A tracked file that already carries a reasonless `type: ignore` (line
     # 275): committed suppressions belong to the rollout, so only the line
-    # this edit appends is reported. The file is restored afterwards.
+    # this edit appends is reported, even when the edit rewrites the file with
+    # Windows line endings. The file is restored afterwards.
     tracked = ROOT / "scripts" / "generate_test_assets.py"
     original = tracked.read_bytes()
-    lines = original.decode().splitlines()
+    # A core.autocrlf checkout is already CRLF. Replacing `\n` there
+    # writes `\r\r\n`, and ruff format collapses that to bare CR, which
+    # `git diff --ignore-cr-at-eol` does not report as added lines.
+    lines = original.splitlines()
     # A module assignment is not F841, and a short E501 suppression is unused:
     # RUF100's safe fix removes it before the reason check. A local binding
     # still needs the suppression. The marker is split so this file's own
     # added lines are not suppressions.
-    marker = b"def unused_binding() -> None:\n    local = 1  # " + b"noqa: F841\n"
-    body = original if original.endswith(b"\n") else original + b"\n"
+    added = [b"def unused_binding() -> None:", b"    local = 1  # " + b"noqa: F841", b""]
     try:
-        tracked.write_bytes(body + marker)
+        tracked.write_bytes(newline.join([*lines, *added]))
         result = run_hook(edited(tracked))
     finally:
         tracked.write_bytes(original)
@@ -195,28 +174,9 @@ def test_only_suppressions_the_edit_adds_need_a_reason() -> None:
     assert result.returncode == 2
     # Format inserts the two blank lines a new top-level function needs,
     # so the silenced binding lands four lines past the old end.
-    assert f"generate_test_assets.py:{len(lines) + 4}: suppression" in result.stderr
+    line = f"generate_test_assets.py:{len(lines) + 4}: suppression without a reason"
+    assert line in result.stderr
     assert ":275:" not in result.stderr
-
-
-def test_a_rewrite_with_windows_line_endings_adds_only_its_new_lines() -> None:
-    tracked = ROOT / "scripts" / "generate_test_assets.py"
-    original = tracked.read_bytes()
-    try:
-        marker = b"def unused_binding() -> None:\n    local = 1  # " + b"noqa: F841\n"
-        # A core.autocrlf checkout is already CRLF. Replacing `\n` there
-        # writes `\r\r\n`, and ruff format collapses that to bare CR, which
-        # `git diff --ignore-cr-at-eol` does not report as added lines.
-        normalized = original.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        body = normalized if normalized.endswith(b"\n") else normalized + b"\n"
-        tracked.write_bytes((body + marker).replace(b"\n", b"\r\n"))
-        result = run_hook(edited(tracked))
-    finally:
-        tracked.write_bytes(original)
-
-    assert result.returncode == 2
-    assert ":275:" not in result.stderr
-    assert "suppression without a reason" in result.stderr
 
 
 def test_a_missing_virtualenv_falls_back_to_uv_run_instead_of_skipping(
@@ -253,27 +213,19 @@ def test_typescript_is_formatted_and_its_eslint_findings_reported(ui_scratch: Pa
 
 
 def test_a_codex_patch_has_every_file_it_touches_checked(scratch: Path) -> None:
-    first = scratch / "first.py"
-    second = scratch / "second.py"
-    first.write_text("print(missing_one)\n")
-    second.write_text("print(missing_two)\n")
-    patch = "\n".join(
-        [
-            "*** Begin Patch",
-            f"*** Add File: {scratch.name}/first.py",
-            "+print(missing_one)",
-            f"*** Update File: {scratch.name}/old_name.py",
-            f"*** Move to: {scratch.name}/second.py",
-            "@@",
-            "-print(1)",
-            "+print(missing_two)",
-            "*** End Patch",
-        ]
-    )
+    (scratch / "first.py").write_text("print(missing_one)\n")
+    (scratch / "second.py").write_text("print(missing_two)\n")
+    patch = f"""*** Begin Patch
+*** Add File: {scratch.name}/first.py
++print(missing_one)
+*** Update File: {scratch.name}/old_name.py
+*** Move to: {scratch.name}/second.py
+@@
+-print(1)
++print(missing_two)
+*** End Patch"""
 
-    result = run_hook(
-        {"tool_name": "apply_patch", "tool_input": {"command": patch}, "cwd": str(ROOT)}
-    )
+    result = run_hook(shell_command(patch, tool="apply_patch"))
 
     assert result.returncode == 2
     assert "first.py:1:" in result.stderr
@@ -320,8 +272,6 @@ def test_each_agent_gates_edits_and_shell_commands_and_owns_the_daemon(
 
 
 # --- the shell gate (S06) -------------------------------------------------------
-
-GATE = ROOT / "scripts" / "agent_lint_gate.py"
 
 # (command, whether the gate skips it). A skip must be safe, since it delays
 # that command's feedback; a lint only costs the snapshot check.
@@ -531,46 +481,48 @@ def shell_command(command: str, tool: str = "Bash") -> dict[str, object]:
     return {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(ROOT)}
 
 
-@pytest.mark.parametrize(("command", "read_only"), GATE_CASES)
-def test_the_gate_skips_only_commands_that_cannot_write(command: str, *, read_only: bool) -> None:
-    sys.path.insert(0, str(GATE.parent))
-    try:
-        import agent_lint_gate
-    finally:
-        sys.path.remove(str(GATE.parent))
+@pytest.fixture(name="gate", scope="module")
+def _gate() -> ModuleType:
+    return _script("agent_lint_gate")
 
-    assert agent_lint_gate.is_read_only(command) is read_only
+
+@pytest.fixture(name="hook", scope="module")
+def _hook() -> ModuleType:
+    return _script("agent_lint")
+
+
+def _script(name: str) -> ModuleType:
+    sys.path.insert(0, str(HOOK.parent))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path.remove(str(HOOK.parent))
+
+
+@pytest.mark.parametrize(("command", "read_only"), GATE_CASES)
+def test_the_gate_skips_only_commands_that_cannot_write(
+    gate: ModuleType, command: str, *, read_only: bool
+) -> None:
+    assert gate.is_read_only(command) is read_only
 
 
 @pytest.mark.parametrize(("command", "read_only"), POWERSHELL_GATE_CASES)
 def test_the_gate_reads_a_powershell_command_as_powershell_does(
-    command: str, *, read_only: bool
+    gate: ModuleType, command: str, *, read_only: bool
 ) -> None:
-    sys.path.insert(0, str(GATE.parent))
-    try:
-        import agent_lint_gate
-    finally:
-        sys.path.remove(str(GATE.parent))
-
-    assert agent_lint_gate.is_read_only(command, powershell=True) is read_only
+    assert gate.is_read_only(command, powershell=True) is read_only
 
 
-def test_the_gate_reads_the_command_as_text_and_refuses_escapes_it_cannot_decode() -> None:
-    sys.path.insert(0, str(GATE.parent))
-    try:
-        import agent_lint_gate
-    finally:
-        sys.path.remove(str(GATE.parent))
-
+def test_the_gate_reads_the_command_as_text_and_refuses_escapes_it_cannot_decode(
+    gate: ModuleType,
+) -> None:
     quoted = json.dumps(shell_command('grep -n "a b" src'))
-    # A JSON encoder may spell `>` as >; a skip there could hide a write.
-    escaped = json.dumps(shell_command("echo x > src/y.py"), ensure_ascii=True).replace(
-        ">", "\\u003e"
-    )
+    # A JSON encoder may spell `>` as \u003e; a skip there could hide a write.
+    escaped = json.dumps(shell_command("echo x > src/y.py")).replace(">", "\\u003e")
 
-    assert agent_lint_gate.shell_command(quoted) == ('grep -n "a b" src', False)
-    assert agent_lint_gate.shell_command(escaped) is None
-    assert agent_lint_gate.shell_command(json.dumps(edited(ROOT / "x.py"))) is None
+    assert gate.shell_command(quoted) == ('grep -n "a b" src', False)
+    assert gate.shell_command(escaped) is None
+    assert gate.shell_command(json.dumps(edited(ROOT / "x.py"))) is None
 
 
 def git_bash() -> str | None:
@@ -612,19 +564,9 @@ def test_a_missing_git_skips_the_git_checks_instead_of_crashing(scratch: Path) -
     source.write_text("print(missing)\n")
     # Only the Windows system directory on PATH: no git, as in a sparse hook
     # environment. ruff still runs from the venv by its full path.
-    system = os.environ.get("SYSTEMROOT", r"C:\Windows")
-    env = {name: value for name, value in os.environ.items() if name.upper() != "PATH"}
-    env["PATH"] = str(Path(system) / "System32") if os.name == "nt" else "/nonexistent"
+    system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
 
-    result = subprocess.run(
-        [sys.executable, str(HOOK), "edit"],
-        input=json.dumps(edited(source)),
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=120,
-        check=False,
-    )
+    result = run_hook(edited(source), PATH=str(system) if os.name == "nt" else "/nonexistent")
 
     assert "Traceback" not in result.stderr
     assert result.returncode == 2
@@ -682,23 +624,9 @@ def test_the_claude_settings_command_runs_in_each_agents_shell(
 def state(tmp_path: Path) -> dict[str, str]:
     """A private snapshot and daemon state, already holding the tree as it is."""
     env = {"AGENT_LINT_STATE_DIR": str(tmp_path / "state")}
-    seeded = run_mode("snapshot", {}, **env)
+    seeded = run_hook({}, "snapshot", **env)
     assert seeded.returncode == 0, seeded.stderr
     return env
-
-
-def run_mode(
-    mode: str, payload: dict[str, object], *, script: Path = HOOK, **env: str
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(script), mode],
-        input=json.dumps(payload),
-        capture_output=True,
-        text=True,
-        env={**os.environ, **env},
-        timeout=120,
-        check=False,
-    )
 
 
 # After a shell command the hook checks every dirty file in its checkout, so a
@@ -728,7 +656,7 @@ class Checkout:
         self, payload: dict[str, object], *, gate: bool = False
     ) -> subprocess.CompletedProcess[str]:
         script = self.root / "scripts" / ("agent_lint_gate.py" if gate else "agent_lint.py")
-        return run_mode("edit", {**payload, "cwd": str(self.root)}, script=script, **self.env)
+        return run_hook({**payload, "cwd": str(self.root)}, script=script, **self.env)
 
 
 def _git_in(root: Path, *args: str) -> None:
@@ -751,94 +679,71 @@ def checkout(tmp_path: Path) -> Checkout:
         # The copy has no .venv of its own; its tools come from this one.
         "AGENT_LINT_VENV": sys.prefix,
     }
-    seeded = run_mode("snapshot", {}, script=root / "scripts" / "agent_lint.py", **env)
+    seeded = run_hook({}, "snapshot", script=root / "scripts" / "agent_lint.py", **env)
     assert seeded.returncode == 0, seeded.stderr
     return Checkout(root, env)
 
 
 def test_a_file_a_shell_command_writes_is_checked_once(checkout: Checkout) -> None:
-    (checkout.scratch / "written.py").write_text("print(missing)\n")
+    source = checkout.scratch / "written.py"
+    source.write_text("print(missing)\n")
 
     first = checkout.run(shell_command("python make_it.py"))
     second = checkout.run(shell_command("python make_it.py"))
+    source.write_text("print(missing, missing)\n")
+    edit = checkout.run(edited(source))
+    after_the_edit = checkout.run(shell_command("python make_it.py"))
 
     assert first.returncode == 2
     assert "written.py:1:" in first.stderr
     assert "F821" in first.stderr
     assert second.returncode == 0, second.stderr
-
-
-def test_a_shell_command_after_an_edit_does_not_report_the_edit_again(
-    checkout: Checkout,
-) -> None:
-    source = checkout.scratch / "edited.py"
-    source.write_text("print(missing)\n")
-
-    edit = checkout.run(edited(source))
-    after = checkout.run(shell_command("python make_it.py"))
-
     assert edit.returncode == 2
-    assert after.returncode == 0, after.stderr
+    assert after_the_edit.returncode == 0, after_the_edit.stderr
 
 
+@pytest.mark.parametrize(
+    ("tool", "read", "write"),
+    [
+        ("Bash", "git status", "python make_it.py"),
+        # Claude Code's PowerShell tool and Grok's terminal tool write files no
+        # edit reports.
+        *(
+            (tool, "Get-ChildItem src | Select-Object -First 3", "Set-Content written.py 'x'")
+            for tool in ("PowerShell", "run_terminal_command")
+        ),
+    ],
+)
 def test_the_gate_skips_a_read_only_command_and_checks_one_that_writes(
-    checkout: Checkout,
+    tool: str, read: str, write: str, checkout: Checkout
 ) -> None:
     (checkout.scratch / "written.py").write_text("print(missing)\n")
 
-    skipped = checkout.run(shell_command("git status"), gate=True)
-    checked = checkout.run(shell_command("python make_it.py"), gate=True)
+    skipped = checkout.run(shell_command(read, tool=tool), gate=True)
+    checked = checkout.run(shell_command(write, tool=tool), gate=True)
 
     assert skipped.returncode == 0, skipped.stderr
     assert checked.returncode == 2
     assert "written.py:1:" in checked.stderr
 
 
-@pytest.mark.parametrize("tool", ["PowerShell", "run_terminal_command"])
-def test_a_powershell_or_grok_shell_command_is_gated_and_checked_as_a_shell_command(
-    tool: str, checkout: Checkout
+def test_a_file_deleted_after_git_lists_it_is_skipped_not_a_crash(
+    hook: ModuleType, tmp_path: Path
 ) -> None:
-    # Claude Code's PowerShell tool and Grok's terminal tool write files no
-    # edit reports.
-    (checkout.scratch / "written.py").write_text("print(missing)\n")
-
-    read = shell_command("Get-ChildItem src | Select-Object -First 3", tool=tool)
-    write = shell_command("Set-Content written.py 'print(missing)'", tool=tool)
-    skipped = checkout.run(read, gate=True)
-    checked = checkout.run(write, gate=True)
-
-    assert skipped.returncode == 0, skipped.stderr
-    assert checked.returncode == 2
-    assert "written.py:1:" in checked.stderr
-
-
-def _hook_module() -> ModuleType:
-    sys.path.insert(0, str(HOOK.parent))
-    try:
-        import agent_lint
-    finally:
-        sys.path.remove(str(HOOK.parent))
-    return agent_lint
-
-
-def test_a_file_deleted_after_git_lists_it_is_skipped_not_a_crash(tmp_path: Path) -> None:
     # Something else in the checkout (a test's scratch directory, a build) can
     # delete a dirty file between `git status` and the hook reading it.
-    agent_lint = _hook_module()
-
-    assert agent_lint._digest(tmp_path / "gone.py") is None
-    assert agent_lint._added_lines(Path(".agent-lint-gone") / "gone.py") == []
+    assert hook._digest(tmp_path / "gone.py") is None
+    assert hook._added_lines(Path(".agent-lint-gone") / "gone.py") == []
 
 
 def test_a_file_deleted_while_it_is_checked_reports_nothing(
-    scratch: Path, monkeypatch: pytest.MonkeyPatch
+    hook: ModuleType, scratch: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    agent_lint = _hook_module()
     source = scratch / "deleted.py"
     source.write_text("print(missing)\n")
-    monkeypatch.setattr(agent_lint, "_fix_python", lambda _relative: source.unlink())
+    monkeypatch.setattr(hook, "_fix_python", lambda _relative: source.unlink())
 
-    assert agent_lint._check([source]) == 0
+    assert hook._check([source]) == 0
 
 
 # --- the commit backstop (S06)--------------------------------------------------
@@ -849,13 +754,7 @@ def test_pre_commit_refuses_findings_without_fixing_anything(scratch: Path) -> N
     original = "import sys\nimport os\n\nprint( missing , os , sys)\n"
     source.write_text(original)
 
-    result = subprocess.run(
-        [sys.executable, str(HOOK), "pre-commit", str(source)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    result = run_hook({}, "pre-commit", str(source))
 
     assert result.returncode == 1
     assert "staged.py:4:" in result.stderr

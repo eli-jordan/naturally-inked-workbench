@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from etsy_listings.core.application.refusals import (
-    DocumentRevisionConflictError,
-    InvalidDocumentEditError,
-)
+from etsy_listings.core.application.refusals import InvalidDocumentEditError
+from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.errors import ConflictError, MissingError, RefusedError, StaleError
 from etsy_listings.core.workspace.workspace import InvalidNameError
 
@@ -40,8 +40,7 @@ The detail is the refusal's message: a ``UserFacingError``'s message is the
 whole of what should reach a reader. A refusal that carries more than a
 sentence keeps ``detail`` and adds its extra beside it: a run conflict's
 ``active_run``, a staging refusal's ``remedy``, a save's ``field_errors``
-and a backup refusal's ``connect_from``. A save answers its own refusal
-(:func:`save_refused`), with :func:`refusal_status`.
+and a backup refusal's ``connect_from``.
 Starlette picks a handler by walking the exception's MRO, so a class answers as
 the first category among its bases."""
 
@@ -115,30 +114,25 @@ def run_conflict(active_run: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=409, content=conflict.model_dump())
 
 
-def refusals(described: Mapping[int, str]) -> dict[int | str, dict[str, Any]]:
-    """A route's ``responses=`` for the refusals it lets through, each status
-    with what it means there."""
-    return {status: {"model": Refusal, "description": text} for status, text in described.items()}
+@contextmanager
+def patching(paths: Mapping[str, str]) -> Iterator[None]:
+    """``paths``: each patch field to the file key it writes. A refused edit's field errors
+    name the patch path they answer (``weights.reviews`` for ``market_seo.weights.reviews``),
+    so the page matches each to its own change; a key no field writes keeps its file name."""
+    try:
+        yield
+    except InvalidDocumentEditError as exc:
+        exc.field_errors = {_patch_path(k, paths): m for k, m in exc.field_errors.items()}
+        raise
 
 
-SAVE_REFUSALS: dict[int | str, dict[str, Any]] = {
-    412: {"model": SaveRefusal, "description": "The file changed since the `If-Match` revision"},
-    422: {"model": SaveRefusal, "description": "An edit it refuses"},
-}
-
-
-def save_refused(
-    exc: DocumentRevisionConflictError | InvalidDocumentEditError, paths: Mapping[str, str]
-) -> JSONResponse:
-    """``paths``: each patch field to the file key it writes. A field error names the patch
-    path it answers (``weights.reviews`` for ``market_seo.weights.reviews``), so the page
-    matches it to its own change; a key no field writes keeps its file name."""
-    if isinstance(exc, DocumentRevisionConflictError):
-        refusal = SaveRefusal(detail=str(exc))
-    else:
-        errors = {_patch_path(key, paths): message for key, message in exc.field_errors.items()}
-        refusal = SaveRefusal(detail=str(exc), field_errors=errors)
-    return JSONResponse(status_code=refusal_status(exc), content=refusal.model_dump())
+@contextmanager
+def loading_config() -> Iterator[None]:
+    """A workspace file that won't load answers ``422`` with what is wrong in it."""
+    try:
+        yield
+    except ConfigLoadError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc
 
 
 def _patch_path(key: str, paths: Mapping[str, str]) -> str:

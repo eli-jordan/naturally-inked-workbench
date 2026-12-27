@@ -3,8 +3,6 @@ from the generator's flat background."""
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -13,7 +11,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-SCRIPT = Path(__file__).parents[1] / ".claude/skills/etsy-research-design/generate_designs.py"
+from tests.support.scripts import SKILLS, load_script
+
 GREEN = (0, 255, 0)
 MAGENTA = (255, 0, 255)
 RED = (200, 30, 30)
@@ -22,13 +21,7 @@ BLUE = (30, 30, 200)
 
 @pytest.fixture(scope="module")
 def designs() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("generate_designs", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["generate_designs"] = module
-    spec.loader.exec_module(module)
-    return module
+    return load_script(SKILLS / "etsy-research-design/generate_designs.py")
 
 
 def flat_art(path: Path, background: tuple[int, int, int], ink: tuple[int, int, int]) -> None:
@@ -47,6 +40,13 @@ def niche(tmp_path: Path) -> Path:
         (idea / "prompt.md").write_text(f"Draw it. It will be {shirt}.", encoding="utf-8")
         flat_art(idea / "refs" / "ref-1-123.jpg", (90, 90, 90), RED)
     return tmp_path
+
+
+@pytest.fixture
+def idea(designs: ModuleType, niche: Path, generated: list[str]) -> Path:
+    """An idea whose print file was generated."""
+    designs.generate(niche, ["01-a"])
+    return niche / "ideas/01-a"
 
 
 @pytest.fixture
@@ -93,36 +93,21 @@ def test_a_background_that_is_not_the_key_colour_is_refused(
         designs.cut_out(raw, tmp_path / "out.png")
 
 
-def test_with_no_slugs_only_ideas_without_a_print_file_are_generated(
+def test_only_ideas_without_a_print_file_or_named_ones_are_paid_for(
     designs: ModuleType, niche: Path, generated: list[str]
 ) -> None:
     flat_art(niche / "ideas/01-a/out/01-a.png", GREEN, RED)
+    flat_art(niche / "ideas/02-b/raw/02-b.png", GREEN, RED)
 
     designs.generate(niche, [])
 
-    assert sorted(generated) == ["02-b", "03-c"]
+    assert generated == ["03-c"]
+    # The generator's saved image is cut without paying again.
     assert (niche / "ideas/02-b/out/02-b.png").exists()
+    assert (niche / "ideas/03-c/out/03-c.png").exists()
 
-
-def test_a_saved_generator_image_is_cut_without_paying_again(
-    designs: ModuleType, niche: Path, generated: list[str]
-) -> None:
-    flat_art(niche / "ideas/01-a/raw/01-a.png", GREEN, RED)
-
-    designs.generate(niche, [])
-
-    assert sorted(generated) == ["02-b", "03-c"]
-    assert (niche / "ideas/01-a/out/01-a.png").exists()
-
-
-def test_naming_a_slug_regenerates_it(
-    designs: ModuleType, niche: Path, generated: list[str]
-) -> None:
-    designs.generate(niche, [])
     generated.clear()
-
     designs.generate(niche, ["02-b"])
-
     assert generated == ["02-b"]
 
 
@@ -167,11 +152,8 @@ def test_the_sheet_tiles_each_design_on_its_shirt_colour(
 
 
 def test_archive_numbers_versions_and_skips_an_unchanged_print(
-    designs: ModuleType, niche: Path, generated: list[str]
+    designs: ModuleType, idea: Path
 ) -> None:
-    designs.generate(niche, [])
-    idea = niche / "ideas/01-a"
-
     first = designs.archive(idea)
     again = designs.archive(idea)
     flat_art(idea / "out/01-a.png", MAGENTA, RED)
@@ -182,10 +164,8 @@ def test_archive_numbers_versions_and_skips_an_unchanged_print(
 
 
 def test_revise_edits_the_current_print_on_its_key_colour(
-    designs: ModuleType, niche: Path, generated: list[str], monkeypatch: pytest.MonkeyPatch
+    designs: ModuleType, niche: Path, idea: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    designs.generate(niche, [])
-    idea = niche / "ideas/01-a"
     sent: dict[str, Any] = {}
 
     def fake_edit(url: str, brief: Path, output: Path, _key: str, _ratio: str) -> None:
@@ -216,10 +196,8 @@ def test_the_prompts_key_colour_wins_over_green(designs: ModuleType, tmp_path: P
 
 
 def test_an_upscale_keeps_the_original_edges_and_transparency(
-    designs: ModuleType, niche: Path, generated: list[str]
+    designs: ModuleType, niche: Path, idea: Path
 ) -> None:
-    designs.generate(niche, [])
-    idea = niche / "ideas/01-a"
     with Image.open(idea / "out/01-a.png") as image:
         before = np.asarray(image)
 
@@ -240,14 +218,9 @@ def test_an_upscale_keeps_the_original_edges_and_transparency(
     assert all(abs(a - b) < 6 for a, b in zip(after[middle][:3], (20, 20, 200), strict=True))
     assert (idea / "out-pre-upscale/01-a.png").exists()
 
-
-def test_an_upscale_of_the_wrong_shape_is_refused(
-    designs: ModuleType, niche: Path, generated: list[str]
-) -> None:
-    designs.generate(niche, [])
     Image.new("RGB", (900, 300)).save(niche / "wide.jpg")
     with pytest.raises(SystemExit, match="not the shape"):
-        designs.upscale_apply(niche / "ideas/01-a", niche / "wide.jpg")
+        designs.upscale_apply(idea, niche / "wide.jpg")
 
 
 def test_check_names_what_is_not_print_ready(

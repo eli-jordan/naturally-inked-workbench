@@ -18,7 +18,7 @@ from etsy_listings.core.ai.orchestrator import (
     generate_market_queries,
     generate_proposal,
 )
-from etsy_listings.core.ai.proposals import ProposalChoices, ProposalStore
+from etsy_listings.core.ai.proposals import ProposalStore
 from etsy_listings.core.ai.providers import AiProvider
 from etsy_listings.core.application.ai.design_image import listing_design, no_design_reason
 from etsy_listings.core.application.ai.events import (
@@ -260,7 +260,7 @@ class AiRunner:
             cancel_event=run.cancel_event,
         ).queries
         self._check(run)
-        run.emit(lambda seq: AiQueriesEvent(seq=seq, queries=list(queries)))
+        run.emit(lambda seq: AiQueriesEvent(seq=seq, queries=queries))
         run.step("market", "active", f"Searching Etsy for {len(queries)} phrases…")
 
         inner = self.market_client(workspace)
@@ -324,7 +324,7 @@ class AiRunner:
                 raise UserFacingError(f"the listing {run.listing!r} no longer exists")
             record = self.proposals.put(
                 run.listing,
-                ProposalChoices.of(proposal),
+                proposal,
                 inputs.snapshot,
                 generated_at=datetime.now(UTC),
                 origin=run.origin,

@@ -3,6 +3,7 @@ import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { type ReactNode, useId } from "react";
 import { ErrorText } from "../../components/ui/ErrorText";
+import type { Typed } from "./useTyped";
 
 // The Custom designs section's pieces: cards, settings rows, numbers with their unit inside
 // the field, the segmented control, tone icons and the Kittl reserve meter.
@@ -128,6 +129,41 @@ export function UnitInput({
       />
       {unit && <span className={AFFIX}>{unit}</span>}
     </span>
+  );
+}
+
+/** A settings row over a typed value, saved on leaving it. */
+export function TypedRow({
+  field,
+  name,
+  hint,
+  error,
+  onLeave,
+  ...input
+}: {
+  field: Typed;
+  name: string;
+  hint?: ReactNode;
+  error: string | null;
+  onLeave: () => void;
+  label: string;
+  unit?: string;
+  prefix?: string;
+  width?: number;
+}) {
+  return (
+    <Row name={name} hint={hint} error={error}>
+      <UnitInput
+        {...input}
+        text={field.text}
+        onText={field.onText}
+        onBlur={() => {
+          field.onLeave();
+          onLeave();
+        }}
+        invalid={error !== null}
+      />
+    </Row>
   );
 }
 

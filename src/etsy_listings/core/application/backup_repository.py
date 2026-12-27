@@ -4,8 +4,9 @@ operation works from, and the repository it opens.
 
 from __future__ import annotations
 
+import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.backup.repository import OpenRepository, Repository, Snapshot
 from etsy_listings.core.backup.restic import Restic
 from etsy_listings.core.backup.state import BackupState, BackupStateStore
+from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import Secrets
 from etsy_listings.core.config.settings import BackupSettings
 from etsy_listings.core.errors import ConflictError, RefusedError, UserFacingError
@@ -94,16 +96,32 @@ def refuse_full_storage(folder: Path) -> None:
 
 
 @dataclass(frozen=True)
+class BackupEnvironment:
+    """The machine a backup runs on; tests give another."""
+
+    home: Path | None = None
+    restic: OpenRepository | None = None
+    now: Callable[[], datetime] = utc_now
+
+    @property
+    def binaries(self) -> ResticBinaries:
+        return ResticBinaries(home=self.home)
+
+    @property
+    def store(self) -> BackupStateStore:
+        return BackupStateStore(self.home)
+
+
+THIS_MACHINE = BackupEnvironment()
+
+
+@dataclass(frozen=True)
 class ConfiguredBackup:
     workspace: Path
     settings: BackupSettings
     """Its ``repository`` is the storage folder this operation uses."""
-    binary: Path | None
-    """None when restic is not installed."""
-    store: BackupStateStore
     secrets: Secrets
-    binaries: ResticBinaries
-    restic: OpenRepository | None = None
+    env: BackupEnvironment
 
     @property
     def storage(self) -> Path:
@@ -135,7 +153,7 @@ class ConfiguredBackup:
         return has_repository(self.storage)
 
     def state(self) -> BackupState:
-        return self.store.load(self.storage)
+        return self.env.store.load(self.storage)
 
     def check_new_storage(self, password: str) -> None:
         check_new_storage(self.storage, password)
@@ -167,37 +185,34 @@ class ConfiguredBackup:
         return (*self.destinations, now.repository, *now.destinations)
 
     def open(
-        self, *, folder: Path | None = None, password: str | None = None, install: bool = False
+        self,
+        *,
+        folder: Path | None = None,
+        password: str | None = None,
+        install: bool = False,
+        cancel: threading.Event | None = None,
     ) -> Repository:
         password = password or self.secrets.require_backup_password()
-        binary = self.binaries.ensure(self.settings.restic_binary) if install else self.binary
+        find = self.env.binaries.ensure if install else self.env.binaries.locate
+        binary = find(self.settings.restic_binary)
         if binary is None:
             raise ResticNotInstalledError(
                 "restic is not installed yet. `etsy-listings backup init` downloads the "
                 "pinned release, or name one in settings.yaml as backup.restic_binary."
             )
-        return repository_at(binary, folder or self.storage, password, restic=self.restic)
+        return (self.env.restic or Restic)(binary, folder or self.storage, password, cancel)
 
 
 def configured_backup(
     workspace: Workspace,
     settings: BackupSettings | None = None,
-    *,
-    binaries: ResticBinaries,
-    home: Path | None = None,
-    restic: OpenRepository | None = None,
+    env: BackupEnvironment = THIS_MACHINE,
 ) -> ConfiguredBackup:
     if settings is None:
         settings = backup_settings(workspace)
     check_backup_paths(workspace, settings.repository, settings.destinations)
     return ConfiguredBackup(
-        workspace=workspace.root,
-        settings=settings,
-        binary=binaries.locate(settings.restic_binary),
-        store=BackupStateStore(home),
-        secrets=Secrets.load(workspace.root / layout.ENV_FILE),
-        binaries=binaries,
-        restic=restic,
+        workspace.root, settings, Secrets.load(workspace.root / layout.ENV_FILE), env
     )
 
 
@@ -265,39 +280,3 @@ def stored_password(workspace: Workspace) -> str | None:
 def create_repository(backup: ConfiguredBackup, password: str) -> str:
     backup.check_new_storage(password)
     return backup.open(password=password, install=True).init()
-
-
-def repository_at(
-    binary: Path, folder: Path, password: str, *, restic: OpenRepository | None = None
-) -> Repository:
-    return (restic or Restic)(binary, folder, password)
-
-
-@dataclass(frozen=True)
-class BackupStatus:
-    settings: BackupSettings | None
-    """None when backups are off."""
-    binary: Path | None = None
-    snapshots: tuple[Snapshot, ...] | None = None
-    """Oldest first; None when the repository could not be read."""
-    error: UserFacingError | None = None
-
-    @property
-    def problem(self) -> str | None:
-        return None if self.error is None else str(self.error)
-
-
-def backup_status(
-    workspace: Workspace, *, binaries: ResticBinaries, restic: OpenRepository | None = None
-) -> BackupStatus:
-    """Takes no repository lock, so it answers while a backup runs."""
-    settings = workspace.capture_settings().backup
-    if settings is None:
-        return BackupStatus(settings=None)
-    binary = binaries.locate(settings.restic_binary)
-    try:
-        backup = configured_backup(workspace, settings, binaries=binaries, restic=restic)
-        snapshots = backup.open().snapshots(lock=False)
-    except UserFacingError as exc:
-        return BackupStatus(settings=settings, binary=binary, error=exc)
-    return BackupStatus(settings=settings, binary=binary, snapshots=snapshots)

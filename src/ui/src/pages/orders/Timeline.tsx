@@ -1,3 +1,4 @@
+import { Pill, type PillTone } from "../../components/ui/Pill";
 import { createPortal } from "react-dom";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { RobotIcon } from "@phosphor-icons/react/dist/csr/Robot";
@@ -21,7 +22,7 @@ import { DeliveredLine } from "./Outgoing";
 import { ConfirmCorrection, NotRightMenu } from "./NotRight";
 import { dayHeading, timeOfDay } from "./orderText";
 import { useReceiptAction } from "./useOrderPage";
-import { BUYER_TINT, CHIP, LINK, MESSAGE, READING_ACTION, READING_ROW } from "./ui";
+import { BUYER_TINT, LINK, MESSAGE, READING_ACTION, READING_ROW } from "./ui";
 import { Segmented } from "../../components/ui/Segmented";
 import { ErrorText } from "../../components/ui/ErrorText";
 
@@ -41,6 +42,13 @@ const CLASSIFIED: Record<Classification, string> = {
   approval: "Approval",
   question: "Question",
   note: "Note, no reply needed",
+};
+
+const READING_TONE: Record<Classification, PillTone> = {
+  changes: "accent",
+  approval: "ok",
+  question: "warn",
+  note: "neutral",
 };
 
 const ICON_KIND: Record<string, string> = {
@@ -244,7 +252,7 @@ function Classified({
     .map((c) => ({ value: c, label: CLASSIFIED[c] }));
   return (
     <div className={READING_ROW}>
-      <span className={CHIP[classified]}>{CLASSIFIED[classified]}</span>
+      <Pill tone={READING_TONE[classified]}>{CLASSIFIED[classified]}</Pill>
       {chosen === null && action && <span className={READING_ACTION}>→ {action}</span>}
       {chosen !== null && (
         <ConfirmCorrection

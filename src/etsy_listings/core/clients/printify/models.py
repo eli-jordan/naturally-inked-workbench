@@ -7,37 +7,29 @@ from __future__ import annotations
 
 from typing import NewType
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, model_validator
 
 UsdCents = NewType("UsdCents", int)
 
 
-class Blueprint(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class Blueprint(BaseModel, frozen=True):
     id: int
     title: str
     brand: str
     model: str
 
 
-class PrintProvider(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class PrintProvider(BaseModel, frozen=True):
     id: int
     title: str
 
 
-class VariantOptions(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class VariantOptions(BaseModel, frozen=True):
     color: str
     size: str
 
 
-class PrintAreaPlaceholder(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class PrintAreaPlaceholder(BaseModel, frozen=True):
     position: str
     width: int
     height: int
@@ -47,9 +39,7 @@ class PrintAreaPlaceholder(BaseModel):
         return self.width * self.height
 
 
-class Variant(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class Variant(BaseModel, frozen=True):
     id: int
     title: str
     options: VariantOptions
@@ -59,9 +49,7 @@ class Variant(BaseModel):
     ``front`` is 3461x3955 on the small sizes and 4200x4800 on the large ones."""
 
 
-class VariantSet(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class VariantSet(BaseModel, frozen=True):
     variants: tuple[Variant, ...]
 
     @property
@@ -94,26 +82,20 @@ class VariantSet(BaseModel):
         return sizes[0] if sizes else None
 
 
-class ShippingCost(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class ShippingCost(BaseModel, frozen=True):
     currency: str
     cost: UsdCents
     """A raw catalog figure, not a workspace-currency ``Money``."""
 
 
-class ShippingProfile(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class ShippingProfile(BaseModel, frozen=True):
     variant_ids: tuple[int, ...]
     first_item: ShippingCost
     additional_items: ShippingCost
 
 
-class ShippingRates(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    profiles: tuple[ShippingProfile, ...]
+class ShippingRates(BaseModel, frozen=True):
+    profiles: tuple[ShippingProfile, ...] = ()
 
     def first_item_cost_cents(self, variant_id: int) -> UsdCents | None:
         for profile in self.profiles:
@@ -122,9 +104,7 @@ class ShippingRates(BaseModel):
         return None
 
 
-class Shop(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class Shop(BaseModel, frozen=True):
     id: int
     title: str
     sales_channel: str | None = None
@@ -137,9 +117,7 @@ class Shop(BaseModel):
         return self.sales_channel not in (None, "", "disconnected")
 
 
-class Upload(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class Upload(BaseModel, extra="ignore", frozen=True):
     id: str
     file_name: str = ""
     width: int = 0
@@ -149,9 +127,7 @@ class Upload(BaseModel):
     the print file from its own storage during the create call (spike 3)."""
 
 
-class PlacedImage(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class PlacedImage(BaseModel, extra="ignore", frozen=True):
     id: str
     x: float = 0.5
     y: float = 0.5
@@ -160,23 +136,17 @@ class PlacedImage(BaseModel):
     """Printify refuses a non-integer angle (400, code 8150), even ``0.0``."""
 
 
-class Placeholder(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class Placeholder(BaseModel, extra="ignore", frozen=True):
     position: str
     images: tuple[PlacedImage, ...] = ()
 
 
-class PrintAreaSpec(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class PrintAreaSpec(BaseModel, extra="ignore", frozen=True):
     variant_ids: tuple[int, ...]
     placeholders: tuple[Placeholder, ...]
 
 
-class ProductVariant(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class ProductVariant(BaseModel, extra="ignore", frozen=True):
     id: int
     price: int
     is_enabled: bool = False
@@ -186,17 +156,13 @@ class ProductVariant(BaseModel):
     is_available: bool = True
 
 
-class ProductExternal(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class ProductExternal(BaseModel, extra="ignore", frozen=True):
     id: str
     handle: str | None = None
     shipping_template_id: str | None = None
 
 
-class Product(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class Product(BaseModel, extra="ignore", frozen=True):
     id: str
     title: str = ""
     description: str = ""
@@ -238,9 +204,7 @@ class Product(BaseModel):
         )
 
 
-class ProductSpec(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class ProductSpec(BaseModel, frozen=True):
     title: str
     description: str
     blueprint_id: int

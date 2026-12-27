@@ -3,24 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, model_validator
 
-from etsy_listings.core.ai.proposals import (
-    ListingProposal as ListingProposal,
-)
-from etsy_listings.core.ai.proposals import (
-    Resolution,
-)
-from etsy_listings.core.application.ai.events import (
-    AiRunEvent,
-    AiRunPhase,
-)
-from etsy_listings.core.application.ai.events import (
-    WorkflowStep as WorkflowStep,
-)
-from etsy_listings.core.application.ai.readiness import (
-    AiReadinessBlock as AiReadinessBlock,
-)
+from etsy_listings.core.application.ai.events import AiRunEvent, AiRunPhase, WorkflowStep
+from etsy_listings.core.application.ai.readiness import AiReadinessBlock
 from etsy_listings.core.application.backup_overview import BackupOverview, HistoryEntry
 from etsy_listings.core.application.deploy.events import (
     ApplyRunPhase,
@@ -28,7 +14,13 @@ from etsy_listings.core.application.deploy.events import (
     RunScope,
 )
 from etsy_listings.core.application.deploy.run_view import RunView
+from etsy_listings.core.application.listing_index import LeadPicture
+from etsy_listings.core.application.listing_template_library import TemplateSource
+from etsy_listings.core.application.mockup_templates import TemplateKind, TemplatePhoto
 from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
+from etsy_listings.core.application.orders.provider_balances import KittlSeen
+from etsy_listings.core.application.orders.t3_project import Gap
+from etsy_listings.core.application.picture_versions import PictureVersions
 from etsy_listings.core.application.preparation.models import Action, Phase
 from etsy_listings.core.application.preparation_views import PlacementState
 from etsy_listings.core.application.receipts.panel import PanelMessage, PanelReply, PanelState
@@ -45,7 +37,8 @@ from etsy_listings.core.config.defaults import EtsyListingDefaults, EtsyReturnPo
 from etsy_listings.core.config.follow_ups import FollowUpsSettings
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.listing_template import ListingTemplate
-from etsy_listings.core.config.media import ListingTemplateMedia, MediaEntry, MediaKind
+from etsy_listings.core.config.listing_validation import Issue
+from etsy_listings.core.config.media import ListingTemplateMedia, MediaKind
 from etsy_listings.core.config.notifications import NotificationsSettings
 from etsy_listings.core.config.settings import (
     AiProviderSettings,
@@ -60,16 +53,16 @@ from etsy_listings.core.orders.model import Status as OrderStatus
 from etsy_listings.core.orders.presentation import Group
 from etsy_listings.core.render.config import BoundingBox, Placement, Renderer, TemplateConfig
 from etsy_listings.core.wire import WIRE
-from etsy_listings.core.workspace.calibration import MaskEdit, Stroke
+from etsy_listings.core.workspace.calibration import BrushStroke, MaskEdit
 
 
-class ApiModel(BaseModel):
+class ApiModel(BaseModel, use_attribute_docstrings=True, from_attributes=True):
     """A wire model whose field docstrings are its OpenAPI field descriptions."""
 
-    model_config = ConfigDict(use_attribute_docstrings=True, from_attributes=True)
 
-
-def from_object[M: BaseModel](model: type[M], source: object, /, **computed: object) -> M:
+def from_object[M: BaseModel](
+    model: type[M], source: object, /, *, context: object = None, **computed: object
+) -> M:
     """A wire model of ``source``: each field ``source`` has an attribute for, with
     ``computed`` over them. Nested wire models are read from attributes too."""
     copied = {
@@ -77,12 +70,16 @@ def from_object[M: BaseModel](model: type[M], source: object, /, **computed: obj
         for name in model.model_fields
         if name not in computed and hasattr(source, name)
     }
-    return model.model_validate(copied | computed, from_attributes=True)
+    return model.model_validate(copied | computed, from_attributes=True, context=context)
 
-
-TemplateKind = Literal["colour-matrix", "multiple", "single"]
 
 DesignSource = Literal["bundled", "upload"]
+
+
+class _HeldByBackup(ApiModel):
+    waiting_for_backup: bool = False
+    """Held by a backup's pause: accepted and queued, starting once the backup
+    step ends. Never stored."""
 
 
 class DesignSummary(ApiModel):
@@ -103,24 +100,6 @@ class DesignSummary(ApiModel):
 
 TemplateStatus = Literal["needs-calibration", "calibrated"]
 """Derived from the config on every read, never stored in ``template.yaml``."""
-
-
-class TemplatePhoto(ApiModel):
-    """One scene photo in a template's directory: which colour it is, and where
-    it actually is.
-
-    ``file`` is workspace-relative and forward-slashed, resolved through
-    ``Workspace.scene_photo`` -- the same rule the renderer uses, including the
-    trailing-segment fallback for a vendor pack delivered as
-    ``{template}-{colour}.png``. The listings editor shows it under its preview
-    so the user knows which file to go and edit.
-
-    ``colour`` is ``None`` for a ``multiple``/``single`` template's fixed
-    ``scene.png``: there is no per-colour name to derive one from.
-    """
-
-    colour: str | None
-    file: str
 
 
 class TemplateSummary(ApiModel):
@@ -163,53 +142,31 @@ class SceneCheckResponse(ApiModel):
     changed: bool
 
 
-class PositionedListingResponse(ApiModel):
-    """A listing holding its own position for a template, which a
-    recalibration may put outside the limits. ``placements`` lists the
-    ``multiple`` placement IDs it positions; empty for one box."""
+class _PreviewRequest(ApiModel, extra="forbid"):
+    renderer: Renderer
+    labels: list[str] = []
+    """Those of the ``calibration_revision`` an editor preview names; never drawn."""
+    design: str = "bundled-grid"
+    calibration_revision: str | None = None
+    mask_edits: list[MaskEdit] = Field(default_factory=list, max_length=32)
 
-    listing: str
-    placements: list[str]
 
-
-class ColourMatrixPreviewRequest(ApiModel):
-    """A colour-matrix template's preview body. All three preview shapes take
-    ``labels``: an editor preview names the labels of its
-    ``calibration_revision`` with them. None draws them."""
-
-    model_config = ConfigDict(extra="forbid")
+class ColourMatrixPreviewRequest(_PreviewRequest):
     kind: Literal["colour-matrix"] = "colour-matrix"
     colour: str
     bounding_box: BoundingBox
-    renderer: Renderer
-    labels: list[str] = []
-    design: str = "bundled-grid"
-    calibration_revision: str | None = None
-    mask_edits: list[MaskEdit] = Field(default_factory=list, max_length=32)
 
 
-class MultiplePreviewRequest(ApiModel):
-    model_config = ConfigDict(extra="forbid")
+class MultiplePreviewRequest(_PreviewRequest):
     kind: Literal["multiple"] = "multiple"
     colour_coverage: Literal["exact", "subset"] = "exact"
     placements: list[Placement]
-    renderer: Renderer
-    labels: list[str] = []
-    design: str = "bundled-grid"
-    calibration_revision: str | None = None
-    mask_edits: list[MaskEdit] = Field(default_factory=list, max_length=32)
 
 
-class SinglePreviewRequest(ApiModel):
-    model_config = ConfigDict(extra="forbid")
+class SinglePreviewRequest(_PreviewRequest):
     kind: Literal["single"] = "single"
     colour: str | None = None
     bounding_box: BoundingBox
-    renderer: Renderer
-    labels: list[str] = []
-    design: str = "bundled-grid"
-    calibration_revision: str | None = None
-    mask_edits: list[MaskEdit] = Field(default_factory=list, max_length=32)
 
 
 PreviewRequest = ColourMatrixPreviewRequest | MultiplePreviewRequest | SinglePreviewRequest
@@ -217,20 +174,9 @@ PreviewRequest = ColourMatrixPreviewRequest | MultiplePreviewRequest | SinglePre
 its shape."""
 
 
-IssueSeverity = Literal["block", "warn", "info"]
-"""`listing_validation.Severity` on the wire. ``info`` is shown quietly and
-counted nowhere: `IssueCounts` counts the two a seller has to act on."""
-IssueTab = Literal["variants", "pricing", "images", "details", "customisation"]
-
-
-class Issue(ApiModel):
-    severity: IssueSeverity
-    tab: IssueTab
-    where: str
-    message: str
-
-
 class IssueCounts(ApiModel):
+    """The two severities a seller has to act on; ``info`` is counted nowhere."""
+
     block: int
     warn: int
 
@@ -266,7 +212,7 @@ class ListingSummary(ApiModel):
 
 class ResolvedPrice(ApiModel):
     size: str
-    amount: str
+    amount: Annotated[str, BeforeValidator(str)]
     """Formatted as `Money` prints itself, e.g. ``"249 NOK"``."""
 
 
@@ -294,16 +240,6 @@ class EditorTabFields(ApiModel):
     garment_brand: str | None = None
     garment_model: str | None = None
     description_composed: str = ""
-
-
-class PictureVersions(ApiModel):
-    """Tokens for a gallery mockup's picture addresses; each changes with anything its picture
-    shows, and with nothing else."""
-
-    scene: str
-    """The bare mockup's."""
-    layered: str | None = None
-    """The mockup's with its layers; ``None`` for an image without layers."""
 
 
 class ListingDetail(EditorTabFields, Listing):
@@ -434,12 +370,7 @@ class EtsySectionsResponse(ApiModel):
 class CreateEtsySectionRequest(ApiModel):
     """The title Etsy should give a newly created shop section."""
 
-    title: str = Field(min_length=1)
-
-    @field_validator("title", mode="before")
-    @classmethod
-    def strip_title(cls, value: object) -> object:
-        return value.strip() if isinstance(value, str) else value
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class WorkspaceSummary(ApiModel):
@@ -514,11 +445,6 @@ class ListingTemplateSummary(ApiModel):
     garment profile will not load."""
 
 
-class ListingTemplateSource(ApiModel):
-    kind: Literal["listing", "listing-template"]
-    name: str
-
-
 class ListingTemplateAsset(ApiModel):
     """A file the draft will copy: the ``./`` ref the template will name it
     by, and the ref it has in its source -- which is where the *name it*
@@ -541,7 +467,7 @@ class ListingTemplateDetail(EditorTabFields, ListingTemplate):
     issues: list[Issue]
     garment: str | None = None
     pricing_plan_name: str | None = None
-    source: ListingTemplateSource | None = None
+    source: TemplateSource | None = None
     assets: list[ListingTemplateAsset] = always_sent_list()
     layered_images: int = 0
     """A draft's: how many of the listing's images have layers, which a template leaves out."""
@@ -598,24 +524,6 @@ class StagingDetail(ApiModel):
     An add's label is its batch's and cannot be edited here."""
     batch_label: str | None = None
     """That batch's current label."""
-
-
-class StagingPatch(ApiModel):
-    """Every staging edit, applied in order: label, names, removals."""
-
-    label: str | None = None
-    names: dict[str, str] = {}
-    remove: list[str] = []
-
-
-class LeadPicture(ApiModel):
-    """A listing's first gallery image, carried on a batch row so a mobile hero fetches its
-    mockup directly without waiting for a per-listing ``GET /api/listings/{name}`` round trip."""
-
-    entry: MediaEntry
-    """The first non-video entry of ``listing.media``."""
-    versions: PictureVersions | None = None
-    """Its scene/layered cache tokens when ``entry`` is a template mockup."""
 
 
 class BatchRowDetail(BatchRow):
@@ -678,114 +586,6 @@ class BatchDetail(ApiModel):
     reopens."""
 
 
-class SetupFact(ApiModel):
-    label: str
-    value: str
-
-
-class SetupChoice(ApiModel):
-    name: str
-    about: str | None
-    """The one fact worth checking about it: for prices, the lowest and the highest."""
-    file: str | None
-    """Its path in the workspace, ``null`` for what a listing has of its own."""
-    facts: list[SetupFact]
-    """What is in it, to tell it from another: a price for each size, say."""
-
-
-class ReviewSetup(ApiModel):
-    garment: SetupChoice
-    description: SetupChoice
-    pricing: SetupChoice
-
-
-class ReviewSetupLine(SetupChoice):
-    part: Literal["garment", "description", "pricing"]
-    state: Literal["same", "open", "kept"]
-    """``open`` while the listing has something else than its batch, ``kept`` once the seller
-    said to keep that. A kept part that changes later is ``open`` again."""
-    offer_batch: bool
-    """Whether the batch's choice can be put on the listing: never a garment, nor prices while
-    the garment is another."""
-
-
-class ReviewBlocker(ApiModel):
-    """Something that keeps the listing from Etsy."""
-
-    part: Literal["title", "lead", "other"]
-    """``title`` and ``lead`` are mended where the review shows them."""
-    where: str
-    message: str
-
-
-class PrintSpot(ApiModel):
-    """Where the artwork is on a mockup's photo, in per cent of the photo."""
-
-    x: float
-    """The centre, from the left."""
-    y: float
-    """The centre, from the top."""
-    width: float
-
-
-class ReviewImage(ApiModel):
-    id: str
-    """The gallery entry's id, or a file's ref."""
-    entry: MediaEntry
-    kind: Literal["photo", "video", "colour", "shared"]
-    """``shared``: a file every listing of the batch got. ``colour``: one of the pictures that
-    show the listing's colours."""
-    label: str
-    colour: str | None
-    editable: bool
-    """A mockup or a canvas, which the editor's image page opens."""
-    print: PrintSpot | None
-    """``None`` for a file, a canvas, a mockup that prints in several places, and a photo that
-    can't be read."""
-
-
-class ReviewFlag(ApiModel):
-    image: str
-    """The flagged image's ``id``."""
-    changed: bool
-    """The image was changed after it was flagged, so its flag holds nothing back."""
-
-
-class ReviewListing(ApiModel):
-    row: str
-    """The batch row's id."""
-    name: str
-    title: str
-    lead: str
-    tags: list[str]
-    reviewed: bool
-    deployable: bool
-    """As on a batch row: approved, with changes its last apply did not deploy."""
-    on_etsy: bool
-    """An apply has made its Etsy listing."""
-    blocked: list[ReviewBlocker]
-    """For a listing whose file can't be read, the reason; it then has no setup and no images."""
-    setup: list[ReviewSetupLine]
-    flags: list[ReviewFlag]
-    """In the order they were put on."""
-    images: list[ReviewImage]
-    """The whole gallery in its order: the first that isn't a video is what buyers see first."""
-    picture_versions: dict[str, PictureVersions]
-
-
-class BatchReview(ApiModel):
-    """Every listing of a batch the seller can check, in the batch's order."""
-
-    id: str
-    label: str
-    listing_template: str
-    drafting: int
-    """Rows not in ``listings`` yet: queued or drafting, or their listing still being made."""
-    setup: ReviewSetup
-    """What the listing template chose when the batch was made, whatever it says now."""
-    listings: list[ReviewListing]
-
-
 class BatchPatch(ApiModel):
     """Rename the batch: its label only, never its identity."""
 
@@ -800,14 +600,6 @@ class BatchSectionRequest(ApiModel):
 
 class ReviewedRequest(ApiModel):
     reviewed: bool
-
-
-class WordsRequest(ApiModel):
-    """Only what is given is written."""
-
-    title: str | None = None
-    lead: str | None = None
-    tags: list[str] | None = None
 
 
 class SetupRequest(ApiModel):
@@ -861,69 +653,7 @@ class ListingBatch(ApiModel):
     reviewable: bool
 
 
-class _CreateRunRequest(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
-    publish: bool = False
-    """Publish new and still-draft listings on Etsy rather than leave drafts.
-    Off unless asked; an apply must repeat what its reviewed plan chose."""
-
-
-class ListingPlanRequest(_CreateRunRequest):
-    kind: Literal["plan"]
-    scope: Literal["listings"]
-    listings: list[str] = Field(min_length=1)
-
-
-class WorkspacePlanRequest(_CreateRunRequest):
-    kind: Literal["plan"]
-    scope: Literal["workspace"]
-
-
-class BatchPlanRequest(_CreateRunRequest):
-    """Plan the reviewed rows of one listing batch that have changes to
-    deploy; the server resolves which."""
-
-    kind: Literal["plan"]
-    scope: Literal["batch"]
-    batch_id: str
-
-
-class ListingApplyRequest(_CreateRunRequest):
-    kind: Literal["apply"]
-    scope: Literal["listings"]
-    listings: list[str] = Field(min_length=1)
-    expect: dict[str, str]
-
-
-class WorkspaceApplyRequest(_CreateRunRequest):
-    kind: Literal["apply"]
-    scope: Literal["workspace"]
-    listings: list[str]
-    expect: dict[str, str]
-    reviewed_run_id: str
-
-
-class BatchApplyRequest(_CreateRunRequest):
-    kind: Literal["apply"]
-    scope: Literal["batch"]
-    batch_id: str
-    listings: list[str]
-    expect: dict[str, str]
-    reviewed_run_id: str
-
-
-CreateRunRequest = (
-    ListingPlanRequest
-    | WorkspacePlanRequest
-    | BatchPlanRequest
-    | ListingApplyRequest
-    | WorkspaceApplyRequest
-    | BatchApplyRequest
-)
-
-
-class _RunSummary(ApiModel):
+class _RunSummary(_HeldByBackup):
     id: str
     scope: RunScope
     batch_id: str | None = None
@@ -934,9 +664,6 @@ class _RunSummary(ApiModel):
     created_at: datetime
     publish: bool = False
     """Whether this run publishes new and still-draft listings."""
-    waiting_for_backup: bool = False
-    """Held by a backup's pause: accepted and queued, starting once the backup
-    step ends. Never stored."""
     finished: bool = False
     """The run is in a terminal phase and will send no more events."""
 
@@ -987,18 +714,6 @@ class SeoReadinessResponse(ApiModel):
     until the deploy lets it go."""
 
 
-class ProposalResolutionPatch(ApiModel):
-    """``PATCH /api/listings/{name}/proposal/resolution``: the sections to
-    record, on the proposal generated at ``generated_at`` -- a regeneration
-    that landed meanwhile is a different proposal, and is a 412. ``pending``
-    reopens a section."""
-
-    generated_at: datetime
-    title: Resolution | None = None
-    tags: Resolution | None = None
-    lead: Resolution | None = None
-
-
 class CreateAiRunRequest(ApiModel):
     listing: str
     draft_brief: bool = False
@@ -1006,7 +721,7 @@ class CreateAiRunRequest(ApiModel):
     a run whose listing already has one skips the Brief node."""
 
 
-class AiRunSummary(ApiModel):
+class AiRunSummary(_HeldByBackup):
     id: str
     listing: str
     draft_brief: bool
@@ -1018,19 +733,15 @@ class AiRunSummary(ApiModel):
     """When the run began working: ``created_at``, or later when a backup's
     pause held it; ``None`` while it is held."""
     finished_at: datetime | None
-    waiting_for_backup: bool = False
-    """Held by a backup's pause: accepted and queued, starting once the backup
-    step ends. Never stored."""
 
 
 class AiRunDetail(AiRunSummary):
     events: list[AiRunEvent]
 
 
-class CalibrationSaveRequest(ApiModel):
+class CalibrationSaveRequest(ApiModel, extra="forbid"):
     """A single recoverable calibration transaction."""
 
-    model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=256)
     config: TemplateConfig
     mask_edits: list[MaskEdit] = Field(default_factory=list, max_length=256)
@@ -1044,7 +755,7 @@ class MapReadinessResponse(ApiModel):
     can_render: bool
 
 
-class PreparationJobResponse(ApiModel):
+class PreparationJobResponse(_HeldByBackup):
     config_revision: str
     id: str
     template: str
@@ -1058,9 +769,6 @@ class PreparationJobResponse(ApiModel):
     last_event_sequence: int
     queue_position: int | None
     engine_version: str | None
-    waiting_for_backup: bool = False
-    """Held by a backup's pause: accepted and queued, starting once the backup
-    step ends. Never stored."""
 
 
 class PreparationResponse(ApiModel):
@@ -1075,13 +783,7 @@ class PreparationResponse(ApiModel):
     prepared_engine: str | None
 
 
-class PositionReadinessResponse(ApiModel):
-    ready: bool
-    preparing: bool
-
-
-class CreatePreparationRequest(ApiModel):
-    model_config = ConfigDict(extra="forbid")
+class CreatePreparationRequest(ApiModel, extra="forbid"):
     template: str
     config_revision: str
     request_id: str = Field(min_length=1, max_length=256)
@@ -1090,15 +792,10 @@ class CreatePreparationRequest(ApiModel):
     reset_masks_for_photo: bool = False
 
 
-class MaskHistoryStroke(ApiModel):
-    before: str
-    operation: Stroke
-
-
 class MaskHistoryResponse(ApiModel):
     checksum: str
     undo_count: int
-    strokes: list[MaskHistoryStroke]
+    strokes: list[BrushStroke]
 
 
 class MarigoldRuntimeResponse(ApiModel):
@@ -1132,12 +829,10 @@ class ShopSettingsResponse(ApiModel):
     preferred_print_provider: str | None
 
 
-class ShopChanges(ApiModel):
+class ShopChanges(ApiModel, extra="forbid"):
     """Only the keys sent are changed; ``null`` removes an optional one.
     Values are loosely typed on purpose: the whole candidate document is
     validated by ``Defaults``, which names each refused field."""
-
-    model_config = ConfigDict(extra="forbid")
 
     currency: str | None = None
     who_made: str | None = None
@@ -1157,13 +852,6 @@ class ProcessingTime(ApiModel):
     max_days: int
 
 
-class T3ProjectGap(ApiModel):
-    key: str
-    message: str
-    fixable: bool
-    """Set up can write it; otherwise the seller has to."""
-
-
 class T3ProjectStatus(ApiModel):
     """What the design runs' T3 project, rooted at the workspace, still needs."""
 
@@ -1174,14 +862,7 @@ class T3ProjectStatus(ApiModel):
     title: str
     """The shop's name, the title Set up gives a new project."""
     ready: bool
-    gaps: list[T3ProjectGap]
-
-
-class KittlBalance(ApiModel):
-    remaining: float
-    """Monthly credits left."""
-    expires: datetime | None = None
-    """When they renew."""
+    gaps: list[Gap]
 
 
 class ProviderBalances(ApiModel):
@@ -1189,7 +870,7 @@ class ProviderBalances(ApiModel):
     any run recorded them."""
 
     seen_at: datetime | None = None
-    kittl: KittlBalance | None = None
+    kittl: KittlSeen | None = None
     kie_credits: float | None = None
     kie_key_set: bool
     """Whether the workspace's ``.env`` (or the app's environment) has ``KIE_API_KEY``."""
@@ -1220,9 +901,7 @@ class WorkspaceSettingsResponse(ApiModel):
     Custom designs panel shows it without editing it."""
 
 
-class WorkspaceSettingsChanges(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
+class WorkspaceSettingsChanges(ApiModel, extra="forbid"):
     concurrency: int | float | None = None
     weights: dict[str, int | float] | None = None
     providers: list[dict[str, Any]] | None = None
@@ -1246,21 +925,6 @@ class WorkspaceSettingsChanges(ApiModel):
 class TemplatePositionImpactRequest(ApiModel):
     limits: dict[str, Any]
     """Candidate limits, shaped as ``template_positions`` in settings.yaml."""
-
-
-class ListingOutsideBody(ApiModel):
-    listing: str
-    positions: list[str]
-    """Dotted ``template_positions`` keys the candidate limits would refuse."""
-
-
-class TemplatePositionImpactResponse(ApiModel):
-    """What saving the candidate limits would change; nothing is written."""
-
-    outside: list[ListingOutsideBody]
-    templates_needing_inference: list[str]
-    """Marigold templates whose preparation evidence would need model inference
-    to cover the wider limits."""
 
 
 class BackupSetUpRequest(ApiModel):
@@ -1305,17 +969,12 @@ class BackupNewRepositoryRequest(ApiModel):
     """Only read when no password is stored."""
 
 
-class BackupConnectRequest(ApiModel):
+class BackupConnectRequest(BackupNewRepositoryRequest):
     """Connect an existing repository, such as a destination copy restored
-    onto a new machine, by copying it to local disk first."""
+    onto a new machine, by copying it to ``repository`` first."""
 
-    revision: str
     source: str
     """The repository to copy from; only read."""
-    repository: str
-    """The local folder to copy into: new or empty."""
-    password: str | None = None
-    """Only read when no password is stored."""
 
 
 class BackupHistoryResponse(ApiModel):
@@ -1367,18 +1026,6 @@ class DesignRunLogRequest(ApiModel):
     """One line for the run's timeline step."""
 
 
-class DesignRunFinishRequest(ApiModel):
-    """``etsy-listings design finish``: the turn's summary and what its job's end applies,
-    or ``asking``, the question it stops to ask the seller."""
-
-    summary: str | None = None
-    spend: float | None = Field(default=None, ge=0)
-    """US dollars the run spent; the run's ledger when absent."""
-    photo_problem: str | None = None
-    """photo-check only: the sentence the photo request quotes."""
-    asking: str | None = None
-
-
 class DesignSessionRequest(ApiModel):
     owner: str = Field(min_length=1)
     """The order's receipt, or the custom listing's name."""
@@ -1396,10 +1043,6 @@ class DesignRunRequest(ApiModel):
 class DesignRunQueued(ApiModel):
     run: str
     """The queued run, which starts as the order's next turn."""
-
-
-class DesignPickRequest(ApiModel):
-    version: str = Field(min_length=1)
 
 
 class DesignReclassifyRequest(ApiModel):

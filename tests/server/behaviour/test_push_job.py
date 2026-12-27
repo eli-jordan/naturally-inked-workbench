@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.application.backup_coordinator import BackupEnvironment
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.push_jobs import PUSH_JOB
 from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR

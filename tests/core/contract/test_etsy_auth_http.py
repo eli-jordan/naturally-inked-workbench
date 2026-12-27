@@ -36,15 +36,7 @@ TOKEN_PAYLOAD = {
 # ------------------------------------------------------------------ the API
 
 
-def test_every_request_carries_the_colon_joined_app_key() -> None:
-    seen = Recorder({"application_id": 1234})
-
-    etsy_transport(seen).ping()
-
-    assert [r.headers["x-api-key"] for r in seen.requests] == ["test-keystring:test-secret"]
-
-
-def test_a_scoped_request_carries_the_bearer_as_well() -> None:
+def test_a_request_carries_the_colon_joined_app_key_and_the_bearer() -> None:
     seen = Recorder({"application_id": 1234})
 
     etsy_transport(seen).get("/v3/application/shops/1/sections")
@@ -60,96 +52,81 @@ def test_ping_needs_no_bearer_at_all() -> None:
 
     assert etsy_transport(seen, bearer=None).ping() == 1234
     assert "authorization" not in seen.headers
+    assert seen.headers["x-api-key"] == "test-keystring:test-secret"
     assert seen.path == PING_PATH
 
 
 def test_a_ping_without_an_application_id_is_not_taken_as_success() -> None:
-    handler = lambda _: httpx.Response(200, json={"ok": True})  # noqa: E731
-
     with pytest.raises(EtsyApiError):
-        etsy_transport(handler, bearer=None).ping()
+        etsy_transport(Recorder({"ok": True}), bearer=None).ping()
 
 
 def test_a_rejected_app_key_names_the_two_variables_to_fix() -> None:
     """With no bearer in play, a 401 can only be the key pair, and the message
     says so rather than covering both cases vaguely."""
-    handler = lambda _: httpx.Response(401, json={"error": "invalid api key"})  # noqa: E731
+    seen = Recorder(httpx.Response(401, json={"error": "invalid api key"}))
 
     with pytest.raises(EtsyAuthError) as caught:
-        etsy_transport(handler, bearer=None).ping()
+        etsy_transport(seen, bearer=None).ping()
 
     assert "ETSY_KEYSTRING" in str(caught.value)
     assert "ETSY_SHARED_SECRET" in str(caught.value)
 
 
 def test_a_rejected_bearer_carries_the_servers_own_text() -> None:
-    """A missing scope is a 401, not a 403 -- Phase 3 is the first phase where
-    that is plausible (`shops_r` for shipping profiles). The old message
-    pointed at the credential ("no longer valid"), which is wrong for a scope
-    error and sends the user re-pasting a keystring that was never the
-    problem."""
-    handler = lambda _: httpx.Response(  # noqa: E731
-        401, json={"error": "invalid scope: shops_r required"}
-    )
+    """A missing scope is a 401, not a 403. The old message pointed at the
+    credential ("no longer valid"), which is wrong for a scope error and sends the
+    user re-pasting a keystring that was never the problem."""
+    seen = Recorder(httpx.Response(401, json={"error": "invalid scope: shops_r required"}))
 
-    with pytest.raises(EtsyAuthError) as caught:
-        etsy_transport(handler).get("/v3/application/shops/1/shipping-profiles")
-
-    assert "invalid scope: shops_r required" in str(caught.value)
+    with pytest.raises(EtsyAuthError, match="invalid scope: shops_r required"):
+        etsy_transport(seen).get("/v3/application/shops/1/shipping-profiles")
 
 
-def test_an_etsy_error_envelope_is_decoded_to_its_one_string() -> None:
-    """Etsy's error shape is a single `error` string -- no code, no field --
-    so the whole value is what a human gets."""
-    handler = lambda _: httpx.Response(  # noqa: E731
-        400, json={"error": "Listing title contains invalid characters"}
-    )
-
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        # Etsy's error shape is a single `error` string -- no code, no field.
+        (
+            httpx.Response(400, json={"error": "Listing title contains invalid characters"}),
+            "Listing title contains invalid characters",
+        ),
+        # A 502 from a proxy is HTML. Failing while decoding a failure is the worst
+        # moment to fail.
+        (httpx.Response(502, text="<html>Bad Gateway</html>"), "<html>Bad Gateway</html>"),
+    ],
+    ids=["Etsy's envelope", "a proxy's HTML"],
+)
+def test_a_refusal_is_decoded_to_its_one_string(answer: httpx.Response, error: str) -> None:
     with pytest.raises(EtsyApiError) as caught:
-        etsy_transport(handler).get("/v3/application/listings/1")
+        etsy_transport(Recorder(answer)).get("/v3/application/listings/1")
 
-    assert caught.value.error == "Listing title contains invalid characters"
-    assert caught.value.status_code == 400
-
-
-def test_a_non_json_failure_still_reports_something_readable() -> None:
-    """A 502 from a proxy is HTML. Failing while decoding a failure is the
-    worst moment to fail."""
-    handler = lambda _: httpx.Response(502, text="<html>Bad Gateway</html>")  # noqa: E731
-
-    with pytest.raises(EtsyApiError) as caught:
-        etsy_transport(handler).get("/v3/application/listings/1")
-
-    assert "Bad Gateway" in caught.value.error
+    assert (caught.value.error, caught.value.status_code) == (error, answer.status_code)
 
 
 # --------------------------------------------------------- the token endpoint
 
 
-def test_the_code_exchange_posts_a_form_to_the_documented_url() -> None:
+def test_the_code_exchange_posts_a_form_to_the_documented_url_and_returns_the_pair() -> None:
     seen = Recorder(TOKEN_PAYLOAD)
 
-    etsy_oauth_client(seen).exchange(code="c0de", verifier="v3rifier")
+    parsed = etsy_oauth_client(seen).exchange(code="c0de", verifier="v3rifier")
 
     assert str(seen.last.url) == oauth.TOKEN_URL
     assert seen.content_type == "application/x-www-form-urlencoded"
-    body = seen.last.content.decode()
-    assert "grant_type=authorization_code" in body
-    assert "client_id=test-keystring" in body
-    assert "code=c0de" in body
-    assert "code_verifier=v3rifier" in body
+    sent = {
+        "grant_type": "authorization_code",
+        "client_id": "test-keystring",
+        "redirect_uri": oauth.REDIRECT_URI,
+        "code": "c0de",
+        "code_verifier": "v3rifier",
+    }
+    assert sent.items() <= seen.body.items()
     # Neither credential belongs here: the token endpoint authenticates by
     # `client_id` in the body, and sending a stale bearer to it is a failure
     # that only appears once the bearer expires.
     assert seen.headers.get("authorization") is None
     assert seen.headers.get("x-api-key") is None
-
-
-def test_the_exchange_returns_the_parsed_pair() -> None:
-    handler = lambda _: httpx.Response(200, json=TOKEN_PAYLOAD)  # noqa: E731
-
-    parsed = etsy_oauth_client(handler).exchange(code="c", verifier="v")
-
     assert parsed.access_token == TOKEN_PAYLOAD["access_token"]
     assert parsed.refresh_token == TOKEN_PAYLOAD["refresh_token"]
     assert parsed.user_id == 12345678
@@ -161,31 +138,29 @@ def test_a_refresh_posts_the_refresh_grant_and_nothing_else() -> None:
     etsy_oauth_client(seen).refresh("12345678.old-refresh")
 
     assert seen.calls == 1
-    body = seen.last.content.decode()
-    assert "grant_type=refresh_token" in body
-    assert "refresh_token=12345678.old-refresh" in body
-    assert "redirect_uri" not in body
-    assert "code_verifier" not in body
+    assert seen.body == {
+        "grant_type": "refresh_token",
+        "client_id": "test-keystring",
+        "refresh_token": "12345678.old-refresh",
+    }
 
 
 def test_a_used_code_comes_back_as_a_grant_failure() -> None:
     """Transcribed from the quick-start tutorial's own error example."""
-    handler = lambda _: httpx.Response(  # noqa: E731
-        400, json={"error": "invalid_grant", "error_description": "code has been used previously"}
-    )
+    used = {"error": "invalid_grant", "error_description": "code has been used previously"}
 
     with pytest.raises(oauth.OAuthError) as caught:
-        etsy_oauth_client(handler).exchange(code="c", verifier="v")
+        etsy_oauth_client(Recorder(httpx.Response(400, json=used))).exchange(code="c", verifier="v")
 
     assert caught.value.is_grant_failure
     assert caught.value.description == "code has been used previously"
 
 
 def test_an_unreadable_body_is_reported_with_its_status() -> None:
-    handler = lambda _: httpx.Response(503, text="upstream connect error")  # noqa: E731
+    seen = Recorder(httpx.Response(503, text="upstream connect error"))
 
     with pytest.raises(oauth.OAuthError) as caught:
-        etsy_oauth_client(handler).refresh("r")
+        etsy_oauth_client(seen).refresh("r")
 
     assert caught.value.error == "http_503"
     assert not caught.value.is_grant_failure

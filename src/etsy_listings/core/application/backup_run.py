@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Literal
 
 from etsy_listings.core.application.backup_repository import (
+    THIS_MACHINE,
+    BackupEnvironment,
     ConfiguredBackup,
     backup_settings,
     configured_backup,
@@ -17,7 +19,6 @@ from etsy_listings.core.application.backup_repository import (
     seller_today,
 )
 from etsy_listings.core.application.job_gate import JobGate
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.backup.destinations import (
     SAMPLE_FRACTION,
     CopyHooks,
@@ -31,26 +32,22 @@ from etsy_listings.core.backup.destinations import (
 )
 from etsy_listings.core.backup.repository import (
     BackupFigures,
-    OpenRepository,
     Repository,
     ResticCancelledError,
+    ResticError,
 )
 from etsy_listings.core.backup.state import (
     BackupState,
-    BackupStateStore,
     CheckResult,
     CopyRecord,
     DestinationState,
     RunOutcome,
     RunRecord,
 )
-from etsy_listings.core.clock import utc_now
-from etsy_listings.core.config.settings import BackupSettings
 from etsy_listings.core.errors import ConflictError, MissingError, UserFacingError
 from etsy_listings.core.workspace.sqlite import backup_sqlite
 from etsy_listings.core.workspace.workspace import Workspace
 
-Clock = Callable[[], datetime]
 PRUNE_INTERVAL = timedelta(days=7)
 """Prune, then check, weekly (spec, *Backup run* step 6)."""
 COPY_CHECK_INTERVAL = timedelta(days=30)
@@ -103,10 +100,7 @@ EXCLUDES: tuple[str, ...] = (
 @dataclass(frozen=True)
 class BackupRunner:
     workspace: Workspace
-    binaries: ResticBinaries
-    home: Path | None = None
-    restic: OpenRepository | None = None
-    now: Clock = utc_now
+    env: BackupEnvironment = THIS_MACHINE
     sample: float = SAMPLE_FRACTION
     """The share of a destination's files its monthly check reads."""
 
@@ -119,10 +113,10 @@ class BackupRunner:
         maintenance: Callable[[], AbstractContextManager[bool]] | None = None,
     ) -> RunRecord:
         settings = backup_settings(self.workspace)
-        run = _Run(self.now(), str(settings.repository), progress or (lambda _: None))
+        run = _Run(self.env.now(), str(settings.repository), progress or (lambda _: None))
         try:
-            backup = self._configured(settings)
-            repository = backup.open()
+            backup = configured_backup(self.workspace, settings, self.env)
+            repository = backup.open(cancel=cancel)
             if settings.workspace_id is None:
                 backup = self._adopt_workspace_id(backup, repository, run)
             with _paused(gate, run):
@@ -130,7 +124,7 @@ class BackupRunner:
                 self._back_up(repository, backup, run, cancel)
             with maintenance() if maintenance else nullcontext(enter_result=True) as available:
                 if available:
-                    self._tidy(repository, backup, run, cancel)
+                    self._tidy(repository, backup, run)
                 elif _needs_check(backup.state()):
                     run.enter("checking")
                     run.failure = "The repository must pass a check before it can be copied."
@@ -142,8 +136,8 @@ class BackupRunner:
             run.failure = str(exc)
         except (OSError, sqlite3.Error) as exc:
             run.failure = str(exc)
-        record = run.record(self.now())
-        BackupStateStore(self.home).append_run(record)
+        record = run.record(self.env.now())
+        self.env.store.append_run(record)
         return record
 
     def _adopt_workspace_id(
@@ -154,32 +148,19 @@ class BackupRunner:
         settings = backup.settings.model_copy(update={"workspace_id": chosen.value})
         return replace(backup, settings=settings)
 
-    def _configured(self, settings: BackupSettings | None = None) -> ConfiguredBackup:
-        return configured_backup(
-            self.workspace, settings, binaries=self.binaries, home=self.home, restic=self.restic
-        )
-
-    def _tidy(
-        self,
-        repository: Repository,
-        backup: ConfiguredBackup,
-        run: _Run,
-        cancel: threading.Event | None,
-    ) -> None:
+    def _tidy(self, repository: Repository, backup: ConfiguredBackup, run: _Run) -> None:
         run.enter("forgetting")
-        repository.forget(
-            backup.settings.retention, workspace_id=backup.workspace_id, cancel=cancel
-        )
+        repository.forget(backup.settings.retention, workspace_id=backup.workspace_id)
         state = backup.state()
         prune = self._prune_due(state)
         if prune:
             run.enter("pruning")
-            repository.prune(cancel=cancel)
-            state = backup.state().model_copy(update={"last_prune": self.now()})
-            backup.store.save(state)
+            repository.prune()
+            state = backup.state().model_copy(update={"last_prune": self.env.now()})
+            self.env.store.save(state)
         if prune or _needs_check(state):
             run.enter("checking")
-            run.failure = self._check(repository, backup.store, cancel=cancel).message
+            run.failure = self._check(repository, backup).message
 
     def _back_up(
         self,
@@ -196,7 +177,6 @@ class BackupRunner:
             workspace_id=backup.workspace_id,
             excludes=EXCLUDES,
             progress=run.read,
-            cancel=cancel,
         )
         run.snapshot_id, run.data_added = summary.snapshot_id, summary.data_added
         run.warnings.extend(summary.warnings)
@@ -217,8 +197,8 @@ class BackupRunner:
                 raise _StoppedError(result.message)
             if result.outcome == "damaged":
                 run.failure = result.message
-                damage = CheckResult(at=self.now(), ok=False, message=result.message)
-                backup.store.save(backup.state().model_copy(update={"last_check": damage}))
+                damage = CheckResult(at=self.env.now(), ok=False, message=result.message)
+                self.env.store.save(backup.state().model_copy(update={"last_check": damage}))
                 return
 
     def _copy_one(
@@ -233,19 +213,19 @@ class BackupRunner:
             backup.storage,
             destination,
             suspect=_suspects(before),
-            hooks=_CopyProgress(run, str(destination)).hooks(),
+            hooks=run.copying(destination),
             cancel=cancel,
         )
-        after = _after_copy(before, result, self.now())
-        if result.outcome == "copied" and _copy_check_due(after, self.now()):
+        after = _after_copy(before, result, self.env.now())
+        if result.outcome == "copied" and _copy_check_due(after, self.env.now()):
             run.enter("checking_copy", destination)
             check = check_destination(backup.storage, destination, fraction=self.sample)
-            after = _after_check(after, check, self.now())
-        backup.store.save(backup.state().with_destination(destination, after))
+            after = _after_check(after, check, self.env.now())
+        self.env.store.save(backup.state().with_destination(destination, after))
         return result
 
     def repair(self, destination: Path) -> RepairResult:
-        backup = self._configured()
+        backup = configured_backup(self.workspace, env=self.env)
         if destination not in backup.destinations:
             raise MissingError(f"{destination} is not a destination in settings.yaml.")
         state = backup.state()
@@ -255,32 +235,31 @@ class BackupRunner:
         repair = repair_destination(
             backup.storage,
             destination,
-            today=seller_today(self.now()),
+            today=seller_today(self.env.now()),
             suspect=_suspects(before),
         )
-        after = _after_copy(before.model_copy(update={"changed": ()}), repair.copy, self.now())
-        backup.store.save(backup.state().with_destination(destination, after))
+        after = _after_copy(before.model_copy(update={"changed": ()}), repair.copy, self.env.now())
+        self.env.store.save(backup.state().with_destination(destination, after))
         return repair
 
     def check(self) -> CheckResult:
-        backup = self._configured()
-        return self._check(backup.open(), backup.store)
+        backup = configured_backup(self.workspace, env=self.env)
+        return self._check(backup.open(), backup)
 
-    def _check(
-        self,
-        repository: Repository,
-        store: BackupStateStore,
-        *,
-        cancel: threading.Event | None = None,
-    ) -> CheckResult:
-        checked = repository.check(cancel=cancel)
-        result = CheckResult(at=self.now(), ok=checked.ok, message=checked.message)
-        state = store.load(repository.path)
-        store.save(state.model_copy(update={"last_check": result}))
+    def _check(self, repository: Repository, backup: ConfiguredBackup) -> CheckResult:
+        problem = None
+        try:
+            repository.check()
+        except ResticCancelledError:
+            raise
+        except ResticError as exc:
+            problem = str(exc)
+        result = CheckResult(at=self.env.now(), ok=problem is None, message=problem)
+        self.env.store.save(backup.state().model_copy(update={"last_check": result}))
         return result
 
     def _prune_due(self, state: BackupState) -> bool:
-        return state.last_prune is None or self.now() - state.last_prune >= PRUNE_INTERVAL
+        return state.last_prune is None or self.env.now() - state.last_prune >= PRUNE_INTERVAL
 
 
 def _needs_check(state: BackupState) -> bool:
@@ -339,36 +318,6 @@ class _StoppedError(Exception):
 
 
 @dataclass
-class _CopyProgress:
-    run: _Run
-    destination: str
-    done: int = 0
-    total: int = 0
-
-    def hooks(self) -> CopyHooks:
-        return CopyHooks(planned=self._planned, observe=self._observe)
-
-    def _planned(self, total: int) -> None:
-        self.total = total
-        self._tell()
-
-    def _observe(self, step: CopyStep) -> None:
-        if step.action == "copied":
-            self.done += 1
-            self._tell()
-
-    def _tell(self) -> None:
-        self.run.tell(
-            BackupProgress(
-                "copying",
-                files_done=self.done,
-                files_total=self.total,
-                destination=self.destination,
-            )
-        )
-
-
-@dataclass
 class _Run:
     started_at: datetime
     repository: str
@@ -386,6 +335,23 @@ class _Run:
         self.step = step
         where = None if destination is None else str(destination)
         self.tell(BackupProgress(step, destination=where))
+
+    def copying(self, destination: Path) -> CopyHooks:
+        figures = BackupProgress("copying", files_done=0, destination=str(destination))
+        done = 0
+
+        def planned(total: int) -> None:
+            nonlocal figures
+            figures = replace(figures, files_total=total)
+            self.tell(figures)
+
+        def observe(step: CopyStep) -> None:
+            nonlocal done
+            if step.action == "copied":
+                done += 1
+                self.tell(replace(figures, files_done=done))
+
+        return CopyHooks(planned=planned, observe=observe)
 
     def read(self, figures: BackupFigures) -> None:
         self.tell(

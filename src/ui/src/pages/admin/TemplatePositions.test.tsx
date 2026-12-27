@@ -148,11 +148,13 @@ it.each([
   ],
   [
     "the close button",
-    (dialog: HTMLElement) =>
-      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })),
+    (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Close" })),
   ],
   ["Escape", () => fireEvent.keyDown(window, { key: "Escape" })],
-  ["the backdrop", (dialog: HTMLElement) => fireEvent.click(dialog.parentElement as HTMLElement)],
+  [
+    "the backdrop",
+    (dialog: HTMLElement) => fireEvent.click(dialog.firstElementChild as HTMLElement),
+  ],
 ])("%s cancels without saving and keeps the draft", async (_, close) => {
   await panel();
   fireEvent.change(largest(), { target: { value: "120" } });

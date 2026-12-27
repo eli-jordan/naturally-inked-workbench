@@ -10,7 +10,7 @@ import { LookedAt } from "../parts/LookedAt";
 import { hasChanged } from "../reviewRules";
 
 const NAME = `${PILL} ${PLAIN} min-w-0`;
-const WHOLE = `inset-0 cursor-zoom-in rounded-[10px] ${RING_IN_PHOTO}`;
+const WHOLE = `inset-0 cursor-zoom-in rounded-md ${RING_IN_PHOTO}`;
 
 /** The large image at the left, with its name and the way back to the first one at its top. Nothing
  * covers its middle, where the print is, or its bottom left, where some photos name the colour. */
@@ -43,7 +43,7 @@ export function FirstImage({
     <div
       role="group"
       aria-label="The image"
-      className="group/picture relative mb-[12px] aspect-square w-(--picture) overflow-hidden rounded-[10px] bg-surface"
+      className="group/picture relative mb-[12px] aspect-square w-(--picture) overflow-hidden rounded-md bg-surface"
     >
       <LookedAt
         key={`${listing.row} ${image.id}`}
@@ -62,7 +62,7 @@ export function FirstImage({
         className={`group/larger absolute border-0 bg-transparent p-0 ${isVideo(image) ? "right-[12px] bottom-[82px] cursor-pointer rounded-pill" : WHOLE}`}
       >
         <span
-          className={`${PLAIN} inline-flex items-center gap-[6px] rounded-pill px-[11px] py-[5px] opacity-0 [box-shadow:0_1px_3px_rgb(32_30_29/14%)] [font:600_var(--text-sm)/1.3_var(--font-body)] group-hover/picture:opacity-100 group-focus-visible/larger:opacity-100 ${isVideo(image) ? "" : "absolute right-[12px] bottom-[12px]"}`}
+          className={`${PLAIN} inline-flex items-center gap-[6px] rounded-pill px-[11px] py-[5px] opacity-0 [box-shadow:var(--shadow-sm)] [font:600_var(--text-sm)/1.3_var(--font-body)] group-hover/picture:opacity-100 group-focus-visible/larger:opacity-100 ${isVideo(image) ? "" : "absolute right-[12px] bottom-[12px]"}`}
         >
           <ArrowsOutIcon weight="bold" aria-hidden="true" /> Larger <Key>Space</Key>
         </span>

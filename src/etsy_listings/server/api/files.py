@@ -3,10 +3,7 @@ on disk, or as a list thumbnail."""
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable, Mapping
-from contextlib import suppress
-from dataclasses import dataclass
 from enum import StrEnum
 from io import BytesIO
 from pathlib import Path
@@ -19,20 +16,24 @@ from PIL import Image, ImageOps
 from etsy_listings.core.application import batch_staging, batch_workflow
 from etsy_listings.core.application.mockup_templates import template_photo
 from etsy_listings.core.application.style_references import reference_file, style_reference_file
-from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.config.media import media_kind
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.telemetry import timed
-from etsy_listings.core.workspace.atomic import write_bytes_atomic
-from etsy_listings.core.workspace.file_version import file_version
 from etsy_listings.core.workspace.listing_documents import ListingDocuments, ListingMissingError
-from etsy_listings.core.workspace.locks import keyed_lock
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import Shop
 from etsy_listings.server.api.designs import resolve_design
 from etsy_listings.server.api.imagecache import EDITOR_MAX_EDGE
-from etsy_listings.server.api.order_page import custom_listing
-from etsy_listings.server.api.refusal_status import refusals
+from etsy_listings.server.api.pictures import (
+    Caching,
+    drawing,
+    encode_webp,
+    file_key,
+    keep,
+    kept,
+    picture_response,
+)
 
 router = APIRouter(tags=["files"])
 
@@ -48,10 +49,6 @@ megabyte of PNG."""
 PREVIEW_MAX = 1200
 """Longest edge of a preview, in px: a phone page's hero draws a design up to ~390 CSS px wide
 on a 3x screen, sharp where a thumbnail blurs, at a fraction of a print file's bytes."""
-
-EDITOR_FILE_WEBP_QUALITY = 84
-EDITOR_FILE_WEBP_METHOD = 4
-IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 _MEDIA_TYPES = {
     ".png": "image/png",
@@ -122,7 +119,7 @@ def _style_reference(workspace: Workspace, listing: str, ref: str) -> Path:
     if ref:
         found = reference_file(workspace, listing, ref)
     else:
-        found = style_reference_file(workspace, listing, custom_listing(workspace, listing))
+        found = style_reference_file(workspace, listing, workspace.custom_if_readable(listing))
     if found is None:
         raise MissingError(f"{listing} has no style reference")
     return found
@@ -152,18 +149,10 @@ _SCOPES: Mapping[FileScope, Resolver] = {
 }
 
 
-@router.get(
-    "/api/files/{scope}/{owner}/{path:path}",
-    responses=refusals(
-        {
-            400: "A path that is not a media file inside its folder, or leaves it",
-            404: "No such owner or file",
-            415: "A thumbnail of a video",
-        }
-    ),
-)
+@router.get("/api/files/{scope}/{owner}/{path:path}")
 def workspace_file(  # noqa: PLR0913 -- the path's three parts, three preview sizes and cache token
     request: Request,
+    workspace: Shop,
     scope: FileScope,
     owner: str,
     path: str,
@@ -183,166 +172,66 @@ def workspace_file(  # noqa: PLR0913 -- the path's three parts, three preview si
     found = _SCOPES[scope](request, owner, path)
     if not found.is_file():
         raise HTTPException(status_code=404, detail=f"no file {path!r}")
-    if_none_match = request.headers.get("if-none-match")
     if not (thumbnail or preview or editor):
-        return serve_file(found, if_none_match=if_none_match)
+        return serve_file(found, if_none_match=request.headers.get("if-none-match"))
     if media_kind(found.name) == "video":
         raise HTTPException(status_code=415, detail="a video has no thumbnail")
-    cache_dir = app_state.workspace(request).cache("thumbnails")
     immutable = bool(v) and scope != FileScope.STYLE_REFERENCES
+    caching = Caching.of(request, workspace, "thumbnails", immutable=immutable)
     if editor:
-        return editor_file_response(
-            found, if_none_match=if_none_match, cache_dir=cache_dir, immutable=immutable
-        )
-    return thumbnail_response(
-        found,
-        PREVIEW_MAX if preview else THUMBNAIL_MAX,
-        if_none_match=if_none_match,
-        cache_dir=cache_dir,
-        immutable=immutable,
-    )
+        return editor_file_response(found, caching)
+    return thumbnail_response(found, PREVIEW_MAX if preview else THUMBNAIL_MAX, caching)
 
 
 def serve_file(path: Path, *, if_none_match: str | None = None) -> Response:
     """The file as-is; `FileResponse` answers ``Range`` with ``206`` for ``<video>`` seeking."""
-    resolved = path.resolve()
-    stamp = file_version(resolved)
-    key = hashlib.sha256(f"raw|{str(resolved).casefold()}|{stamp!r}".encode()).hexdigest()
-    etag = f'"{key[:32]}"'
-    headers = {"Cache-Control": "no-cache", "ETag": etag}
-    if if_none_match == etag:
+    headers = {"Cache-Control": "no-cache", "ETag": f'"{file_key(path, "raw")}"'}
+    if if_none_match == headers["ETag"]:
         return Response(status_code=304, headers=headers)
-    return FileResponse(
-        resolved,
-        media_type=_MEDIA_TYPES[resolved.suffix.lower()],
-        headers=headers,
-    )
-
-
-_THUMBNAIL_CACHE: BoundedCache[str, bytes] = BoundedCache(64 * 1024 * 1024, size=len)
-
-
-def _render_thumbnail(source: Path, longest: int) -> bytes:
-    buffer = BytesIO()
-    with Image.open(source) as img:
-        ImageOps.exif_transpose(img, in_place=True)
-        small = img.convert("RGBA")
-        small.thumbnail((longest, longest))
-        small.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-def _render_editor_webp(source: Path, longest: int) -> bytes:
-    buffer = BytesIO()
-    with Image.open(source) as img:
-        ImageOps.exif_transpose(img, in_place=True)
-        has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
-        converted = img.convert("RGBA" if has_alpha else "RGB")
-        converted.thumbnail((longest, longest))
-        converted.save(
-            buffer,
-            format="WEBP",
-            quality=EDITOR_FILE_WEBP_QUALITY,
-            method=EDITOR_FILE_WEBP_METHOD,
-        )
-    return buffer.getvalue()
-
-
-@dataclass(frozen=True)
-class _ResizeSpec:
-    longest: int
-    kind: str
-    suffix: str
-    media_type: str
-    render: Callable[[Path, int], bytes] | None = None
-
-
-def _read_cached_thumbnail(key: str, cache_dir: Path | None, suffix: str = ".png") -> bytes | None:
-    cached = _THUMBNAIL_CACHE.get(key)
-    if cached is not None:
-        return cached
-    disk = None if cache_dir is None else cache_dir / f"{key}{suffix}"
-    if disk is not None:
-        with suppress(OSError):
-            data = disk.read_bytes()
-            _THUMBNAIL_CACHE.put(key, data)
-            return data
-    return None
-
-
-def _thumbnail_bytes(source: Path, spec: _ResizeSpec, key: str, cache_dir: Path | None) -> bytes:
-    hit = _read_cached_thumbnail(key, cache_dir, spec.suffix)
-    if hit is not None:
-        return hit
-    with keyed_lock(f"thumbnail|{key}"):
-        hit = _read_cached_thumbnail(key, cache_dir, spec.suffix)
-        if hit is not None:
-            return hit
-        render = _render_thumbnail if spec.render is None else spec.render
-        data = render(source, spec.longest)
-        _THUMBNAIL_CACHE.put(key, data)
-        if cache_dir is not None:
-            with suppress(OSError):
-                write_bytes_atomic(cache_dir / f"{key}{spec.suffix}", data)
-        return data
-
-
-def _resized_response(
-    source: Path,
-    spec: _ResizeSpec,
-    *,
-    if_none_match: str | None = None,
-    cache_dir: Path | None = None,
-    immutable: bool = False,
-) -> Response:
-    resolved = source.resolve()
-    stamp = file_version(resolved)
-    key = hashlib.sha256(
-        f"{spec.kind}|{str(resolved).casefold()}|{spec.longest}|{stamp!r}".encode()
-    ).hexdigest()
-    etag = f'"{key[:32]}"'
-    headers = {
-        "Cache-Control": IMMUTABLE_CACHE_CONTROL if immutable else "no-cache",
-        "ETag": etag,
-    }
-    if if_none_match == etag:
-        return Response(status_code=304, headers=headers)
-    payload = _thumbnail_bytes(resolved, spec, key, cache_dir)
-    return Response(content=payload, media_type=spec.media_type, headers=headers)
+    return FileResponse(path, media_type=_MEDIA_TYPES[path.suffix.lower()], headers=headers)
 
 
 @timed("thumbnail")
 def thumbnail_response(
-    source: Path,
-    longest: int = THUMBNAIL_MAX,
-    *,
-    if_none_match: str | None = None,
-    cache_dir: Path | None = None,
-    immutable: bool = False,
+    source: Path, longest: int = THUMBNAIL_MAX, caching: Caching = Caching()
 ) -> Response:
-    """``source`` downscaled to fit ``longest`` px, as a PNG response, memoised by file version."""
-    spec = _ResizeSpec(longest=longest, kind="png", suffix=".png", media_type="image/png")
-    return _resized_response(
-        source, spec, if_none_match=if_none_match, cache_dir=cache_dir, immutable=immutable
-    )
+    """``source`` downscaled to fit ``longest`` px, as a PNG."""
+    return _small_copy(source, longest, "png", caching)
 
 
-def editor_file_response(
-    source: Path,
-    longest: int = EDITOR_MAX_EDGE,
-    *,
-    if_none_match: str | None = None,
-    cache_dir: Path | None = None,
-    immutable: bool = False,
-) -> Response:
-    """``source`` downscaled to fit ``longest`` px as a cached WebP, for lightbox fit-to-screen."""
-    spec = _ResizeSpec(
-        longest=longest,
-        kind="webp",
-        suffix=".webp",
-        media_type="image/webp",
-        render=_render_editor_webp,
-    )
-    return _resized_response(
-        source, spec, if_none_match=if_none_match, cache_dir=cache_dir, immutable=immutable
-    )
+def editor_file_response(source: Path, caching: Caching) -> Response:
+    """``source`` as a WebP at the editor's size, for lightbox fit-to-screen."""
+    return _small_copy(source, EDITOR_MAX_EDGE, "webp", caching)
+
+
+def _small_copy(source: Path, longest: int, kind: str, caching: Caching) -> Response:
+    key = file_key(source, kind, longest)
+    name = f"{key}.{kind}"
+
+    def draw() -> bytes:
+        held = kept(name, caching.cache_dir)
+        if held is not None:
+            return held
+        with drawing(name, caching.cache_dir):
+            held = kept(name, caching.cache_dir)
+            if held is None:
+                held = _shrink(source, longest, kind)
+                keep(name, held, caching.cache_dir)
+            return held
+
+    return picture_response(key, f"image/{kind}", draw, caching)
+
+
+def _shrink(source: Path, longest: int, kind: str) -> bytes:
+    with Image.open(source) as image:
+        ImageOps.exif_transpose(image, in_place=True)
+        see_through = image.mode in ("RGBA", "LA") or (
+            image.mode == "P" and "transparency" in image.info
+        )
+        small = image.convert("RGBA" if kind == "png" or see_through else "RGB")
+    small.thumbnail((longest, longest))
+    if kind == "webp":
+        return encode_webp(small)
+    buffer = BytesIO()
+    small.save(buffer, format="PNG")
+    return buffer.getvalue()

@@ -95,7 +95,7 @@ export function Rail({
           className={`group relative aspect-square min-w-0 cursor-pointer border-0 bg-transparent p-0 ${sizeOf(image, at)}`}
         >
           <span
-            className={`block size-full overflow-hidden rounded-[6px] bg-surface ${image === now ? NOW : ""}`}
+            className={`block size-full overflow-hidden rounded-md bg-surface ${image === now ? NOW : ""}`}
           >
             <Thumb listing={listing} image={image} />
           </span>

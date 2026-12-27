@@ -4,7 +4,6 @@ import contextlib
 import hashlib
 import os
 import re
-import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable
@@ -20,8 +19,8 @@ from etsy_listings.core.render import load_design, load_template_base
 from etsy_listings.core.render.identity import artwork_identity
 from etsy_listings.core.render.types import RGB, RGBA
 from etsy_listings.core.workspace import Workspace
+from etsy_listings.core.workspace.derived import Derived, path_stamp
 from etsy_listings.core.workspace.file_version import file_version
-from etsy_listings.core.workspace.sqlite import cache_db
 
 SCENE_CACHE_BYTES = 3 * 1024**3
 """About 600 full-size scenes, so a full batch fits: 25 listings of 20 images are up to 500, and
@@ -164,12 +163,6 @@ class PixelDigests:
             BoundedCache(maxsize)
         )
 
-    def photo(self, path: Path) -> str | None:
-        return self._recall("photo", path)
-
-    def design(self, path: Path) -> str | None:
-        return self._recall("design", path)
-
     def decode_photo(
         self, path: Path, load: Callable[[Path], RGB] = load_template_base
     ) -> tuple[RGB, str]:
@@ -190,7 +183,7 @@ class PixelDigests:
         """Forget every digest, as a restart does."""
         self._known.clear()
 
-    def _recall(self, kind: str, path: Path) -> str | None:
+    def digest(self, kind: str, path: Path) -> str | None:
         try:
             stamp = file_version(path)
         except OSError:
@@ -243,39 +236,14 @@ class RememberedDigests:
     def recall(self, kind: str, path: Path) -> str | None:
         """``path``'s remembered digest, while its stamp is the one recorded."""
         try:
-            resolved = path.resolve()
-            file_stamp = repr(file_version(resolved))
+            return Derived.of(self._workspace, f"pixels:{kind}").get(*path_stamp(path))
         except OSError:
             return None
-        path_key = str(resolved).casefold()
-
-        def query(conn: sqlite3.Connection) -> str | None:
-            row = conn.execute(
-                "SELECT digest FROM pixel_digests "
-                "WHERE kind = ? AND path_key = ? AND file_stamp = ?",
-                (kind, path_key, file_stamp),
-            ).fetchone()
-            return row[0] if row is not None and isinstance(row[0], str) else None
-
-        with contextlib.suppress(OSError, sqlite3.Error):
-            return cache_db(self._workspace).read_with_recovery(query)
-        return None
 
     def remember(self, kind: str, path: Path) -> None:
         """Keep what this process computed for ``path``, if it computed one."""
         known = PIXEL_DIGESTS.known(kind, path)
-        if known is None:
-            return
-        stamp, digest = known
-        path_key = str(path.resolve()).casefold()
-        file_stamp = repr(stamp)
-
-        def persist(conn: sqlite3.Connection) -> None:
-            conn.execute(
-                "INSERT OR REPLACE INTO pixel_digests (kind, path_key, file_stamp, digest) "
-                "VALUES (?, ?, ?, ?)",
-                (kind, path_key, file_stamp, digest),
-            )
-
-        with contextlib.suppress(OSError, sqlite3.Error):
-            cache_db(self._workspace).write_with_recovery(persist)
+        if known is not None:
+            stamp, digest = known
+            key = str(path.resolve()).casefold()
+            Derived.of(self._workspace, f"pixels:{kind}").put(key, digest, repr(stamp))

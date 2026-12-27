@@ -1,6 +1,5 @@
 import time
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import asdict
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -9,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
 from etsy_listings.core.application.position_coverage import (
-    cover_prepared_templates,
+    PositionReadiness,
     cover_template,
     position_readiness,
 )
@@ -36,8 +35,6 @@ from etsy_listings.server.api.schemas import (
     MapReadinessResponse,
     MarigoldRuntimeResponse,
     MaskHistoryResponse,
-    MaskHistoryStroke,
-    PositionReadinessResponse,
     PreparationJobResponse,
     PreparationResponse,
     PreparationResyncResponse,
@@ -75,7 +72,7 @@ def job_response(
 
 
 def map_response(readiness: Readiness) -> MapReadinessResponse:
-    return MapReadinessResponse(**asdict(readiness), can_render=readiness.can_render)
+    return from_object(MapReadinessResponse, readiness)
 
 
 @router.get("/templates/{name}/preparation")
@@ -90,7 +87,6 @@ def status(request: Request, name: str, response: Response) -> PreparationRespon
     return from_object(
         PreparationResponse,
         view,
-        maps=map_response(view.maps),
         active_job=_job_or_none(preparations, view.active_job, view.queued_ids),
         latest_job=_job_or_none(preparations, view.latest_job, view.queued_ids),
     )
@@ -167,14 +163,7 @@ def history_response(request: Request, name: str, placement_id: str | None) -> M
     mask = _read_mask(request, name, placement_id)
     store = CalibrationStore(coordinator(request).workspace)
     strokes = store.history(name, placement_id, mask.checksum)
-    return MaskHistoryResponse(
-        checksum=mask.checksum,
-        undo_count=mask.undo_count,
-        strokes=[
-            MaskHistoryStroke(before=stroke.before, operation=stroke.operation)
-            for stroke in strokes
-        ],
-    )
+    return from_object(MaskHistoryResponse, mask, strokes=strokes)
 
 
 @router.get("/templates/{name}/mask-history")
@@ -203,13 +192,7 @@ def submit(request: Request, body: CreatePreparationRequest) -> PreparationJobRe
     try:
         job = preparations.submit(
             body.template,
-            PreparationRequest(
-                config_revision=body.config_revision,
-                request_id=body.request_id,
-                action=body.action,
-                previous_job=body.previous_job,
-                reset_masks_for_photo=body.reset_masks_for_photo,
-            ),
+            PreparationRequest(**body.model_dump(exclude={"template"})),
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -219,26 +202,14 @@ def submit(request: Request, body: CreatePreparationRequest) -> PreparationJobRe
     return job_response(preparations, job)
 
 
-@router.post("/preparation/coverage", status_code=202)
-def cover_prepared(request: Request) -> list[PreparationJobResponse]:
-    """Queue coverage for every prepared Marigold template that falls short:
-    the catch-up for templates prepared before preparation covered them
-    (ADR-0058, amendment *coverage belongs to preparation*)."""
-    preparations = coordinator(request)
-    covered = cover_prepared_templates(preparations)
-    queued = preparations.queued_job_ids() if any(job.phase == "queued" for job in covered) else []
-    return [job_response(preparations, job, queued_ids=queued) for job in covered]
-
-
 @router.get("/templates/{name}/coverage")
-def coverage(request: Request, name: str, response: Response) -> PositionReadinessResponse:
+def coverage(request: Request, name: str, response: Response) -> PositionReadiness:
     """Whether the editor may adjust this template yet. Separate from the
     preparation status, which the catalog reads for every template."""
     response.headers["Cache-Control"] = "no-store"
     preparations = coordinator(request)
     preparations.workspace.template_dir(name)
-    readiness = position_readiness(preparations, name)
-    return PositionReadinessResponse(ready=readiness.ready, preparing=readiness.preparing)
+    return position_readiness(preparations, name)
 
 
 @router.post("/templates/{name}/coverage", status_code=202)

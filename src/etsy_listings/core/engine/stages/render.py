@@ -12,8 +12,9 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import ClassVar, Literal, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
+from etsy_listings.core.config import listing_validation as rules
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.listing import Listing, TemplateMediaEntry
 from etsy_listings.core.config.listing_validation import NO_SAMPLES
@@ -38,17 +39,8 @@ from etsy_listings.core.engine.lock import (
     hash_file,
     to_workspace_relative_posix,
 )
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult, StageBlockedError
-from etsy_listings.core.engine.stages.gates import (
-    check_artwork,
-    check_garment_profile_chosen,
-    check_prepared_maps,
-    check_render_photo,
-    check_render_template,
-    check_scene_colour,
-    check_template_positions,
-    resolved_design,
-)
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
+from etsy_listings.core.engine.stages.gates import chosen_profile, refuse, resolved_design
 from etsy_listings.core.layers.canvas import blank_file, canvas_identity
 from etsy_listings.core.layers.images import DrawableLayers, LayeredImages
 from etsy_listings.core.layers.renderer import LayerRenderError
@@ -83,7 +75,7 @@ from etsy_listings.core.render.io import (
     load_design,
     load_template_base,
 )
-from etsy_listings.core.render.maps import DerivedMapCache
+from etsy_listings.core.render.maps import DerivedMaps
 from etsy_listings.core.render.pipeline import Layer, render_scene
 from etsy_listings.core.render.swatch import sample_swatch
 from etsy_listings.core.render.types import RGB, RGBA
@@ -420,7 +412,7 @@ def _hashes(images: Sequence[ImageWork]) -> dict[str, str]:
 RenderSceneState = Literal["cached", "stale", "missing"]
 
 
-class RenderSceneSnapshot(BaseModel):
+class RenderSceneSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One scene's domain facts for the before/after review.
 
     ``state`` answers "would this scene's rendered output change, and is it
@@ -432,8 +424,6 @@ class RenderSceneSnapshot(BaseModel):
     *current* state, which is what tells a caller whether ``preview()`` has
     anything left to do for this scene.
     """
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     scene: str
     template: str
@@ -447,10 +437,8 @@ class RenderSceneSnapshot(BaseModel):
     name of this plan's preview file."""
 
 
-class RenderLayerSnapshot(BaseModel):
+class RenderLayerSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One entry's layers, with a scene's ``state`` and ``preview`` meanings."""
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     entry: str
     scene: str
@@ -461,19 +449,15 @@ class RenderLayerSnapshot(BaseModel):
     """Without its ``sha256:`` prefix: the name of this plan's preview file."""
 
 
-class RenderSnapshot(BaseModel):
+class RenderSnapshot(BaseModel, frozen=True):
     """Every referenced scene, in media order -- what the before/after review
     needs and a ``Plan`` (changes only) cannot supply."""
-
-    model_config = ConfigDict(frozen=True)
 
     scenes: tuple[RenderSceneSnapshot, ...]
     layers: tuple[RenderLayerSnapshot, ...] = ()
 
 
-class RenderApplied(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class RenderApplied(BaseModel, extra="ignore", frozen=True):
     input_hash: str
     scenes: tuple[str, ...]
     scene_hashes: dict[str, str] = {}
@@ -526,9 +510,9 @@ def entry_image(
     return _render_path(workspace, listing, _scene_key(*entry_scene(entry, listing_cfg.kind)))
 
 
-DesignFor = Callable[[str | None, str], tuple[Path, str] | Blocked]
-"""``(depicted colour, template) -> (design file, its content hash)``, or the
-refusal when that colour resolves to no file."""
+DesignFor = Callable[[str | None, str], tuple[Path, str]]
+"""``(depicted colour, template) -> (design file, its content hash)``; refuses a colour that
+resolves to no file."""
 
 
 def _layer_specs(
@@ -555,13 +539,10 @@ class _SceneRef:
     renders the template's own boxes."""
 
 
-def _resolve_layers(ref: _SceneRef, design_for: DesignFor) -> list[ResolvedLayer] | Blocked:
+def _resolve_layers(ref: _SceneRef, design_for: DesignFor) -> list[ResolvedLayer]:
     layers = []
     for layer_colour, placement_id, box in _layer_specs(ref.template_cfg, ref.colour):
-        design = design_for(layer_colour, ref.template_name)
-        if isinstance(design, Blocked):
-            return design
-        path, digest = design
+        path, digest = design_for(layer_colour, ref.template_name)
         layers.append(
             ResolvedLayer(
                 colour=layer_colour,
@@ -576,7 +557,7 @@ def _resolve_layers(ref: _SceneRef, design_for: DesignFor) -> list[ResolvedLayer
 
 def _scene_render(
     workspace: Workspace, ref: _SceneRef, photo: Path, layers: Sequence[ResolvedLayer]
-) -> SceneRender | Blocked:
+) -> SceneRender:
     renderer = ref.template_cfg.renderer
     if isinstance(renderer, PhotoWarpRenderer):
         return PhotoWarpRender(
@@ -600,7 +581,7 @@ def _scene_render(
             boxes=ref.boxes,
         )
     except ArtifactError as exc:
-        return Blocked(str(exc))
+        raise StageBlockedError(str(exc)) from exc
 
 
 def _resolve_scene(
@@ -610,24 +591,15 @@ def _resolve_scene(
     design_for: DesignFor,
     ref: _SceneRef,
     key: str,
-) -> SceneWork | Blocked:
+) -> SceneWork:
     template_name, colour = ref.template_name, ref.colour
     kind = ref.template_cfg.kind
-    blocked = check_scene_colour(template_name, kind, colour)
-    if blocked is not None:
-        return blocked
-
+    refuse(rules.check_scene_colour(template_name, kind, colour))
     photo = workspace.scene_photo(template_name, colour)
-    blocked = check_render_photo(template_name, colour, photo.path)
-    if blocked is not None:
-        return blocked
-
+    refuse(
+        rules.check_render_photo(template_name, colour, photo.path, present=photo.path.is_file())
+    )
     layers = _resolve_layers(ref, design_for)
-    if isinstance(layers, Blocked):
-        return layers
-    render = _scene_render(workspace, ref, photo.path, layers)
-    if isinstance(render, Blocked):
-        return render
     return SceneWork(
         key=key,
         template=template_name,
@@ -638,7 +610,7 @@ def _resolve_scene(
         map_key=photo.map_key,
         layers=tuple(layers),
         output=_render_path(workspace, listing, key),
-        render=render,
+        render=_scene_render(workspace, ref, photo.path, layers),
         template_hash=ref.template_hash,
         base_hash=hash_file(photo.path),
     )
@@ -662,48 +634,42 @@ def _template_hash(path: Path) -> str:
     return hash_bytes(without_top_level_key(path.read_bytes(), "labels"))
 
 
-def _load_template(workspace: Workspace, template_name: str) -> tuple[AnyTemplate, str] | Blocked:
+def _load_template(workspace: Workspace, template_name: str) -> tuple[AnyTemplate, str]:
     config_path = workspace.template_config_file(template_name)
-    blocked = check_render_template(template_name, config_path)
-    if blocked is not None:
-        return blocked
+    refuse(rules.check_render_template(template_name, config_path, present=config_path.is_file()))
     digest = _template_hash(config_path)
     state = template_state(workspace, template_name)
     if not isinstance(state, TemplateLoaded):
-        return Blocked(state.reason)
+        raise StageBlockedError(state.reason)
     return state.config, digest
 
 
-def _load_templates(workspace: Workspace, referenced: list[SceneId]) -> _Templates | Blocked:
+def _load_templates(workspace: Workspace, referenced: list[SceneId]) -> _Templates:
     templates = _Templates(configs={}, hashes={})
     for template_name, _, _ in referenced:
         if template_name in templates.configs:
             continue
-        loaded = _load_template(workspace, template_name)
-        if isinstance(loaded, Blocked):
-            return loaded
-        templates.configs[template_name], templates.hashes[template_name] = loaded
+        templates.configs[template_name], templates.hashes[template_name] = _load_template(
+            workspace, template_name
+        )
     return templates
 
 
 def _check_template_inputs(
     workspace: Workspace, listing: str, listing_cfg: Listing, templates: _Templates
-) -> Blocked | None:
+) -> None:
     if listing_cfg.template_positions:
         settings = workspace.settings_or_problem()
         if isinstance(settings, SettingsProblem):
-            return Blocked(settings.message)
-        blocked = check_template_positions(
-            listing_cfg, templates.configs, settings.template_positions, name=listing
+            raise StageBlockedError(settings.message)
+        refuse(
+            rules.check_template_positions(
+                listing_cfg, templates.configs, settings.template_positions, name=listing
+            )
         )
-        if blocked is not None:
-            return blocked
     for name, config in templates.configs.items():
         maps = template_readiness(workspace, name, config)
-        blocked = check_prepared_maps(name, None if maps.can_render else maps.message)
-        if blocked is not None:
-            return blocked
-    return None
+        refuse(rules.check_prepared_maps(name, None if maps.can_render else maps.message))
 
 
 class _DesignFiles:
@@ -716,16 +682,14 @@ class _DesignFiles:
         self._listing_dir = listing_dir
         self._files: dict[str, tuple[Path, str]] = {}
 
-    def __call__(self, colour: str | None, template: str) -> tuple[Path, str] | Blocked:
+    def __call__(self, colour: str | None, template: str) -> tuple[Path, str]:
         ref = resolved_design(
             self._listing_cfg.design, colour, self._profile.tones, where=f"template {template!r}"
-        )
-        if isinstance(ref, Blocked):
-            return ref
+        ).ref
         if ref not in self._files:
             path = self._workspace.resolve_ref(ref, listing_dir=self._listing_dir)
             if not path.is_file():
-                return Blocked(f"design file not found: {ref}")
+                raise StageBlockedError(f"design file not found: {ref}")
             self._files[ref] = (path, hash_file(path))
         return self._files[ref]
 
@@ -737,22 +701,20 @@ class _SampleProofs:
     def __init__(self, workspace: Workspace, listing: str) -> None:
         self._workspace = workspace
         self._listing = listing
-        self._files: dict[SampleChoice, tuple[Path, str] | Blocked] = {}
+        self._files: dict[SampleChoice, tuple[Path, str]] = {}
 
     def __call__(self, scene: str, sample: SampleChoice | None) -> DesignFor:
-        printed = self._printed(sample, scene)
-        return lambda _layer_colour, _template: printed
+        return lambda _layer_colour, _template: self._printed(sample, scene)
 
-    def _printed(self, choice: SampleChoice | None, scene: str) -> tuple[Path, str] | Blocked:
+    def _printed(self, choice: SampleChoice | None, scene: str) -> tuple[Path, str]:
         if choice is None:
-            return Blocked(f"{scene}: no sample is chosen for this mockup")
+            raise StageBlockedError(f"{scene}: no sample is chosen for this mockup")
         if choice not in self._files:
             try:
                 path = printed_proof(self._workspace, self._listing, choice)
             except (OSError, ValueError) as exc:
-                self._files[choice] = Blocked(f"{scene}: {exc}")
-            else:
-                self._files[choice] = (path, hash_file(path))
+                raise StageBlockedError(f"{scene}: {exc}") from exc
+            self._files[choice] = (path, hash_file(path))
         return self._files[choice]
 
 
@@ -783,7 +745,7 @@ def _resolve_scenes(
     listing_cfg: Listing,
     designs: SceneDesigns,
     templates: _Templates,
-) -> list[SceneWork] | Blocked:
+) -> list[SceneWork]:
     works: list[SceneWork] = []
     for template_name, colour, sample in _referenced_scenes(listing_cfg):
         key = _scene_key(template_name, colour, sample)
@@ -800,8 +762,6 @@ def _resolve_scenes(
             ),
             key=key,
         )
-        if isinstance(work, Blocked):
-            return work
         works.append(
             replace(work, entries=_scene_entries(listing_cfg, (template_name, colour, sample)))
         )
@@ -810,7 +770,7 @@ def _resolve_scenes(
 
 def _resolve_layer_works(
     workspace: Workspace, listing: str, listing_cfg: Listing, works: Sequence[SceneWork]
-) -> list[LayerWork] | Blocked:
+) -> list[LayerWork]:
     """``lifecycle.walk`` has already refused a listing whose layers have a problem, so one here
     came from an edit made since."""
     scenes = {work.key: work for work in works}
@@ -819,7 +779,7 @@ def _resolve_layer_works(
     for position, entry in layered_entries(listing_cfg.media):
         layers = images.image(entry.id)
         if not isinstance(layers, DrawableLayers):
-            return Blocked(f"Image {position}: its layers just changed. Plan again.")
+            raise StageBlockedError(f"Image {position}: its layers just changed. Plan again.")
         layer_works.append(
             LayerWork(
                 key=_layer_key(entry.id),
@@ -835,22 +795,6 @@ def _resolve_layer_works(
             )
         )
     return layer_works
-
-
-def _resolve_works(
-    workspace: Workspace,
-    listing: str,
-    listing_cfg: Listing,
-    designs: SceneDesigns,
-    templates: _Templates,
-) -> tuple[list[SceneWork], list[LayerWork]] | Blocked:
-    works = _resolve_scenes(workspace, listing, listing_cfg, designs, templates)
-    if isinstance(works, Blocked):
-        return works
-    layer_works = _resolve_layer_works(workspace, listing, listing_cfg, works)
-    if isinstance(layer_works, Blocked):
-        return layer_works
-    return works, layer_works
 
 
 @dataclass
@@ -905,14 +849,14 @@ class _Bench:
         )
 
         def compose() -> bytes:
-            map_cache = DerivedMapCache(self.workspace.template_derived_dir(work.template))
+            maps = DerivedMaps(
+                self.workspace.template_derived_dir(work.template), work.map_key, base
+            )
             image = render_scene(
                 base,
                 [Layer(design=design, cfg=cfg) for cfg, design, _ in layers],
-                height=map_cache.height(work.map_key, base) if render.wants_height else None,
-                luminance=(
-                    map_cache.luminance(work.map_key, base) if render.wants_luminance else None
-                ),
+                height=maps.height() if render.wants_height else None,
+                luminance=maps.luminance() if render.wants_luminance else None,
             )
             return encode_png(image, compression=PHOTO_WARP_PNG_COMPRESSION)
 
@@ -1002,47 +946,32 @@ class _Previews:
 class RenderStage(Stage[RenderDesired, RenderApplied, RenderLive]):
     name = "render"
     local = True
-    group: str | None = None
     applied_model = RenderApplied
 
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: RenderApplied | None
-    ) -> RenderDesired | Blocked:
+    ) -> RenderDesired:
         del applied
         workspace = ctx.workspace
         listing_cfg = workspace.load_listing(listing)
-        blocked = check_garment_profile_chosen(listing_cfg.garment_profile)
-        if blocked is not None:
-            return blocked
-        profile = workspace.load_garment_profile(listing_cfg.garment_profile)
-
-        referenced = _referenced_scenes(listing_cfg)
-        templates = _load_templates(workspace, referenced)
-        if isinstance(templates, Blocked):
-            return templates
-
-        blocked = _check_template_inputs(workspace, listing, listing_cfg, templates)
-        if blocked is not None:
-            return blocked
-
-        blocked = check_artwork(
-            listing_cfg,
-            profile,
-            {
-                name: template_info(workspace, name, config)
-                for name, config in templates.configs.items()
-            },
-            sample_facts(workspace, listing) if listing_cfg.kind == "custom" else NO_SAMPLES,
+        profile = chosen_profile(workspace, listing_cfg)
+        templates = _load_templates(workspace, _referenced_scenes(listing_cfg))
+        _check_template_inputs(workspace, listing, listing_cfg, templates)
+        refuse(
+            rules.check_artwork(
+                listing_cfg,
+                profile,
+                {
+                    name: template_info(workspace, name, config)
+                    for name, config in templates.configs.items()
+                },
+                sample_facts(workspace, listing) if listing_cfg.kind == "custom" else NO_SAMPLES,
+            )
         )
-        if blocked is not None:
-            return blocked
-
         designs = _scene_designs(workspace, listing, listing_cfg, profile)
-        resolved = _resolve_works(workspace, listing, listing_cfg, designs, templates)
-        if isinstance(resolved, Blocked):
-            return resolved
-        works, layer_works = resolved
+        works = _resolve_scenes(workspace, listing, listing_cfg, designs, templates)
+        layer_works = _resolve_layer_works(workspace, listing, listing_cfg, works)
 
         desired = RenderDesired(
             listing=listing, root=workspace.root, works=tuple(works), layers=tuple(layer_works)

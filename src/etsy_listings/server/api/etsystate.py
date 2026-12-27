@@ -8,12 +8,11 @@ was refreshing."""
 
 from __future__ import annotations
 
+import json
 import os
-import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
 
@@ -22,8 +21,8 @@ from etsy_listings.core.clients.etsy.models import ShopSection
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError, EtsyRefreshBusyError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.config.secrets import MissingCredentialError
-from etsy_listings.core.engine.status import is_live_etsy_state
 from etsy_listings.core.keyed_locks import KeyedLocks
+from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.sqlite import cache_db_at
 
 TTL_SECONDS = 30.0
@@ -59,37 +58,14 @@ class CachedStates:
     """States kept in the workspace's ``.cache/cache.db``; an unreadable database is empty."""
 
     def __init__(self, cache_db_file: Path) -> None:
-        self._path = cache_db_file
+        self._kept = Derived(cache_db_at(cache_db_file), "etsy-state")
 
     def load(self, listing_ids: Iterable[int]) -> dict[int, str | None]:
-        ids = sorted(set(listing_ids))
-        if not ids:
-            return {}
-
-        def query(conn: sqlite3.Connection) -> list[tuple[int, str | None]]:
-            marks = ",".join("?" * len(ids))
-            return conn.execute(
-                f"SELECT listing_id, state FROM etsy_states WHERE listing_id IN ({marks})",
-                ids,
-            ).fetchall()
-
-        with suppress(OSError, sqlite3.Error):
-            return dict(cache_db_at(self._path).read_with_recovery(query))
-        return {}
+        found = self._kept.get_many({str(listing_id): "" for listing_id in listing_ids})
+        return {int(listing_id): json.loads(state) for listing_id, state in found.items()}
 
     def save(self, states: Mapping[int, str | None]) -> None:
-        fetched_at = time.time()
-        rows = [(listing_id, state, fetched_at) for listing_id, state in states.items()]
-
-        def persist(conn: sqlite3.Connection) -> None:
-            conn.executemany(
-                "INSERT OR REPLACE INTO etsy_states (listing_id, state, fetched_at) "
-                "VALUES (?, ?, ?)",
-                rows,
-            )
-
-        with suppress(OSError, sqlite3.Error):
-            cache_db_at(self._path).write_with_recovery(persist)
+        self._kept.put_many([(str(i), "", json.dumps(state)) for i, state in states.items()])
 
 
 _Memo = dict[int, tuple[float, str | None]]
@@ -98,7 +74,7 @@ _memos: dict[str, _Memo] = {}
 """workspace root -> listing id -> (when fetched, Etsy ``state`` or ``None``).
 Process-wide rather than per-request: the whole point is that two requests a
 second apart share an answer. The raw state is what delete/retire badges need
-(inactive vs expired vs sold_out); :func:`live_listing_ids` still collapses it."""
+(inactive vs expired vs sold_out)."""
 
 _memos_lock = threading.Lock()
 """Guards :data:`_memos` and every memo in it: background refreshes write while requests read."""
@@ -172,20 +148,6 @@ def remembered_states(
         memo = _memos.setdefault(_root_key(root), {})
     _recall(memo, wanted, store)
     return _known(memo, wanted)
-
-
-def live_listing_ids(
-    root: Path,
-    listing_ids: Iterable[int],
-    *,
-    client_for: ClientFor,
-    now: Clock = time.monotonic,
-) -> set[int]:
-    return {
-        i
-        for i, state in etsy_states(root, listing_ids, client_for=client_for, now=now).items()
-        if is_live_etsy_state(state)
-    }
 
 
 def _remembered(memo: _Memo, ids: set[int], moment: float, max_age: float) -> dict[int, str | None]:

@@ -25,6 +25,14 @@ sharing one thin workspace helper (`core/workspace/sqlite.py`):
 | Derived cache & index DB | `.cache/cache.db` | Disposable (`synchronous = OFF`), excluded from `restic` | Persistent `listing_index` (cached `ListingRow`, issues, `lead_picture`, lock summary + file-stat deps), `design_backdrops`, `template_swatches`, `pixel_digests`, `fit_digests`, `printify_catalog`, `market_search`, `market_stats`, `market_snapshots` |
 | Operational state DB | `.state/state.db` | Crash-safe (`synchronous = FULL`), snapshotted via `sqlite3.backup()` to `.state/state.snapshot.db` before `restic` runs | `orders`, `order_events`, `conversations`, `batches`, `batch_rows`, `proposals`, `push_keys`, `push_devices`, `push_notified`, and `kv_state` (schedule, sync watermarks, health, send watch) |
 
+**Amended 2026-12-26: one table for the caches.** The nine cache tables above are one,
+`derived (kind, key, stamp, value)`, behind `Derived` and `FetchedAnswers` in
+`core/workspace/derived.py`. The stamp is the file version an answer was computed from, or the
+time it was fetched. A listing's row, lead picture and dependencies are one JSON value there.
+`pinterest_signals` keeps its table, since each fetch replaces the whole set. Upgrading
+`cache.db` copies market snapshots and Etsy listing states and nothing else, which costs one
+refetch. It leaves the older tables, for a build from before the change still using the file.
+
 **What stays on the filesystem.** Seller-edited YAML (`shop.yaml`, `settings.yaml`,
 `listing.yaml`, `template.yaml`, `garment-profiles/`, `pricing-plans/`, `listing-templates/`,
 `common-copy/`, `graphic-components/`, `listings/<name>/layers/`), deploy lockfiles

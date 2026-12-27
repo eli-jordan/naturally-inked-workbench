@@ -18,23 +18,22 @@ from datetime import date, datetime, time, timedelta
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict
-
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.weeks import (
+    FAILED_TITLES,
     POSTING_TURNS,
-    SKILL,
     WEEK_LOCK,
     AgentAnswer,
     FieldError,
-    PinMissingError,
     PinterestPushes,
+    existing_pin,
     existing_week,
     failed_turn,
-    host_words,
     pin_path,
     run_folder,
+    send_turn,
     sending_upload,
+    turn_brief,
 )
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import PinterestSettings
@@ -43,6 +42,7 @@ from etsy_listings.core.pinterest.bulk_csv import bulk_csv, pages_path
 from etsy_listings.core.pinterest.model import (
     Board,
     Pin,
+    PinModel,
     PinWeek,
     Turn,
     TurnKind,
@@ -82,20 +82,15 @@ _TOO_LATE: Final = (
 _NOT_APPROVED: Final = "Its time passed before it was approved"
 _NOT_FOUND: Final = "The check after the upload didn't find it among the scheduled pins"
 _DIDNT_POST: Final = "A Pinterest pin didn't post"
-_NEEDS_YOU: Final = "Pinterest posting needs you"
 _LATE: Final = "The agent didn't finish posting in time. Check Chrome and T3 Code, then Try again."
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class Uploaded(_Model):
+class Uploaded(PinModel):
     pins: tuple[str, ...]
     """The pins the agent uploaded: all of the post turn's, or the ones it could."""
 
 
-class SeenPin(_Model):
+class SeenPin(PinModel):
     id: str
     status: Literal["scheduled", "missing", "failed"]
     """``missing``: not among the scheduled pins yet, so a later check looks again."""
@@ -104,21 +99,17 @@ class SeenPin(_Model):
     """Why it failed, in the seller's words: Pinterest's message when it gave one."""
 
 
-class SeenBoard(_Model):
+class SeenBoard(PinModel):
     name: str
     url: str | None = None
 
 
-class Verified(_Model):
+class Verified(PinModel):
     """What the verify turn found on the account's scheduled pins."""
 
     pins: tuple[SeenPin, ...]
     boards: tuple[SeenBoard, ...] = ()
     """The account's boards as the agent saw them, so a board the CSV made is recorded."""
-
-
-class PinNotFailedError(RefusedError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -150,7 +141,7 @@ def run_turns(
             overdue = _overdue(store, week, now)
         if overdue is not None:
             week = overdue
-            pushes.send(workspace, _NEEDS_YOU, _LATE, now=now)
+            pushes.send(workspace, FAILED_TITLES["post"], _LATE, now=now)
         if _may_send(week, now):
             _send_turn(workspace, Sending(store, t3, pushes, settings), week, now=now)
         _remind(workspace, store, pushes, week, now=now)
@@ -259,19 +250,19 @@ def _send_turn(workspace: Workspace, sending: Sending, week: PinWeek, *, now: da
             new, brief = _post_brief(workspace, sending, week, pins, now=now)
             uploads = (*week.uploads, new)
     assert week.thread_id is not None
-    sent = sending.t3.send(week.thread_id, brief + host_words())
+    refusal = send_turn(sending.t3, week.thread_id, brief, f"{kind} turn")
     with WEEK_LOCK:
         week = existing_week(store, week.id)
-        if sent.outcome != "started":
-            _log.warning("pin week %s: t3 didn't take the %s turn: %s", week.id, kind, sent.error)
-            reason = f"T3 Code didn't take the {kind} turn: {sent.error or 'no answer'}"
-            store.put_week(failed_turn(week, reason, now))
+        if refusal is not None:
+            _log.warning("pin week %s: %s", week.id, refusal)
+            store.put_week(failed_turn(week, refusal, now))
         else:
             deadline = now + timedelta(minutes=settings.agent.timeout_minutes)
             turn = Turn(kind=kind, sent_at=now, deadline=deadline)
             store.put_week(week.model_copy(update={"turn": turn, "uploads": uploads}))
-    if sent.outcome != "started":
-        sending.pushes.send(workspace, _NEEDS_YOU, f"T3 Code didn't take the {kind} turn", now=now)
+    if refusal is not None:
+        body = f"T3 Code didn't take the {kind} turn"
+        sending.pushes.send(workspace, FAILED_TITLES[kind], body, now=now)
 
 
 def _post_brief(
@@ -305,14 +296,14 @@ def _post_brief(
         "media": media,
     }
     (run / f"upload-{number}.json").write_bytes(json.dumps(listing, indent=2).encode("utf-8"))
-    day = week.id.isoformat()
-    brief = (
-        turn_head("post", week.id, run)
-        + f"Upload: upload-{number}.csv ({len(pins)} pins), its media listed in "
+    brief = turn_brief(
+        workspace,
+        "post",
+        week.id,
+        f"Upload: upload-{number}.csv ({len(pins)} pins), its media listed in "
         f"upload-{number}.json.\n"
-        f"End this turn with `etsy-listings pinterest week uploaded --week {day} --pins "
-        f"{','.join(p.id for p in pins)}` (the pins you uploaded), or with "
-        f'`etsy-listings pinterest turn failed --week {day} --reason "..."` if you can\'t.\n'
+        f"End this turn with `etsy-listings pinterest week uploaded --week {week.id} --pins "
+        f"{','.join(p.id for p in pins)}` (the pins you uploaded)",
     )
     relative = csv_file.relative_to(workspace.root).as_posix()
     return Upload(csv=relative, sent_at=now, pin_ids=tuple(p.id for p in pins)), brief
@@ -342,29 +333,24 @@ def _verify_brief(
     ]
     check = {"week": week.id.isoformat(), "pins": expected}
     (run / f"verify-{number}.json").write_bytes(json.dumps(check, indent=2).encode("utf-8"))
-    day = week.id.isoformat()
     report = run / f"verified-{number}.json"
-    return (
-        turn_head("verify", week.id, run)
-        + f"Check: verify-{number}.json, the pins upload-{number}.csv "
-        "sent.\n"
+    return turn_brief(
+        workspace,
+        "verify",
+        week.id,
+        f"Check: verify-{number}.json, the pins upload-{number}.csv sent.\n"
         # Said in the brief too: a thread that read the skill before it changed misses it.
         "A pin not among the scheduled pins yet is `missing`: the app checks again later. "
         "Use `failed` only with Pinterest's own reason.\n"
         f"Write what you find to {report}, then end this turn with `etsy-listings pinterest "
-        f"week verified --week {day} --file {report}`, or with `etsy-listings pinterest turn "
-        f'failed --week {day} --reason "..."` if you can\'t.\n'
+        f"week verified --week {week.id} --file {report}`",
     )
-
-
-def turn_head(kind: TurnKind, week: date, run: object) -> str:
-    return f"Use the {SKILL} skill.\nTurn: {kind}\nWeek: {week.isoformat()}\nRun folder: {run}\n"
 
 
 def _keywords(store: PinterestStore, pins: Sequence[Pin]) -> dict[str, tuple[str, ...]]:
     found: dict[str, tuple[str, ...]] = {}
     for pin in pins:
-        variant = next((v for v in store.seo(pin.listing_name) if v.id == pin.variant_id), None)
+        variant = store.variant(pin.listing_name, pin.variant_id)
         if variant is not None:
             found[pin.id] = variant.keywords
     return found
@@ -579,11 +565,9 @@ def retry_pin(workspace: Workspace, pin_id: str) -> Pin:
     """A pin that didn't post: its error cleared, approved for the next post turn."""
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = store.pin(pin_id)
-        if pin is None:
-            raise PinMissingError(pin_id)
+        pin = existing_pin(store, pin_id)
         if pin.status != "approved" or pin.error is None:
-            raise PinNotFailedError(f"pin {pin_id} didn't fail to post")
+            raise RefusedError(f"pin {pin_id} didn't fail to post")
         pin = pin.model_copy(update={"error": None})
         store.put_pin(pin)
     return pin

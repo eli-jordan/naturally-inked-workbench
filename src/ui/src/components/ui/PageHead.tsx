@@ -11,7 +11,7 @@ export type Crumb = { label: ReactNode; title?: string } & (
 /** A page's way back on a phone: a round clear glass ‹ pinned top left over the page, the size
  * of the pinned ⋯ (`PIN_BUTTON`). The chevron is the crumb's own (phone/base.css). */
 const PINNED =
-  "glass-press phone:phone-pin-left phone:size-[40px] phone:justify-center phone:gap-0 phone:rounded-pill phone:p-0 phone:text-text phone:glass-clear";
+  "glass-press phone:phone-pin-left phone:size-[44px] phone:justify-center phone:gap-0 phone:rounded-pill phone:p-0 phone:text-text phone:glass-clear";
 
 /** The one back link: muted text that turns accent on hover; `pinned` for the page's own, which a
  * phone draws as a round ‹ named for where it goes. */

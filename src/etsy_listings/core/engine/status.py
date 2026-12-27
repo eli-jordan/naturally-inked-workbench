@@ -66,20 +66,6 @@ def listing_status_with_lock(
     )
 
 
-def workspace_listing_status(
-    workspace: Workspace,
-    name: str,
-    *,
-    live: bool,
-    lifecycle: ListingLifecycle | None = None,
-    etsy_state: str | None = None,
-) -> ListingStatus:
-    lock = Lockfile.read(workspace.lock_file(name))
-    return listing_status_with_lock(
-        workspace, name, lock, RemoteState(live=live, lifecycle=lifecycle, etsy_state=etsy_state)
-    )
-
-
 def has_undeployed_changes(workspace: Workspace, name: str) -> bool:
     lock = Lockfile.read(workspace.lock_file(name))
     if lock is None or not lock.stages_completed or lock.incomplete is not None:

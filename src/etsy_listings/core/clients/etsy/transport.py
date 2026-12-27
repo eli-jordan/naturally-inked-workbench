@@ -10,7 +10,7 @@ import logging
 import random as _random
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -180,6 +180,20 @@ class Transport:
 
     def get(self, path: str, **kwargs: Any) -> httpx.Response:
         return self.request("GET", path, **kwargs)
+
+    def rows(self, path: str, *, page_size: int, **params: str | int) -> Iterator[Any]:
+        """Every row of a list Etsy answers in pages."""
+        offset = 0
+        while True:
+            body: Any = self.get(
+                path, params={**params, "limit": page_size, "offset": offset}
+            ).json()
+            page = results_of(body)
+            yield from page
+            offset += len(page)
+            total = body.get("count") if isinstance(body, dict) else None
+            if len(page) < page_size or not isinstance(total, int) or offset >= total:
+                return
 
     def post(self, path: str, **kwargs: Any) -> httpx.Response:
         return self.request("POST", path, **kwargs)

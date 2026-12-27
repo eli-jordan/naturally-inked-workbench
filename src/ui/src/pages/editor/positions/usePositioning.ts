@@ -1,7 +1,9 @@
+import { queryOptions } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { getTemplateConfig } from "../../../api/calibrator";
 import { getSettings } from "../../../api/workspaceSettings";
 import type { ListingDetail, TemplateConfigState, TemplateSummary } from "../../../types";
+import { useData } from "../../../shell/query";
 import type { Focus } from "../focus";
 import {
   type Positions,
@@ -99,33 +101,23 @@ export function positionTarget(
   return { template: editable && inListing ? focus.template : null, pane };
 }
 
-function useLimits(): Limits | null {
-  const [limits, setLimits] = useState<Limits | null>(null);
-  useEffect(() => {
-    getSettings()
-      .then((settings) => {
-        const read = settings.template_positions;
-        setLimits({
-          scale: { min: read.scale?.min ?? 0.8, max: read.scale?.max ?? 1.1 },
-          offset: read.offset,
-          rotation: read.rotation,
-        });
-      })
-      .catch(() => setLimits(null));
-  }, []);
-  return limits;
-}
+const limitsQuery = queryOptions({
+  queryKey: ["settings", "template-positions"],
+  queryFn: () => getSettings(),
+  select: ({ template_positions: { scale, offset, rotation } }): Limits => ({
+    scale: { min: scale?.min ?? 0.8, max: scale?.max ?? 1.1 },
+    offset,
+    rotation,
+  }),
+});
+const useLimits = () => useData(limitsQuery).data ?? null;
 
-function useConfig(template: string | null): TemplateConfigState | null {
-  const [configs, setConfigs] = useState<Record<string, TemplateConfigState | null>>({});
-  useEffect(() => {
-    if (template === null || template in configs) return;
-    getTemplateConfig(template)
-      .then((doc) => setConfigs((all) => ({ ...all, [template]: doc?.config ?? null })))
-      .catch(() => setConfigs((all) => ({ ...all, [template]: null })));
-  }, [template, configs]);
-  return template === null ? null : (configs[template] ?? null);
-}
+const useConfig = (template: string | null): TemplateConfigState | null =>
+  useData({
+    queryKey: ["template-config", template],
+    queryFn: () => getTemplateConfig(template ?? ""),
+    enabled: template !== null,
+  }).data?.config ?? null;
 
 export function useSavedPositions(detail: ListingDetail): Positions | null | undefined {
   const [saved, setSaved] = useState({

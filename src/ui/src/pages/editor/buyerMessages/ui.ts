@@ -22,7 +22,7 @@ export const EDITOR_SPLIT =
 /** On a phone a grid's one column is the card's width, so a wide child (the sample chips)
  * can't widen it past the screen. */
 export const EDITOR = "grid [align-content:start] gap-2 phone:grid-cols-[minmax(0,1fr)]";
-export const EDITOR_TEXT = "input min-h-0 w-full resize-y bg-bg text-md leading-[1.55]";
+export const EDITOR_TEXT = "input min-h-0 w-full resize-y leading-[1.55]";
 export const EDITOR_FOOT = "flex flex-wrap items-center gap-3";
 const FILE =
   "min-w-0 flex-[1_1_240px] overflow-hidden text-ellipsis whitespace-nowrap text-ink-faint";

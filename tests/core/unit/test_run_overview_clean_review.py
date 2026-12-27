@@ -4,17 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from etsy_listings.core.application.deploy.events import (
-    BlockedOutcomeDTO,
-    IdleOutcomeDTO,
-    PlanDTO,
-    RenderStagePlanDTO,
-)
+from etsy_listings.core.application.deploy.events import PlanView
 from etsy_listings.core.application.deploy.run_overview import run_overview
 from etsy_listings.core.application.deploy.run_view import ListingRunView, RunView
+from etsy_listings.core.engine.change import Plan, StageBlocked, StageIdle, StagePlan
 
-BLOCKED = BlockedOutcomeDTO(message="The design is missing.")
-CLEAN = IdleOutcomeDTO()
+BLOCKED = StageBlocked(message="The design is missing.")
+CLEAN = StageIdle()
 
 
 @pytest.mark.parametrize(
@@ -23,14 +19,16 @@ CLEAN = IdleOutcomeDTO()
     ids=["blocked-only", "clean", "clean-and-blocked"],
 )
 def test_only_a_clean_review_has_nothing_to_do(
-    outcomes: tuple[BlockedOutcomeDTO | IdleOutcomeDTO, ...], *, nothing_to_do: bool
+    outcomes: tuple[StageBlocked | StageIdle, ...], *, nothing_to_do: bool
 ) -> None:
     plans = [
-        PlanDTO(
-            listing=f"shirt-{index}",
-            is_live=True,
-            etsy_listing_id=1,
-            stage_plans=(RenderStagePlanDTO(outcome=outcome),),
+        PlanView.model_validate(
+            Plan(
+                listing=f"shirt-{index}",
+                is_live=True,
+                etsy_listing_id=1,
+                stage_plans=(StagePlan("render", outcome=outcome),),
+            )
         )
         for index, outcome in enumerate(outcomes)
     ]

@@ -95,7 +95,7 @@ export function SavedChip({ path, savedAt, subject }: SavedFile & { savedAt: num
         </PhoneSheet>
       )}
       {open && !phone && (
-        <div className="save-card" id={cardId} role="dialog" aria-label={title}>
+        <div className="popover save-card" id={cardId} role="dialog" aria-label={title}>
           <div className="mb-2 text-sm font-semibold text-ink-soft">{title}</div>
           {card}
         </div>

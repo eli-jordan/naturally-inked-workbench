@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from email.utils import format_datetime
 from functools import cache, partial
 from pathlib import Path
@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from etsy_listings.core.application import mockup_templates as calibration
 from etsy_listings.core.application.mockup_templates import (
     CalibrationSave,
+    PositionedListing,
     PreviewGeometry,
     TemplateOverview,
     positioned_listings,
@@ -39,10 +40,12 @@ from etsy_listings.core.workspace.template_state import (
 from etsy_listings.core.workspace.template_swatch import template_swatch, template_swatches
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.designs import resolve_design
 from etsy_listings.server.api.imagecache import PREVIEW_IMAGES
-from etsy_listings.server.api.refusal_status import refusals
+from etsy_listings.server.api.pictures import Caching
 from etsy_listings.server.api.scene_responses import (
+    SCENE_PREVIEWS,
     PreviewQuery,
     PreviewScale,
     scene_response,
@@ -54,11 +57,9 @@ from etsy_listings.server.api.schemas import (
     ColourMatrixPreviewRequest,
     MapReadinessResponse,
     MultiplePreviewRequest,
-    PositionedListingResponse,
     PreviewRequest,
     RenameListingRequest,
     SwatchResponse,
-    TemplatePhoto,
     TemplateRenameResponse,
     TemplateSummary,
     from_object,
@@ -91,51 +92,37 @@ def _summary(overview: TemplateOverview) -> TemplateSummary:
     return from_object(
         TemplateSummary,
         overview,
-        photos=[TemplatePhoto(colour=p.colour, file=p.file) for p in overview.photos],
         status="calibrated" if overview.calibrated else "needs-calibration",
     )
 
 
-@router.get("", response_model=list[TemplateSummary])
-def list_templates(request: Request) -> list[TemplateSummary]:
+@router.get("")
+def list_templates(workspace: Shop) -> list[TemplateSummary]:
     summaries = []
-    for overview in calibration.list_templates(app_state.workspace(request)):
+    for overview in calibration.list_templates(workspace):
         summary = _summary(overview)
         if overview.config is not None:
             summary.renderer = overview.config.renderer.type
             # Metadata only: the per-template status endpoint validates the maps.
             if not maps_required(overview.config):
-                summary.maps = MapReadinessResponse(
-                    **asdict(NOT_REQUIRED), can_render=NOT_REQUIRED.can_render
-                )
+                summary.maps = from_object(MapReadinessResponse, NOT_REQUIRED)
         summaries.append(summary)
     return summaries
 
 
-@router.post(
-    "/{name}/rename",
-    response_model=TemplateRenameResponse,
-    responses=refusals(
-        {
-            400: "An unusable name",
-            409: "A taken name, a running deploy, or a template still preparing",
-        }
-    ),
-)
+@router.post("/{name}/rename")
 def rename_template(
-    template: Annotated[Target, Depends(target)], body: RenameListingRequest, request: Request
+    template: Annotated[Target, Depends(target)], body: RenameListingRequest, services: App
 ) -> TemplateRenameResponse:
     """Move a template, and everything naming it, to a new name."""
-    deployments = app_state.services(request).deployments
+    deployments = services.deployments
     done = rename(
         template.workspace,
         template.name,
         body.new_name,
         RenameHosts(
-            preparations=app_state.services(request).preparations,
-            records=BatchRecords(
-                app_state.services(request).staging_store, app_state.services(request).batch_store
-            ),
+            preparations=services.preparations,
+            records=BatchRecords(services.staging_store, services.batch_store),
             deploying=deployments.busy,
         ),
     )
@@ -144,7 +131,7 @@ def rename_template(
     )
 
 
-@router.get("/{name}/colour-report", response_model=list[calibration.ColourAssignment])
+@router.get("/{name}/colour-report")
 def colour_report(
     template: Annotated[Target, Depends(target)],
 ) -> list[calibration.ColourAssignment]:
@@ -154,16 +141,7 @@ def colour_report(
     return calibration.colour_report(template.workspace, template.name)
 
 
-@router.post(
-    "/{name}/kind",
-    response_model=TemplateConfig,
-    responses=refusals(
-        {
-            409: "The template already has a kind; changing it would discard its calibration",
-            422: "No photos, or a photo count the kind does not take",
-        }
-    ),
-)
+@router.post("/{name}/kind", response_model=TemplateConfig)
 def assign_kind(
     template: Annotated[Target, Depends(target)], body: AssignKindRequest
 ) -> AnyTemplate:
@@ -310,25 +288,21 @@ def design_preview(
         workspace,
         template.name,
         SceneLayers(colour, lambda _colour: design_resolved_once()),
+        Caching.of(request, workspace, SCENE_PREVIEWS),
         scale=scale,
-        if_none_match=request.headers.get("if-none-match"),
-        remembered=True,
     )
 
 
-@router.get("/{name}/positioned-listings", response_model=list[PositionedListingResponse])
+@router.get("/{name}/positioned-listings")
 def get_positioned_listings(
     template: Annotated[Target, Depends(target)],
-) -> list[PositionedListingResponse]:
+) -> list[PositionedListing]:
     """The listings holding positions for this template, which the calibrator
     names around a save (spec, *Recalibration*). Read only."""
-    return [
-        PositionedListingResponse(listing=held.listing, placements=list(held.placements))
-        for held in positioned_listings(template.workspace, template.name)
-    ]
+    return positioned_listings(template.workspace, template.name)
 
 
-@router.get("/{name}/swatch", response_model=SwatchResponse)
+@router.get("/{name}/swatch")
 def swatch(template: Annotated[Target, Depends(target)], colour: str) -> SwatchResponse:
     """This colour's real garment shade, for a quick-glance dot next to its
     name -- sampled off the colour's own photo, memoised by file version.
@@ -337,7 +311,7 @@ def swatch(template: Annotated[Target, Depends(target)], colour: str) -> SwatchR
     return SwatchResponse(hex=hex_colour)
 
 
-@router.get("/{name}/swatches", response_model=dict[str, str])
+@router.get("/{name}/swatches")
 def swatches(
     template: Annotated[Target, Depends(target)],
     colours: str | None = None,

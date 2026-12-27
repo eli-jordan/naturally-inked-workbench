@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from etsy_listings.core.preparation.artifacts import PlacementArtifact, PreparationInputs
 from etsy_listings.core.preparation.evidence_reader import CropEvidence
@@ -11,8 +11,8 @@ Quad = tuple[tuple[float, float], tuple[float, float], tuple[float, float], tupl
 TERMINAL = {"cancelled", "superseded", "failed", "completed"}
 
 
-class Record(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class Record(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
 class Event(Record):

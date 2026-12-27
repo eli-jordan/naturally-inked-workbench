@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { ReviewListing } from "../../../api/batches";
-import { GAP, isLong, LONG_STEP, NAME, type Wall } from "../useWall";
+import { GAP, NAME, stepOf, type Wall } from "../useWall";
 
 /** A big monitor is further away. */
 const FAR =
@@ -13,27 +13,20 @@ export const SCREEN = `relative flex min-h-0 flex-[1_0_640px] flex-col bg-bg tex
 export const BOX =
   "min-h-[52px] w-[clamp(224px,calc(var(--wall)*0.36),300px)] flex-none justify-center text-center";
 
+const IN_PIXELS = ["head", "foot", "edge", "picture", "between", "wall", "colour"] as const;
+
 /** The batch's sizes as the custom properties the layout's classes read. */
 export function styleOf(
   sizes: Wall,
   listing: Pick<ReviewListing, "title" | "lead"> = { title: "", lead: "" },
 ): CSSProperties {
-  const step = isLong(listing) ? LONG_STEP : { title: 1, lead: 1 };
-  const px = {
-    "--head": sizes.head,
-    "--foot": sizes.foot,
-    "--edge": sizes.edge,
-    "--picture": sizes.picture,
-    "--between": sizes.between,
-    "--wall": sizes.wall,
-    "--colour": sizes.colour,
-    "--gap": GAP,
-    "--name": NAME,
-    "--title": sizes.title * step.title,
-    "--lead": sizes.lead * step.lead,
-  };
+  const step = stepOf(listing);
   return Object.fromEntries([
-    ...Object.entries(px).map(([name, size]) => [name, `${size}px`]),
+    ...IN_PIXELS.map((name) => [`--${name}`, `${sizes[name]}px`]),
+    ["--gap", `${GAP}px`],
+    ["--name", `${NAME}px`],
+    ["--title", `${sizes.title * step.title}px`],
+    ["--lead", `${sizes.lead * step.lead}px`],
     ["--photos-across", sizes.photosAcross],
     ["--colours-across", sizes.coloursAcross],
   ]);

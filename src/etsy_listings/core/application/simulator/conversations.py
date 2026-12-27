@@ -26,11 +26,6 @@ class NoConversationError(MissingError):
         super().__init__(f"the simulator has no conversation for order {receipt}")
 
 
-class EmptyMessageError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("a message needs words or a file")
-
-
 def no_deadline(receipt: int) -> RefusedError:
     return RefusedError(f"order {receipt} has no reply deadline running")
 
@@ -84,7 +79,7 @@ def send(  # noqa: PLR0913 -- the conversation, who sends, what, and when
     """A buyer's message marks the conversation unread, as Etsy does; a seller's marks it
     read. Each file is ``(bytes, suffix)``."""
     if not text.strip() and not files:
-        raise EmptyMessageError
+        raise RefusedError("a message needs words or a file")
     names = [state.save_upload(data, suffix) for data, suffix in files]
 
     def add(records: SimRecords) -> SimMessage:
@@ -107,7 +102,7 @@ def move_ship_by(
     goes to the buyer as the seller's message."""
 
     def move(records: SimRecords) -> None:
-        found = next((r for r in records.receipts if r.get("receipt_id") == receipt), None)
+        found = records.receipt(receipt)
         if found is None:
             raise MissingError(f"The simulator has no receipt {receipt}.")
         for transaction in found.get("transactions", []):

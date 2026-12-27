@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CalibratorPage } from "./App";
-import { delivered } from "./test/api";
+import { delivered, refusal } from "./test/api";
 import { AUTOSAVE_DEBOUNCE_MS } from "./hooks/writeLoop";
 import { calibratorServer, summary } from "./test/calibratorServer";
 import { controlledClock } from "./test/clock";
@@ -35,164 +35,154 @@ const MULTIPLE: PhotoWarpTemplate<MultipleTemplate> = {
   renderer: PHOTO_WARP,
 };
 
+const FLAT_LAY = summary({ name: "flat-lay-01" });
+const CONFIG = "GET /api/templates/flat-lay-01/config";
+const POSITIONED = "GET /api/templates/flat-lay-01/positioned-listings";
+
 /** The calibrator server with these templates in its catalog, each with
  * `config` on disk -- or none, a folder with no template.yaml. */
-function serving(templates: TemplateSummary[], config: TemplateConfigState | null = COLOUR_MATRIX) {
+function serving(
+  templates: TemplateSummary[] = [FLAT_LAY],
+  config: TemplateConfigState | null = COLOUR_MATRIX,
+) {
   const server = calibratorServer(templates);
   for (const { name } of templates)
     if (config) server.disk.set(name, { config, revision: "sha256:read" });
   return server;
 }
 
-/** How many times the page asked for `path`. */
-function asked(server: ReturnType<typeof calibratorServer>, request: string) {
-  return server.log().filter((line) => line === request).length;
-}
-
-/** Picks a template the way the user does now -- by clicking its rail row. */
-function selectTemplate(name: string): void {
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(name) }));
-}
-
 /** The header repeats what the rail row already says, so header assertions
  * have to be scoped or they match twice. */
-function header() {
-  return within(screen.getByRole("banner"));
+const header = () => within(screen.getByRole("banner"));
+const headerSays = async (text: string | RegExp) =>
+  waitFor(() => expect(header().getByText(text)).toBeInTheDocument());
+
+/** Sets Wrinkle strength, and lets its autosave go. */
+async function edit(value: string, clock: ReturnType<typeof controlledClock>) {
+  fireEvent.change(await screen.findByLabelText("Wrinkle strength"), { target: { value } });
+  await clock.advance(AUTOSAVE_DEBOUNCE_MS);
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("App", () => {
-  it("loads templates and renders the colour-matrix editor for the selected one", async () => {
-    serving([summary({ name: "flat-lay-01" })]);
+describe("the open template", () => {
+  it("is named in the header with its state, contents and saved time", async () => {
+    const server = serving();
     render(<CalibratorPage />);
-
-    await waitFor(() => expect(screen.getByText("Loading preview…")).toBeInTheDocument());
-  });
-
-  it("names the open template in the header, beside the title", async () => {
-    serving([summary({ name: "flat-lay-01" })]);
-    render(<CalibratorPage />);
-
-    await waitFor(() => expect(header().getByText("flat-lay-01")).toBeInTheDocument());
+    expect(await screen.findByText("Loading preview…")).toBeInTheDocument();
+    await headerSays("flat-lay-01");
+    await headerSays("calibrated");
+    expect(await screen.findByText(/^Saved /)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Mockup Templates" })).toBeInTheDocument();
+    // Print realism has the one Reset.
+    expect(header().queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Reset print realism" })).toBeInTheDocument();
+    // No listing holds a position for it.
+    await waitFor(() => expect(server.log()).toContain(POSITIONED));
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
-  it("shows the open template's calibration state and contents in the header", async () => {
-    serving([summary({ name: "tote", kind: "multiple", colours: ["black", "moss"] })], MULTIPLE);
-    render(<CalibratorPage />);
-
-    await waitFor(() => expect(header().getByText("calibrated")).toBeInTheDocument());
-    expect(header().getByText("Multiple · 0 placements")).toBeInTheDocument();
-  });
-
-  it("shows the template file's saved time on initial load", async () => {
-    serving([summary({ name: "flat-lay-01" })]);
-    render(<CalibratorPage />);
-
-    await waitFor(() => expect(screen.getByText(/^Saved /)).toBeInTheDocument());
-  });
-
-  it("shows why an unfinished template is unfinished, in the header", async () => {
-    const tote = summary({
-      name: "tote",
-      kind: "multiple",
-      colours: [],
-      status: "needs-calibration",
-      status_reason: "no boxes",
-    });
-    serving([tote], MULTIPLE);
-    render(<CalibratorPage />);
-
-    await waitFor(() => expect(header().getByText("no boxes")).toBeInTheDocument());
-  });
-
-  it("switches editor when a multiple-kind template is picked from the rail", async () => {
-    const server = serving([
-      summary({ name: "flat-lay-01" }),
-      summary({ name: "colour-chart-01", kind: "multiple", colours: [] }),
-    ]);
-    server.disk.set("colour-chart-01", { config: MULTIPLE, revision: "sha256:read" });
+  it("changes the editor with its kind, and says why it is unfinished", async () => {
+    const unfinished = { status: "needs-calibration", status_reason: "no boxes" } as const;
+    const chart = summary({ name: "chart", kind: "multiple", colours: [], ...unfinished });
+    const server = serving([FLAT_LAY, chart]);
+    server.disk.set("chart", { config: MULTIPLE, revision: "sha256:read" });
     render(<CalibratorPage />);
     await screen.findByText("Loading preview…");
-
-    selectTemplate("colour-chart-01");
-    // "Show all design boxes" is the multiple editor's toggle, and only its own --
-    // a colour set says "Show design box".
-    await waitFor(() =>
-      expect(screen.getByRole("switch", { name: "Show all design boxes" })).toBeInTheDocument(),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /chart/ }));
+    // Until its config has loaded; the placements take the reason's place.
+    await headerSays("no boxes");
+    // The multiple editor's toggle, and only its own: a colour set says "Show design box".
+    const toggle = { name: "Show all design boxes" };
+    expect(await screen.findByRole("switch", toggle)).toBeInTheDocument();
+    await headerSays("Multiple · 0 placements");
   });
 
-  it("replaces the workspace with the kind picker when a template has no config", async () => {
-    const brandNew = summary({
-      name: "brand-new",
-      kind: null,
-      colours: [],
-      has_config: false,
-      status: "needs-calibration",
-      status_reason: "no kind set",
-    });
-    serving([brandNew], null);
+  it("is replaced by the kind picker when it has no config", async () => {
+    const unfinished = { status: "needs-calibration", status_reason: "no kind set" } as const;
+    const none = { kind: null, colours: [], has_config: false };
+    serving([summary({ name: "brand-new", ...none, ...unfinished })], null);
     render(<CalibratorPage />);
-
-    await waitFor(() =>
-      expect(screen.getByText("What kind of template is this?")).toBeInTheDocument(),
-    );
+    expect(await screen.findByText("What kind of template is this?")).toBeInTheDocument();
     // A takeover, not a panel: nothing else may be touched until it is answered.
     expect(screen.queryByLabelText("Test design")).not.toBeInTheDocument();
   });
+});
 
-  it("says where templates come from when there are none", async () => {
-    // The calibrator no longer creates them: a template is a folder in the
-    // workspace, so the empty state points at the workspace.
-    serving([]);
+describe("the catalog", () => {
+  it("is waited for before the workspace is called empty, which says where templates come from", async () => {
+    const held = deferred<TemplateSummary[]>();
+    serving([]).on("GET", "/api/templates", () => held.promise);
     render(<CalibratorPage />);
-    await waitFor(() =>
-      expect(screen.getByText(/add a folder of photos under mockup-templates/)).toBeInTheDocument(),
-    );
+    expect(screen.getByText("Loading templates…")).toBeInTheDocument();
+    expect(screen.queryByText(/No templates yet/)).not.toBeInTheDocument();
+    held.resolve([]);
+    expect(await screen.findByText(/No templates yet/)).toBeInTheDocument();
+    const how = /add a folder of photos under mockup-templates/;
+    expect(screen.getByText(how)).toBeInTheDocument();
   });
 
-  it("reports a status message when the template list fails to load", async () => {
+  it("says when it fails to load", async () => {
     serving([]).on("GET", "/api/templates", () => {
       throw new TypeError("network");
     });
     render(<CalibratorPage />);
-    await waitFor(() => expect(screen.getByText("failed to load templates")).toBeInTheDocument());
+    expect(await screen.findByText("failed to load templates")).toBeInTheDocument();
   });
 
-  it("autosaves an edited config and reports success without a save button", async () => {
-    const server = serving([summary({ name: "flat-lay-01" })]);
-    const write = deferred<undefined>();
-    server.onPut = () => write.promise;
-    const clock = controlledClock();
-
-    render(<CalibratorPage />);
-    const strength = await screen.findByLabelText("Wrinkle strength");
-    fireEvent.change(strength, { target: { value: "75" } });
-
-    await clock.advance(AUTOSAVE_DEBOUNCE_MS - 50);
-    expect(server.puts).toHaveLength(0);
-    await clock.advance(50);
-    expect(server.puts).toHaveLength(1);
-    expect(server.puts[0]?.name).toBe("flat-lay-01");
-    expect(server.puts[0]?.body.config).toMatchObject({
-      renderer: {
-        type: "photo-warp",
-        config: expect.objectContaining({ displace: { enabled: false, strength: 0.75 } }),
-      },
+  it("ignores a list that arrives after a newer one", async () => {
+    // Each save asks for the list again, and the first of two requests can be answered last.
+    const newest = [summary({ name: "flat-lay-01", colours: ["black", "ivory", "moss"] })];
+    const server = serving();
+    const held = deferred<undefined>();
+    let lists = 0;
+    server.on("GET", "/api/templates", async () => {
+      lists += 1;
+      if (lists === 2) await held.promise;
+      return lists < 3 ? [FLAT_LAY] : newest;
     });
-    expect(screen.queryByText("Saved a moment ago")).not.toBeInTheDocument();
-
-    write.resolve(undefined);
-    expect(await screen.findByText("Saved a moment ago")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Save template/ })).not.toBeInTheDocument();
+    const clock = controlledClock();
+    render(<CalibratorPage />);
+    await edit("25", clock);
+    expect(server.puts).toHaveLength(1);
+    await edit("50", clock);
+    expect(server.puts).toHaveLength(2);
+    await headerSays(/3 colours/);
+    // `act` awaits the response itself, so that React flushes the update it would make.
+    await act(async () => {
+      held.resolve(undefined);
+      await delivered();
+    });
+    expect(header().getByText(/3 colours/)).toBeInTheDocument();
   });
 
-  it("names the listings holding positions for the template, before and after a save", async () => {
-    const server = serving([summary({ name: "flat-lay-01" })]);
+  it("keeps a newer selection when a save's refresh arrives late", async () => {
+    const clock = controlledClock();
+    const server = serving([summary({ name: "first" }), summary({ name: "second" })]);
+    const refresh = deferred<undefined>();
+    let lists = 0;
+    server.on("GET", "/api/templates", async () => {
+      if (++lists > 1) await refresh.promise;
+      return server.templates;
+    });
+    render(<CalibratorPage />);
+    await edit("25", clock);
+    await waitFor(() => expect(lists).toBeGreaterThan(1));
+    await clock.user.click(screen.getByRole("button", { name: /second/ }));
+    await headerSays("second");
+    await act(async () => {
+      refresh.resolve(undefined);
+      await delivered();
+    });
+    expect(header().getByText("second")).toBeInTheDocument();
+  });
+});
+
+describe("saving", () => {
+  it("follows an edit without a button, naming the listings that hold their own position", async () => {
+    const server = serving();
     server.positioned = [
       { listing: "take-a-hike", placements: [] },
       { listing: "tote-bag", placements: ["back", "front"] },
@@ -200,20 +190,27 @@ describe("App", () => {
     const write = deferred<undefined>();
     server.onPut = () => write.promise;
     const clock = controlledClock();
-
     render(<CalibratorPage />);
-    const note = await screen.findByRole("note");
-    expect(server.log()).toContain("GET /api/templates/flat-lay-01/positioned-listings");
-    expect(note).toHaveTextContent(
+    expect(await screen.findByRole("note")).toHaveTextContent(
       "2 listings hold their own position on this template: take-a-hike, tote-bag (back, front). " +
         "Changing the box does not move them; the next plan re-checks them against the position limits.",
     );
 
-    fireEvent.change(await screen.findByLabelText("Wrinkle strength"), { target: { value: "75" } });
-    await clock.advance(AUTOSAVE_DEBOUNCE_MS);
+    const strength = await screen.findByLabelText("Wrinkle strength");
+    fireEvent.change(strength, { target: { value: "75" } });
+    await clock.advance(AUTOSAVE_DEBOUNCE_MS - 50);
+    expect(server.puts).toHaveLength(0);
+    await clock.advance(50);
+    expect(server.puts).toHaveLength(1);
+    const displace = { enabled: false, strength: 0.75 };
+    const renderer = { type: "photo-warp", config: expect.objectContaining({ displace }) };
+    expect(server.puts[0]).toMatchObject({ name: "flat-lay-01", body: { config: { renderer } } });
+    expect(screen.queryByText("Saved a moment ago")).not.toBeInTheDocument();
+
     server.positioned = [{ listing: "take-a-hike", placements: [] }];
     write.resolve(undefined);
     expect(await screen.findByText("Saved a moment ago")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save template/ })).not.toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByRole("note")).toHaveTextContent(
         "1 listing holds its own position on this template: take-a-hike. " +
@@ -222,198 +219,59 @@ describe("App", () => {
     );
   });
 
-  it("says nothing about positions when no listing holds one", async () => {
-    const server = serving([summary({ name: "flat-lay-01" })]);
-    render(<CalibratorPage />);
-
-    await screen.findByLabelText("Wrinkle strength");
-    await waitFor(() =>
-      expect(server.log()).toContain("GET /api/templates/flat-lay-01/positioned-listings"),
-    );
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
-  });
-
-  it("offers a reload for a conflicting save, and only for one", async () => {
-    const server = serving([summary({ name: "flat-lay-01" })]);
-    server.onPut = () => Response.json({ detail: "boom" }, { status: 500 });
+  it("offers a reload for a conflict, and only for one", async () => {
+    const server = serving();
+    server.onPut = () => refusal(500, "boom");
     const clock = controlledClock();
-
+    const reload = () => screen.queryByRole("button", { name: "Reload template" });
     render(<CalibratorPage />);
-    const strength = await screen.findByLabelText("Wrinkle strength");
-    fireEvent.change(strength, { target: { value: "75" } });
-    await clock.advance(AUTOSAVE_DEBOUNCE_MS);
+    await edit("75", clock);
     await waitFor(() => expect(header().getByRole("alert")).toHaveTextContent("boom"));
-    expect(screen.queryByRole("button", { name: "Reload template" })).not.toBeInTheDocument();
-
-    server.onPut = () => Response.json({ detail: "stale" }, { status: 412 });
-    fireEvent.change(strength, { target: { value: "50" } });
-    await clock.advance(AUTOSAVE_DEBOUNCE_MS);
+    expect(reload()).not.toBeInTheDocument();
+    server.onPut = () => refusal(412, "stale");
+    await edit("50", clock);
     await waitFor(() => expect(header().getByRole("alert")).toHaveTextContent("stale"));
-    await clock.user.click(screen.getByRole("button", { name: "Reload template" }));
-    await waitFor(() => expect(asked(server, "GET /api/templates/flat-lay-01/config")).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: "Reload template" }));
+    await waitFor(() => expect(server.log().filter((line) => line === CONFIG)).toHaveLength(2));
     expect(await screen.findByText(/^Saved /)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Reload template" })).not.toBeInTheDocument();
+    expect(reload()).not.toBeInTheDocument();
   });
-
-  describe("racing refreshes", () => {
-    it("ignores a template list that arrives after a newer one", async () => {
-      // Two autosaves can fire listTemplates() calls in
-      // quick succession. If the first resolves last -- entirely possible, they
-      // are separate requests -- it puts the pre-assignment list back, and the
-      // template silently reverts to "no kind set" in the UI while the file on
-      // disk says otherwise. Under load this is what made the browser tests
-      // intermittent.
-      const stale = [summary({ name: "fresh", colours: ["black"] })];
-      const newest = [summary({ name: "fresh", colours: ["black", "ivory", "moss"] })];
-      const server = serving([summary({ name: "fresh", colours: ["black"] })]);
-      const held = deferred<undefined>();
-      let lists = 0;
-      server.on("GET", "/api/templates", async () => {
-        lists += 1;
-        if (lists === 2) await held.promise; // first save: in flight, resolves last
-        return [server.templates, stale][lists - 1] ?? newest;
-      });
-      const clock = controlledClock();
-
-      render(<CalibratorPage />);
-      const strength = await screen.findByLabelText("Wrinkle strength");
-      fireEvent.change(strength, { target: { value: "25" } });
-      await clock.advance(AUTOSAVE_DEBOUNCE_MS); // refresh #2 -- hangs
-      expect(server.puts).toHaveLength(1);
-      fireEvent.change(strength, { target: { value: "50" } });
-      await clock.advance(AUTOSAVE_DEBOUNCE_MS); // refresh #3 -- resolves now
-      expect(server.puts).toHaveLength(2);
-      await waitFor(() => expect(header().getByText(/3 colours/)).toBeInTheDocument());
-
-      // The older refresh finally lands. It must be discarded, not applied.
-      // `act` awaits the response itself so React flushes the update it would
-      // make -- a bare microtask tick would let this pass without the guard.
-      await act(async () => {
-        held.resolve(undefined);
-        await delivered();
-      });
-      expect(header().getByText(/3 colours/)).toBeInTheDocument();
-    });
-  });
-
-  it("keeps print realism Reset without a global header Reset", async () => {
-    serving([summary({ name: "flat-lay-01" })]);
-    render(<CalibratorPage />);
-    await screen.findByLabelText("Wrinkle strength");
-    expect(header().queryByRole("button", { name: "Reset" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reset print realism" })).toBeInTheDocument();
-  });
-});
-
-it("waits for the initial catalog before claiming the workspace is empty", async () => {
-  const held = deferred<undefined>();
-  serving([]).on("GET", "/api/templates", async () => {
-    await held.promise;
-    return [];
-  });
-  render(<CalibratorPage />);
-  expect(screen.getByText("Loading templates…")).toBeInTheDocument();
-  expect(screen.queryByText(/No templates yet/)).not.toBeInTheDocument();
-  held.resolve(undefined);
-  expect(await screen.findByText(/No templates yet/)).toBeInTheDocument();
-});
-
-it("keeps a newer template selection when an autosave catalog refresh arrives late", async () => {
-  const clock = controlledClock();
-  const server = serving([summary({ name: "first" }), summary({ name: "second" })]);
-  const refresh = deferred<undefined>();
-  const write = deferred<undefined>();
-  let lists = 0;
-  server.on("GET", "/api/templates", async () => {
-    if (++lists > 1) await refresh.promise;
-    return server.templates;
-  });
-  server.onPut = () => write.promise;
-  render(<CalibratorPage />);
-  fireEvent.change(await screen.findByLabelText("Wrinkle strength"), { target: { value: "25" } });
-
-  await clock.advance(AUTOSAVE_DEBOUNCE_MS);
-  expect(server.puts).toHaveLength(1);
-  write.resolve(undefined);
-  await waitFor(() => expect(lists).toBe(2));
-
-  await clock.user.click(screen.getByRole("button", { name: /second/ }));
-  await waitFor(() => expect(header().getByText("second")).toBeInTheDocument());
-  await act(async () => {
-    refresh.resolve(undefined);
-    await delivered();
-  });
-  expect(header().getByText("second")).toBeInTheDocument();
 });
 
 describe("renaming the open template", () => {
-  function opened(answer: () => unknown) {
-    return serving([summary({ name: "flat-lay-01" })], null).on(
+  /** Renames it to `tee`, which the server answers with `answer`. */
+  async function rename(answer: unknown) {
+    const server = serving([FLAT_LAY], null).on(
       "POST",
       "/api/templates/{name}/rename",
-      answer,
+      () => answer,
     );
-  }
-
-  async function typeName(name: string) {
+    render(<CalibratorPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Rename" }));
-    const input = screen.getByLabelText("Template name");
-    fireEvent.change(input, { target: { value: name } });
-    fireEvent.keyDown(input, { key: "Enter" });
-  }
-
-  it("selects the new name and says what followed", async () => {
-    const server = opened(() => ({
-      name: "tee",
-      updated: ["listings/a/listing.yaml"],
-      unresolved: [],
-    }));
-    render(<CalibratorPage />);
-    await typeName("tee");
-    server.templates = [summary({ name: "tee" })];
-
-    expect(await screen.findByText("Renamed · 1 file updated")).toBeInTheDocument();
-    const rename = server.taken.find((request) => request.path.endsWith("/rename"));
-    expect(rename).toMatchObject({
-      path: "/api/templates/flat-lay-01/rename",
-      body: { new_name: "tee" },
-    });
-    expect(header().getByText("tee")).toBeInTheDocument();
-  });
-
-  it("selects the new name without waiting for the list to reload", async () => {
-    const server = opened(() => ({ name: "tee", updated: [], unresolved: [] }));
-    render(<CalibratorPage />);
-    await screen.findByRole("button", { name: "Rename" });
+    // The new name shows without waiting for the list to load again.
     server.on("GET", "/api/templates", () => new Promise(() => {}));
-    await typeName("tee");
+    const input = screen.getByLabelText("Template name");
+    fireEvent.change(input, { target: { value: "tee" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    return server;
+  }
+  const FILE = "listings/a/listing.yaml";
 
-    expect(await screen.findByText("Renamed")).toBeInTheDocument();
+  it.each([
+    ["how many files followed", [FILE], [], "Renamed · 1 file updated"],
+    ["nothing more when none did", [], [], "Renamed"],
+    ["which files it could not update", [], [FILE], `Renamed. Check these by hand: ${FILE}`],
+  ])("selects the new name and says %s", async (_, updated, unresolved, says) => {
+    const server = await rename({ name: "tee", updated, unresolved });
+    expect(await screen.findByText(says)).toBeInTheDocument();
     expect(header().getByText("tee")).toBeInTheDocument();
-  });
-
-  it("names the files it could not update", async () => {
-    const server = opened(() => ({
-      name: "tee",
-      updated: [],
-      unresolved: ["listings/a/listing.yaml"],
-    }));
-    render(<CalibratorPage />);
-    await typeName("tee");
-    server.templates = [summary({ name: "tee" })];
-
-    expect(
-      await screen.findByText("Renamed. Check these by hand: listings/a/listing.yaml"),
-    ).toBeInTheDocument();
+    const path = "/api/templates/flat-lay-01/rename";
+    const sent = server.taken.find((request) => request.path === path);
+    expect(sent?.body).toEqual({ new_name: "tee" });
   });
 
   it("keeps the field open beside the server's refusal", async () => {
-    opened(() =>
-      Response.json({ detail: "a template already exists named 'tee'" }, { status: 409 }),
-    );
-    render(<CalibratorPage />);
-    await typeName("tee");
-
+    await rename(refusal(409, "a template already exists named 'tee'"));
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
     expect(screen.getByLabelText("Template name")).toHaveValue("tee");
   });

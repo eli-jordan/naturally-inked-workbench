@@ -4,14 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal, Self
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    StringConstraints,
-    ValidationInfo,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, StringConstraints, ValidationInfo, field_validator, model_validator
 
 from etsy_listings.core.config.artwork import BASE_KEYS, DEFAULT, TONE_KEYS, is_light_dark
 from etsy_listings.core.config.custom_listing import CustomListing, ListingKind
@@ -179,9 +172,7 @@ def check_production_fields(
             raise ValueError(f"media references colour {entry.colour!r}, which is not in colors")
 
 
-class EtsyListingConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
-
+class EtsyListingConfig(BaseModel, extra="forbid", use_attribute_docstrings=True):
     title: str = ""
     description: DescriptionConfig = DescriptionConfig()
     tags: list[str] = []
@@ -216,9 +207,7 @@ class EtsyListingConfig(BaseModel):
         return self
 
 
-class Listing(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class Listing(BaseModel, extra="forbid"):
     garment_profile: str
     colors: list[str]
     design: DesignField = {}

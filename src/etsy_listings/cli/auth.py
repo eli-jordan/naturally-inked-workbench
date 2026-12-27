@@ -25,7 +25,7 @@ from etsy_listings.core.clients.etsy.tokens import TokenStore, utcnow
 from etsy_listings.core.clients.etsy.transport import OAuthClient, Transport
 from etsy_listings.core.clients.printify import PrintifyAuthError
 from etsy_listings.core.clients.printify.models import Shop
-from etsy_listings.core.clients.printify.protocol import PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.config.secrets import (
     ETSY_KEYSTRING_VAR,
     ETSY_SHARED_SECRET_VAR,

@@ -16,6 +16,9 @@ from pathlib import Path
 
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.models import (
+    Inventory,
+    InventoryProduct,
+    InventoryPropertyValue,
     ProductionPartner,
     ReturnPolicy,
     ShippingProfile,
@@ -36,8 +39,10 @@ from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.stage import Stage
 from etsy_listings.core.engine.stages import STAGES
 from etsy_listings.core.engine.stages.publish import PublishStage
+from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import (
+    FIXTURE_LISTING,
     a_context,
     edit_garment_profile,
     edit_listing,
@@ -134,6 +139,43 @@ def an_etsy_shop(
     return etsy
 
 
+def seed_colour_inventory(etsy: FakeEtsyListingClient) -> None:
+    """The listing's variations as Etsy reports them: each colour, its value id
+    ``100 +`` its place in :data:`COLOURS`, in one size."""
+    size = InventoryPropertyValue(
+        property_id=514, property_name="Clothing sizes", value_ids=(900,), values=("S",)
+    )
+    products = tuple(
+        InventoryProduct(
+            property_values=(
+                InventoryPropertyValue(
+                    property_id=513,
+                    property_name="Comfort Colors® Colors",
+                    value_ids=(100 + index,),
+                    values=(name,),
+                ),
+                size,
+            )
+        )
+        for index, name in enumerate(COLOURS)
+    )
+    etsy.seed_inventory(ETSY_LISTING_ID, Inventory(products=products))
+
+
+def write_renders(
+    workspace: Workspace,
+    *colours: str,
+    listing: str = FIXTURE_LISTING,
+    content: bytes = b"png-bytes",
+) -> None:
+    """The ``flat-lay-01`` mockup of each colour, as ``render`` would leave it: ``content``
+    and the colour's name for its bytes."""
+    for colour in colours:
+        path = workspace.render_file(listing, "flat-lay-01", colour)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content + colour.encode())
+
+
 def etsy_ready(root: Path) -> Path:
     """The fixture workspace with what the Etsy stages refuse without: an Etsy
     shop, concrete copy and a shipping profile named in the listing defaults."""
@@ -150,6 +192,29 @@ def printify_ready(root: Path) -> Path:
     set_copy(root, title="Take A Hike Tee", description="A retro sunset.")
     at_print_area(root)
     return root
+
+
+def share_common_copy(root: Path) -> str:
+    """Has the listing's description end in a shared common-copy body, and
+    answers the whole description a buyer should then read."""
+    (root / "common-copy").mkdir()
+    (root / "common-copy" / "comfort-colors.md").write_text(
+        "---\ntitle: Comfort Colors\ntargets: [description]\n---\n"
+        "Printed to order on a heavyweight shirt.",
+        encoding="utf-8",
+    )
+    refer_to_common_copy(root, "common-copy/comfort-colors.md")
+    return "A retro sunset.\n\nPrinted to order on a heavyweight shirt."
+
+
+def refer_to_common_copy(root: Path, ref: str) -> None:
+    edit_listing(
+        root,
+        etsy={
+            "title": "Take A Hike Tee",
+            "description": {"lead": "A retro sunset.", "ref": ref},
+        },
+    )
 
 
 def a_deployable_context(root: Path) -> RunContext:

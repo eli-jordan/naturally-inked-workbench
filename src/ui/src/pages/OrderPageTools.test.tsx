@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeCalibrator } from "../test/calibrator";
 import type { CustomOrderPage as Page, OrderRun } from "../api/orders";
 import { refusal } from "../test/api";
+import { deferred, must } from "../test/helpers";
 import { answerOrder, fakeOrderPage, renderOrderPage } from "../test/orderPage";
 import { serveSettings } from "../test/settings";
 import { createLiveRenderer } from "./editor/positions/liveRenderer";
@@ -28,6 +29,8 @@ vi.mock("./editor/positions/liveRenderer", () => ({ createLiveRenderer: vi.fn() 
 
 const RECEIPT = 4271093384;
 const LINK = "https://app.t3.codes/threads/abc/mcp%3A7a1c";
+const GREENER = "Can her eyes be greener like the photo?";
+const FIRST = "Just ordered! That's Pepper.";
 const T3_DOWN = {
   cause: "t3_not_running",
   detail: "T3 Code isn't running.",
@@ -59,42 +62,46 @@ function run(over: Partial<OrderRun> = {}): OrderRun {
 
 type Tools = Partial<Page["custom"]["presentation"]["tools"]>;
 
+const version = (id: string, made_at: string, role: "sent" | "candidate" = "candidate") => ({
+  id,
+  model: "nano-banana-2.1",
+  made_at,
+  role,
+});
+const VERSIONS = [
+  version("v1", "2026-12-01T12:00:00Z", "sent"),
+  version("v2", "2026-12-02T14:00:00Z"),
+];
+
 /** Marco's order at Review revision: revision 0 sent, the buyer asked for greener eyes. The
  * server presents the versions' names, the reading of the request and the tools (`tools`). */
-function revision(over: Parameters<typeof orderPage>[0] = {}, tools: Tools = {}): Page {
-  return orderPage(
+function revision(
+  over: Parameters<typeof orderPage>[0] = {},
+  tools: Tools = {},
+  custom: Partial<Page["custom"]> = {},
+): Page {
+  const marco = { who: "Marco", icon: "buyer" as const };
+  const reading = { classification: "changes" as const, action: null };
+  const page = orderPage(
     {
       buyer_first_name: "Marco",
       variant: { colour: "Crimson", size: "M" },
       status: "awaiting_review",
-      versions: [
-        { id: "v1", model: "nano-banana-2.1", made_at: "2026-12-01T12:00:00Z", role: "sent" },
-        { id: "v2", model: "nano-banana-2.1", made_at: "2026-12-02T14:00:00Z", role: "candidate" },
-      ],
+      versions: VERSIONS,
       current_version: "v2",
       proofs_sent: [{ at: "2026-12-01T13:00:00Z", version: "v1" }],
       ...over,
     },
     {
       entries: [
+        timelineEntry("buyer_message", { ...marco, message: FIRST }, "2026-12-01T11:00:00Z"),
         timelineEntry(
           "buyer_message",
-          { who: "Marco", icon: "buyer", message: "Just ordered! That's Pepper." },
-          "2026-12-01T11:00:00Z",
-        ),
-        timelineEntry(
-          "buyer_message",
-          {
-            id: "ask",
-            who: "Marco",
-            icon: "buyer",
-            message: "Can her eyes be greener like the photo?",
-            reading: { classification: "changes", action: null },
-          },
+          { id: "ask", ...marco, message: GREENER, reading },
           "2026-12-02T12:00:00Z",
         ),
       ],
-      change_request: "Can her eyes be greener like the photo?",
+      change_request: GREENER,
       presentation: presentation({
         label: "Review revision",
         version_labels: { v1: "Revision 0", v2: "Revision 1", v3: "Revision 2" },
@@ -102,53 +109,67 @@ function revision(over: Parameters<typeof orderPage>[0] = {}, tools: Tools = {})
       }),
     },
   );
+  return { ...page, custom: { ...page.custom, ...custom } };
 }
 
+const LOCKED = { can_edit: false, can_generate: false };
+
+const press = async (name: string) => userEvent.click(await screen.findByRole("button", { name }));
+
+/** The page, its Design editor open. */
 async function openDesignEditor(page: Page = revision()) {
   const server = renderOrderPage(page);
-  await userEvent.click(await screen.findByRole("button", { name: "Edit design" }));
-  return { editor: screen.getByRole("dialog", { name: "Design editor" }), server };
+  await press("Edit design");
+  return { editor: within(screen.getByRole("dialog", { name: "Design editor" })), server };
 }
+type Server = ReturnType<typeof renderOrderPage>;
+const posts = (server: Server, action: string) =>
+  server.sent("POST", `/api/orders/${RECEIPT}/${action}`).map((request) => request.body);
+
+const RUN = "Run design agent";
+const working = { name: "Design agent working" };
+
+const template = (name: string, colours: string[]) =>
+  ({
+    name,
+    kind: "colour-matrix",
+    colours,
+    photos: colours.map((colour) => ({
+      colour,
+      file: `mockup-templates/${name}/${colour}.png`,
+    })),
+    has_config: true,
+    labels: [],
+    status: "calibrated",
+    status_reason: null,
+    width: 480,
+    height: 576,
+    renderer: "photo-warp",
+  }) as TemplateSummary;
 
 beforeEach(() => {
   vi.mocked(createLiveRenderer).mockReturnValue(null);
-  fakeCalibrator().listTemplates.mockResolvedValue(TEMPLATES);
+  const templates = [template("flat-lay-01", ["ivory", "crimson"]), template("porch", ["ivory"])];
+  fakeCalibrator().listTemplates.mockResolvedValue(templates);
   serveSettings();
 });
 
 describe("the Edit pills", () => {
-  it("open the Design editor and the Mockup dialogs, which Done closes", async () => {
-    renderOrderPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "Edit design" }));
-    const editor = screen.getByRole("dialog", { name: "Design editor" });
-    expect(within(editor).getByText("#4271093384 · Hannah · Ivory · L")).toBeInTheDocument();
-    await userEvent.click(within(editor).getByRole("button", { name: "Done" }));
+  it("open the Design editor and the Mockup dialogs, focus inside, which Done closes", async () => {
+    const { editor } = await openDesignEditor(orderPage());
+    expect(editor.getByText("#4271093384 · Hannah · Ivory · L")).toBeInTheDocument();
+    expect(editor.getByRole("button", { name: "Close" })).toHaveFocus();
+    await press("Done");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Edit mockup" }));
+    await press("Edit mockup");
     expect(screen.getByRole("dialog", { name: "Mockup" })).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("moves focus into the dialog it opens", async () => {
-    renderOrderPage();
-
-    await userEvent.click(await screen.findByRole("button", { name: "Edit design" }));
-
-    const editor = screen.getByRole("dialog", { name: "Design editor" });
-    expect(within(editor).getByRole("button", { name: "Close" })).toHaveFocus();
-  });
-
   it("are hidden once the server says the design is settled", async () => {
-    renderOrderPage(
-      orderPage(
-        { status: "on_hold_in_printify" },
-        { presentation: presentation({ tools: { edit_pills: false } }) },
-      ),
-    );
-
+    const settled = { presentation: presentation({ tools: { edit_pills: false } }) };
+    renderOrderPage(orderPage({ status: "on_hold_in_printify" }, settled));
     await screen.findByRole("region", { name: "Design" });
     expect(screen.queryByRole("button", { name: "Edit design" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit mockup" })).not.toBeInTheDocument();
@@ -161,30 +182,23 @@ describe("the Next card's tools", () => {
     ["Adjust mockup", "Mockup"],
   ])("%s opens the %s", async (tool, dialog) => {
     renderOrderPage();
-
-    const card = await screen.findByRole("region", { name: "Next step" });
-    await userEvent.click(within(card).getByRole("button", { name: tool }));
-
+    const card = within(await screen.findByRole("region", { name: "Next step" }));
+    await userEvent.click(card.getByRole("button", { name: tool }));
     expect(screen.getByRole("dialog", { name: dialog })).toBeInTheDocument();
   });
 
   it("Generate anyway opens the Design editor on Generate new", async () => {
-    const page = orderPage(
-      { status: "needs_photo", versions: [], current_version: null },
-      {
-        presentation: presentation({
-          tools: { can_edit: false },
-          next: nextCard({ secondary: [{ label: "Generate anyway", tool: "design" }] }),
-        }),
-      },
+    const next = nextCard({ secondary: [{ label: "Generate anyway", tool: "design" }] });
+    renderOrderPage(
+      orderPage(
+        { status: "needs_photo", versions: [], current_version: null },
+        { presentation: presentation({ tools: { can_edit: false }, next }) },
+      ),
     );
-    renderOrderPage(page);
-
-    await userEvent.click(await screen.findByRole("button", { name: "Generate anyway" }));
-
-    const editor = screen.getByRole("dialog", { name: "Design editor" });
-    expect(within(editor).getByRole("radio", { name: "Generate new" })).toBeChecked();
-    expect(within(editor).getByRole("radio", { name: /^Edit/ })).toBeDisabled();
+    await press("Generate anyway");
+    const editor = within(screen.getByRole("dialog", { name: "Design editor" }));
+    expect(editor.getByRole("radio", { name: "Generate new" })).toBeChecked();
+    expect(editor.getByRole("radio", { name: /^Edit/ })).toBeDisabled();
   });
 });
 
@@ -195,388 +209,241 @@ describe("the Design editor", () => {
       "/api/orders/{receipt}/current-version",
       () => choosingPage("v2"),
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Refine Candidate A" }));
+    await press("Refine Candidate A");
     const editor = within(screen.getByRole("dialog", { name: "Design editor" }));
     expect(editor.getByRole("img", { name: "Candidate A" })).toBeInTheDocument();
-
     const strip = within(editor.getByRole("radiogroup", { name: "Versions" }));
     await userEvent.click(strip.getByRole("radio", { name: /Candidate B/ }));
-
     expect(editor.getByRole("img", { name: "Candidate B" })).toBeInTheDocument();
     expect(strip.getByRole("radio", { name: /Candidate B/ })).toBeChecked();
-    expect(server.sent("POST", `/api/orders/${RECEIPT}/current-version`)[0]?.body).toEqual({
-      version: "v2",
-    });
+    expect(posts(server, "current-version")).toEqual([{ version: "v2" }]);
   });
 
-  it("shows the buyer's photo, the listing's style reference and what the buyer said", async () => {
-    const page = revision();
+  it("shows the buyer's photo and words, the style reference and the order's T3 thread", async () => {
+    const page = revision(
+      {},
+      {},
+      { thread: { thread_id: "mcp:7a1c", link: LINK, started_at: null } },
+    );
     page.custom.editor.style_reference = true;
     const { editor } = await openDesignEditor(page);
-
-    expect(within(editor).getByRole("img", { name: "The buyer's photo" })).toHaveAttribute(
-      "src",
-      `/api/files/orders/${RECEIPT}/photo%2F1.jpg?editor=1`,
-    );
-    expect(
-      within(editor).getByRole("img", { name: "The listing's style reference" }),
-    ).toHaveAttribute(
-      "src",
-      "/api/files/style-references/Western%20Pet%20Portrait%20Tee/?editor=1",
-    );
-    expect(within(editor).getByRole("link", { name: "set on the listing" })).toHaveAttribute(
-      "href",
-      "/listings/Western%20Pet%20Portrait%20Tee",
-    );
-    expect(within(editor).getByText("What Marco said")).toBeInTheDocument();
-    expect(within(editor).getByText("Just ordered! That's Pepper.")).toBeInTheDocument();
-    expect(within(editor).getByText("Name on shirt: Biscuit")).toBeInTheDocument();
-  });
-
-  it("says when the listing has no style reference", async () => {
-    const { editor } = await openDesignEditor();
-
-    expect(within(editor).queryByRole("img", { name: "The listing's style reference" })).toBeNull();
-    expect(within(editor).getByText("No style reference yet")).toBeInTheDocument();
+    for (const [name, src] of [
+      ["The buyer's photo", `/api/files/orders/${RECEIPT}/photo%2F1.jpg?editor=1`],
+      [
+        "The listing's style reference",
+        "/api/files/style-references/Western%20Pet%20Portrait%20Tee/?editor=1",
+      ],
+    ] as const)
+      expect(editor.getByRole("img", { name })).toHaveAttribute("src", src);
+    for (const [name, href] of [
+      ["set on the listing", "/listings/Western%20Pet%20Portrait%20Tee"],
+      ["Open agent session", LINK],
+    ] as const)
+      expect(editor.getByRole("link", { name })).toHaveAttribute("href", href);
+    for (const text of ["What Marco said", FIRST, "Name on shirt: Biscuit"])
+      expect(editor.getByText(text)).toBeInTheDocument();
+    // The app links the thread; it starts nothing in it itself.
+    const start = { name: "Work on this with an agent" };
+    expect(editor.queryByRole("button", start)).not.toBeInTheDocument();
   });
 
   it("starts on an edit of the current version with the buyer's change request as notes", async () => {
     const { editor } = await openDesignEditor();
+    expect(editor.queryByRole("img", { name: "The listing's style reference" })).toBeNull();
+    expect(editor.getByText("No style reference yet")).toBeInTheDocument();
+    expect(editor.queryByRole("link", { name: "Open agent session" })).toBeNull();
 
-    expect(within(editor).getByRole("radio", { name: "Edit Revision 1" })).toBeChecked();
-    expect(within(editor).getByLabelText("Notes for the agent")).toHaveValue(
-      "Can her eyes be greener like the photo?",
-    );
-    expect(within(editor).getByRole("checkbox", { name: /Nano Banana 2\.1/ })).toBeChecked();
-    expect(within(editor).getByRole("checkbox", { name: /GPT Image 2/ })).not.toBeChecked();
-    expect(within(editor).getByLabelText("Generations")).toHaveValue(2);
-    expect(
-      within(editor).getByText("At most $0.06. A failed check is regenerated within this."),
-    ).toBeInTheDocument();
+    expect(editor.getByRole("radio", { name: "Edit Revision 1" })).toBeChecked();
+    expect(editor.getByLabelText("Notes for the agent")).toHaveValue(GREENER);
+    const model = (name: RegExp) => editor.getByRole("checkbox", { name });
+    expect(model(/Nano Banana 2\.1/)).toBeChecked();
+    expect(model(/GPT Image 2/)).not.toBeChecked();
+    expect(editor.getByLabelText("Generations")).toHaveValue(2);
+    const budget = "At most $0.06. A failed check is regenerated within this.";
+    expect(editor.getByText(budget)).toBeInTheDocument();
+
+    // A new design is priced by the dearest model ticked.
+    await userEvent.click(editor.getByRole("radio", { name: "Generate new" }));
+    expect(model(/GPT Image 2/)).toBeChecked();
+    expect(editor.getByLabelText("Generations")).toHaveValue(4);
+    expect(editor.getByText(/^At most \$0\.20\./)).toBeInTheDocument();
   });
 
-  it("prices the budget by the dearest model ticked", async () => {
-    const { editor } = await openDesignEditor();
-
-    await userEvent.click(within(editor).getByRole("radio", { name: "Generate new" }));
-
-    expect(within(editor).getByRole("checkbox", { name: /GPT Image 2/ })).toBeChecked();
-    expect(within(editor).getByLabelText("Generations")).toHaveValue(4);
-    expect(within(editor).getByText(/^At most \$0\.20\./)).toBeInTheDocument();
-  });
-
-  it("runs the design agent with the job, notes, models and budget, then shows it working", async () => {
-    const queued = revision({ status: "generating" }, { can_edit: false, can_generate: false });
-    queued.custom.runs = [run({ state: "queued", started_at: null })];
+  it("runs the design agent as asked, unless the order refuses, then shows it working", async () => {
     const { editor, server } = await openDesignEditor();
+    const refused = "the listing doesn't allow gpt-image-2";
+    server.on("POST", "/api/orders/{receipt}/runs", () => refusal(422, refused));
+    await press(RUN);
+    expect(await editor.findByRole("alert")).toHaveTextContent(refused);
+
+    const runs = [run({ state: "queued", started_at: null })];
+    const queued = revision({ status: "generating" }, LOCKED, { runs });
     server.on("POST", "/api/orders/{receipt}/runs", () => queued);
-
-    await userEvent.click(within(editor).getByRole("button", { name: "Run design agent" }));
-
-    expect(server.sent("POST", `/api/orders/${RECEIPT}/runs`)[0]?.body).toEqual({
+    await press(RUN);
+    expect(posts(server, "runs").at(-1)).toEqual({
       job: "edit",
-      notes: "Can her eyes be greener like the photo?",
+      notes: GREENER,
       models: ["nano-banana-2.1"],
       budget: { max_generations: 2, max_spend: "0.06" },
     });
-    const working = await within(editor).findByRole("status", { name: "Design agent working" });
-    expect(working).toHaveTextContent("Waiting to start");
-    expect(within(editor).queryByRole("button", { name: "Run design agent" })).toBeNull();
+    expect(await editor.findByRole("status", working)).toHaveTextContent("Waiting to start");
+    expect(editor.queryByRole("button", { name: RUN })).toBeNull();
   });
 
   it("follows the run's steps on the order's stream, then shows the new version current", async () => {
-    const working = revision({ status: "generating" });
-    working.custom.runs = [run()];
-    const { editor, server } = await openDesignEditor(working);
-    expect(
-      await within(editor).findByRole("status", { name: "Design agent working" }),
-    ).toHaveTextContent("Starting");
+    const generating = (over: Partial<OrderRun> = {}) =>
+      revision({ status: "generating" }, {}, { runs: [run(over)] });
+    const { editor, server } = await openDesignEditor(generating());
+    expect(await editor.findByRole("status", working)).toHaveTextContent("Starting");
 
-    const stepped = revision({ status: "generating" });
-    stepped.custom.runs = [
-      run({ log: [{ at: "2026-12-02T14:31:00Z", text: "Editing with Nano Banana 2.1" }] }),
-    ];
-    answerOrder(server, stepped);
+    const text = "Editing with Nano Banana 2.1";
+    answerOrder(server, generating({ log: [{ at: "2026-12-02T14:31:00Z", text }] }));
     act(() => stream.send({ ...orderEvent("app", { run: `${RECEIPT}-3`, step: "x" }), seq: 3 }));
-    expect(await within(editor).findByText("Editing with Nano Banana 2.1")).toBeInTheDocument();
+    expect(await editor.findByText(text)).toBeInTheDocument();
 
-    const done = revision({
-      versions: [
-        ...revision().custom.order.versions,
-        { id: "v3", model: "nano-banana-2.1", made_at: "2026-12-02T14:35:00Z", role: "candidate" },
-      ],
-      current_version: "v3",
-    });
-    done.custom.runs = [run({ state: "finished", versions: ["v3"] })];
-    answerOrder(server, done);
+    const versions = [...VERSIONS, version("v3", "2026-12-02T14:35:00Z")];
+    const runs = [run({ state: "finished", versions: ["v3"] })];
+    answerOrder(server, revision({ versions, current_version: "v3" }, {}, { runs }));
     act(() => stream.send({ ...orderEvent("status", {}), seq: 4 }));
-
-    await waitFor(() =>
-      expect(within(editor).queryByRole("status", { name: "Design agent working" })).toBeNull(),
-    );
-    expect(within(editor).getByRole("img", { name: "Revision 2" })).toBeInTheDocument();
-    expect(within(editor).getByRole("button", { name: "Run design agent" })).toBeEnabled();
+    await waitFor(() => expect(editor.queryByRole("status", working)).toBeNull());
+    expect(editor.getByRole("img", { name: "Revision 2" })).toBeInTheDocument();
+    expect(editor.getByRole("button", { name: RUN })).toBeEnabled();
   });
 
-  it("says why the order refused the run", async () => {
-    const { editor, server } = await openDesignEditor();
-    server.on("POST", "/api/orders/{receipt}/runs", () =>
-      refusal(422, "the listing doesn't allow gpt-image-2"),
-    );
-
-    await userEvent.click(within(editor).getByRole("button", { name: "Run design agent" }));
-
-    expect(await within(editor).findByRole("alert")).toHaveTextContent(
-      "the listing doesn't allow gpt-image-2",
-    );
-  });
-
-  it("links the order's T3 thread once it has one, and starts nothing itself", async () => {
-    const linked = revision();
-    linked.custom.thread = { thread_id: "mcp:7a1c", link: LINK, started_at: null };
-    const { editor } = await openDesignEditor(linked);
-
-    expect(within(editor).getByRole("link", { name: "Open agent session" })).toHaveAttribute(
-      "href",
-      LINK,
-    );
-    expect(
-      within(editor).queryByRole("button", { name: "Work on this with an agent" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("offers no agent session before the order has a thread", async () => {
-    const { editor } = await openDesignEditor();
-
-    expect(within(editor).queryByRole("link", { name: "Open agent session" })).toBeNull();
-  });
-
-  it("counts revisions in its footer as the server words it", async () => {
-    const line = "Sending the result goes past the 2 free revisions, at no extra cost.";
+  it("counts revisions in its footer, and locks, as the server words it", async () => {
+    const revision_line = "Sending the result goes past the 2 free revisions, at no extra cost.";
+    const design_lock = "T3 Code isn't running, so the design agent can't start.";
     const { editor } = await openDesignEditor(
-      revision({ revisions_used: 2 }, { revision_line: line }),
+      revision(
+        { status: "blocked", blocked_reason: T3_DOWN },
+        { revision_line, design_lock, ...LOCKED },
+      ),
     );
-
-    expect(within(editor).getByText(line)).toBeInTheDocument();
-  });
-
-  it("is locked with the reason the server gives", async () => {
-    const reason =
-      "T3 Code isn't running, so the design agent can't start. Start T3 Code, then retry the order.";
-    const locked = { design_lock: reason, can_edit: false, can_generate: false };
-    const { editor } = await openDesignEditor(
-      revision({ status: "blocked", blocked_reason: T3_DOWN }, locked),
-    );
-
-    expect(within(editor).getByText(reason)).toBeInTheDocument();
-    expect(within(editor).getByRole("button", { name: "Run design agent" })).toBeDisabled();
+    expect(editor.getByText(revision_line)).toBeInTheDocument();
+    expect(editor.getByText(design_lock)).toBeInTheDocument();
+    expect(editor.getByRole("button", { name: RUN })).toBeDisabled();
   });
 
   it("locks when the buyer approves while it is open", async () => {
     const { editor, server } = await openDesignEditor();
-
-    const approved = revision(
-      { status: "approved" },
-      {
-        design_lock:
-          "Locked: the buyer approved this design. A new design would need a new approval.",
-        can_edit: false,
-        can_generate: false,
-      },
-    );
-    answerOrder(server, approved);
+    const design_lock = "Locked: the buyer approved this design.";
+    answerOrder(server, revision({ status: "approved" }, { design_lock, ...LOCKED }));
     act(() => stream.send({ ...orderEvent("status", {}), seq: 3 }));
-
-    expect(
-      await within(editor).findByText(
-        "Locked: the buyer approved this design. A new design would need a new approval.",
-      ),
-    ).toBeInTheDocument();
-    expect(within(editor).getByRole("button", { name: "Run design agent" })).toBeDisabled();
+    expect(await editor.findByText(design_lock)).toBeInTheDocument();
+    expect(editor.getByRole("button", { name: RUN })).toBeDisabled();
   });
 });
 
-const TEMPLATES = [
-  {
-    name: "flat-lay-01",
-    kind: "colour-matrix",
-    colours: ["ivory", "crimson"],
-    photos: [
-      { colour: "ivory", file: "mockup-templates/flat-lay-01/ivory.png" },
-      { colour: "crimson", file: "mockup-templates/flat-lay-01/crimson.png" },
-    ],
-    has_config: true,
-    labels: [],
-    status: "calibrated",
-    status_reason: null,
-    width: 480,
-    height: 576,
-    renderer: "photo-warp",
-  },
-  {
-    name: "porch",
-    kind: "colour-matrix",
-    colours: ["ivory"],
-    photos: [{ colour: "ivory", file: "mockup-templates/porch/ivory.png" }],
-    has_config: true,
-    labels: [],
-    status: "calibrated",
-    status_reason: null,
-    width: 480,
-    height: 576,
-    renderer: "photo-warp",
-  },
-] as TemplateSummary[];
-
 describe("the Mockup dialog", () => {
+  const PORCH = { template: "porch", position: null };
+
   async function openMockup(page: Page = orderPage()) {
-    const server = renderOrderPage(page);
-    await userEvent.click(await screen.findByRole("button", { name: "Edit mockup" }));
+    const server = renderOrderPage(page).on("DELETE", "/api/orders/{receipt}/mockup", () =>
+      orderPage(),
+    );
+    await press("Edit mockup");
     const dialog = screen.getByRole("dialog", { name: "Mockup" });
-    await within(dialog).findByText("porch", { selector: ".loc-tmpl__name" });
-    return { dialog, server };
+    /** Takes the porch template for this order. */
+    const usePorch = async () => {
+      const name = await within(dialog).findByText("porch", { selector: ".loc-tmpl__name" });
+      const row = must(name.closest<HTMLElement>(".loc-tmpl"));
+      fireEvent.click(must(row.querySelector(".loc-tmpl__head")));
+      const use = within(row).getByRole("button", { name: "Use for this order" });
+      await userEvent.click(use);
+    };
+    return { dialog, server, usePorch };
   }
 
   /** What each mockup save sent: the template and position, or `null` for a reset. */
-  const mockupSaves = (server: ReturnType<typeof renderOrderPage>) =>
+  const saves = (server: Server) =>
     server.taken
       .filter((t) => t.path === `/api/orders/${RECEIPT}/mockup`)
       .map((t) => (t.method === "DELETE" ? null : t.body));
 
   it("previews the current design on the listing's mockup in the ordered colour", async () => {
     const { dialog } = await openMockup();
-
     await waitFor(() => {
       const img = dialog.querySelector(".preview-stage img");
       const url = new URL(img?.getAttribute("src") ?? "", window.location.origin);
-      expect(url.searchParams.get("design")).toBe(`orders/${RECEIPT}/versions/v1.png`);
-      expect(url.searchParams.get("template")).toBe("flat-lay-01");
-      expect(url.searchParams.get("colour")).toBe("ivory");
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        design: `orders/${RECEIPT}/versions/v1.png`,
+        template: "flat-lay-01",
+        colour: "ivory",
+      });
     });
     expect(within(dialog).getByText("Listing default")).toBeInTheDocument();
   });
 
-  it("saves a template for this order, and resets to the listing's", async () => {
-    const own = orderPage({ mockup: { template: "porch", position: null } });
-    const { dialog, server } = await openMockup();
-    server
-      .on("PUT", "/api/orders/{receipt}/mockup", () => own)
-      .on("DELETE", "/api/orders/{receipt}/mockup", () => orderPage());
-
-    const porch = within(dialog).getByText("porch", { selector: ".loc-tmpl__name" });
-    fireEvent.click(porch.closest(".loc-tmpl")?.querySelector(".loc-tmpl__head") as Element);
-    const row = within(porch.closest(".loc-tmpl") as HTMLElement);
-    await userEvent.click(row.getByRole("button", { name: "Use for this order" }));
-    expect(mockupSaves(server)).toEqual([{ template: "porch", position: null }]);
+  it("shows a template for this order while it saves, and sends a reset after that", async () => {
+    const landing = deferred<Page>();
+    const { dialog, server, usePorch } = await openMockup();
+    server.on("PUT", "/api/orders/{receipt}/mockup", () => landing.promise);
+    await usePorch();
     expect(await within(dialog).findByText("This order")).toBeInTheDocument();
-
-    await userEvent.click(within(dialog).getByRole("button", { name: "Reset to listing" }));
-    await waitFor(() => expect(mockupSaves(server)).toEqual([expect.anything(), null]));
+    await press("Reset to listing");
+    expect(saves(server)).toEqual([PORCH]);
+    expect(within(dialog).getByText("Listing default")).toBeInTheDocument();
+    landing.resolve(orderPage({ mockup: PORCH }));
+    await waitFor(() => expect(saves(server)).toEqual([PORCH, null]));
+    expect(within(dialog).getByText("Listing default")).toBeInTheDocument();
   });
 
-  it("keeps the seller's choice while it saves, and sends a second change after the first", async () => {
-    let land: (page: Page) => void = () => {};
-    const { dialog, server } = await openMockup();
-    server
-      .on("PUT", "/api/orders/{receipt}/mockup", () => new Promise((resolve) => (land = resolve)))
-      .on("DELETE", "/api/orders/{receipt}/mockup", () => orderPage());
-
-    const porch = within(dialog).getByText("porch", { selector: ".loc-tmpl__name" });
-    fireEvent.click(porch.closest(".loc-tmpl")?.querySelector(".loc-tmpl__head") as Element);
-    const row = within(porch.closest(".loc-tmpl") as HTMLElement);
-    await userEvent.click(row.getByRole("button", { name: "Use for this order" }));
+  it("shows the template the server saved", async () => {
+    const { dialog, server, usePorch } = await openMockup();
+    server.on("PUT", "/api/orders/{receipt}/mockup", () => orderPage({ mockup: PORCH }));
+    await usePorch();
+    await waitFor(() => expect(saves(server)).toEqual([PORCH]));
     expect(await within(dialog).findByText("This order")).toBeInTheDocument();
-
-    await userEvent.click(within(dialog).getByRole("button", { name: "Reset to listing" }));
-    expect(mockupSaves(server)).toHaveLength(1);
-    expect(within(dialog).getByText("Listing default")).toBeInTheDocument();
-
-    land(orderPage({ mockup: { template: "porch", position: null } }));
-    await waitFor(() => expect(mockupSaves(server)).toEqual([expect.anything(), null]));
-    expect(within(dialog).getByText("Listing default")).toBeInTheDocument();
   });
 
   it("is locked with the reason the server gives", async () => {
-    const reason = "Locked while the order is blocked: start T3 Code, then retry the order.";
-    const page = orderPage(
-      { status: "blocked", blocked_reason: T3_DOWN },
-      { presentation: presentation({ tools: { mockup_lock: reason } }) },
+    const mockup_lock = "Locked while the order is blocked: start T3 Code, then retry the order.";
+    const { dialog } = await openMockup(
+      orderPage(
+        { status: "blocked", blocked_reason: T3_DOWN },
+        { presentation: presentation({ tools: { mockup_lock } }) },
+      ),
     );
-    renderOrderPage(page);
-    await screen.findByRole("region", { name: "Design" });
-    await userEvent.click(screen.getByRole("button", { name: "Edit mockup" }));
-
-    expect(
-      within(screen.getByRole("dialog", { name: "Mockup" })).getByText(reason),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByText(mockup_lock)).toBeInTheDocument();
   });
 });
 
 describe("Not right?", () => {
-  it("re-runs a buyer message as the seller says once they confirm", async () => {
+  it("re-runs a classified buyer message as the seller says, once they confirm", async () => {
     const page = revision();
-    const rerun = revision(
-      {},
-      // The server appends the re-run naming the message; the chip shows the latest.
-    );
-    rerun.entries = [
-      ...page.entries.map((e) =>
-        e.id === "ask"
-          ? { ...e, reading: { classification: "question" as const, action: null } }
-          : e,
-      ),
+    const reading = { classification: "question" as const, action: null };
+    // The server appends the re-run naming the message; the chip shows the latest.
+    const entries = [
+      ...page.entries.map((entry) => (entry.id === "ask" ? { ...entry, reading } : entry)),
       timelineEntry("app", { title: "Re-run as Question." }, "2026-12-02T14:50:00Z"),
     ];
     const server = renderOrderPage(page).on(
       "POST",
       "/api/orders/{receipt}/messages/{message}/classification",
-      () => rerun,
+      () => ({ ...page, entries }),
     );
-    const reclassify = () =>
-      server.sent("POST", `/api/orders/${RECEIPT}/messages/ask/classification`);
-    const message = (await screen.findByText("Can her eyes be greener like the photo?")).closest(
-      "li",
-    );
-    const item = within(message as HTMLElement);
+    const reclassified = () => posts(server, "messages/ask/classification");
+    const item = within(must((await screen.findByText(GREENER)).closest("li")));
     expect(item.getByText("Changes requested")).toBeInTheDocument();
-
-    await userEvent.click(item.getByRole("button", { name: "Not right?" }));
-    await userEvent.click(item.getByRole("menuitem", { name: "Mark as question" }));
-    expect(
-      item.getByText(/Re-run as question: the order updates when you confirm\./),
-    ).toBeInTheDocument();
-    expect(reclassify()).toHaveLength(0);
-    await userEvent.click(item.getByRole("button", { name: "Confirm" }));
-
-    expect(reclassify()[0]?.body).toEqual({ classification: "question" });
-    await waitFor(() => expect(item.getByText("Question")).toBeInTheDocument());
-    expect(screen.getByText("Re-run as Question.")).toBeInTheDocument();
-  });
-
-  it("can be cancelled before it changes anything", async () => {
-    const server = renderOrderPage(revision());
-    const message = (await screen.findByText("Can her eyes be greener like the photo?")).closest(
-      "li",
-    );
-    const item = within(message as HTMLElement);
-
-    await userEvent.click(item.getByRole("button", { name: "Not right?" }));
-    expect(item.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
-      "Mark as approval",
-      "Mark as question",
-      "Mark as note, no reply needed",
-    ]);
-    await userEvent.click(item.getByRole("menuitem", { name: "Mark as approval" }));
-    await userEvent.click(item.getByRole("button", { name: "Cancel" }));
-
-    expect(server.taken.filter((t) => t.method === "POST")).toHaveLength(0);
-    expect(item.getByText("Changes requested")).toBeInTheDocument();
-  });
-
-  it("is only on a classified buyer message", async () => {
-    renderOrderPage(revision());
-
-    await screen.findByText("Just ordered! That's Pepper.");
+    // The buyer's first message has no reading to correct.
     expect(screen.getAllByRole("button", { name: "Not right?" })).toHaveLength(1);
+
+    await press("Not right?");
+    const choices = item.getAllByRole("menuitem").map((choice) => choice.textContent);
+    const offered = ["Mark as approval", "Mark as question", "Mark as note, no reply needed"];
+    expect(choices).toEqual(offered);
+    await userEvent.click(item.getByRole("menuitem", { name: "Mark as approval" }));
+    await press("Cancel");
+    expect(item.getByText("Changes requested")).toBeInTheDocument();
+
+    await press("Not right?");
+    await userEvent.click(item.getByRole("menuitem", { name: "Mark as question" }));
+    const asks = /Re-run as question: the order updates when you confirm\./;
+    expect(item.getByText(asks)).toBeInTheDocument();
+    expect(reclassified()).toEqual([]);
+    await press("Confirm");
+    expect(reclassified()).toEqual([{ classification: "question" }]);
+    expect(await item.findByText("Question")).toBeInTheDocument();
+    expect(screen.getByText("Re-run as Question.")).toBeInTheDocument();
   });
 });

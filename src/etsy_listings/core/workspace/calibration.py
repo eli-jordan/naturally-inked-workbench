@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
 
 import yaml
 from PIL import Image, ImageDraw
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from etsy_listings.core.config.template_labels import saved_labels
 from etsy_listings.core.errors import ConflictError, RefusedError, StaleError
@@ -54,8 +54,8 @@ def json_bytes(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-class _Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class _Record(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
 class MainPhotoIdentity(_Record):
@@ -135,21 +135,18 @@ class MaskPhotoMismatchError(MaskUnavailableError): ...
 FiniteCoordinate = Annotated[float, Field(allow_inf_nan=False)]
 
 
-class Stroke(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class Stroke(BaseModel, extra="forbid", frozen=True):
     type: Literal["stroke"]
     mode: Literal["mask", "unmask"]
     diameter_px: float = Field(gt=0, le=10000, allow_inf_nan=False)
     points: list[tuple[FiniteCoordinate, FiniteCoordinate]] = Field(min_length=1, max_length=10000)
 
 
-class Undo(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class Undo(BaseModel, extra="forbid", frozen=True):
     type: Literal["undo"]
 
 
-class Reset(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class Reset(BaseModel, extra="forbid", frozen=True):
     type: Literal["reset"]
 
 
@@ -166,8 +163,7 @@ class BrushHistory(_Record):
     strokes: tuple[BrushStroke, ...]
 
 
-class MaskEdit(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class MaskEdit(BaseModel, extra="forbid", frozen=True):
     placement_id: PlacementId | None = None
     operations: list[MaskOperation] = Field(min_length=1, max_length=256)
 
@@ -356,27 +352,6 @@ class CalibrationStore:
                 mode="json"
             )
             return settings
-
-    def select_renderer(
-        self,
-        name: str,
-        renderer_type: Literal["photo-warp", "marigold"],
-        *,
-        expected_revision: str,
-        request_id: str,
-    ) -> Calibration:
-        with self.lock(name):
-            current = self.read(name)
-            settings = self.renderer_settings(name)
-            config = load_template_config(
-                {
-                    **dump_template_config(current.config),
-                    "renderer": {"type": renderer_type, "config": settings.get(renderer_type, {})},
-                }
-            )
-            return self.save(
-                name, config, expected_revision=expected_revision, request_id=request_id
-            )
 
     def mask(self, name: str, placement_id: str | None = None) -> SavedMask:
         with self.lock(name):

@@ -1,99 +1,19 @@
+@import "./tokens.css";
+
+/* Tailwind's Vite plugin leaves a stylesheet that asks for no utilities as it is, tokens.css's
+   `@theme` included. This asks, and finds none to add. */
+@tailwind utilities source(none);
+
 /* ═══════════════════════════════════════════════════════════════════════════
    The design system.
 
    Take every colour, font, spacing and radius from a variable. Never
    hard-code a hex, a font name, or a px value the tokens already carry.
    themeContrast.test.ts holds the inks, the accent and the filled buttons to a
-   contrast of 4.5:1. index.html, manifest.webmanifest and the Etsy extension's
-   panel.css repeat some of these values.
+   contrast of 4.5:1.
    ═══════════════════════════════════════════════════════════════════════ */
 
 /* The faces are bundled: fonts.css, which main.tsx imports first. */
-
-:root {
-  --shell-sidebar-width: 240px;
-  --color-bg: #fbf6ec;
-  --color-surface: #f3e8d5;
-  --color-text: #201e1d;
-  --color-accent: #ad541c;
-  --color-accent-2: #7a8a5e;
-  /* A warning has to read as a warning at a glance, and nothing in the
-     brand palette does: accent-2 is olive, which renders as grey. Amber is
-     the one colour added for it. The ink is dark enough to carry the mark
-     inside the triangle. */
-  --color-warning: #e2a624;
-  --color-warning-ink: #3b2a05;
-  /* The one blue: a button that has the extension send on Etsy for the seller. */
-  --color-send: #2f6fed;
-  --color-send-ink: #1f56c8;
-  --color-divider: color-mix(in srgb, #201e1d 16%, transparent);
-
-  /* Text: three inks for secondary text, darkest first, and seven sizes. */
-  --ink-muted: #4f4943;
-  --ink-soft: #645d55;
-  --ink-faint: #6d655c;
-  --text-2xs: 10.5px;
-  --text-xs: 11.5px;
-  --text-sm: 12.5px;
-  --text-md: 13.5px;
-  --text-base: 15px;
-  --text-lg: 20px;
-  --text-xl: 25px;
-
-  /* Tonal ramps: the same step of any role is about as light as the others'. */
-  --color-neutral-100: #fffefb;
-  --color-neutral-200: #f3ecdf;
-  --color-neutral-300: #dcd3c4;
-  --color-neutral-400: #c0b6a5;
-  --color-neutral-500: #a19786;
-  --color-neutral-600: #82796a;
-  --color-neutral-700: #645c50;
-  --color-neutral-800: #474238;
-  --color-neutral-900: #2e2b25;
-
-  --color-accent-100: #fff2eb;
-  --color-accent-200: #ffe1d0;
-  --color-accent-300: #ffc6a5;
-  --color-accent-400: #f6a06b;
-  --color-accent-500: #c46227;
-  --color-accent-600: #96450f;
-  --color-accent-700: #7d3a0d;
-  --color-accent-800: #643312;
-  --color-accent-900: #402310;
-
-  --color-accent-2-100: #f0fae1;
-  --color-accent-2-200: #e1eecc;
-  --color-accent-2-300: #ccdbb2;
-  --color-accent-2-400: #aebf92;
-  --color-accent-2-500: #8fa073;
-  --color-accent-2-600: #728157;
-  --color-accent-2-700: #56633f;
-  --color-accent-2-800: #3d472b;
-  --color-accent-2-900: #272e1b;
-
-  --font-heading: "Zilla Slab", "Zilla Slab Fallback", system-ui, sans-serif;
-  --font-heading-weight: 700;
-  /* Zilla Slab's own figures are old style. A feature setting rather than font-variant-numeric,
-     which a tabular-nums on the same element would replace. */
-  --font-heading-figures: "lnum", "tnum";
-  --font-body: "Figtree", system-ui, sans-serif;
-
-  --space-1: 4.4px;
-  --space-2: 8.8px;
-  --space-3: 13.2px;
-  --space-4: 17.6px;
-  --space-6: 26.4px;
-  --space-8: 35.2px;
-
-  --radius-sm: 8px;
-  --radius-md: 16px;
-  --radius-lg: 28px;
-
-  /* Elevation: a tight shadow under a wide soft one, in the ground's brown. */
-  --shadow-sm: 0 1px 2px rgb(64 35 16 / 8%), 0 3px 10px rgb(64 35 16 / 7%);
-  --shadow-md: 0 4px 10px rgb(64 35 16 / 9%), 0 14px 34px rgb(64 35 16 / 14%);
-  --shadow-lg: 0 12px 32px color-mix(in srgb, #2e2b25 22%, transparent);
-}
 
 *,
 *::before,
@@ -225,9 +145,7 @@ button:disabled {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  justify-content: center;
   gap: 8px;
-  min-height: 42px;
   padding: 0 18px;
   border: 0;
   border-radius: 999px;
@@ -242,7 +160,6 @@ button:disabled {
   -webkit-backdrop-filter: blur(18px) saturate(1.9) brightness(1.04);
   backdrop-filter: blur(18px) saturate(1.9) brightness(1.04);
   color: var(--color-send-ink);
-  font-family: var(--font-body);
   font-weight: 600;
   line-height: 1;
   text-shadow: 0 1px 0 rgb(255 255 255 / 55%);
@@ -284,7 +201,6 @@ button:disabled {
 }
 .btn-glass:focus-visible {
   outline: 2px solid var(--color-send);
-  outline-offset: 2px;
 }
 .btn-glass.btn-sm {
   min-height: 36px;
@@ -381,34 +297,31 @@ button:disabled {
 }
 
 /* — forms — */
-.field > label {
-  display: block;
-  font-size: var(--text-sm);
-  margin-bottom: 5px;
-  color: var(--ink-muted);
-}
 .input,
 input[type="text"],
 input[type="search"],
-select {
+select,
+.field textarea {
   min-height: 36px;
   padding: 6px 14px;
   font: inherit;
   font-size: var(--text-md);
   color: var(--color-text);
   caret-color: var(--color-accent);
-  background: var(--color-surface);
+  background: var(--color-neutral-100);
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-sm);
 }
 .input:hover,
 input[type="text"]:hover,
-select:hover {
+select:hover,
+.field textarea:hover {
   border-color: color-mix(in srgb, var(--color-text) 45%, transparent);
 }
 .input:focus-visible,
 input[type="text"]:focus-visible,
-select:focus-visible {
+select:focus-visible,
+.field textarea:focus-visible {
   border-color: var(--color-accent);
   outline-offset: 0;
 }
@@ -424,7 +337,6 @@ select:focus-visible {
   outline: none;
   background: transparent;
   font: 400 14px var(--font-body);
-  color: var(--color-text);
 }
 
 /* Range inputs carry the accent rather than the browser's blue. */
@@ -437,10 +349,7 @@ input[type="checkbox"] {
 
 /* An eyebrow: the small uppercase label over a group, a column or a field. */
 .eyebrow,
-.template-rail__heading,
 .app__bar-field > span,
-.design-picker__heading,
-.realism__heading,
 fieldset legend,
 table.listings thead th,
 .seo-tag-group > small,
@@ -459,6 +368,25 @@ table.listings thead th,
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--ink-soft);
+}
+
+/* The one search box (components/ui/SearchBox.tsx). */
+.search-box {
+  position: relative;
+}
+.search-box svg {
+  position: absolute;
+  top: calc(50% - 8px);
+  left: 10px;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+.search-box .input {
+  width: 100%;
+  padding-left: 34px;
+  background: var(--color-neutral-100);
 }
 
 /* — cards — */
@@ -533,19 +461,11 @@ table.listings thead th,
   border-radius: var(--radius-sm);
 }
 .seg-opt {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   padding: 7px 12px;
   border: 0;
   border-radius: 0;
-  background: transparent;
   color: inherit;
-  font-family: var(--font-body);
-  font-size: var(--text-md);
   white-space: nowrap;
-  cursor: pointer;
 }
 .seg-opt + .seg-opt {
   border-left: 1px solid var(--color-divider);
@@ -560,11 +480,9 @@ table.listings thead th,
 }
 .seg-opt:disabled {
   cursor: not-allowed;
-  opacity: 0.45;
 }
 /* Inside the option: `.seg` clips its overflow, which hid the focus ring. */
 .seg-opt:focus-visible {
-  outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 .seg-opt--on:focus-visible {
@@ -601,18 +519,6 @@ table.listings thead th,
    Phase 1 keeps every class name and every element exactly as it was; only the
    values change. The layout moves in Phase 2.
    ═══════════════════════════════════════════════════════════════════════ */
-
-/* The ramps above are warm and have no red, and a preview that no longer matches
-   the boxes on screen has to interrupt. One 4px radius for boxes, inputs and
-   buttons; tags, chips, switches and circles are pills. */
-:root {
-  --color-danger: #b23a2d;
-  --color-danger-600: #99301f;
-  --color-danger-700: #7d2617;
-  --radius-sm: 4px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
-}
 
 .btn-danger {
   background: var(--color-danger);
@@ -679,13 +585,6 @@ button:not([class]):active:not(:disabled) {
   box-shadow: var(--shadow-sm);
 }
 
-.gallery {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
-}
-
 /* The design-box switch, one control for both renderers' editors. */
 .box-toggle {
   display: inline-flex;
@@ -700,13 +599,7 @@ button:not([class]):active:not(:disabled) {
 
 /* — the editor's design picker sheet (pages/editor/ArtworkPicker.tsx) — */
 .design-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-divider);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
 }
 
 /* `fieldset` is the calibrator's grouping element throughout -- Displace,
@@ -994,20 +887,13 @@ table.listings tbody tr:last-child td {
   border-radius: 999px;
   font-size: var(--text-2xs);
   font-weight: 700;
-  color: #fff;
   flex: none;
   font-family: var(--font-body);
 }
 
 /* ── Form layer ──────────────────────────────────────────────────────────
-   The mockup's form-field block, which the first pass skipped as an
-   "already-shared primitive" it is not: the calibrator's `.input` carries no
-   width (its fields sit in a fixed 240px rail, so they never needed one) and
-   nothing above styles `textarea` at all. Without these a 1115px card held
-   175px pills and a monospace UA textarea.
-
-   Scoped to `.field`, which only the listings UI uses -- the calibrator's own
-   controls are sized by their rail and must not start filling it. */
+   A field fills its column here; the calibrator's own controls are sized by their rail and must
+   not, so this is scoped to `.field`, which only the listings UI uses. */
 .field {
   margin: var(--space-2) 0;
 }
@@ -1023,30 +909,11 @@ table.listings tbody tr:last-child td {
 .field select,
 .field textarea {
   width: 100%;
-  font: inherit;
-  font-size: var(--text-md);
-  color: var(--color-text);
-  background: var(--color-neutral-100);
-  border: 1px solid var(--color-divider);
-}
-
-.field .input,
-.field select {
-  min-height: 34px;
-  padding: 7px 13px;
-  border-radius: var(--radius-sm);
 }
 
 .field textarea {
-  padding: 7px 13px;
-  border-radius: var(--radius-md);
   resize: vertical;
   min-height: 64px;
-}
-
-.field textarea:hover,
-.field textarea:focus-visible {
-  border-color: var(--color-accent);
 }
 
 /* — a design's thumbnail, in the design strip and the design pickers — */
@@ -1103,7 +970,6 @@ table.listings tbody tr:last-child td {
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--color-divider);
   background: var(--color-neutral-100);
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   /* The UA centres a button's contents on both axes; these are left-aligned
@@ -1145,10 +1011,6 @@ table.listings tbody tr:last-child td {
   max-width: 760px;
 }
 
-.tabs {
-  margin-bottom: var(--space-4);
-}
-
 /* Underlined tabs over a divider: the Custom designs and Orders pages. */
 .line-tabs {
   display: flex;
@@ -1158,19 +1020,15 @@ table.listings tbody tr:last-child td {
 }
 
 .line-tab {
-  display: inline-flex;
-  align-items: center;
   gap: 7px;
   padding: var(--space-2) var(--space-3);
   margin-bottom: -1px;
   border: none;
   border-bottom: 2px solid transparent;
-  background: transparent;
   color: var(--ink-muted);
   font: inherit;
   font-size: var(--text-base);
   font-weight: 600;
-  cursor: pointer;
 }
 
 .line-tab:hover {
@@ -1180,11 +1038,6 @@ table.listings tbody tr:last-child td {
 .line-tab[aria-selected="true"] {
   border-bottom-color: var(--color-accent);
   color: var(--color-text);
-}
-
-.line-tab:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 /* The name and whatever the server said about it, as one unit in the head's
@@ -1256,12 +1109,9 @@ table.listings tbody tr:last-child td {
   height: 26px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--color-text) 18%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
-  cursor: pointer;
   transition: box-shadow 0.12s ease;
 }
 
@@ -1282,7 +1132,6 @@ table.listings tbody tr:last-child td {
 }
 
 .color-row__chip--empty {
-  background: transparent;
   border: 1.5px dashed var(--color-warning);
 }
 
@@ -1332,24 +1181,16 @@ table.listings tbody tr:last-child td {
 .switch {
   position: relative;
   flex: none;
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-2);
   padding: 0;
   border: 0;
-  background: none;
   font: inherit;
   color: inherit;
-  cursor: pointer;
 }
 .switch:disabled,
 .switch[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.5;
-}
-.switch:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 .switch__track {
   position: relative;
@@ -1384,13 +1225,7 @@ table.listings tbody tr:last-child td {
 
 /* — validation issues banner (editor page head) — */
 .issues {
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md);
-  background: var(--color-neutral-100);
-  padding: var(--space-2) var(--space-3) var(--space-3);
   margin-bottom: var(--space-3);
-  display: flex;
-  flex-direction: column;
   gap: 2px;
 }
 
@@ -1408,7 +1243,7 @@ table.listings tbody tr:last-child td {
 }
 
 .issue--warn {
-  background: color-mix(in srgb, var(--color-accent-2) 11%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 22%, var(--color-bg));
 }
 
 /* "Fix →" jumps to the tab that owns the problem; an issue already on the
@@ -1420,12 +1255,6 @@ table.listings tbody tr:last-child td {
 
 /* Quiet icon + label actions: they read as a list of things to do, not a
    second set of primary buttons beside Deploy. */
-.btn-quiet:focus-visible,
-.save-chip__trigger:focus-visible,
-.save-card__copy:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
 
 /* — the auto-save chip and its file card — */
 .save-chip {
@@ -1434,17 +1263,11 @@ table.listings tbody tr:last-child td {
 }
 
 .save-chip__trigger {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
   padding: 2px 7px;
   font: inherit;
   font-size: var(--text-md);
   color: var(--ink-soft);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
 }
 
 .save-chip__trigger:hover,
@@ -1459,19 +1282,12 @@ table.listings tbody tr:last-child td {
 }
 
 .save-card {
-  position: absolute;
   top: calc(100% + 6px);
   left: 0;
   z-index: 25;
   width: max-content;
   max-width: min(460px, calc(100vw - 2 * var(--space-3)));
-  padding: var(--space-3);
   white-space: normal;
-  color: var(--color-text);
-  background: var(--color-neutral-100);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
 }
 
 .save-card__path {
@@ -1485,18 +1301,13 @@ table.listings tbody tr:last-child td {
 }
 
 .save-card__copy {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
   padding: 3px 7px;
   font: inherit;
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--color-accent-700);
-  background: transparent;
   border: 1px solid var(--color-divider);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
 }
 
 .save-card__copy svg {
@@ -1513,13 +1324,14 @@ table.listings tbody tr:last-child td {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
   margin-left: 6px;
   border-radius: 999px;
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: 700;
+  line-height: 1;
 }
 
 .tab-badge--block {
@@ -1548,18 +1360,10 @@ table.listings tbody tr:last-child td {
   margin-top: 8px;
 }
 
-.section-create > label,
-.section-create > .field__error {
-  grid-column: 1 / -1;
-}
-
 .section-create > label {
+  grid-column: 1 / -1;
   font-size: var(--text-sm);
   margin-bottom: -3px;
-}
-
-.section-create > .field__error {
-  margin-top: 0;
 }
 
 /* — the composed description preview: the server's own join, rendered as-is — */
@@ -1599,15 +1403,11 @@ table.listings tbody tr:last-child td {
   line-height: 1.3;
   white-space: nowrap;
 }
-button.chip {
-  cursor: pointer;
-}
 button.chip:hover:not(:disabled) {
   border-color: var(--color-accent);
 }
 button.chip:disabled {
   cursor: not-allowed;
-  opacity: 0.45;
 }
 .chip--on,
 button.chip--on:hover:not(:disabled) {
@@ -1619,13 +1419,10 @@ button.chip--on:hover:not(:disabled) {
   padding-right: 4px;
 }
 .chip__x {
-  display: inline-flex;
   padding: 3px;
   border: 0;
   border-radius: 999px;
-  background: transparent;
   color: var(--ink-faint);
-  cursor: pointer;
 }
 .chip__x svg {
   width: 11px;
@@ -1642,15 +1439,6 @@ button.chip--on:hover:not(:disabled) {
 /* — Listing Details AI Mode (design/scenes/listing-seo-v3, adapted to this
    app's real tokens and the live `.field`/`.btn` structure rather than the
    mockup's standalone screen) — */
-/* The AI purple family (docs/features/market-seo-20260924/interactions.md, section 4): it
-   marks everything the AI chain produced or is doing. Declared once here
-   rather than again on each AI selector; `--seo-ink` is the purple used for
-   text. */
-:root {
-  --seo-purple: #7655c9;
-  --seo-pink: #dc5e9a;
-  --seo-ink: #593baf;
-}
 
 /* The page head's AI workflow indicator (`AiWorkflowIndicator`): the brief,
    market research and the proposal as three small nodes and a one-line
@@ -1714,7 +1502,6 @@ button.chip--on:hover:not(:disabled) {
 
 .aiflow__node:focus-visible {
   outline: 2px solid var(--seo-purple);
-  outline-offset: 2px;
 }
 
 .aiflow__node--active {
@@ -1751,7 +1538,6 @@ button.chip--on:hover:not(:disabled) {
    with a skip badge, so it still shows its place in the chain. */
 .aiflow__node--skipped {
   border-style: dashed;
-  color: var(--ink-faint);
 }
 
 .aiflow__node--failed {
@@ -1900,12 +1686,6 @@ button.chip--on:hover:not(:disabled) {
 .mkt-panel {
   position: sticky;
   top: var(--space-4);
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-sm);
-  background: var(--color-neutral-100);
   font-size: var(--text-sm);
 }
 
@@ -1941,14 +1721,6 @@ button.chip--on:hover:not(:disabled) {
 }
 
 /* Listings | Phrases: the app's `.seg`, stretched to the panel. */
-.mkt-seg {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-
-.mkt-seg .seg-opt {
-  padding: 5px 0;
-}
 
 .mkt-list,
 .mkt-phrases {
@@ -1966,17 +1738,14 @@ button.chip--on:hover:not(:disabled) {
   display: grid;
   grid-template-columns: 14px 40px minmax(0, 1fr) 34px 10px;
   gap: 8px;
-  align-items: center;
   width: 100%;
   min-height: 0;
   padding: 7px 4px;
   border: 0;
-  border-radius: 6px;
-  background: transparent;
+  border-radius: var(--radius-md);
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .mkt-row__main:hover {
@@ -1992,7 +1761,7 @@ button.chip--on:hover:not(:disabled) {
   display: block;
   width: 40px;
   height: 40px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   object-fit: cover;
 }
 
@@ -2016,8 +1785,7 @@ button.chip--on:hover:not(:disabled) {
   gap: 9px;
 }
 
-.mkt-row__metrics span,
-.mkt-own {
+.mkt-row__metrics span {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -2031,14 +1799,6 @@ button.chip--on:hover:not(:disabled) {
 
 .mkt-star {
   color: #b7852a;
-}
-
-.mkt-own {
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--color-accent-2-200);
-  color: var(--color-accent-2-800);
-  font-weight: 700;
 }
 
 .mkt-score__bar {
@@ -2081,44 +1841,6 @@ button.chip--on:hover:not(:disabled) {
   border-radius: 999px;
   background: var(--color-neutral-200);
   font-size: var(--text-2xs);
-}
-
-.mkt-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  justify-self: start;
-  color: var(--seo-ink);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  text-decoration: none;
-}
-
-.mkt-link:hover {
-  text-decoration: underline;
-}
-
-.mkt-link svg {
-  width: 11px;
-  height: 11px;
-}
-
-.mkt-more {
-  min-height: 0;
-  padding: 6px;
-  border: 1px dashed var(--color-divider);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-muted);
-  font: inherit;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.mkt-more:hover {
-  border-color: color-mix(in srgb, var(--seo-purple) 45%, var(--color-divider));
-  color: var(--seo-ink);
 }
 
 .mkt-phrase {
@@ -2164,34 +1886,6 @@ button.chip--on:hover:not(:disabled) {
   font-size: var(--text-2xs);
 }
 
-.mkt-note {
-  display: grid;
-  gap: 4px;
-  padding: 10px;
-  border-radius: 6px;
-  background: var(--color-neutral-200);
-  color: var(--ink-muted);
-  font-size: var(--text-xs);
-  line-height: 1.45;
-  overflow-wrap: break-word;
-}
-
-.mkt-note strong {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--color-text);
-}
-
-.mkt-note--failed strong {
-  color: var(--color-danger);
-}
-
-.mkt-note svg {
-  width: 13px;
-  height: 13px;
-}
-
 /* Loading skeleton */
 .mkt-row--skeleton {
   display: grid;
@@ -2217,7 +1911,7 @@ button.chip--on:hover:not(:disabled) {
 .mkt-skel--thumb {
   width: 40px;
   height: 40px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .mkt-skel--short {
@@ -2422,14 +2116,11 @@ button.chip--on:hover:not(:disabled) {
   width: 100%;
   padding: 7px 8px;
   border: 1px solid color-mix(in srgb, var(--seo-purple) 32%, var(--color-divider));
-  border-radius: var(--radius-sm);
-  color: var(--color-text);
   background: color-mix(in srgb, #f4edff 65%, var(--color-neutral-100));
   font: inherit;
   font-size: var(--text-xs);
   line-height: 1.35;
   text-align: left;
-  cursor: pointer;
 }
 
 .seo-choice-list button:hover:not(:disabled) {
@@ -2471,7 +2162,6 @@ button.chip--on:hover:not(:disabled) {
   background: var(--color-neutral-100);
   font: inherit;
   font-size: var(--text-2xs);
-  cursor: pointer;
 }
 
 .seo-tag-choice:hover:not(:disabled) {
@@ -2482,11 +2172,6 @@ button.chip--on:hover:not(:disabled) {
   color: var(--seo-ink);
   border-color: color-mix(in srgb, var(--seo-purple) 55%, var(--color-divider));
   background: color-mix(in srgb, var(--seo-purple) 12%, var(--color-neutral-100));
-}
-
-.seo-tag-choice:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 /* — pricing table (Pricing tab) — */
@@ -2523,48 +2208,6 @@ button.chip--on:hover:not(:disabled) {
   gap: var(--space-2);
 }
 
-/* A flex-column child stretches by default. Without an explicit two-column
-   grid the segmented-control border filled the locator while its intrinsic
-   buttons did not, leaving a blank region that looked like a third tab. */
-.locator__modes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-}
-
-.locator__search {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.locator__search svg {
-  position: absolute;
-  left: 11px;
-  width: 13px;
-  height: 13px;
-  stroke: color-mix(in srgb, var(--color-text) 45%, transparent);
-  fill: none;
-  pointer-events: none;
-}
-
-/* The search box's glass, so the two halves of the locator match. The rule above
-   stays for the frames that still draw their own stroked icon. */
-.locator__search .locator__glass {
-  left: 9px;
-  width: 15px;
-  height: 15px;
-  fill: currentColor;
-  stroke: none;
-  color: var(--ink-soft);
-}
-
-.locator__search .input {
-  width: 100%;
-  padding-left: 31px;
-  background: var(--color-neutral-100);
-}
-
 .locator__result {
   font-size: var(--text-sm);
   color: var(--ink-muted);
@@ -2578,16 +2221,6 @@ button.chip--on:hover:not(:disabled) {
   gap: 4px;
   overflow-y: auto;
   padding-right: 2px;
-}
-
-.locator__limit {
-  margin: 0 0 var(--space-2);
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-100);
-  color: var(--color-accent-700);
-  font-size: var(--text-xs);
-  font-weight: 600;
 }
 
 .loc-tmpl {
@@ -2632,16 +2265,6 @@ button.chip--on:hover:not(:disabled) {
   color: var(--color-accent-700);
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.loc-tmpl__count {
-  font-size: var(--text-2xs);
-  font-weight: 700;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--color-accent-2-100);
-  color: var(--color-accent-2-800);
   white-space: nowrap;
 }
 
@@ -2721,11 +2344,9 @@ button.chip--on:hover:not(:disabled) {
   border: 1px solid var(--color-divider);
   border-radius: var(--radius-sm);
   background: var(--color-neutral-100);
-  cursor: pointer;
   padding: 5px;
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 4px;
 }
 
@@ -2744,6 +2365,7 @@ button.chip--on:hover:not(:disabled) {
 }
 
 .loc-img__face {
+  position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-sm);
@@ -2764,10 +2386,6 @@ button.chip--on:hover:not(:disabled) {
 
 /* A video's face draws its own first frame; the badge says it is a clip and
    how long. Same chip as the reel's position number. */
-.loc-img__face {
-  position: relative;
-}
-
 .loc-img__badge {
   position: absolute;
   bottom: 4px;
@@ -2819,12 +2437,6 @@ button.chip--on:hover:not(:disabled) {
   min-height: 200px;
 }
 
-.preview-stage img {
-  max-width: 100%;
-  max-height: 320px;
-  display: block;
-}
-
 /* The stage a picture is *judged* on, in both editor tabs: as large as the
    column and the window allow, capped at the 1024px the artwork is drawn at.
    A 320px tile answers "which one is this"; it cannot answer whether the ink
@@ -2869,14 +2481,12 @@ button.chip--on:hover:not(:disabled) {
   display: block;
   padding: 0;
   border: 0;
-  background: none;
   cursor: zoom-in;
   max-width: 100%;
   line-height: 0;
 }
 
 .preview-stage__open:focus-visible {
-  outline: 2px solid var(--color-accent);
   outline-offset: 3px;
 }
 
@@ -2908,17 +2518,11 @@ button.chip--on:hover:not(:disabled) {
 
 /* What the previewed colour prints, and why (interactions Part 2 §6). */
 .color-prints {
-  display: flex;
   align-items: flex-start;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-neutral-100);
-  border: 1px solid var(--color-divider);
 }
 
 .color-prints--blocked {
-  border-color: var(--color-warning);
   background: color-mix(in srgb, var(--color-warning) 8%, var(--color-neutral-100));
 }
 
@@ -3140,7 +2744,6 @@ button.chip--on:hover:not(:disabled) {
 
 /* A custom listing's mockup: which sample's proof it prints. */
 .sample-picker {
-  max-width: 100%;
   min-height: 28px;
   padding: 2px 6px;
   font-size: var(--text-sm);
@@ -3221,15 +2824,12 @@ button.chip--on:hover:not(:disabled) {
 
 .modal-design-row {
   display: flex;
-  align-items: center;
   justify-content: flex-start;
   gap: var(--space-2);
   padding: 8px;
   border: none;
   border-radius: var(--radius-md);
-  background: transparent;
   text-align: left;
-  cursor: pointer;
 }
 
 .modal-design-row:hover {
@@ -3237,8 +2837,6 @@ button.chip--on:hover:not(:disabled) {
 }
 
 .modal-design-row__thumb {
-  width: 34px;
-  height: 34px;
   flex: none;
   border-radius: var(--radius-sm);
   object-fit: cover;
@@ -3255,23 +2853,6 @@ button.chip--on:hover:not(:disabled) {
   margin: calc(-1 * var(--space-2)) 0 0;
   font-size: var(--text-sm);
   color: var(--ink-muted);
-}
-
-.design-picker__search {
-  position: relative;
-}
-
-.design-picker__search svg {
-  position: absolute;
-  left: 11px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--ink-faint);
-}
-
-.design-picker__search .input {
-  width: 100%;
-  padding-left: 32px;
 }
 
 .design-picker__row {
@@ -3334,19 +2915,6 @@ button.chip--on:hover:not(:disabled) {
   color: var(--ink-muted);
 }
 
-/* — the deploy view (docs/features/deploy-20260917/spec.md, `pages/deploy/`) —
-   Ported from the "Plan & Apply Designs" artifact's own `.dv-*` block, which
-   already expressed itself entirely in this file's tokens (`--color-*`,
-   `--space-*`, `--radius-sm`) -- the three custom properties below are the
-   only additions, standing in for the artifact's own `--dv-ins`/`--dv-del`/
-   `--dv-danger-bg`, so a change tint stays derived rather than a second hex
-   living beside the ramps it is mixed from. */
-:root {
-  --dv-ins: color-mix(in srgb, var(--color-accent-2) 28%, var(--color-neutral-100));
-  --dv-del: color-mix(in srgb, var(--color-danger) 14%, var(--color-neutral-100));
-  --dv-danger-bg: color-mix(in srgb, var(--color-danger) 12%, var(--color-bg));
-}
-
 /* The one dropdown menu: a panel of rows. Callers place it. */
 .menu {
   display: flex;
@@ -3392,6 +2960,16 @@ button.chip--on:hover:not(:disabled) {
   border-top: 1px solid var(--color-divider);
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   color: var(--color-danger-700);
+}
+
+/* The one card that opens over the page from what it explains. Callers place and size it. */
+.popover {
+  position: absolute;
+  padding: var(--space-3);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-neutral-100);
+  box-shadow: var(--shadow-md);
 }
 
 /* The one hover card's look. Callers place it and show it on hover and focus. */
@@ -3508,20 +3086,6 @@ button.chip--on:hover:not(:disabled) {
 .dv-row--drift:has(.dv-drift-toggle):hover .dv-cell + .dv-cell {
   background: var(--color-accent-200);
 }
-
-.dv-drift-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-accent-700);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  cursor: pointer;
-}
 .dv-drift-toggle::after {
   content: "";
   position: absolute;
@@ -3529,7 +3093,6 @@ button.chip--on:hover:not(:disabled) {
 }
 .dv-row--drift:hover .dv-drift-toggle {
   text-decoration: underline;
-  text-underline-offset: 3px;
 }
 .dv-drift-toggle:focus-visible {
   outline: none;
@@ -3540,7 +3103,6 @@ button.chip--on:hover:not(:disabled) {
 }
 button.chip:focus-visible,
 .chip__x:focus-visible {
-  outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
 /* A deploy diff's added and removed values. */
@@ -3618,18 +3180,12 @@ button.chip:focus-visible,
 }
 
 .batch-candidate-popover {
-  position: absolute;
   top: calc(100% + var(--space-2));
   right: 0;
   z-index: 30;
   width: min(320px, calc(100vw - var(--space-6)));
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-sm);
-  background: var(--color-neutral-100);
-  box-shadow: var(--shadow-md);
 }
 
 .batch-candidate-popover h3 {
@@ -3710,7 +3266,6 @@ button.chip:focus-visible,
   grid-column: 1;
   grid-row: 3;
   justify-self: end;
-  margin-top: 6px;
 }
 
 /* Upper right of the viewport, below the page head, so Deploy stays
@@ -3751,19 +3306,6 @@ button.chip:focus-visible,
   overflow-wrap: break-word;
 }
 
-.ai-failure-toast button,
-.ai-auto-toast button {
-  flex: none;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
-  color: var(--ink-soft);
-  font: inherit;
-  font-size: var(--text-base);
-  line-height: 1;
-  cursor: pointer;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .ai-failure-toast,
   .ai-auto-toast {
@@ -3783,9 +3325,6 @@ button.chip:focus-visible,
 }
 
 .seo-ai-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   min-height: 32px;
   padding: 5px 12px;
   border: 1px solid color-mix(in srgb, var(--seo-purple) 44%, var(--color-divider));
@@ -3794,9 +3333,8 @@ button.chip:focus-visible,
   color: var(--seo-ink);
   box-shadow: 0 2px 7px color-mix(in srgb, var(--seo-purple) 12%, transparent);
   font: inherit;
-  font-size: var(--text-sm);
   font-weight: 700;
-  cursor: pointer;
+  font-size: var(--text-sm);
 }
 
 .seo-ai-mode:hover:not(:disabled) {
@@ -3808,7 +3346,6 @@ button.chip:focus-visible,
 .seo-ai-mode:focus-visible,
 .seo-ai-mode-anchor:focus-visible {
   outline: 2px solid var(--seo-purple);
-  outline-offset: 2px;
 }
 
 .seo-ai-mode:disabled {
@@ -3818,7 +3355,6 @@ button.chip:focus-visible,
 
 button.seo-ai-mode.seo-ai-mode--busy:disabled {
   opacity: 1;
-  cursor: default;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -3959,31 +3495,22 @@ button.seo-ai-mode.seo-ai-mode--busy:disabled {
   padding: 2px 8px;
   border: 1px solid var(--color-divider);
   border-radius: 999px;
-  background: var(--color-neutral-100);
-  color: var(--color-text);
   font: inherit;
-  font-size: var(--text-xs);
   font-weight: 700;
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 
 .description-source-picker__trigger {
   display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 10px;
   text-align: left;
-  cursor: pointer;
 }
 .description-source-picker__menu {
   position: absolute;
   z-index: 9;
   inset: calc(100% + 4px) 0 auto;
-  padding: 7px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md);
-  background: var(--color-neutral-100);
-  box-shadow: var(--shadow-md);
 }
 .description-source-picker__menu input {
   width: 100%;
@@ -3992,24 +3519,6 @@ button.seo-ai-mode.seo-ai-mode--busy:disabled {
 .description-source-picker__menu [role="listbox"] {
   max-height: 235px;
   overflow-y: auto;
-}
-.description-source-picker__menu [role="option"] {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  padding: 8px 9px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.description-source-picker__menu [role="option"]:hover,
-.description-source-picker__menu [role="option"]:focus-visible {
-  background: var(--color-neutral-200);
 }
 .description-source-picker__path {
   color: var(--ink-faint);
@@ -4022,18 +3531,12 @@ button.seo-ai-mode.seo-ai-mode--busy:disabled {
 }
 
 .description-preview-card {
-  position: absolute;
   z-index: 10;
   top: 0;
   left: calc(100% + var(--space-3));
   width: 400px;
   max-height: min(70vh, 600px);
   overflow: auto;
-  padding: var(--space-3);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-md);
-  background: var(--color-neutral-100);
-  box-shadow: var(--shadow-md);
 }
 .description-preview-card .description-preview {
   padding: 0;

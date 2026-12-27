@@ -6,81 +6,34 @@
    rule meant to replace it. */
 @import "tailwindcss/utilities.css" source("./");
 
-/* The theme names the design system's own variables in index.css rather
-   than copying their values, so the tokens keep one home. */
-@theme inline reference {
-  --*: initial;
+/* The design system's tokens, by reference: index.css emits them. */
+@import "./tokens.css" reference;
 
-  --color-bg: var(--color-bg);
-  --color-surface: var(--color-surface);
-  --color-text: var(--color-text);
-  --color-divider: var(--color-divider);
+/* What the tokens don't name as Tailwind does. The spacing steps are multiples of --space-1, so
+   p-3 is --space-3 and gap-6 is --space-6, and the image editor's own --space-1 scales them.
+   No shadow-* utilities: Tailwind's stack several shadows, so none computes like a
+   stylesheet's box-shadow. Write [box-shadow:var(--shadow-md)]. */
+@theme inline reference {
+  --shadow-*: initial;
+  --spacing: var(--space-1);
+
   --color-ink-muted: var(--ink-muted);
   --color-ink-soft: var(--ink-soft);
   --color-ink-faint: var(--ink-faint);
-  --color-accent: var(--color-accent);
-  --color-accent-2: var(--color-accent-2);
-  --color-warning: var(--color-warning);
-  --color-warning-ink: var(--color-warning-ink);
-  --color-send: var(--color-send);
-  --color-send-ink: var(--color-send-ink);
-  --color-danger: var(--color-danger);
-  --color-danger-600: var(--color-danger-600);
-  --color-danger-700: var(--color-danger-700);
-  --color-neutral-100: var(--color-neutral-100);
-  --color-neutral-200: var(--color-neutral-200);
-  --color-neutral-300: var(--color-neutral-300);
-  --color-neutral-400: var(--color-neutral-400);
-  --color-neutral-500: var(--color-neutral-500);
-  --color-neutral-600: var(--color-neutral-600);
-  --color-neutral-700: var(--color-neutral-700);
-  --color-neutral-800: var(--color-neutral-800);
-  --color-neutral-900: var(--color-neutral-900);
-  --color-accent-100: var(--color-accent-100);
-  --color-accent-200: var(--color-accent-200);
-  --color-accent-300: var(--color-accent-300);
-  --color-accent-400: var(--color-accent-400);
-  --color-accent-500: var(--color-accent-500);
-  --color-accent-600: var(--color-accent-600);
-  --color-accent-700: var(--color-accent-700);
-  --color-accent-800: var(--color-accent-800);
-  --color-accent-900: var(--color-accent-900);
-  --color-accent-2-100: var(--color-accent-2-100);
-  --color-accent-2-200: var(--color-accent-2-200);
-  --color-accent-2-300: var(--color-accent-2-300);
-  --color-accent-2-400: var(--color-accent-2-400);
-  --color-accent-2-500: var(--color-accent-2-500);
-  --color-accent-2-600: var(--color-accent-2-600);
-  --color-accent-2-700: var(--color-accent-2-700);
-  --color-accent-2-800: var(--color-accent-2-800);
-  --color-accent-2-900: var(--color-accent-2-900);
 
-  --font-heading: var(--font-heading);
   --font-heading--font-feature-settings: var(--font-heading-figures);
-  --font-body: var(--font-body);
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
 
-  /* The design system's spacing steps are multiples of --space-1, so p-3 is
-     --space-3 and gap-6 is --space-6. */
-  --spacing: var(--space-1);
-
-  --radius-sm: var(--radius-sm);
-  --radius-md: var(--radius-md);
-  --radius-lg: var(--radius-lg);
   --radius-pill: 999px;
 }
 
 /* Hover as the stylesheets write it, a plain :hover. Tailwind's own also wants
    (hover: hover), which a phone lacks, so a tapped control would lose its hover look. */
 @custom-variant hover (&:hover);
-
-/* No shadow-* utilities: Tailwind's stack several shadows, so none computes like a
-   stylesheet's box-shadow. Write [box-shadow:var(--shadow-md)]. */
 
 /* Ink at a strength: bg-ink-10 is the text colour at 10% over whatever is behind it. Mixed
    in sRGB like the stylesheets, where Tailwind's bg-text/10 mixes in OKLab. Text takes one of
@@ -91,36 +44,6 @@
 
 @utility border-ink-* {
   border-color: color-mix(in srgb, var(--color-text) calc(--value(integer) * 1%), transparent);
-}
-
-/* The type scale in index.css (--text-2xs to --text-xl). Font size only: no theme
-   --text-* tokens, which would also set a line-height. */
-@utility text-2xs {
-  font-size: var(--text-2xs);
-}
-
-@utility text-xs {
-  font-size: var(--text-xs);
-}
-
-@utility text-sm {
-  font-size: var(--text-sm);
-}
-
-@utility text-md {
-  font-size: var(--text-md);
-}
-
-@utility text-base {
-  font-size: var(--text-base);
-}
-
-@utility text-lg {
-  font-size: var(--text-lg);
-}
-
-@utility text-xl {
-  font-size: var(--text-xl);
 }
 
 /* PHONE_QUERY and PHONE_LANDSCAPE_QUERY in phone/usePhone.ts, spelled out:

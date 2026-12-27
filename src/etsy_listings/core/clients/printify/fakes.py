@@ -6,6 +6,7 @@ import hashlib
 from datetime import datetime
 from typing import Literal, override
 
+from etsy_listings.core.clients.printify.catalog import CatalogClient
 from etsy_listings.core.clients.printify.models import (
     Blueprint,
     PrintProvider,
@@ -29,7 +30,7 @@ from etsy_listings.core.clients.printify.orders import (
     Shipment,
     printify_time,
 )
-from etsy_listings.core.clients.printify.protocol import CatalogClient, PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.clients.printify.transport import (
     HTTP_NOT_FOUND,
     PrintifyApiError,
@@ -305,7 +306,7 @@ class FakePrintifyOrderClient(PrintifyOrderClient):
             total_shipping=SPIKE_ORDER_SHIPPING,
             sales_channel_type_id=2,
         )
-        self._orders[(shop_id, order.id)] = order
+        self.seed_order(shop_id, order)
         self.created.append(spec)
         if outcome == "landed":
             raise OrderCreateUncertainError(spec.external_id)
@@ -400,7 +401,7 @@ class FakePrintifyOrderClient(PrintifyOrderClient):
     def _set_status(self, shop_id: int, order: Order, status: str, **fields: str) -> Order:
         items = tuple(item.model_copy(update={"status": status}) for item in order.line_items)
         updated = order.model_copy(update={"status": status, "line_items": items, **fields})
-        self._orders[(shop_id, order.id)] = updated
+        self.seed_order(shop_id, updated)
         return updated
 
 

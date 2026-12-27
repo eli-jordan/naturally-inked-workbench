@@ -11,6 +11,7 @@ import typer
 
 from etsy_listings.cli import prompts
 from etsy_listings.cli.options import RootOption, open_workspace
+from etsy_listings.core.application.backup_overview import RepositoryReading
 from etsy_listings.core.application.backup_provisioning import (
     Created,
     NewRepository,
@@ -23,17 +24,17 @@ from etsy_listings.core.application.backup_provisioning import (
 )
 from etsy_listings.core.application.backup_repository import (
     MIN_PASSWORD_LENGTH,
-    BackupStatus,
+    THIS_MACHINE,
     backup_settings,
-    backup_status,
     configured_backup,
 )
 from etsy_listings.core.application.backup_restore import prepare_restore
 from etsy_listings.core.application.backup_run import BackupProgress, BackupRunner
 from etsy_listings.core.application.state_import import ensure_state_imported
-from etsy_listings.core.backup.binary import RESTIC_VERSION, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_VERSION
 from etsy_listings.core.backup.repository import RestoreProgress, Snapshot
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
+from etsy_listings.core.config.settings import BackupSettings
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.userpath import to_native_path
@@ -92,7 +93,7 @@ def init(root: RootOption = None) -> None:
             else:
                 typer.echo(f"Copying the backup in {source} to {storage}...", err=True)
 
-        done = provision(workspace, asked, binaries=ResticBinaries(), trying=trying)
+        done = provision(workspace, asked, trying=trying)
     _report_init(workspace, storage, done)
 
 
@@ -151,7 +152,7 @@ def run(root: RootOption = None) -> None:
     workspace = open_workspace(root)
     with _reported():
         ensure_state_imported(workspace)
-        record = BackupRunner(workspace, ResticBinaries()).run(progress=_ProgressLines())
+        record = BackupRunner(workspace).run(progress=_ProgressLines())
     for warning in record.warnings:
         typer.echo(f"Not backed up: {warning}", err=True)
     if record.notice is not None:
@@ -173,7 +174,7 @@ def check(root: RootOption = None) -> None:
     """Check the backup repository's structure with restic check."""
     workspace = open_workspace(root)
     with _reported():
-        result = BackupRunner(workspace, ResticBinaries()).check()
+        result = BackupRunner(workspace).check()
     if not result.ok:
         typer.echo(result.message, err=True)
         raise typer.Exit(1)
@@ -203,7 +204,7 @@ def snapshots(root: RootOption = None, *, json_output: JsonOption = False) -> No
     """List the repository's snapshots, oldest first."""
     workspace = open_workspace(root)
     with _reported():
-        found = configured_backup(workspace, binaries=ResticBinaries()).open().snapshots()
+        found = configured_backup(workspace).open().snapshots()
     if json_output:
         typer.echo(json.dumps([_snapshot_json(snapshot) for snapshot in found], indent=2))
     elif not found:
@@ -246,7 +247,7 @@ def restore_command(
     workspace = open_workspace(root)
     folder = to_native_path(target).absolute()
     with _reported():
-        prepared = prepare_restore(workspace, snapshot, folder, binaries=ResticBinaries())
+        prepared = prepare_restore(workspace, snapshot, folder)
         found = prepared.snapshot
         typer.echo(f"Restoring snapshot {found.short_id} into {prepared.target}...", err=True)
         figures = prepared.run(progress=_RestoreLines())
@@ -254,39 +255,38 @@ def restore_command(
     typer.echo(f"Restored {files} from {found.time:%Y-%m-%d %H:%M} into {prepared.target}.")
 
 
-def _status_json(status: BackupStatus) -> dict[str, Any]:
-    settings = status.settings
-    if settings is None:
-        return {"enabled": False}
-    latest = status.snapshots[-1].time.isoformat() if status.snapshots else None
+def _status_json(
+    settings: BackupSettings, binary: Path | None, reading: RepositoryReading
+) -> dict[str, Any]:
+    latest = reading.snapshots[-1].time.isoformat() if reading.snapshots else None
     return {
         "enabled": True,
         "repository": str(settings.repository),
         "destinations": [str(path) for path in settings.destinations],
         "interval_hours": settings.interval_hours,
         "retention": settings.retention.model_dump(),
-        "restic": None if status.binary is None else str(status.binary),
-        "snapshots": None if status.snapshots is None else len(status.snapshots),
+        "restic": None if binary is None else str(binary),
+        "snapshots": None if reading.snapshots is None else len(reading.snapshots),
         "latest_snapshot": latest,
-        "problem": status.problem,
+        "problem": reading.problem,
     }
 
 
-def _status_lines(status: BackupStatus) -> list[str]:
-    settings = status.settings
-    assert settings is not None
-    retention = settings.retention
+def _status_lines(
+    settings: BackupSettings, binary: Path | None, reading: RepositoryReading
+) -> list[str]:
+    retention, found = settings.retention, reading.snapshots
     lines = [
         f"Repository:   {settings.repository}",
         *(f"Destination:  {path}" for path in settings.destinations),
         f"Schedule:     every {settings.interval_hours} hours",
         f"Retention:    every snapshot for {retention.keep_within_days} days, then "
         f"{retention.weekly} weekly and {retention.monthly} monthly",
-        f"restic:       {status.binary or f'not installed (pinned {RESTIC_VERSION})'}",
+        f"restic:       {binary or f'not installed (pinned {RESTIC_VERSION})'}",
     ]
-    if status.snapshots is not None:
-        latest = f", latest {status.snapshots[-1].time:%Y-%m-%d %H:%M}" if status.snapshots else ""
-        lines.append(f"Reachable:    {len(status.snapshots)} snapshots{latest}")
+    if found is not None:
+        latest = f", latest {found[-1].time:%Y-%m-%d %H:%M}" if found else ""
+        lines.append(f"Reachable:    {len(found)} snapshots{latest}")
     return lines
 
 
@@ -297,15 +297,19 @@ def status(root: RootOption = None, *, json_output: JsonOption = False) -> None:
     Exits 1 when backups are configured but the repository cannot be read."""
     workspace = open_workspace(root)
     with _reported():
-        report = backup_status(workspace, binaries=ResticBinaries())
+        settings = workspace.capture_settings().backup
+    if settings is None:
+        off = f"Backups are off: {workspace.settings_file()} has no backup: block."
+        typer.echo(json.dumps({"enabled": False}, indent=2) if json_output else off)
+        return
+    binary = THIS_MACHINE.binaries.locate(settings.restic_binary)
+    reading = RepositoryReading.of(workspace, settings, THIS_MACHINE)
     if json_output:
-        typer.echo(json.dumps(_status_json(report), indent=2))
-    elif report.settings is None:
-        typer.echo(f"Backups are off: {workspace.settings_file()} has no backup: block.")
+        typer.echo(json.dumps(_status_json(settings, binary, reading), indent=2))
     else:
-        for line in _status_lines(report):
+        for line in _status_lines(settings, binary, reading):
             typer.echo(line)
-        if report.problem is not None:
-            typer.echo(report.problem, err=True)
-    if report.problem is not None:
+        if reading.problem is not None:
+            typer.echo(reading.problem, err=True)
+    if reading.problem is not None:
         raise typer.Exit(1)

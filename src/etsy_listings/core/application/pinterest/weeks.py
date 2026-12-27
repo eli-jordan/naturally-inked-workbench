@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Final, Protocol
 
 from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, ConfigDict
 
 from etsy_listings.core.ai.listing_inputs import stock_design_image
 from etsy_listings.core.application.orders.t3_project import SERVER_VAR, own_checkout
@@ -42,6 +41,7 @@ from etsy_listings.core.pinterest.model import (
     Pattern,
     Pin,
     PinMedia,
+    PinModel,
     PinSource,
     PinWeek,
     SceneSource,
@@ -58,6 +58,7 @@ from etsy_listings.core.pinterest.scenes import scene_budget, use_scene
 from etsy_listings.core.pinterest.shortlist import Candidate, build_shortlist
 from etsy_listings.core.pinterest.signals import has_signals, listing_signals
 from etsy_listings.core.pinterest.slots import week_slots
+from etsy_listings.core.pinterest.stats import monday
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.pinterest.video import TooFewSlidesError, pick_slides
 from etsy_listings.core.push.devices import DeviceStore
@@ -87,11 +88,7 @@ WEEK_LOCK = threading.Lock()
 ``pin add`` calls never fill one slot."""
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class PinFields(_Model):
+class PinFields(PinModel):
     """What ``pin add`` and ``pin replace`` give."""
 
     pattern: Pattern
@@ -119,31 +116,21 @@ class NewPin(PinFields):
     listing: str
 
 
-class FieldError(_Model):
+class FieldError(PinModel):
     field: str
     message: str
 
 
-class RenderError(_Model):
+class RenderError(PinModel):
     pin: str
     error: str
 
 
-class AgentAnswer(_Model):
+class AgentAnswer(PinModel):
     ok: bool
     pin: Pin | None = None
     errors: tuple[FieldError, ...] = ()
     render_errors: tuple[RenderError, ...] = ()
-
-
-class PinWeekMissingError(MissingError):
-    def __init__(self, week: date) -> None:
-        super().__init__(f"No pin week {week.isoformat()}: the app builds one at its prepare time")
-
-
-class PinMissingError(MissingError):
-    def __init__(self, pin_id: str) -> None:
-        super().__init__(f"No pin {pin_id}")
 
 
 class Renders(Protocol):
@@ -181,8 +168,7 @@ def pin_settings(workspace: Workspace) -> PinterestSettings:
 
 def coming_week(now: datetime) -> date:
     """The Monday after today, on the PC's clock."""
-    today = now.astimezone().date()
-    return today + timedelta(days=7 - today.weekday())
+    return monday(now.astimezone().date()) + timedelta(days=7)
 
 
 def prepare_at(week: date, prepare: str) -> datetime:
@@ -364,19 +350,37 @@ def _write_run(workspace: Workspace, store: PinterestStore, week: PinWeek, left:
     }
     for name, content in files.items():
         (run / name).write_bytes(json.dumps(content, indent=2).encode("utf-8"))
-    day = week.id.isoformat()
-    brief = (
-        PIN_GROUP_INSTRUCTIONS + f"Use the {SKILL} skill.\n"
-        "Turn: build\n"
-        f"Week: {day}\n"
-        f"Run folder: {run}\n"
+    brief = PIN_GROUP_INSTRUCTIONS + turn_brief(
+        workspace,
+        "build",
+        week.id,
         "Read shortlist.json, boards.json and mix.json in the run folder.\n"
-        f"Add each pin with `etsy-listings pinterest pin add --week {day} ...`.\n"
-        f"End this turn with `etsy-listings pinterest week ready --week {day}`, or with "
-        f'`etsy-listings pinterest turn failed --week {day} --reason "..."` if you can\'t.\n'
+        f"Add each pin with `etsy-listings pinterest pin add --week {week.id} ...`.\n"
+        f"End this turn with `etsy-listings pinterest week ready --week {week.id}`",
     )
     (run / "brief.txt").write_bytes(brief.encode("utf-8"))
     return brief
+
+
+def turn_brief(
+    workspace: Workspace, kind: TurnKind, week: date, words: str, *, pin_id: str | None = None
+) -> str:
+    """A turn's brief: ``words`` say what to do, up to the command that ends the turn."""
+    of_pin = "" if pin_id is None else f" --pin {pin_id}"
+    return (
+        f"Use the {SKILL} skill.\nTurn: {kind}\nWeek: {week}\n"
+        f"Run folder: {run_folder(workspace, week)}\n"
+        f"{words}, or with `etsy-listings pinterest turn failed --week {week}{of_pin} "
+        '--reason "..."` if you can\'t.\n'
+    )
+
+
+def send_turn(t3: T3Client, thread_id: str, brief: str, name: str) -> str | None:
+    """Sends the turn into the week's thread; why T3 Code didn't take it, or ``None``."""
+    sent = t3.send(thread_id, brief + host_words())
+    if sent.outcome == "started":
+        return None
+    return f"T3 Code didn't take the {name}: {sent.error or 'no answer'}"
 
 
 def run_folder(workspace: Workspace, week: date) -> Path:
@@ -448,9 +452,7 @@ def replace_pin(
     A new AI scene uses one of the month's budget and ends the pin's remake."""
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        own = store.pin(pin_id)
-        if own is None:
-            raise PinMissingError(pin_id)
+        own = existing_pin(store, pin_id)
         week = existing_week(store, own.week_id)
         pins = store.pins(own.week_id)
         checked = _checked(
@@ -462,18 +464,13 @@ def replace_pin(
         if isinstance(checked, list):
             return _answer(store, own.week_id, errors=checked)
         _entry, source = checked
-        pending = own if own.status == "pending" else moved(own, "pending")
-        pin = pending.model_copy(
+        pin = with_image(own, fields.pattern, source).model_copy(
             update={
-                "pattern": fields.pattern,
-                "source": source,
-                "media": PinMedia(),
                 "title": fields.title.strip(),
                 "description": fields.description.strip(),
                 "variant_id": fields.variant or _kept_variant(own, fields),
                 "board": fields.board.strip(),
                 "new_board": fields.new_board,
-                "history": (*own.history, own.source) if source != own.source else own.history,
                 "remaking": None,
             }
         )
@@ -491,10 +488,28 @@ def _kept_variant(own: Pin, fields: PinFields) -> str | None:
     return own.variant_id if same else None
 
 
+def to_review(pin: Pin) -> Pin:
+    return pin if pin.status == "pending" else moved(pin, "pending")
+
+
+def with_image(pin: Pin, pattern: Pattern, source: PinSource) -> Pin:
+    """The pin back to review with another source, its media still to render."""
+    history = (*pin.history, pin.source) if source != pin.source else pin.history
+    update = {"pattern": pattern, "source": source, "media": PinMedia(), "history": history}
+    return to_review(pin).model_copy(update=update)
+
+
+def existing_pin(store: PinterestStore, pin_id: str) -> Pin:
+    pin = store.pin(pin_id)
+    if pin is None:
+        raise MissingError(f"No pin {pin_id}")
+    return pin
+
+
 def existing_week(store: PinterestStore, week_id: date) -> PinWeek:
     week = store.week(week_id)
     if week is None:
-        raise PinWeekMissingError(week_id)
+        raise MissingError(f"No pin week {week_id}: the app builds one at its prepare time")
     return week
 
 
@@ -688,7 +703,7 @@ def scene_refusal(path: Path) -> str | None:
     return None
 
 
-class SceneStored(_Model):
+class SceneStored(PinModel):
     ok: bool
     scene: str | None = None
     """What ``pin add`` and ``pin replace`` take as ``image``."""
@@ -732,19 +747,25 @@ def _mockup(fields: PinFields) -> str | None:
     return None if fields.mockup is None else fields.mockup.replace("\\", "/")
 
 
+def wording_refusals(title: str | None, description: str | None) -> dict[str, str]:
+    """Why each can't be a pin's, by field; one not given isn't checked."""
+    refused = {}
+    for name, value, longest in (
+        ("title", title, TITLE_MAX),
+        ("description", description, DESCRIPTION_MAX),
+    ):
+        if value is not None and not 1 <= (length := len(value.strip())) <= longest:
+            refused[name] = f"give a {name} of 1 to {longest} characters, not {length}"
+    return refused
+
+
 def _wording_refusals(
     store: PinterestStore, listing: str, fields: PinFields, refused: dict[str, str]
 ) -> None:
-    text = {
-        "title": (fields.title, TITLE_MAX),
-        "description": (fields.description, DESCRIPTION_MAX),
-    }
-    for name, (value, longest) in text.items():
-        if not 1 <= len(value.strip()) <= longest:
-            refused[name] = f"give a {name} of 1 to {longest} characters, not {len(value.strip())}"
+    refused |= wording_refusals(fields.title, fields.description)
     if not fields.variant:
         return
-    variant = next((v for v in store.seo(listing) if v.id == fields.variant), None)
+    variant = store.variant(listing, fields.variant)
     if variant is None:
         refused["variant"] = f"{listing} has no SEO variant {fields.variant}"
     elif variant.used_at is not None:
@@ -842,7 +863,7 @@ def _partly_ready(count: int, week: PinWeek) -> str:
 
 
 POSTING_TURNS: Final[frozenset[TurnKind]] = frozenset({"post", "verify"})
-_FAILED_TITLES: Final[dict[TurnKind, str]] = {
+FAILED_TITLES: Final[dict[TurnKind, str]] = {
     "build": "Next week's Pinterest pins need you",
     "remake": "A Pinterest remake needs you",
     "post": "Pinterest posting needs you",
@@ -879,7 +900,7 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
             # Not tried again: next Monday's read-back covers the same pins.
             failed = week.readback.model_copy(update={"error": words})
             store.put_week(week.model_copy(update={"readback": failed}))
-    pushes.send(workspace, _FAILED_TITLES[kind], words, now=now)
+    pushes.send(workspace, FAILED_TITLES[kind], words, now=now)
     return _answer(store, week_id)
 
 
@@ -909,7 +930,7 @@ def _remake_failed(  # noqa: PLR0913 -- the week, the pin and the reason
             refusal = FieldError(field="pin", message=f"week {week_id} has no pin {pin_id}")
             return _answer(store, week_id, errors=[refusal])
         store.put_pin(pin.model_copy(update={"remaking": None}))
-    pushes.send(workspace, _FAILED_TITLES["remake"], reason, now=now, path=pin_path(pin_id))
+    pushes.send(workspace, FAILED_TITLES["remake"], reason, now=now, path=pin_path(pin_id))
     return _answer(store, week_id, pin_id=pin_id)
 
 

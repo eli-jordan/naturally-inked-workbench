@@ -11,7 +11,6 @@ sequences are the *Scenarios* table in ``features/market-seo-20260924/interactio
 
 from __future__ import annotations
 
-import hashlib
 import json
 import threading
 from collections.abc import Callable, Iterator
@@ -23,9 +22,9 @@ import yaml
 
 from etsy_listings.core.ai.errors import SeoTryAgainError
 from etsy_listings.core.ai.models import ProviderTask
-from etsy_listings.core.ai.proposals import ProposalStore
-from etsy_listings.core.application.ai.events import AiStepEvent, StepId
-from etsy_listings.core.application.ai.registry import AiRun, AiRunRegistry
+from etsy_listings.core.ai.proposals import ProposalRecord, ProposalStore
+from etsy_listings.core.application.ai.events import STEP_IDS, AiStepEvent, StepId
+from etsy_listings.core.application.ai.registry import AiRun, AiRunRegistry, RunOrigin
 from etsy_listings.core.application.ai.runner import CANCELLED, AiRunner, timeout_message
 from etsy_listings.core.application.ai.t3_provider import T3Provider, t3_providers
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, server_error
@@ -33,6 +32,7 @@ from etsy_listings.core.errors import INTERNAL_ERROR_MESSAGE
 from etsy_listings.core.listing_artifacts import remove_listing
 from etsy_listings.core.market import snapshot as market_snapshot
 from etsy_listings.core.market.block import MARKET_BEGIN
+from etsy_listings.core.market.snapshot import MarketSnapshot
 from etsy_listings.core.workspace.listing_documents import ListingDocuments
 from etsy_listings.core.workspace.sqlite import cache_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -42,6 +42,7 @@ from tests.support.ai_runs import (
     QUERIES,
     TODAY,
     ChainProvider,
+    Task,
     seed_prompts,
     seeded_market,
     wait_for,
@@ -53,557 +54,515 @@ from tests.support.cli_host import ScriptedCliHost
 from tests.support.t3 import T3_PATH, THREAD, t3_waited
 
 SELLER_BRIEF = "The seller's own words about the sunset design."
+NOT_STARTED = "Not started"
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 0.0
+class BlockingSearch(FakeEtsyMarketClient):
+    """A market whose searches wait for the latest run's cancel event."""
 
-    def __call__(self) -> float:
-        return self.now
+    def __init__(self, registry: AiRunRegistry) -> None:
+        super().__init__()
+        self.registry = registry
+        self.searching = threading.Event()
+
+    def search_active(self, query: str, *, limit: int = 25):
+        self.searching.set()
+        self.registry.latest(LISTING).cancel_event.wait(10)
+        return super().search_active(query, limit=limit)
 
 
 class Chain:
     """A runner over the fixture workspace, and what it was given."""
 
-    def __init__(
-        self,
-        root: Path,
-        provider: ChainProvider,
-        market: FakeEtsyMarketClient | None,
-    ) -> None:
+    def __init__(self, root: Path) -> None:
+        self.root = root
         self.workspace = Workspace.discover(root_override=root)
+        self.settings = self.workspace.settings_file()
         self.registry = AiRunRegistry()
         self.documents = ListingDocuments(self.workspace)
-        self.provider = provider
-        self.market = market
-        self.clock = Clock()
+        self.provider = ChainProvider()
+        self.market: FakeEtsyMarketClient | None = seeded_market()
+        self.seconds = 0.0
         self.proposals = ProposalStore(self.workspace)
         self.runner = AiRunner(
             workspace=self.workspace,
             registry=self.registry,
-            providers=lambda _workspace, _ai: [provider],
-            market_client=lambda _workspace: market,
+            providers=lambda _workspace, _ai: [self.provider],
+            market_client=lambda _workspace: self.market,
             proposals=self.proposals,
             now=lambda: TODAY,
-            monotonic=self.clock,
+            monotonic=lambda: self.seconds,
             watch_interval=0.01,
         )
 
-    def start(self, *, draft_brief: bool) -> AiRun:
-        run = self.registry.create(LISTING, draft_brief=draft_brief)
+    def start(self, *, draft_brief: bool = False, origin: RunOrigin = "manual") -> AiRun:
+        run = self.registry.create(LISTING, draft_brief=draft_brief, origin=origin)
         assert isinstance(run, AiRun)
         self.runner.start(run)
         return run
 
-    def run(self, *, draft_brief: bool) -> AiRun:
-        return wait_until_finished(self.start(draft_brief=draft_brief))
+    def run(self, *, draft_brief: bool = False, origin: RunOrigin = "manual") -> AiRun:
+        return wait_until_finished(self.start(draft_brief=draft_brief, origin=origin))
+
+    def held(self, step: Task, *, draft_brief: bool = False) -> AiRun:
+        """A run whose ``step`` call has begun and waits at its gate."""
+        self.provider.gate(step)
+        run = self.start(draft_brief=draft_brief)
+        wait_for(self.provider.started[step].is_set)
+        return run
+
+    def edit(self, **changes: object) -> None:
+        edit_listing(self.root, **changes)
+
+    def limits(self, *, step: int, run: int) -> None:
+        self.settings.write_text(
+            f"ai:\n  providers: [{{name: codex}}]\n"
+            f"  step_limit_minutes: {step}\n  run_limit_minutes: {run}\n",
+            encoding="utf-8",
+        )
+
+    def break_search(self) -> None:
+        assert self.market is not None
+        self.market.fail("search_active", server_error(503), times=12)
+        with cache_db(self.workspace).write() as conn:
+            conn.execute("DELETE FROM derived WHERE key LIKE 'search:%'")
 
     def saved_brief(self) -> str:
         return self.workspace.load_listing(LISTING).brief
 
+    def snapshot(self) -> MarketSnapshot | None:
+        return market_snapshot.load(self.workspace, LISTING)
+
+    def proposal(self) -> ProposalRecord | None:
+        return self.proposals.load(LISTING)
+
 
 @pytest.fixture
-def provider() -> ChainProvider:
-    return ChainProvider()
-
-
-@pytest.fixture
-def chain(workspace_root: Path, provider: ChainProvider) -> Iterator[Chain]:
+def chain(workspace_root: Path) -> Iterator[Chain]:
     seed_prompts(workspace_root)
-    chain = Chain(workspace_root, provider, seeded_market())
+    chain = Chain(workspace_root)
     yield chain
     chain.runner.shutdown()
 
 
-def _history(run: AiRun, step: StepId) -> list[str]:
-    return [e.state for e in run.events if isinstance(e, AiStepEvent) and e.id == step]
+def _histories(run: AiRun) -> list[list[str]]:
+    steps = [event for event in run.events if isinstance(event, AiStepEvent)]
+    return [[event.state for event in steps if event.id == step] for step in STEP_IDS]
 
 
 def _types(run: AiRun) -> list[str]:
     return [event.type for event in run.events]
 
 
-def _detail(run: AiRun, step: StepId) -> str | None:
-    return next(s.detail for s in run.steps if s.id == step)
+def _event(run: AiRun, type_: str) -> dict:
+    return next(event for event in run.events if event.type == type_).model_dump()
 
 
-def _state(run: AiRun) -> dict[str, str]:
-    return {s.id: s.state for s in run.steps}
+def _message(run: AiRun) -> str:
+    return run.events[-1].model_dump()["message"]
 
 
-def _becomes(run: AiRun, predicate: Callable[[], bool], *, timeout: float) -> bool:
+def _details(run: AiRun) -> list[str | None]:
+    return [step.detail for step in run.steps]
+
+
+def _states(run: AiRun) -> list[str]:
+    return [step.state for step in run.steps]
+
+
+def _stays(run: AiRun, predicate: Callable[[], bool], *, seconds: float) -> bool:
     with run.condition:
-        return run.condition.wait_for(predicate, timeout=timeout)
+        return not run.condition.wait_for(lambda: not predicate(), timeout=seconds)
 
 
 # ---------------------------------------------------------------- scenarios
 
 
 def test_the_auto_chain_drafts_the_brief_then_researches_then_proposes(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, brief="")
+    chain.edit(brief="")
 
     run = chain.run(draft_brief=True)
 
-    assert _history(run, "brief") == ["pending", "active", "done"]
-    assert _history(run, "market") == ["pending", "active", "active", "done"]
-    assert _history(run, "seo") == ["pending", "active", "done"]
-    assert _types(run)[:3] == ["step", "step", "step"]
-    assert [t for t in _types(run) if t != "step"] == [
-        "brief",
-        "queries",
-        "market",
-        "proposal",
-        "phase",
-    ]
     assert run.phase == "done"
-    assert chain.provider.calls == ["brief", "queries", "seo"]
-    assert chain.saved_brief() == DRAFTED_BRIEF
-    assert _detail(run, "brief") == "Drafted from take-a-hike.png"
-    assert _detail(run, "market") == "3 listings scored, from 3 found"
-    assert _detail(run, "seo") == "3 titles, 20 tags, 3 leads to review"
-
-
-def test_the_events_carry_the_brief_queries_snapshot_and_proposal(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, brief="")
-
-    run = chain.run(draft_brief=True)
-
-    by_type = {event.type: event for event in run.events}
-    brief = by_type["brief"]
-    assert brief.model_dump(include={"text", "written"}) == {"text": DRAFTED_BRIEF, "written": True}
-    assert by_type["queries"].model_dump()["queries"] == list(QUERIES)
-    market = by_type["market"].model_dump()["snapshot"]
-    assert market["scored"] == 3
-    assert market["searched_at"] == TODAY
-    saved = market_snapshot.load(chain.workspace, LISTING)
-    assert saved is not None
-    assert saved.model_dump() == market
-    proposal = by_type["proposal"].model_dump()
+    assert _histories(run) == [
+        ["pending", "active", "done"],
+        ["pending", "active", "active", "done"],
+        ["pending", "active", "done"],
+    ]
+    assert _details(run) == [
+        "Drafted from take-a-hike.png",
+        "3 listings scored, from 3 found",
+        "3 titles, 20 tags, 3 leads to review",
+    ]
+    assert _types(run)[:3] == ["step", "step", "step"]
+    announced = [type_ for type_ in _types(run) if type_ != "step"]
+    assert announced == ["brief", "queries", "market", "proposal", "phase"]
+    brief, market, proposal = (_event(run, type_) for type_ in ("brief", "market", "proposal"))
+    assert (brief["text"], brief["written"]) == (DRAFTED_BRIEF, True)
+    assert _event(run, "queries")["queries"] == list(QUERIES)
+    assert (market["snapshot"]["scored"], market["snapshot"]["searched_at"]) == (3, TODAY)
     assert proposal["proposal"]["titles"][0] == "Retro Sunset Hike Tee"
     assert proposal["snapshot"]["brief"] == DRAFTED_BRIEF
+    assert chain.saved_brief() == DRAFTED_BRIEF
+    assert chain.snapshot().model_dump() == market["snapshot"]
+
+    assert chain.provider.calls == ["brief", "queries", "seo"]
+    queries, seo = chain.provider.task("queries"), chain.provider.task("seo")
+    assert DRAFTED_BRIEF in queries.prompt_text
+    assert "Unisex Garment-Dyed T-shirt" in queries.prompt_text
+    assert MARKET_BEGIN in seo.prompt_text
+    assert "Retro Sunset Hiking Shirt Tee" in seo.prompt_text
+
+
+@pytest.mark.parametrize("draft_brief", [False, True], ids=["the button", "the auto chain"])
+def test_a_brief_the_seller_wrote_is_kept_and_its_step_skipped(
+    chain: Chain, *, draft_brief: bool
+) -> None:
+    written = chain.saved_brief()
+
+    run = chain.run(draft_brief=draft_brief)
+
+    assert run.phase == "done"
+    assert _histories(run) == [
+        ["skipped"],
+        ["pending", "active", "active", "done"],
+        ["pending", "active", "done"],
+    ]
+    assert _details(run)[0] == "You wrote the brief, so it was kept"
+    assert chain.provider.calls == ["queries", "seo"]
+    assert chain.saved_brief() == written
 
 
 def test_a_finished_run_caches_the_proposal_it_announced(chain: Chain) -> None:
     """ADR-0049: the record is written before the event, for every run, so the
     proposal outlives the run, the registry and the server."""
-    run = chain.run(draft_brief=False)
+    announced = _event(chain.run(), "proposal")
 
-    announced = next(e for e in run.events if e.type == "proposal").model_dump()
-    cached = chain.proposals.load(LISTING)
-    assert cached is not None
+    cached = chain.proposal()
     assert cached.origin == "manual"
-    assert cached.generated_at == announced["generated_at"]
-    assert cached.proposal.model_dump() == announced["proposal"]
-    assert cached.snapshot.model_dump() == announced["snapshot"]
-    assert cached.resolution.model_dump() == announced["resolution"]
+    for part in ("generated_at", "proposal", "snapshot", "resolution"):
+        assert cached.model_dump()[part] == announced[part]
     assert announced["stale"] == {"is_stale": False, "reasons": []}
 
 
-def test_a_failed_proposal_keeps_the_last_cached_one(workspace_root: Path) -> None:
-    seed_prompts(workspace_root)
-    chain = Chain(workspace_root, ChainProvider(), seeded_market())
-    first = chain.run(draft_brief=False)
-    assert first.phase == "done"
-    kept = chain.proposals.load(LISTING)
-    chain.provider.failures["seo"] = SeoTryAgainError("codex: still malformed")
+def test_the_representative_design_is_sent_whatever_the_key_order(chain: Chain) -> None:
+    """The one image is the representative artwork -- ``on-light`` before
+    ``on-dark`` -- never whichever key a file happens to list first (ADR-0053)."""
+    (chain.root / "designs" / "alternate.png").write_bytes(b"alternate")
+    primary, secondary = "designs/take-a-hike.png", "designs/alternate.png"
 
-    second = chain.run(draft_brief=False)
+    chain.edit(design={"on-dark": secondary, "on-light": primary})
+    chain.run()
+    chain.edit(design={"on-light": primary, "on-dark": secondary, "moss": secondary})
+    chain.run()
 
-    assert second.phase == "failed"
-    assert chain.proposals.load(LISTING) == kept
+    assert chain.provider.calls == ["queries", "seo"] * 2
+    assert {task.design_image.name for task in chain.provider.tasks} == {"take-a-hike.png"}
+
+
+def test_no_comparable_listings_is_a_warning_and_the_proposal_goes_ahead(chain: Chain) -> None:
+    chain.market = seeded_market(comparable=False)
+
+    run = chain.run()
+
+    assert run.phase == "done"
+    assert _histories(run)[1:] == [
+        ["pending", "active", "active", "warning"],
+        ["pending", "active", "done"],
+    ]
+    assert _details(run)[1] == "No comparable listings found, even with filters relaxed"
+    writing = [e for e in run.events if isinstance(e, AiStepEvent) and e.state == "active"][-1]
+    assert writing.detail == "Writing from the design and brief alone"
+    assert MARKET_BEGIN not in chain.provider.task("seo").prompt_text
+    assert chain.snapshot().empty is True
+
+
+# ----------------------------------------------------------------- failures
+
+
+def _fails(step: Task, error: Exception) -> Callable[[Chain], None]:
+    return lambda chain: chain.provider.failures.update({step: error})
+
+
+def _no_etsy_key(chain: Chain) -> None:
+    chain.market = None
+
+
+@pytest.mark.parametrize(
+    ("break_step", "failed", "message", "calls"),
+    [
+        (_fails("brief", SeoTryAgainError("codex: no brief")), "brief", "codex: no brief", 1),
+        (
+            _fails("queries", SeoTryAgainError("codex: malformed queries")),
+            "market",
+            "codex: malformed queries",
+            2,
+        ),
+        (Chain.break_search, "market", "Etsy market search failed: ", 2),
+        (_no_etsy_key, "market", "Etsy market search failed: no Etsy API key is configured; ", 2),
+        (
+            _fails("seo", SeoTryAgainError("codex: still malformed")),
+            "seo",
+            "codex: still malformed",
+            3,
+        ),
+        (_fails("seo", KeyError("internal detail")), "seo", INTERNAL_ERROR_MESSAGE, 3),
+    ],
+    ids=["brief", "queries", "search", "no Etsy key", "proposal", "defect"],
+)
+def test_a_failed_step_fails_the_run_and_nothing_after_it_starts(
+    chain: Chain,
+    break_step: Callable[[Chain], None],
+    failed: StepId,
+    message: str,
+    calls: int,
+) -> None:
+    chain.edit(brief="")
+    break_step(chain)
+
+    run = chain.run(draft_brief=True)
+
+    at = STEP_IDS.index(failed)
+    after = len(STEP_IDS) - at - 1
+    assert run.phase == "failed"
+    assert _states(run) == ["done"] * at + ["failed"] + ["pending"] * after
+    assert _histories(run)[at][:2] == ["pending", "active"]
+    assert _message(run).startswith(message)
+    assert _details(run)[at:] == [_message(run)] + [NOT_STARTED] * after
+    assert chain.provider.calls == ["brief", "queries", "seo"][:calls]
+    if "Etsy market search" not in message and failed != "seo":
+        assert chain.market.calls == [], "nothing is searched without the three queries"
+    assert ("market" in _types(run)) is (failed == "seo")
+    assert "proposal" not in _types(run)
+    assert chain.saved_brief() == ("" if failed == "brief" else DRAFTED_BRIEF)
+
+
+@pytest.mark.parametrize(
+    "break_step", [Chain.break_search, _fails("seo", SeoTryAgainError("codex: still malformed"))]
+)
+def test_a_failed_run_keeps_what_the_last_one_saved(
+    chain: Chain, break_step: Callable[[Chain], None]
+) -> None:
+    assert chain.run().phase == "done"
+    kept = chain.snapshot(), chain.proposal()
+    assert None not in kept
+    break_step(chain)
+
+    assert chain.run().phase == "failed"
+
+    assert (chain.snapshot(), chain.proposal()) == kept
+
+
+def _breaks_in_capture(workspace: object, settings: object) -> list[ChainProvider]:
+    raise RuntimeError("factory broke")
+
+
+@pytest.mark.parametrize(
+    ("spoil", "words"),
+    [
+        (
+            lambda chain: chain.settings.write_text(
+                "ai:\n  step_limit_minutes: 10\n  run_limit_minutes: 20\n", encoding="utf-8"
+            ),
+            ("settings.yaml", "ai.run_limit_minutes"),
+        ),
+        (
+            lambda chain: chain.settings.write_text(
+                "market_seo: {weights: {reviews: 0, favourites_per_day: 0, search_rank: 0, "
+                "views_per_day: 0, shop_sales: 0, shop_rating: 0}}\n",
+                encoding="utf-8",
+            ),
+            ("at least one market_seo weight must be above zero",),
+        ),
+        (
+            lambda chain: chain.edit(design={"default": "../outside-artwork.png"}),
+            ("../outside-artwork.png",),
+        ),
+        (
+            lambda chain: setattr(chain.runner, "providers", _breaks_in_capture),
+            (INTERNAL_ERROR_MESSAGE,),
+        ),
+    ],
+    ids=["limits that clash", "weights all zero", "design outside", "no providers"],
+)
+def test_a_run_that_cannot_start_ends_with_the_reason_and_calls_no_provider(
+    chain: Chain, spoil: Callable[[Chain], None], words: tuple[str, ...]
+) -> None:
+    """A run captures its limits and weights from ``settings.yaml`` at start (ADR-0057)."""
+    spoil(chain)
+
+    run = chain.run()
+
+    assert run.phase == "failed"
+    assert [word for word in words if word not in _message(run)] == []
+    assert chain.provider.calls == []
+
+
+# ------------------------------------------------- edits while a run is going
 
 
 def test_a_listing_deleted_while_its_proposal_is_written_caches_nothing(chain: Chain) -> None:
     chain.provider.during["seo"] = lambda: remove_listing(chain.workspace, LISTING)
 
-    wait_until_finished(chain.start(draft_brief=False))
+    chain.run()
 
-    assert chain.proposals.load(LISTING) is None
-    assert not chain.workspace.proposal_file(LISTING).exists()
+    assert chain.proposal() is None
 
 
 def test_a_stop_while_the_proposal_waits_for_the_lock_caches_nothing(chain: Chain) -> None:
     """A delete stops the run, then takes the listing's lock to clean up.
     A proposal that was already queued on that lock must not land
     after the cleanup."""
-    gate = chain.provider.gate("seo")
-    run = chain.start(draft_brief=False)
-    wait_for(chain.provider.started["seo"].is_set)
+    run = chain.held("seo")
 
     with chain.documents.lock(LISTING):
-        gate.set()
-        wait_for(lambda: chain.provider.count("seo") == 1)
+        chain.provider.gates["seo"].set()
         threading.Event().wait(0.2)  # the chain reaches the lock and waits
         run.request_stop("cancelled")
     wait_until_finished(run)
 
     assert run.phase == "cancelled"
-    assert chain.proposals.load(LISTING) is None
+    assert chain.proposal() is None
 
 
-def test_extraction_and_the_proposal_see_the_drafted_brief_and_the_market(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, brief="")
+def test_an_edit_during_generation_is_judged_against_the_prepared_inputs(chain: Chain) -> None:
+    original = chain.saved_brief()
+    chain.provider.during["seo"] = lambda: chain.edit(brief=SELLER_BRIEF)
 
-    chain.run(draft_brief=True)
+    run = chain.run()
 
-    queries_prompt = chain.provider.task("queries").prompt_text
-    assert DRAFTED_BRIEF in queries_prompt
-    assert "Unisex Garment-Dyed T-shirt" in queries_prompt
-    seo_prompt = chain.provider.task("seo").prompt_text
-    assert MARKET_BEGIN in seo_prompt
-    assert "Retro Sunset Hiking Shirt Tee" in seo_prompt
-    assert chain.provider.task("seo").design_image.name == "take-a-hike.png"
-
-
-def test_the_representative_design_is_sent_whatever_the_key_order(chain: Chain) -> None:
-    """The one image is the representative artwork -- ``on-light`` before
-    ``on-dark`` -- never whichever key a file happens to list first (ADR-0053)."""
-    root = chain.workspace.root
-    (root / "designs" / "alternate.png").write_bytes(b"alternate")
-    primary, secondary = "designs/take-a-hike.png", "designs/alternate.png"
-
-    edit_listing(root, design={"on-dark": secondary, "on-light": primary})
-    chain.run(draft_brief=False)
-    edit_listing(root, design={"on-light": primary, "on-dark": secondary, "moss": secondary})
-    chain.run(draft_brief=False)
-
-    images = [
-        t.design_image
-        for t, k in zip(chain.provider.tasks, chain.provider.calls, strict=True)
-        if k == "seo"
-    ]
-    assert [image.name for image in images] == ["take-a-hike.png", "take-a-hike.png"]
-
-
-def test_the_ai_mode_button_skips_the_brief(chain: Chain) -> None:
-    run = chain.run(draft_brief=False)
-
-    assert _history(run, "brief") == ["skipped"]
-    assert _detail(run, "brief") == "You wrote the brief, so it was kept"
-    assert _history(run, "market") == ["pending", "active", "active", "done"]
-    assert _history(run, "seo") == ["pending", "active", "done"]
-    assert "brief" not in chain.provider.calls
     assert run.phase == "done"
-
-
-def test_the_auto_chain_skips_a_brief_the_seller_wrote_before_it_fired(chain: Chain) -> None:
-    run = chain.run(draft_brief=True)
-
-    assert _history(run, "brief") == ["skipped"]
-    assert chain.provider.calls == ["queries", "seo"]
-    assert "Retro 70s sunset mountain scene" in chain.saved_brief()
-
-
-def test_no_comparable_listings_is_a_warning_and_the_proposal_goes_ahead(
-    workspace_root: Path, provider: ChainProvider
-) -> None:
-    seed_prompts(workspace_root)
-    chain = Chain(workspace_root, provider, seeded_market(comparable=False))
-
-    run = chain.run(draft_brief=False)
-
-    assert _history(run, "market") == ["pending", "active", "active", "warning"]
-    assert _detail(run, "market") == "No comparable listings found, even with filters relaxed"
-    assert _history(run, "seo") == ["pending", "active", "done"]
-    seo_active = [e for e in run.events if isinstance(e, AiStepEvent) and e.state == "active"][-1]
-    assert seo_active.detail == "Writing from the design and brief alone"
-    assert MARKET_BEGIN not in provider.task("seo").prompt_text
-    saved = market_snapshot.load(chain.workspace, LISTING)
-    assert saved is not None
-    assert saved.empty is True
-    assert run.phase == "done"
-
-
-def test_a_failed_etsy_search_fails_the_run_with_the_spec_message(chain: Chain) -> None:
-    assert chain.market is not None
-    chain.market.fail("search_active", server_error(503), times=12)
-
-    run = chain.run(draft_brief=False)
-
-    assert _history(run, "market") == ["pending", "active", "active", "failed"]
-    message = _detail(run, "market")
-    assert message is not None
-    assert message.startswith("Etsy market search failed: ")
-    assert _history(run, "seo") == ["pending", "pending"]
-    assert _detail(run, "seo") == "Not started"
-    assert run.phase == "failed"
-    assert run.events[-1].model_dump()["message"] == message
-    assert "seo" not in chain.provider.calls
-    assert "market" not in _types(run)
-
-
-def test_a_failed_search_keeps_the_previous_snapshot(chain: Chain) -> None:
-    chain.run(draft_brief=False)
-    before = market_snapshot.load(chain.workspace, LISTING)
-    assert chain.market is not None
-    chain.market.fail("search_active", server_error(503), times=12)
-    with cache_db(chain.workspace).write() as conn:
-        conn.execute("DELETE FROM market_search")
-
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "failed"
-    assert market_snapshot.load(chain.workspace, LISTING) == before
-
-
-def test_a_workspace_without_an_etsy_key_fails_at_market_search(
-    workspace_root: Path, provider: ChainProvider
-) -> None:
-    seed_prompts(workspace_root)
-    chain = Chain(workspace_root, provider, None)
-
-    run = chain.run(draft_brief=False)
-
-    assert _state(run) == {"brief": "skipped", "market": "failed", "seo": "pending"}
-    detail = _detail(run, "market")
-    assert detail is not None
-    assert detail.startswith("Etsy market search failed: ")
-
-
-def test_a_failed_extraction_fails_the_run_before_any_search(
-    workspace_root: Path,
-) -> None:
-    seed_prompts(workspace_root)
-    provider = ChainProvider(failures={"queries": SeoTryAgainError("codex: malformed queries")})
-    chain = Chain(workspace_root, provider, seeded_market())
-
-    run = chain.run(draft_brief=False)
-
-    assert _state(run) == {"brief": "skipped", "market": "failed", "seo": "pending"}
-    assert _detail(run, "market") == "codex: malformed queries"
-    assert _detail(run, "seo") == "Not started"
-    assert chain.market is not None
-    assert chain.market.calls == []
-    assert run.phase == "failed"
-
-
-def test_a_failed_brief_fails_the_run_and_nothing_else_starts(workspace_root: Path) -> None:
-    seed_prompts(workspace_root)
-    edit_listing(workspace_root, brief="")
-    provider = ChainProvider(failures={"brief": SeoTryAgainError("codex: no brief")})
-    chain = Chain(workspace_root, provider, seeded_market())
-
-    run = chain.run(draft_brief=True)
-
-    assert _history(run, "brief") == ["pending", "active", "failed"]
-    assert _detail(run, "brief") == "codex: no brief"
-    assert _state(run) == {"brief": "failed", "market": "pending", "seo": "pending"}
-    assert _detail(run, "market") == "Not started"
-    assert run.phase == "failed"
-    assert chain.saved_brief() == ""
-
-
-def test_a_failed_proposal_fails_the_seo_node(workspace_root: Path) -> None:
-    seed_prompts(workspace_root)
-    provider = ChainProvider(failures={"seo": SeoTryAgainError("codex: still malformed")})
-    chain = Chain(workspace_root, provider, seeded_market())
-
-    run = chain.run(draft_brief=False)
-
-    assert _state(run) == {"brief": "skipped", "market": "done", "seo": "failed"}
-    assert run.events[-1].model_dump()["message"] == "codex: still malformed"
-    assert "proposal" not in _types(run)
-
-
-def test_a_defect_fails_the_run_with_the_generic_message(workspace_root: Path) -> None:
-    seed_prompts(workspace_root)
-    provider = ChainProvider(failures={"seo": KeyError("internal detail")})
-    chain = Chain(workspace_root, provider, seeded_market())
-
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "failed"
-    assert run.events[-1].model_dump()["message"] == INTERNAL_ERROR_MESSAGE
-    assert _detail(run, "seo") == INTERNAL_ERROR_MESSAGE
-
-
-# --------------------------------------------------------------- brief write
+    announced = _event(run, "proposal")
+    assert announced["snapshot"]["brief"] == original
+    assert announced["stale"] == {"is_stale": True, "reasons": ["brief edited since"]}
+    assert json.dumps(original) in chain.provider.task("seo").prompt_text
+    assert chain.proposal().snapshot.brief == original
 
 
 def test_a_brief_filled_in_mid_draft_is_kept_and_not_overwritten(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, brief="")
-    chain.provider.during["brief"] = lambda: edit_listing(chain.workspace.root, brief=SELLER_BRIEF)
+    chain.edit(brief="")
+    chain.provider.during["brief"] = lambda: chain.edit(brief=SELLER_BRIEF)
 
     run = chain.run(draft_brief=True)
 
-    brief = next(e for e in run.events if e.type == "brief")
-    assert brief.model_dump(include={"text", "written"}) == {
-        "text": DRAFTED_BRIEF,
-        "written": False,
-    }
+    brief = _event(run, "brief")
+    assert (brief["text"], brief["written"]) == (DRAFTED_BRIEF, False)
     assert chain.saved_brief() == SELLER_BRIEF
-    assert _history(run, "brief") == ["pending", "active", "done"]
+    assert _histories(run)[0] == ["pending", "active", "done"]
     assert SELLER_BRIEF in chain.provider.task("queries").prompt_text
 
 
 def test_the_brief_write_waits_for_a_patch_holding_the_lock(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, brief="")
-    lock = chain.documents.lock(LISTING)
-    lock.__enter__()
-    try:
+    chain.edit(brief="")
+
+    with chain.documents.lock(LISTING):
         run = chain.start(draft_brief=True)
         wait_for(chain.provider.started["brief"].is_set)
-        assert not _becomes(run, lambda: "brief" in _types(run), timeout=0.3)
+        assert _stays(run, lambda: "brief" not in _types(run), seconds=0.3)
         # The PATCH that held the lock writes the seller's brief.
-        edit_listing(chain.workspace.root, brief=SELLER_BRIEF)
-    finally:
-        lock.__exit__(None, None, None)
+        chain.edit(brief=SELLER_BRIEF)
 
     wait_until_finished(run)
-    brief = next(e for e in run.events if e.type == "brief")
-    assert brief.model_dump()["written"] is False
+    assert _event(run, "brief")["written"] is False
     assert chain.saved_brief() == SELLER_BRIEF
 
 
-def _listings_tree(root: Path) -> dict[str, str]:
-    return {
-        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted((root / "listings").rglob("*"))
-        if path.is_file()
-    }
+def _listings_tree(root: Path) -> dict[str, bytes]:
+    files = (path for path in (root / "listings").rglob("*") if path.is_file())
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in files}
 
 
 def test_the_brief_is_the_only_write_under_listings(chain: Chain) -> None:
-    root = chain.workspace.root
-    before_run = _listings_tree(root)
+    before = _listings_tree(chain.root)
+    chain.run()
+    assert _listings_tree(chain.root) == before
 
-    chain.run(draft_brief=False)
-    assert _listings_tree(root) == before_run
-
-    edit_listing(root, brief="")
-    listing_file = root / "listings" / LISTING / "listing.yaml"
-    document_before = yaml.safe_load(listing_file.read_text(encoding="utf-8"))
-    before_draft = _listings_tree(root)
-
+    chain.edit(brief="")
+    before = _listings_tree(chain.root)
     chain.run(draft_brief=True)
 
-    after = _listings_tree(root)
-    changed = {path for path in after if after[path] != before_draft.get(path)}
-    assert changed == {f"listings/{LISTING}/listing.yaml"}
-    document_after = yaml.safe_load(listing_file.read_text(encoding="utf-8"))
-    assert document_after == {**document_before, "brief": DRAFTED_BRIEF}
+    after = _listings_tree(chain.root)
+    listing = f"listings/{LISTING}/listing.yaml"
+    assert {path for path in before | after if before.get(path) != after.get(path)} == {listing}
+    drafted = {**yaml.safe_load(before[listing]), "brief": DRAFTED_BRIEF}
+    assert yaml.safe_load(after[listing]) == drafted
 
 
-# -------------------------------------------------------------- cancellation
+# ------------------------------------------------- cancellation and shutdown
 
 
-class BlockingSearch(FakeEtsyMarketClient):
-    """A market whose searches wait for the run's cancel event."""
-
-    def __init__(self, cancel: threading.Event) -> None:
-        super().__init__()
-        self.cancel = cancel
-        self.searching = threading.Event()
-
-    def search_active(self, query: str, *, limit: int = 25):
-        self.searching.set()
-        self.cancel.wait(10)
-        return super().search_active(query, limit=limit)
-
-
-@pytest.mark.parametrize("step", ["brief", "queries", "seo"])
-def test_cancelling_during_a_provider_call_kills_it_and_emits_no_proposal(
-    chain: Chain, step: str
+@pytest.mark.parametrize(
+    ("step", "states", "brief"),
+    [
+        ("brief", ["pending", "pending", "pending"], ""),
+        ("queries", ["done", "pending", "pending"], DRAFTED_BRIEF),
+        ("search", ["done", "pending", "pending"], DRAFTED_BRIEF),
+        ("seo", ["done", "done", "pending"], DRAFTED_BRIEF),
+    ],
+)
+def test_cancelling_kills_the_step_in_flight_and_starts_nothing_more(
+    chain: Chain, step: str, states: list[str], brief: str
 ) -> None:
-    edit_listing(chain.workspace.root, brief="")
-    chain.provider.gate(step)  # type: ignore[arg-type]
-    run = chain.start(draft_brief=True)
-    wait_for(chain.provider.started[step].is_set)  # type: ignore[index]
+    chain.edit(brief="")
+    if step == "search":
+        chain.market = BlockingSearch(chain.registry)
+        run = chain.start(draft_brief=True)
+        wait_for(chain.market.searching.is_set)
+    else:
+        run = chain.held(step, draft_brief=True)
 
     assert run.request_stop("cancelled")
     wait_until_finished(run)
 
-    assert chain.provider.cancelled == [step]
     assert run.phase == "cancelled"
+    assert chain.provider.cancelled == ([] if step == "search" else [step])
+    assert _states(run) == states
+    stopped = states.index("pending")
+    assert _details(run)[stopped:] == [CANCELLED] + [NOT_STARTED] * (2 - stopped)
     assert "proposal" not in _types(run)
-    assert run.active_step is None
-    written = chain.saved_brief()
-    assert written == ("" if step == "brief" else DRAFTED_BRIEF)
-    has_snapshot = market_snapshot.load(chain.workspace, LISTING) is not None
-    assert has_snapshot is (step == "seo")
+    assert ("seo" in chain.provider.calls) is (step == "seo")
+    assert chain.saved_brief() == brief
+    assert (chain.snapshot() is not None) is (step == "seo")
 
 
-def test_cancelling_during_market_search_stops_research(
-    workspace_root: Path, provider: ChainProvider
-) -> None:
-    seed_prompts(workspace_root)
-    chain = Chain(workspace_root, provider, None)
-    registry_run = chain.registry.create(LISTING, draft_brief=False)
-    assert isinstance(registry_run, AiRun)
-    market = BlockingSearch(registry_run.cancel_event)
-    chain.runner.market_client = lambda _workspace: market
-    chain.runner.start(registry_run)
-    wait_for(market.searching.is_set)
+def test_each_run_has_its_own_daemon_thread_and_shutdown_cancels_it(chain: Chain) -> None:
+    run = chain.held("queries")
+    threads = [t for t in threading.enumerate() if t.name.startswith("ai-run-")]
+    assert threads
+    assert all(thread.daemon for thread in threads)
 
-    registry_run.request_stop("cancelled")
-    run = wait_until_finished(registry_run)
+    chain.runner.shutdown()
 
-    assert run.phase == "cancelled"
-    assert _state(run) == {"brief": "skipped", "market": "pending", "seo": "pending"}
-    assert _detail(run, "market") == CANCELLED
-    assert market_snapshot.load(chain.workspace, LISTING) is None
-    assert "seo" not in provider.calls
+    assert (run.phase, run.stop_reason) == ("cancelled", "shutdown")
+    assert not any(t.is_alive() for t in threads)
 
 
-# ------------------------------------------------------------------ watchdog
+# ------------------------------------------------- captured limits (ADR-0057)
 
 
-def test_the_watchdog_fails_a_run_that_outlives_twenty_minutes(chain: Chain) -> None:
-    chain.provider.gate("seo")
-    run = chain.start(draft_brief=False)
-    wait_for(chain.provider.started["seo"].is_set)
+@pytest.mark.parametrize("minutes", [20, 7], ids=["the default limit", "the seller's limit"])
+def test_the_watchdog_stops_a_run_at_its_limit_and_says_so(chain: Chain, minutes: int) -> None:
+    if minutes == 7:
+        chain.limits(step=2, run=7)
+    run = chain.held("seo")
 
-    chain.clock.now = 20 * 60 - 1
-    assert not _becomes(run, lambda: run.finished, timeout=0.1)
-    chain.clock.now = 20 * 60
+    chain.seconds = minutes * 60 - 1
+    assert _stays(run, lambda: not run.finished, seconds=0.1)
+    chain.seconds = minutes * 60
     wait_until_finished(run)
 
-    message = timeout_message(20)
     assert run.phase == "failed"
-    assert run.events[-1].model_dump()["message"] == message
-    assert _state(run) == {"brief": "skipped", "market": "done", "seo": "failed"}
-    assert _detail(run, "seo") == message
+    assert _states(run) == ["skipped", "done", "failed"]
+    assert _message(run) == _details(run)[2] == timeout_message(minutes)
     assert chain.provider.cancelled == ["seo"]
 
 
-# ------------------------------------------------------ captured limits (ADR-0057)
-
-
-def _limits(chain: Chain, *, step: int, run: int) -> None:
-    chain.workspace.settings_file().write_text(
-        f"ai:\n  providers: [{{name: codex}}]\n"
-        f"  step_limit_minutes: {step}\n  run_limit_minutes: {run}\n",
-        encoding="utf-8",
-    )
-
-
-def test_the_watchdog_stops_the_run_at_its_configured_limit_and_says_so(chain: Chain) -> None:
-    _limits(chain, step=2, run=7)
-    chain.provider.gate("seo")
-    run = chain.start(draft_brief=False)
-    wait_for(chain.provider.started["seo"].is_set)
-
-    chain.clock.now = 7 * 60 - 1
-    assert not _becomes(run, lambda: run.finished, timeout=0.1)
-    chain.clock.now = 7 * 60
-    wait_until_finished(run)
-
-    message = timeout_message(7)
-    assert run.phase == "failed"
-    assert run.events[-1].model_dump()["message"] == message
-    assert _detail(run, "seo") == message
-    assert chain.provider.cancelled == ["seo"]
-
-
-def test_every_task_gets_the_configured_step_within_what_the_run_has_left(
-    chain: Chain,
-) -> None:
+def test_every_task_gets_the_configured_step_within_what_the_run_has_left(chain: Chain) -> None:
     """Brief drafting, query extraction and the proposal each start a fresh
     step, clipped to the run deadline that research also spends."""
-    _limits(chain, step=3, run=6)
-    edit_listing(chain.workspace.root, brief="")
-    chain.provider.during["queries"] = lambda: setattr(chain.clock, "now", 4 * 60)
+    chain.limits(step=3, run=6)
+    chain.edit(brief="")
+    chain.provider.during["queries"] = lambda: setattr(chain, "seconds", 4 * 60)
 
     run = chain.run(draft_brief=True)
 
@@ -612,157 +571,49 @@ def test_every_task_gets_the_configured_step_within_what_the_run_has_left(
 
 
 def test_a_task_the_run_limit_cuts_short_fails_naming_the_run_limit(chain: Chain) -> None:
-    _limits(chain, step=3, run=6)
-    chain.provider.during["queries"] = lambda: setattr(chain.clock, "now", 6 * 60)
+    chain.limits(step=3, run=6)
+    chain.provider.during["queries"] = lambda: setattr(chain, "seconds", 6 * 60)
     chain.runner.watch_interval = 60.0  # the deadline, not the watchdog, ends it here
 
-    run = chain.run(draft_brief=False)
+    run = chain.run()
     run.cancel_event.set()  # release the idle watchdog's long wait
 
     assert run.phase == "failed"
-    detail = _detail(run, "seo")
-    assert detail is not None
-    assert "6-minute run limit" in detail
+    assert "6-minute run limit" in _details(run)[2]
     assert "seo" not in chain.provider.calls
 
 
 def test_a_running_job_keeps_its_limits_and_the_next_run_reads_the_edit(chain: Chain) -> None:
-    _limits(chain, step=3, run=6)
-    chain.provider.during["queries"] = lambda: _limits(chain, step=4, run=12)
+    chain.limits(step=3, run=6)
+    chain.provider.during["queries"] = lambda: chain.limits(step=4, run=12)
 
-    first = chain.run(draft_brief=False)
-    chain.clock.now = 0.0
-    second = chain.run(draft_brief=False)
-
-    assert (first.phase, second.phase) == ("done", "done")
-    assert [r for _, r in chain.provider.remaining] == [180.0, 180.0, 240.0, 240.0]
+    assert [chain.run().phase, chain.run().phase] == ["done", "done"]
+    assert [left for _, left in chain.provider.remaining] == [180.0, 180.0, 240.0, 240.0]
 
 
-def test_an_invalid_limit_relationship_refuses_the_run_naming_the_key(chain: Chain) -> None:
-    chain.workspace.settings_file().write_text(
-        "ai:\n  step_limit_minutes: 10\n  run_limit_minutes: 20\n", encoding="utf-8"
+def test_a_settings_file_broken_mid_run_does_not_reach_its_research(chain: Chain) -> None:
+    """ADR-0057: a run keeps what it captured, market weights included, so a
+    save landing while it runs is for the next one."""
+    chain.provider.during["queries"] = lambda: chain.settings.write_text(
+        "market_seo: {weights: {nope: 1}}\n", encoding="utf-8"
     )
 
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "failed"
-    message = run.events[-1].model_dump()["message"]
-    assert "settings.yaml" in message
-    assert "ai.run_limit_minutes" in message
-    assert chain.provider.calls == []
+    assert chain.run().phase == "done"
 
 
-# ------------------------------------------------------------------ threads
-
-
-def test_each_run_has_its_own_daemon_thread_and_shutdown_cancels_it(chain: Chain) -> None:
-    chain.provider.gate("queries")
-    run = chain.start(draft_brief=False)
-    wait_for(chain.provider.started["queries"].is_set)
-    threads = [t for t in threading.enumerate() if t.name.startswith("ai-run-")]
-    assert threads
-    assert all(thread.daemon for thread in threads)
-
-    chain.runner.shutdown()
-
-    assert run.phase == "cancelled"
-    assert run.stop_reason == "shutdown"
-    assert not any(t.is_alive() for t in threads)
-
-
-# ------------------------------------------------------------ workspace facts
-
-
-def test_listings_from_the_sellers_own_shop_are_marked(chain: Chain) -> None:
-    set_etsy_shop_id(chain.workspace.root, 1002)
-    chain.workspace = Workspace.discover(root_override=chain.workspace.root)
-    chain.runner.workspace = chain.workspace
-
-    chain.run(draft_brief=False)
-
-    saved = market_snapshot.load(chain.workspace, LISTING)
-    assert saved is not None
-    assert {listing.listing_id for listing in saved.listings if listing.own_shop} == {2}
-
-
-def test_an_unloadable_settings_yaml_fails_the_run_before_any_provider_call(
-    chain: Chain,
-) -> None:
-    """The run captures its limits from ``settings.yaml`` at start (ADR-0057),
-    so a file that does not load refuses the run there, naming the key."""
-    settings = chain.workspace.settings_file()
-    settings.write_text(
-        "market_seo:\n  weights:\n"
-        + "".join(
-            f"    {metric}: 0\n"
-            for metric in (
-                "reviews",
-                "favourites_per_day",
-                "search_rank",
-                "views_per_day",
-                "shop_sales",
-                "shop_rating",
-            )
-        ),
-        encoding="utf-8",
-    )
-
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "failed"
-    assert (
-        "at least one market_seo weight must be above zero"
-        in (run.events[-1].model_dump()["message"])
-    )
-    assert chain.provider.calls == []
-
-
-def test_an_invalid_design_ref_fails_with_the_sellers_actionable_reason(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, design={"default": "../outside-artwork.png"})
-
-    run = wait_until_finished(chain.start(draft_brief=False))
-
-    assert run.phase == "failed"
-    message = run.events[-1].model_dump()["message"]
-    assert "../outside-artwork.png" in message
-    assert message != INTERNAL_ERROR_MESSAGE
-
-
-def test_an_edit_during_generation_is_judged_against_the_prepared_inputs(chain: Chain) -> None:
-    original = chain.saved_brief()
-    chain.provider.during["seo"] = lambda: edit_listing(chain.workspace.root, brief=SELLER_BRIEF)
-
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "done"
-    announced = next(e for e in run.events if e.type == "proposal").model_dump()
-    assert announced["snapshot"]["brief"] == original
-    assert announced["stale"] == {"is_stale": True, "reasons": ["brief edited since"]}
-    assert json.dumps(original) in chain.provider.task("seo").prompt_text
-    cached = chain.proposals.load(LISTING)
-    assert cached is not None
-    assert cached.snapshot.brief == original
-
-
-def test_limits_and_providers_are_captured_from_one_read_of_settings_yaml(
+def test_limits_and_providers_are_captured_once_from_one_read_before_the_thread_starts(
     chain: Chain, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-0057: "capture limits and provider configuration together". A save
     landing during capture must not pair one revision's limits with
     another's providers."""
-    settings = chain.workspace.settings_file()
-    settings.write_text(
-        "ai:\n  providers: [{name: codex}]\n  step_limit_minutes: 2\n  run_limit_minutes: 7\n",
-        encoding="utf-8",
-    )
+    chain.limits(step=2, run=7)
     load = chain.workspace.capture_settings
-    loads: list[object] = []
 
     def load_then_save():
         loaded = load()
-        loads.append(loaded)
         # The seller's next save lands right after this read.
-        settings.write_text(
+        chain.settings.write_text(
             "ai:\n  providers: [{name: claude}, {name: grok}]\n"
             "  step_limit_minutes: 3\n  run_limit_minutes: 9\n",
             encoding="utf-8",
@@ -770,56 +621,30 @@ def test_limits_and_providers_are_captured_from_one_read_of_settings_yaml(
         return loaded
 
     monkeypatch.setattr(chain.workspace, "capture_settings", load_then_save)
-    adapters = []
+    captured = []
 
     def factory(workspace, settings):
         built = t3_providers(workspace, settings)
-        adapters.append([p.entry.name for p in built if isinstance(p, T3Provider)])
+        names = [provider.entry.name for provider in built if isinstance(provider, T3Provider)]
+        captured.append((threading.current_thread(), names))
         return [chain.provider]
 
     chain.runner.providers = factory
+    chain.edit(brief="")
 
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "done"
-    assert adapters == [["codex"]]
-    assert chain.provider.remaining[0] == ("queries", 120.0)
-
-
-def test_a_settings_file_broken_mid_run_does_not_reach_its_research(chain: Chain) -> None:
-    """ADR-0057: a run keeps what it captured, market weights included, so a
-    save landing while it runs is for the next one."""
-    chain.provider.during["queries"] = lambda: chain.workspace.settings_file().write_text(
-        "market_seo: {weights: {nope: 1}}\n", encoding="utf-8"
-    )
-
-    run = chain.run(draft_brief=False)
-
-    assert run.phase == "done"
-
-
-def test_provider_configuration_is_captured_before_the_run_thread_starts(chain: Chain) -> None:
-    edit_listing(chain.workspace.root, LISTING, brief="")
-    factory_threads = []
-
-    def factory(workspace, ai):
-        factory_threads.append(threading.current_thread())
-        return [chain.provider]
-
-    chain.runner.providers = factory
-    run = chain.start(draft_brief=True)
-    wait_until_finished(run)
-    assert factory_threads == [threading.current_thread()]
-    assert set(chain.provider.calls) == {"brief", "queries", "seo"}
+    assert chain.run(draft_brief=True).phase == "done"
+    assert captured == [(threading.current_thread(), ["codex"])]
+    assert chain.provider.remaining[0] == ("brief", 120.0)
+    assert chain.provider.calls == ["brief", "queries", "seo"]
 
 
 @pytest.mark.parametrize("origin", ["manual", "batch"])
 def test_run_tasks_and_repairs_keep_preferences_and_the_next_run_sees_edits(
-    chain: Chain, origin
+    chain: Chain, origin: RunOrigin
 ) -> None:
-    edit_listing(chain.workspace.root, LISTING, brief="")
-    settings = chain.workspace.settings_file()
-    settings.write_text("ai:\n  providers: [{name: codex, model: old, effort: high}]\n")
+    chain.edit(brief="")
+    preferences = "ai:\n  providers: [{{name: codex, model: {}, effort: high}}]\n"
+    chain.settings.write_text(preferences.format("old"))
     chain.provider.answers["brief"] = ["{}", json.dumps({"brief": DRAFTED_BRIEF})]
     models = []
 
@@ -830,7 +655,7 @@ def test_run_tasks_and_repairs_keep_preferences_and_the_next_run_sees_edits(
             models.append(argv[argv.index("--model") + 1])
             assert argv[argv.index("--option") + 1] == "reasoningEffort=high"
         if len(models) == 1:
-            settings.write_text("ai:\n  providers: [{name: codex, model: new, effort: high}]\n")
+            chain.settings.write_text(preferences.format("new"))
         task = ProviderTask(
             prompt_text=kwargs["input_text"],
             response_schema=json.loads(Path(argv[argv.index("--output-schema") + 1]).read_text()),
@@ -841,25 +666,21 @@ def test_run_tasks_and_repairs_keep_preferences_and_the_next_run_sees_edits(
 
     host = ScriptedCliHost(installed={"t3": T3_PATH}, managed={(): execute})
     chain.runner.providers = partial(t3_providers, host=host)
-    run = chain.registry.create(LISTING, draft_brief=True, origin=origin)
-    assert isinstance(run, AiRun)
-    chain.runner.start(run)
-    wait_until_finished(run)
-    assert run.phase == "done"
+
+    assert chain.run(draft_brief=True, origin=origin).phase == "done"
+
     repaired = ["old", f"repair in {THREAD}"]
     assert models == (repaired if origin == "batch" else [*repaired, "old", "old"])
     assert chain.provider.calls[:2] == ["brief", "brief"], "one repair stays in its thread"
     models.clear()
-    second = chain.run(draft_brief=False)
-    assert second.phase == "done"
+    assert chain.run().phase == "done"
     assert models == ["new", "new"], "query extraction and SEO use the next run's preferences"
 
 
-def test_a_failed_provider_capture_finishes_the_run_instead_of_stranding_it(chain: Chain) -> None:
-    def unavailable(workspace):
-        raise RuntimeError("factory broke")
+def test_listings_from_the_sellers_own_shop_are_marked(chain: Chain) -> None:
+    set_etsy_shop_id(chain.root, 1002)
+    chain.runner.workspace = Workspace.discover(root_override=chain.root)
 
-    chain.runner.providers = unavailable
-    run = chain.start(draft_brief=False)
-    assert wait_until_finished(run).phase == "failed"
-    assert run.events[-1].model_dump()["message"] == INTERNAL_ERROR_MESSAGE
+    chain.run()
+
+    assert {listing.listing_id for listing in chain.snapshot().listings if listing.own_shop} == {2}

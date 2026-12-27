@@ -14,7 +14,7 @@ function First({ listing, side }: { listing: ReviewListing; side: number }) {
   const picture = usePicture(url("tile"));
   // Only a clip is first when the gallery has nothing else, and it has no small picture.
   if (!first || isVideo(first) || picture.failed)
-    return <EmptyThumb className="size-full rounded-[8px]" />;
+    return <EmptyThumb className="size-full rounded-md" />;
   return (
     <GrowingPicture
       picture={picture}
@@ -59,7 +59,7 @@ export function ReadyListings({
             className={`group block w-full cursor-pointer border-0 bg-transparent p-0 text-left font-body text-text ${text}`}
           >
             <span className="relative mb-[7px] block aspect-square">
-              <span className="block size-full overflow-hidden rounded-[8px] bg-surface group-hover:[box-shadow:0_0_0_3px_var(--color-accent)]">
+              <span className="block size-full overflow-hidden rounded-md bg-surface group-hover:[box-shadow:0_0_0_3px_var(--color-accent)]">
                 <First listing={listing} side={side} />
               </span>
               {signed && (

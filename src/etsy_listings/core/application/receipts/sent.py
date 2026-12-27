@@ -145,15 +145,6 @@ def linked(conversation: Conversation, message_id: str) -> bool:
     return any(s.message_id == message_id for s in conversation.sends())
 
 
-def undecided(conversation: Conversation) -> list[Message]:
-    """The seller's messages no send names: recorded, moving nothing, waiting for a kind."""
-    return [
-        m
-        for m in conversation.messages()
-        if m.sender == "seller" and conversation.send_of(m) is None
-    ]
-
-
 def place(  # noqa: PLR0913 -- the message, and how the app heard of it
     workspace: Workspace,
     receipt: int,

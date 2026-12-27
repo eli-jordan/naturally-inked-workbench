@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from etsy_listings.core.application.orders.agent_api import AgentVersion, add_version
-from etsy_listings.core.orders.runs import listing_runs
+from etsy_listings.core.orders.runs import Owner
 from etsy_listings.core.orders.samples import list_samples
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -143,5 +143,5 @@ def test_a_sample_added_then_generated_shows_its_proofs(
     [sample] = list_samples(workspace, FIXTURE_LISTING)
     assert sample.answers == {"photo": "photo.jpg", "name": "BISCUIT"}
     assert [proof.model for proof in sample.proofs] == ["nano-banana-2.1", "gpt-image-2"]
-    [run] = listing_runs(workspace, FIXTURE_LISTING)
+    [run] = Owner(workspace, listing=FIXTURE_LISTING).runs()
     assert (run.state, run.summary) == ("finished", "Proofs for the sample.")

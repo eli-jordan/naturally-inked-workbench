@@ -59,7 +59,7 @@ def test_ensure_digest_invalidates_when_fit_archive_version_changes(workspace_ro
     # Forge a stale digest in cache.db, then rewrite maps.npz so its file_version changes.
     with cache_db(workspace).write() as conn:
         updated = conn.execute(
-            "UPDATE fit_digests SET digest = ? WHERE fit_key = ?",
+            "UPDATE derived SET value = ? WHERE key = ?",
             ("0" * 64, request.key),
         ).rowcount
     assert updated == 1
@@ -83,7 +83,5 @@ def test_prune_removes_fit_digest_row_from_cache_db(workspace_root: Path) -> Non
 
     assert fits.prune([]) == [request.key]
     with cache_db(workspace).read() as conn:
-        row = conn.execute(
-            "SELECT digest FROM fit_digests WHERE fit_key = ?", (request.key,)
-        ).fetchone()
+        row = conn.execute("SELECT value FROM derived WHERE key = ?", (request.key,)).fetchone()
     assert row is None

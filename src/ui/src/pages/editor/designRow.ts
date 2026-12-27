@@ -17,10 +17,6 @@ export const ROW_NAME = "design-row__name font-bold text-md";
 export const CARD =
   "design-strip__card flex border rounded-md bg-neutral-100 [transition:border-color_0.12s_ease]";
 
-/** A text button in the strip's own colour, with a visible focus ring. */
-export const LINK_BUTTON =
-  "p-0 [border:none] [background:none] font-body font-semibold text-accent-700 cursor-pointer hover:underline focus-visible:[outline:2px_solid_var(--color-accent)] focus-visible:outline-offset-2";
-
 /** A slot's border says what it is: dashed and amber when a colour you sell needs it and it is
  * empty, accent when its picker is open, dashed accent while a file is held over the strip, and
  * solid accent under the pointer. */

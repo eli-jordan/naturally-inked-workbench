@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import ClassVar, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from etsy_listings.core.config.custom_designs import BuyerMessageKind
 from etsy_listings.core.conversations.model import CustomReading
@@ -24,11 +24,9 @@ not the log's (ADR-0069)."""
 nudged, or a running design run's thread was found) and the timeline never shows it."""
 
 
-class EventBody(BaseModel):
+class EventBody(BaseModel, extra="allow", frozen=True, populate_by_name=True):
     """A payload, read. ``payload()`` is what is stored: only the keys the writer set, so a line
     is written as its writer meant it."""
-
-    model_config = ConfigDict(extra="allow", frozen=True, populate_by_name=True)
 
     kind: ClassVar[EventKind]
 
@@ -138,9 +136,7 @@ class AttachmentSaved(EventBody):
     replaced: str | None = None
 
 
-class NoteImage(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class NoteImage(BaseModel, frozen=True):
     path: str
     """In the order folder, as the order's images route serves it."""
     alt: str

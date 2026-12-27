@@ -39,7 +39,7 @@ const BESIDE = "flex flex-col gap-[12px] group-data-[phone]/held:contents";
 const WHOLE = "group-data-[phone]/held:col-span-full";
 const RULE = "border-0 [border-top:1px_solid_var(--color-neutral-300)]";
 const NEXT_ONE = `${RULE} pt-[14px]`;
-const BUTTON = `btn min-h-[44px] justify-center gap-[8px] text-center ${WHOLE} group-data-[phone]/held:min-h-[48px] group-data-[phone]/held:rounded-[14px] group-data-[phone]/held:text-[16px]`;
+const BUTTON = `btn min-h-[44px] justify-center gap-[8px] text-center ${WHOLE} group-data-[phone]/held:min-h-[48px] group-data-[phone]/held:text-[16px]`;
 const WAITS =
   "border-0 [background:var(--color-neutral-200)] font-medium text-ink-soft hover:[background:var(--color-neutral-300)]!";
 const QUIET =
@@ -276,7 +276,7 @@ function SeeListing({ listing, end }: { listing: ReviewListing; end: End }) {
 
 /** What stands for the images of a listing that has none, or whose file can't be read. */
 const NoImages = () => (
-  <div className="grid aspect-square place-items-center rounded-[10px] bg-surface text-md text-ink-muted">
+  <div className="grid aspect-square place-items-center rounded-md bg-surface text-md text-ink-muted">
     No images yet
   </div>
 );

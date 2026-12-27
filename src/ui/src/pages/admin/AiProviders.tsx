@@ -5,6 +5,7 @@ import { DotsSixVerticalIcon } from "@phosphor-icons/react/dist/csr/DotsSixVerti
 import type { ProviderPreference } from "../../api/workspaceSettings";
 import { useIsPhone } from "../../phone/usePhone";
 import { Panel, SELECT } from "./Panel";
+import { IconButton } from "../../components/ui/IconButton";
 import { Alert } from "../../components/ui/Alert";
 
 type Catalog = {
@@ -136,8 +137,6 @@ export function AiProviders({
   );
 }
 
-const REORDER_BUTTON =
-  "adm-reorder__btn inline-grid h-[44px] w-[44px] place-items-center rounded-sm border border-divider p-0 text-ink-muted [background:var(--color-bg)] disabled:opacity-35";
 // A provider's number is a button; on a phone, a 44px hit area around the circle.
 const STEP_NUMBER =
   "relative z-1 grid h-[32px] w-[32px] cursor-pointer place-items-center rounded-[50%] font-[inherit] text-[length:inherit] leading-[inherit] font-bold hover:[box-shadow:0_0_0_2px_var(--color-accent)] focus-visible:[outline:2px_solid_var(--color-accent)] focus-visible:outline-offset-3 phone:h-[36px] phone:w-[36px] phone:after:absolute phone:after:inset-[-4px] phone:after:rounded-[50%]";
@@ -180,24 +179,22 @@ function ReorderControl({
   if (isPhone) {
     return (
       <span className="inline-flex gap-[2px]">
-        <button
-          type="button"
-          className={REORDER_BUTTON}
-          aria-label={`Move ${label} up`}
+        <IconButton
+          className="adm-reorder__btn"
+          label={`Move ${label} up`}
           disabled={locked || drag.first}
           onClick={() => drag.move(-1)}
         >
           <CaretUpIcon size={18} weight="bold" />
-        </button>
-        <button
-          type="button"
-          className={REORDER_BUTTON}
-          aria-label={`Move ${label} down`}
+        </IconButton>
+        <IconButton
+          className="adm-reorder__btn"
+          label={`Move ${label} down`}
           disabled={locked || drag.last}
           onClick={() => drag.move(1)}
         >
           <CaretDownIcon size={18} weight="bold" />
-        </button>
+        </IconButton>
       </span>
     );
   }

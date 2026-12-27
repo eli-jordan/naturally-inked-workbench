@@ -30,7 +30,6 @@ export default function Frame() {
         listing={{ name: "nan-dont-count-on-it", scene: null }}
         renderSnapshot={null}
         previewsRendered={new Set()}
-        collapsed={false}
         etsyListingId={builtPlan.etsy_listing_id}
         imageUrlForRef={tileFor}
         openDrift={open}

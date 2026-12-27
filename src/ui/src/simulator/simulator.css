@@ -52,7 +52,6 @@ body {
 .sim .sim-btn-sm {
   padding: 5px 12px;
   font-size: 13px;
-  text-decoration: none;
   white-space: nowrap;
 }
 
@@ -120,7 +119,6 @@ body {
   font:
     600 13px system-ui,
     sans-serif;
-  cursor: pointer;
 }
 .sim-etsy-btn:hover:not(:disabled) {
   background: var(--sim-sel);
@@ -436,7 +434,6 @@ body {
 .sim-textarea {
   display: block;
   width: 100%;
-  box-sizing: border-box;
   resize: none;
   border: 0;
   outline: none;
@@ -475,7 +472,6 @@ body {
   background: none;
   font-size: 16px;
   line-height: 1;
-  cursor: pointer;
   color: var(--sim-muted);
 }
 .sim-toolbar-row {
@@ -494,8 +490,6 @@ body {
   height: 32px;
   border: 0;
   border-radius: 99px;
-  background: none;
-  cursor: pointer;
   color: #555;
 }
 .sim-icon-btn:hover {
@@ -515,7 +509,6 @@ body {
   font:
     600 14px system-ui,
     sans-serif;
-  cursor: pointer;
 }
 .sim-send:hover {
   background: #000;
@@ -549,7 +542,6 @@ body {
   border-radius: 99px;
   background: var(--color-bg);
   font-size: 12px;
-  cursor: pointer;
 }
 .sim-pill:hover {
   border-color: var(--color-accent-2-700);
@@ -566,7 +558,6 @@ body {
 }
 .sim-buyer-input {
   width: 100%;
-  box-sizing: border-box;
   resize: none;
   background: var(--color-bg);
 }
@@ -596,9 +587,6 @@ body {
   border-color: var(--sim-tint-line);
   background: var(--sim-tint);
   font-family: var(--font-body);
-}
-.sim-card--harness .btn {
-  justify-content: center;
 }
 .sim-card__head {
   font-weight: 700;
@@ -633,14 +621,6 @@ body {
   border-radius: 10px;
   background: var(--sim-tint);
   font-family: var(--font-body);
-}
-.sim-order-row {
-  display: grid;
-  grid-template-columns: 48px 1fr auto;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 0;
-  border-bottom: 1px solid var(--sim-line);
 }
 
 /* Purchase */
@@ -871,7 +851,6 @@ body {
   }
   .sim-toast {
     max-width: calc(100% - 24px);
-    box-sizing: border-box;
   }
 }
 

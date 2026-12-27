@@ -7,11 +7,7 @@ from __future__ import annotations
 
 import time
 
-from etsy_listings.core.application.position_coverage import (
-    cover_prepared_templates,
-    needs_coverage,
-    widens,
-)
+from etsy_listings.core.application.position_coverage import needs_coverage, widens
 from etsy_listings.core.application.preparation.coordinator import (
     PreparationRequest,
     Preparations,
@@ -103,19 +99,6 @@ def test_a_finished_preparation_goes_on_to_cover_the_template(workspace_root):
         assert coverage.kind == "coverage"
         assert run_to_end(coordinator, coverage.id).phase == "completed"
         assert covered(workspace, "tee", TemplatePositionLimits())
-    finally:
-        coordinator.close()
-
-
-def test_catching_up_covers_only_prepared_marigold_templates(workspace_root):
-    workspace = small_print(workspace_root)
-    prepare_template(workspace, "tee")
-    small_print(workspace_root, name="unprepared")
-    marigold_template(workspace_root, name="flat", renderer="photo-warp")
-    coordinator = Preparations(workspace, runtime=PreparationRuntime())
-    try:
-        jobs = cover_prepared_templates(coordinator)
-        assert [(job.template, job.kind) for job in jobs] == [("tee", "coverage")]
     finally:
         coordinator.close()
 

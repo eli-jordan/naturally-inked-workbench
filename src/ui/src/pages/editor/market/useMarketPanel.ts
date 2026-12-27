@@ -1,16 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getMarketSnapshot } from "../../../api/market";
+import { showAnswer, useData } from "../../../shell/query";
 import type { MarketSnapshot } from "../../../types";
 import type { AiRun } from "../aiSeo/useAiRun";
 import type { MarketPanelState } from "./MarketListingsPanel";
 
 export type MarketRun = Pick<AiRun, "busy" | "steps" | "queries" | "market">;
-
-interface Known {
-  listing: string;
-  snapshot: MarketSnapshot | null;
-  fromRun: boolean;
-}
 
 function shown(snapshot: MarketSnapshot): MarketPanelState {
   return snapshot.empty
@@ -19,35 +14,22 @@ function shown(snapshot: MarketSnapshot): MarketPanelState {
 }
 
 export function useMarketPanel(listing: string, run: MarketRun): MarketPanelState | null {
-  const [known, setKnown] = useState<Known>({ listing, snapshot: null, fromRun: false });
-  const [seen, setSeen] = useState<MarketSnapshot | null>(null);
   const [watched, setWatched] = useState(false);
-
   if (run.busy && !watched) setWatched(true);
-  if (run.market !== seen) {
-    setSeen(run.market);
-    if (run.market !== null) setKnown({ listing, snapshot: run.market, fromRun: true });
-  }
 
+  const queryKey = useMemo(() => ["market-snapshot", listing], [listing]);
+  const { data = null } = useData({
+    queryKey,
+    queryFn: () => getMarketSnapshot(listing),
+    enabled: listing !== "",
+  });
   useEffect(() => {
-    if (listing === "") return;
-    let current = true;
-    getMarketSnapshot(listing)
-      .then((snapshot) => {
-        if (!current) return;
-        setKnown((k) =>
-          k.listing === listing && k.fromRun ? k : { listing, snapshot, fromRun: false },
-        );
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [listing]);
+    if (run.market !== null) showAnswer(queryKey, run.market);
+  }, [run.market, queryKey]);
 
   const step = run.steps.find((s) => s.id === "market");
   if (step?.state === "active") return { kind: "loading", queries: run.queries };
   if (step?.state === "failed" && watched) return null;
-  const snapshot = run.market ?? (known.listing === listing ? known.snapshot : null);
+  const snapshot = run.market ?? data;
   return snapshot === null ? null : shown(snapshot);
 }

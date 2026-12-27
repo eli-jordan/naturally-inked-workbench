@@ -8,122 +8,43 @@ so without it a keystroke burst in the editor would be a round trip apiece.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
-from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.models import ShopSection
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError, EtsyRefreshBusyError
 from etsy_listings.core.config.secrets import MissingCredentialError
 from etsy_listings.server.api import etsystate
 
-
-class Counting(FakeEtsyListingClient):
-    def __init__(self, states: dict[int, str]) -> None:
-        super().__init__()
-        for listing_id, state in states.items():
-            self.seed_listing(listing_id, state=state)
-        self.calls = 0
-
-    def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-        self.calls += 1
-        return super().listing_states(listing_ids)
-
-
-@pytest.fixture(autouse=True)
-def _clean() -> None:
-    etsystate.forget()
-
+from tests.support.gates import Gate, workers
 
 ROOT = Path("/workspace")
+EXPIRED = etsystate.TTL_SECONDS + 1
+SECTIONS_EXPIRED = etsystate.SECTIONS_TTL_SECONDS + 1
+HIKING = ShopSection(shop_section_id=1, title="Hiking")
 
 
-def live(client: EtsyListingClient, listing_ids: list[int], at: float) -> set[int]:
-    """Which of ``listing_ids`` the memo reports live at ``at``, asking ``client``."""
-    return etsystate.live_listing_ids(
-        ROOT, listing_ids, client_for=lambda _root: client, now=lambda: at
-    )
+class Etsy(FakeEtsyListingClient):
+    """Etsy with these listings, recording each request for their states."""
 
+    def __init__(self, states: dict[int, str]) -> None:
+        super().__init__()
+        self.has(states)
+        self.asked: list[list[int]] = []
+        self.failure: Exception | None = None
 
-def test_asks_once_and_answers_the_rest_from_the_memo() -> None:
-    fake = Counting({111: "active", 222: "draft"})
+    def has(self, states: dict[int, str]) -> None:
+        for listing_id, state in states.items():
+            self.seed_listing(listing_id, state=state)
 
-    first = live(fake, [111, 222], at=0.0)
-    second = live(fake, [111, 222], at=1.0)
-
-    assert first == second == {111}
-    assert fake.calls == 1
-
-
-def test_re_asks_once_the_memo_has_expired() -> None:
-    """A listing published in another tab is badged `deployed` for at most
-    this long, which is the whole cost of the memo."""
-    fake = Counting({111: "draft"})
-
-    assert live(fake, [111], at=0.0) == set()
-    fake.seed_listing(111, state="active")
-    later = etsystate.TTL_SECONDS + 1
-
-    assert live(fake, [111], at=later) == {111}
-    assert fake.calls == 2
-
-
-def test_only_the_ids_it_has_no_answer_for_are_fetched() -> None:
-    asked: list[list[int]] = []
-
-    class Recording(Counting):
-        def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-            asked.append(list(listing_ids))
-            return super().listing_states(listing_ids)
-
-    fake = Recording({111: "active", 222: "active"})
-
-    live(fake, [111], at=0.0)
-    live(fake, [111, 222], at=1.0)
-
-    assert asked == [[111], [222]]
-
-
-def test_an_id_etsy_never_answered_for_is_remembered_as_not_live() -> None:
-    """A listing deleted on Etsy must not re-ask every time the table is
-    drawn -- "no answer" is an answer worth keeping for the TTL."""
-    fake = Counting({})
-
-    assert live(fake, [999], at=0.0) == set()
-    assert live(fake, [999], at=1.0) == set()
-    assert fake.calls == 1
-
-
-def test_no_ids_asks_nothing() -> None:
-    fake = Counting({})
-
-    assert live(fake, [], at=0.0) == set()
-    assert fake.calls == 0
-
-
-@pytest.mark.parametrize(
-    "failure",
-    [
-        MissingCredentialError("ETSY_KEYSTRING", ROOT / ".env", "read Etsy", "Run `auth etsy`."),
-        EtsyAuthError("No Etsy tokens."),
-        EtsyRefreshBusyError("Refresh still running. Try again shortly."),
-    ],
-    ids=["no-credentials", "signed-out", "refresh-busy"],
-)
-def test_an_etsy_read_failure_is_silence_not_a_500(failure: Exception) -> None:
-    """A workspace with no Etsy credentials is an ordinary state well short
-    of Phase 3: the listings page must still open, with every listing
-    reported as not-live."""
-
-    class Failing(FakeEtsyListingClient):
-        def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-            raise failure
-
-    assert live(Failing(), [111], at=0.0) == set()
+    def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
+        self.asked.append(list(listing_ids))
+        if self.failure is not None:
+            raise self.failure
+        return super().listing_states(listing_ids)
 
 
 class Deferred:
@@ -141,118 +62,6 @@ class Deferred:
             item()
 
 
-def drawn(
-    client: EtsyListingClient, listing_ids: list[int], at: float, background: Deferred
-) -> dict[int, str | None]:
-    """What the listings table draws at ``at`` (``stale_ok``)."""
-    return etsystate.etsy_states(
-        ROOT,
-        listing_ids,
-        client_for=lambda _root: client,
-        now=lambda: at,
-        stale_ok=True,
-        background=background,
-    )
-
-
-class TestTheTableDoesNotWaitForARefresh:
-    def test_an_expired_answer_is_drawn_and_refreshed_behind_the_read(self) -> None:
-        fake = Counting({111: "draft"})
-        later = Deferred()
-        drawn(fake, [111], at=0.0, background=later)
-        fake.seed_listing(111, state="active")
-
-        expired = etsystate.TTL_SECONDS + 1
-        assert drawn(fake, [111], at=expired, background=later) == {111: "draft"}
-        assert fake.calls == 1
-
-        later.run()
-        assert fake.calls == 2
-        assert drawn(fake, [111], at=expired + 1, background=later) == {111: "active"}
-
-    def test_one_refresh_however_often_the_table_is_polled(self) -> None:
-        fake = Counting({111: "draft"})
-        later = Deferred()
-        drawn(fake, [111], at=0.0, background=later)
-
-        for tick in range(3):
-            drawn(fake, [111], at=etsystate.TTL_SECONDS + tick, background=later)
-
-        assert len(later.pending) == 1
-
-    def test_an_hours_old_answer_is_drawn_and_refreshed_behind_the_read(self) -> None:
-        """The table polls, so the refreshed badge follows within a poll."""
-        fake = Counting({111: "draft"})
-        later = Deferred()
-        drawn(fake, [111], at=0.0, background=later)
-        fake.seed_listing(111, state="active")
-
-        assert drawn(fake, [111], at=3600.0, background=later) == {111: "draft"}
-        later.run()
-        assert drawn(fake, [111], at=3601.0, background=later) == {111: "active"}
-
-    def test_one_stale_read_refreshes_every_expired_answer_in_one_request(self) -> None:
-        asked: list[list[int]] = []
-
-        class Recording(Counting):
-            def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-                asked.append(list(listing_ids))
-                return super().listing_states(listing_ids)
-
-        fake = Recording({111: "draft", 222: "active", 333: "draft"})
-        later = Deferred()
-        drawn(fake, [111, 222, 333], at=0.0, background=later)
-        expired = etsystate.TTL_SECONDS + 1
-
-        for listing_id in (111, 222, 333):
-            drawn(fake, [listing_id], at=expired, background=later)
-        later.run()
-
-        assert asked == [[111, 222, 333], [111, 222, 333]]
-        assert fake.calls == 2
-
-    def test_a_new_id_is_fetched_now_with_the_stale_ones_in_the_same_request(self) -> None:
-        asked: list[list[int]] = []
-
-        class Recording(Counting):
-            def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-                asked.append(list(listing_ids))
-                return super().listing_states(listing_ids)
-
-        fake = Recording({111: "draft", 222: "active"})
-        later = Deferred()
-        drawn(fake, [111], at=0.0, background=later)
-
-        drawn(fake, [111, 222], at=etsystate.TTL_SECONDS + 1, background=later)
-
-        assert asked == [[111], [111, 222]]
-        assert later.pending == []
-
-    def test_a_failed_refresh_keeps_the_answer_it_was_refreshing(self) -> None:
-        fake = Counting({111: "active"})
-        later = Deferred()
-        drawn(fake, [111], at=0.0, background=later)
-
-        class Failing(FakeEtsyListingClient):
-            def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-                raise EtsyRefreshBusyError("Refresh still running. Try again shortly.")
-
-        expired = etsystate.TTL_SECONDS + 1
-        drawn(Failing(), [111], at=expired, background=later)
-        later.run()
-
-        assert drawn(fake, [111], at=expired + 1, background=later) == {111: "active"}
-
-    def test_a_caller_that_decides_still_waits_once_the_ttl_has_passed(self) -> None:
-        """The published-deletion refusal must not act on a ten-minute-old
-        "draft"."""
-        fake = Counting({111: "draft"})
-        drawn(fake, [111], at=0.0, background=Deferred())
-        fake.seed_listing(111, state="active")
-
-        assert live(fake, [111], at=etsystate.TTL_SECONDS + 1) == {111}
-
-
 class Remembering:
     """A `StateStore` held in memory: what an earlier process left in ``cache.db``."""
 
@@ -266,197 +75,279 @@ class Remembering:
         self.states.update(states)
 
 
-class TestStatesOutliveTheProcess:
-    def test_a_fresh_process_draws_the_kept_state_and_refreshes_behind(self) -> None:
-        fake = Counting({111: "active"})
-        later = Deferred()
-        store = Remembering({111: "draft"})
-
-        found = etsystate.etsy_states(
-            ROOT,
-            [111],
-            client_for=lambda _root: fake,
-            now=lambda: 0.0,
-            stale_ok=True,
-            background=later,
-            store=store,
-        )
-
-        assert found == {111: "draft"}
-        assert fake.calls == 0
-        later.run()
-        assert store.states == {111: "active"}
-
-    def test_a_caller_that_decides_never_reads_the_kept_state(self) -> None:
-        fake = Counting({111: "active"})
-        store = Remembering({111: "draft"})
-
-        found = etsystate.etsy_states(
-            ROOT, [111], client_for=lambda _root: fake, now=lambda: 0.0, store=store
-        )
-
-        assert found == {111: "active"}
-        assert store.states == {111: "active"}
-
-    def test_what_is_remembered_is_the_memo_and_then_the_kept_state(self) -> None:
-        live(Counting({111: "active"}), [111], at=0.0)
-        store = Remembering({111: "draft", 222: "expired"})
-
-        found = etsystate.remembered_states(ROOT, [111, 222, 333], store)
-
-        assert found == {111: "active", 222: "expired"}
-
-    def test_a_failed_ask_keeps_nothing(self) -> None:
-        class Failing(FakeEtsyListingClient):
-            def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]:
-                raise EtsyAuthError("No Etsy tokens.")
-
-        store = Remembering()
-
-        etsystate.etsy_states(
-            ROOT, [111], client_for=lambda _root: Failing(), now=lambda: 0.0, store=store
-        )
-
-        assert store.states == {}
-
-    def test_states_are_kept_in_the_workspace_cache_db(self, tmp_path: Path) -> None:
-        store = etsystate.CachedStates(tmp_path / ".cache" / "cache.db")
-        store.save({111: "active", 222: None})
-
-        assert etsystate.CachedStates(tmp_path / ".cache" / "cache.db").load([111, 222, 333]) == {
-            111: "active",
-            222: None,
-        }
-
-    def test_an_unreadable_cache_db_is_empty(self, tmp_path: Path) -> None:
-        (tmp_path / "cache.db").mkdir()
-        store = etsystate.CachedStates(tmp_path / "cache.db")
-        store.save({111: "active"})
-
-        assert store.load([111]) == {}
+@pytest.fixture(autouse=True)
+def _clean() -> None:
+    etsystate.forget()
 
 
-class TestShopSections:
-    def test_sections_are_asked_once_within_the_ttl_and_again_after(self) -> None:
-        asked: list[float] = []
-
-        def fetch() -> list[ShopSection]:
-            asked.append(0)
-            return [ShopSection(shop_section_id=1, title="Hiking")]
-
-        for at in (0.0, 1.0, etsystate.SECTIONS_TTL_SECONDS + 1):
-            assert (
-                etsystate.shop_sections(ROOT, 5, fetch, now=lambda at=at: at)[0].title == "Hiking"
-            )
-
-        assert len(asked) == 2
-
-    def test_forgetting_a_shops_sections_asks_again(self) -> None:
-        asked: list[int] = []
-
-        def fetch() -> list[ShopSection]:
-            asked.append(0)
-            return []
-
-        etsystate.shop_sections(ROOT, 5, fetch, now=lambda: 0.0)
-        etsystate.forget_sections(ROOT, 5)
-        etsystate.shop_sections(ROOT, 5, fetch, now=lambda: 1.0)
-
-        assert len(asked) == 2
-
-    def test_another_workspace_or_shop_never_shares_them(self) -> None:
-        asked: list[int] = []
-
-        def fetch() -> list[ShopSection]:
-            asked.append(0)
-            return []
-
-        etsystate.shop_sections(ROOT, 5, fetch, now=lambda: 0.0)
-        etsystate.shop_sections(Path("/other"), 5, fetch, now=lambda: 0.0)
-        etsystate.shop_sections(ROOT, 6, fetch, now=lambda: 0.0)
-
-        assert len(asked) == 3
+@pytest.fixture
+def later() -> Deferred:
+    return Deferred()
 
 
-def test_every_stale_id_is_refreshed_even_past_one_batch() -> None:
-    stale = list(range(1, 119))
-    fake = Counting(dict.fromkeys(stale, "active"))
-    etsystate.etsy_states(ROOT, stale, client_for=lambda _root: fake, now=lambda: 0.0)
-    refreshes: list[Callable[[], None]] = []
-    asked: list[list[int]] = []
-    original = fake.listing_states
-
-    def recording(listing_ids: Sequence[int]) -> dict[int, str]:
-        asked.append(list(listing_ids))
-        return original(listing_ids)
-
-    fake.listing_states = recording  # type: ignore[method-assign]  # -- records each batch asked
-
-    etsystate.etsy_states(
-        ROOT,
-        stale,
-        client_for=lambda _root: fake,
-        now=lambda: etsystate.TTL_SECONDS + 1,
-        stale_ok=True,
-        background=refreshes.append,
+def decided(
+    etsy: Etsy, listing_ids: list[int], at: float = 0.0, store: Remembering | None = None
+) -> dict[int, str | None]:
+    """The states a caller that decides on them is given at ``at``."""
+    return etsystate.etsy_states(
+        ROOT, listing_ids, client_for=lambda _root: etsy, now=lambda: at, store=store
     )
-    for refresh in refreshes:
-        refresh()
-
-    assert sorted(i for batch in asked for i in batch) == stale
 
 
-class TestShopSectionRaces:
-    def test_a_forget_while_sections_are_fetched_keeps_nothing_from_that_fetch(self) -> None:
-        answers = iter([[ShopSection(shop_section_id=1, title="Old")], []])
+def drawn(
+    etsy: Etsy,
+    listing_ids: list[int],
+    at: float,
+    background: Deferred,
+    store: Remembering | None = None,
+) -> dict[int, str | None]:
+    """What the listings table draws at ``at`` (``stale_ok``)."""
+    return etsystate.etsy_states(
+        ROOT,
+        listing_ids,
+        client_for=lambda _root: etsy,
+        now=lambda: at,
+        stale_ok=True,
+        background=background,
+        store=store,
+    )
 
-        def fetch_then_forget() -> list[ShopSection]:
-            answer = next(answers)
-            etsystate.forget_sections(ROOT, 5)
-            return answer
 
-        etsystate.shop_sections(ROOT, 5, fetch_then_forget, now=lambda: 0.0)
+def test_asks_once_and_answers_the_rest_from_the_memo() -> None:
+    """A listing deleted on Etsy must not re-ask every time the table is
+    drawn -- "no answer" is an answer worth keeping for the TTL."""
+    etsy = Etsy({111: "active", 222: "draft"})
+    states = {111: "active", 222: "draft", 999: None}
 
-        assert etsystate.shop_sections(ROOT, 5, list, now=lambda: 1.0) == []
+    assert decided(etsy, [111, 222, 999]) == states
+    assert decided(etsy, [111, 222, 999], at=1.0) == states
+    assert decided(etsy, []) == {}
+    assert etsy.asked == [[111, 222, 999]]
 
-    def test_the_ttl_runs_from_when_the_fetch_answered(self) -> None:
-        clock = [0.0]
-        asked: list[int] = []
 
-        def slow_fetch() -> list[ShopSection]:
-            asked.append(0)
-            clock[0] = 100.0
-            return []
+def test_a_caller_that_decides_asks_again_once_the_memo_has_expired() -> None:
+    """A listing published in another tab is badged `deployed` for at most
+    this long, which is the whole cost of the memo. The published-deletion
+    refusal must not act on a ten-minute-old "draft"."""
+    etsy = Etsy({111: "draft"})
+    decided(etsy, [111])
+    etsy.has({111: "active"})
 
-        etsystate.shop_sections(ROOT, 5, slow_fetch, now=lambda: clock[0])
-        clock[0] = etsystate.SECTIONS_TTL_SECONDS + 50
-        etsystate.shop_sections(ROOT, 5, slow_fetch, now=lambda: clock[0])
+    assert decided(etsy, [111], at=EXPIRED) == {111: "active"}
+    assert etsy.asked == [[111], [111]]
 
-        assert len(asked) == 1
 
-    def test_callers_arriving_together_share_one_fetch(self) -> None:
-        started, release = threading.Event(), threading.Event()
-        asked: list[int] = []
+def test_only_the_ids_it_has_no_answer_for_are_fetched() -> None:
+    etsy = Etsy({111: "active", 222: "active"})
 
-        def slow_fetch() -> list[ShopSection]:
-            asked.append(0)
-            started.set()
-            assert release.wait(10)
-            return [ShopSection(shop_section_id=1, title="Hiking")]
+    decided(etsy, [111])
+    decided(etsy, [111, 222], at=1.0)
 
-        answers: list[list[ShopSection]] = []
+    assert etsy.asked == [[111], [222]]
 
-        def read() -> None:
-            answers.append(etsystate.shop_sections(ROOT, 5, slow_fetch, now=lambda: 0.0))
 
-        threads = [threading.Thread(target=read) for _ in range(5)]
-        threads[0].start()
-        assert started.wait(10)
-        for thread in threads[1:]:
-            thread.start()
-        release.set()
-        for thread in threads:
-            thread.join(10)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        MissingCredentialError("ETSY_KEYSTRING", ROOT / ".env", "read Etsy", "Run `auth etsy`."),
+        EtsyAuthError("No Etsy tokens."),
+        EtsyRefreshBusyError("Refresh still running. Try again shortly."),
+    ],
+    ids=["no-credentials", "signed-out", "refresh-busy"],
+)
+def test_an_etsy_read_failure_is_silence_not_a_500(failure: Exception) -> None:
+    """A workspace with no Etsy credentials is an ordinary state well short
+    of Phase 3: the listings page must still open, with every listing
+    reported as not-live. Nothing is kept of it."""
+    etsy, store = Etsy({111: "active"}), Remembering()
+    etsy.failure = failure
 
-        assert len(answers) == 5
-        assert len(asked) == 1
+    assert decided(etsy, [111], store=store) == {111: None}
+    assert store.states == {}
+
+
+@pytest.mark.parametrize("expired", [EXPIRED, 3600.0])
+def test_an_expired_answer_is_drawn_and_refreshed_behind_the_read(
+    expired: float, later: Deferred
+) -> None:
+    """The table polls, so the refreshed badge follows within a poll, and
+    however often it polls there is one refresh."""
+    etsy = Etsy({111: "draft"})
+    drawn(etsy, [111], 0.0, later)
+    etsy.has({111: "active"})
+
+    for tick in range(3):
+        assert drawn(etsy, [111], expired + tick, later) == {111: "draft"}
+    assert (len(etsy.asked), len(later.pending)) == (1, 1)
+
+    later.run()
+    assert len(etsy.asked) == 2
+    assert drawn(etsy, [111], expired + 3, later) == {111: "active"}
+
+
+def test_one_stale_read_refreshes_every_expired_answer_in_one_request(later: Deferred) -> None:
+    etsy = Etsy({111: "draft", 222: "active", 333: "draft"})
+    drawn(etsy, [111, 222, 333], 0.0, later)
+
+    for listing_id in (111, 222, 333):
+        drawn(etsy, [listing_id], EXPIRED, later)
+    later.run()
+
+    assert etsy.asked == [[111, 222, 333]] * 2
+
+
+def test_every_stale_id_is_refreshed_even_past_one_batch(later: Deferred) -> None:
+    stale = list(range(1, 119))
+    etsy = Etsy(dict.fromkeys(stale, "active"))
+    decided(etsy, stale)
+    etsy.asked.clear()
+
+    drawn(etsy, stale, EXPIRED, later)
+    later.run()
+
+    assert sorted(i for batch in etsy.asked for i in batch) == stale
+
+
+def test_a_new_id_is_fetched_now_with_the_stale_ones_in_the_same_request(later: Deferred) -> None:
+    etsy = Etsy({111: "draft", 222: "active"})
+    drawn(etsy, [111], 0.0, later)
+
+    drawn(etsy, [111, 222], EXPIRED, later)
+
+    assert etsy.asked == [[111], [111, 222]]
+    assert later.pending == []
+
+
+def test_a_failed_refresh_keeps_the_answer_it_was_refreshing(later: Deferred) -> None:
+    etsy = Etsy({111: "active"})
+    drawn(etsy, [111], 0.0, later)
+    etsy.failure = EtsyRefreshBusyError("Refresh still running. Try again shortly.")
+
+    drawn(etsy, [111], EXPIRED, later)
+    later.run()
+
+    assert len(etsy.asked) == 2
+    assert drawn(etsy, [111], EXPIRED + 1, later) == {111: "active"}
+
+
+def test_a_fresh_process_draws_the_kept_state_and_refreshes_behind(later: Deferred) -> None:
+    etsy, store = Etsy({111: "active"}), Remembering({111: "draft"})
+
+    assert drawn(etsy, [111], 0.0, later, store) == {111: "draft"}
+    assert etsy.asked == []
+    later.run()
+    assert store.states == {111: "active"}
+
+
+def test_a_caller_that_decides_never_reads_the_kept_state() -> None:
+    store = Remembering({111: "draft"})
+
+    assert decided(Etsy({111: "active"}), [111], store=store) == {111: "active"}
+    assert store.states == {111: "active"}
+
+
+def test_what_is_remembered_is_the_memo_and_then_the_kept_state() -> None:
+    decided(Etsy({111: "active"}), [111])
+    store = Remembering({111: "draft", 222: "expired"})
+
+    found = etsystate.remembered_states(ROOT, [111, 222, 333], store)
+
+    assert found == {111: "active", 222: "expired"}
+
+
+def test_states_are_kept_in_the_workspace_cache_db(tmp_path: Path) -> None:
+    cache_db = tmp_path / ".cache" / "cache.db"
+    etsystate.CachedStates(cache_db).save({111: "active", 222: None})
+
+    assert etsystate.CachedStates(cache_db).load([111, 222, 333]) == {111: "active", 222: None}
+
+
+def test_an_unreadable_cache_db_is_empty(tmp_path: Path) -> None:
+    (tmp_path / "cache.db").mkdir()
+    store = etsystate.CachedStates(tmp_path / "cache.db")
+    store.save({111: "active"})
+
+    assert store.load([111]) == {}
+
+
+class Shop:
+    """The shop's sections, counting how often they are fetched."""
+
+    def __init__(self) -> None:
+        self.fetches = 0
+
+    def fetch(self) -> list[ShopSection]:
+        self.fetches += 1
+        return [HIKING]
+
+    def sections(self, at: float, *, root: Path = ROOT, shop_id: int = 5) -> list[ShopSection]:
+        return etsystate.shop_sections(root, shop_id, self.fetch, now=lambda: at)
+
+
+def test_sections_are_asked_once_within_the_ttl_and_again_after_it_or_a_forget() -> None:
+    shop = Shop()
+
+    assert [shop.sections(at) for at in (0.0, 1.0)] == [[HIKING]] * 2
+    assert shop.fetches == 1
+    assert shop.sections(SECTIONS_EXPIRED) == [HIKING]
+    assert shop.fetches == 2
+
+    etsystate.forget_sections(ROOT, 5)
+    shop.sections(SECTIONS_EXPIRED + 1)
+    assert shop.fetches == 3
+
+
+def test_another_workspace_or_shop_never_shares_sections() -> None:
+    shop = Shop()
+
+    shop.sections(0.0)
+    shop.sections(0.0, root=Path("/other"))
+    shop.sections(0.0, shop_id=6)
+
+    assert shop.fetches == 3
+
+
+def test_a_forget_while_sections_are_fetched_keeps_nothing_from_that_fetch() -> None:
+    def fetch_then_forget() -> list[ShopSection]:
+        etsystate.forget_sections(ROOT, 5)
+        return [HIKING]
+
+    etsystate.shop_sections(ROOT, 5, fetch_then_forget, now=lambda: 0.0)
+
+    assert etsystate.shop_sections(ROOT, 5, list, now=lambda: 1.0) == []
+
+
+def test_the_sections_ttl_runs_from_when_the_fetch_answered() -> None:
+    clock = [0.0]
+    shop = Shop()
+
+    def slow_fetch() -> list[ShopSection]:
+        clock[0] = 100.0
+        return shop.fetch()
+
+    etsystate.shop_sections(ROOT, 5, slow_fetch, now=lambda: clock[0])
+    shop.sections(etsystate.SECTIONS_TTL_SECONDS + 50)
+
+    assert shop.fetches == 1
+
+
+def test_callers_arriving_together_share_one_fetch_of_the_sections() -> None:
+    held = Gate("the first fetch")
+    shop = Shop()
+
+    def slow_fetch() -> list[ShopSection]:
+        held.hold()
+        return shop.fetch()
+
+    def read() -> list[ShopSection]:
+        return etsystate.shop_sections(ROOT, 5, slow_fetch, now=lambda: 0.0)
+
+    with workers(held) as start:
+        readers = [start("first reader", read)]
+        held.wait_entered()
+        readers += [start(f"reader {n}", read) for n in range(2, 6)]
+        held.release()
+        answers = [reader.outcome() for reader in readers]
+
+    assert answers == [[HIKING]] * 5
+    assert shop.fetches == 1

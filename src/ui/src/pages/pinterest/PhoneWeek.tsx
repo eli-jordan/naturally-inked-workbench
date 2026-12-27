@@ -139,7 +139,7 @@ function PinCard({
           {pin ? <RowThumb pin={pin} /> : <span className="pl-thumb pl-thumb--gap" />}
           <span className="pl-row__text">
             <span className="pl-row__title">{pin ? pin.title : "No pin"}</span>
-            {pin ? <PinChips pin={pin} /> : <span className="pp-note">Tap to fill</span>}
+            {pin ? <PinChips pin={pin} /> : <span className="hint m-0">Tap to fill</span>}
           </span>
           <CaretRightIcon className="flex-none text-ink-faint" aria-hidden="true" />
         </button>
@@ -203,7 +203,7 @@ function DecideBar({ pin, onDecided }: { pin: Pin; onDecided: () => void }) {
     <div className="pd-bar">
       <button
         type="button"
-        className={skipped ? "pb-btn pb-btn--skip is-on" : "pb-btn pb-btn--skip"}
+        className="btn btn-secondary min-h-[52px] aria-pressed:bg-ink-10"
         aria-pressed={skipped}
         onClick={() => decide("skipped")}
       >
@@ -212,7 +212,7 @@ function DecideBar({ pin, onDecided }: { pin: Pin; onDecided: () => void }) {
       </button>
       <button
         type="button"
-        className={approved ? "pb-btn pb-btn--ok is-on" : "pb-btn pb-btn--ok"}
+        className={`btn min-h-[52px] ${approved ? "btn-secondary text-accent-2-700" : "btn-primary"}`}
         aria-pressed={approved}
         disabled={!canApprove(pin)}
         onClick={() => decide("approved")}

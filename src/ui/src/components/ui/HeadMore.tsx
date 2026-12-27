@@ -12,7 +12,7 @@ import { type MenuAnchor, menuPlace } from "./menuPlace";
 
 /** A round clear glass button pinned top right over a phone page. */
 const PIN_BUTTON =
-  "phone-pin phone-pin-right glass-clear glass-press inline-flex size-[40px] items-center justify-center rounded-pill p-0 text-text [border:none]";
+  "phone-pin phone-pin-right glass-clear glass-press inline-flex size-[44px] items-center justify-center rounded-pill p-0 text-text [border:none]";
 
 /** A phone page's ⋯: pinned top right over the page, its actions in a glass popover under it. */
 export function HeadMore({ title, children }: { title: string; children: ReactNode }) {

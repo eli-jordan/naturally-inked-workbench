@@ -7,20 +7,14 @@ from __future__ import annotations
 
 from etsy_listings.core.clients.printify.models import (
     Blueprint,
-    PrintAreaPlaceholder,
     PrintProvider,
-    ShippingCost,
-    ShippingProfile,
     ShippingRates,
-    Variant,
-    VariantOptions,
     VariantSet,
 )
-from etsy_listings.core.clients.printify.protocol import CatalogClient
 from etsy_listings.core.clients.printify.transport import Transport
 
 
-class HttpCatalogClient(CatalogClient):
+class CatalogClient:
     def __init__(self, transport: Transport) -> None:
         self._transport = transport
 
@@ -35,6 +29,8 @@ class HttpCatalogClient(CatalogClient):
         return [PrintProvider.model_validate(item) for item in response.json()]
 
     def all_print_providers(self) -> list[PrintProvider]:
+        """Every provider in the catalog, whatever it prints: what a seller
+        may prefer before any garment is chosen (Admin plan, *Shop*)."""
         response = self._transport.get("/v1/catalog/print_providers.json")
         return [PrintProvider.model_validate(item) for item in response.json()]
 
@@ -42,32 +38,10 @@ class HttpCatalogClient(CatalogClient):
         response = self._transport.get(
             f"/v1/catalog/blueprints/{blueprint_id}/print_providers/{provider_id}/variants.json"
         )
-        payload = response.json()
-        # Printify nests `placeholders` inside each variant; there is no top-level key.
-        variants = tuple(
-            Variant(
-                id=item["id"],
-                title=item["title"],
-                options=VariantOptions.model_validate(item["options"]),
-                placeholders=tuple(
-                    PrintAreaPlaceholder.model_validate(p) for p in item.get("placeholders", [])
-                ),
-            )
-            for item in payload["variants"]
-        )
-        return VariantSet(variants=variants)
+        return VariantSet.model_validate(response.json())
 
     def shipping(self, blueprint_id: int, provider_id: int) -> ShippingRates:
         response = self._transport.get(
             f"/v1/catalog/blueprints/{blueprint_id}/print_providers/{provider_id}/shipping.json"
         )
-        payload = response.json()
-        profiles = tuple(
-            ShippingProfile(
-                variant_ids=tuple(item["variant_ids"]),
-                first_item=ShippingCost.model_validate(item["first_item"]),
-                additional_items=ShippingCost.model_validate(item["additional_items"]),
-            )
-            for item in payload.get("profiles", [])
-        )
-        return ShippingRates(profiles=profiles)
+        return ShippingRates.model_validate(response.json())

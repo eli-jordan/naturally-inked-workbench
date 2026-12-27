@@ -2,9 +2,9 @@
 plan, PR 11).
 
 Import Linter's ``protected`` contracts in ``pyproject.toml`` name the
-implementation-only modules behind core's application interfaces -- the
-deployment worker behind ``Deployments``, the AI run thread behind
-``AiCoordinator`` -- and admit only their coordinators as importers. Those
+implementation-only modules behind core's application interfaces -- the AI
+run thread behind ``AiCoordinator`` -- and admit only their coordinators as
+importers. Those
 contracts see ``etsy_listings`` alone: ``tests/`` is not a package, so its
 imports are outside their graph.
 
@@ -54,10 +54,6 @@ OWNING_TESTS: Mapping[str, frozenset[str]] = {
             "tests/core/behaviour/test_backup_excludes.py",
         }
     ),
-    "etsy_listings.core.application.deploy.executor": frozenset(
-        {"tests/core/behaviour/test_runs_executor.py"}
-    ),
-    "etsy_listings.core.application.deploy.review": frozenset(),
     "etsy_listings.core.application.ai.runner": frozenset(
         {
             "tests/core/behaviour/test_ai_runner.py",
@@ -125,8 +121,8 @@ def test_a_named_owner_really_tests_its_module(module: str, owner: str) -> None:
 @pytest.mark.parametrize(
     "statement",
     [
-        "from etsy_listings.core.application.deploy.executor import RunExecutor\n",
-        "from etsy_listings.core.application.deploy import executor\n",
+        "from etsy_listings.core.application.ai.runner import AiRun\n",
+        "from etsy_listings.core.application.ai import runner\n",
         "import etsy_listings.core.application.ai.runner\n",
     ],
 )

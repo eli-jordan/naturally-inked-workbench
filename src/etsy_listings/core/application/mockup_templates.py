@@ -16,12 +16,9 @@ import yaml
 from PIL import Image
 from pydantic import with_config
 
-from etsy_listings.core.application.refusals import (
-    TemplateAlreadyCalibratedError,
-)
 from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.config.slug import slug_map
-from etsy_listings.core.errors import MissingError, RefusedError
+from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
 from etsy_listings.core.render.config import (
     AnyRenderer,
     AnyTemplate,
@@ -38,8 +35,9 @@ from etsy_listings.core.render.config import (
     SingleTemplate,
     scene_layers,
 )
+from etsy_listings.core.render.maps import DerivedMaps
 from etsy_listings.core.render.pipeline import Layer, render_scene
-from etsy_listings.core.render.types import RGB, RGBA, FloatMap
+from etsy_listings.core.render.types import RGB, RGBA
 from etsy_listings.core.single_flight import SingleFlight
 from etsy_listings.core.wire import WIRE
 from etsy_listings.core.workspace import layout
@@ -64,7 +62,10 @@ TemplateKind = Literal["colour-matrix", "multiple", "single"]
 @dataclass(frozen=True)
 class TemplatePhoto:
     colour: str | None
+    """``None`` for a ``multiple`` or ``single`` template's fixed ``scene.png``."""
     file: str
+    """Workspace-relative and forward-slashed, resolved through ``Workspace.scene_photo``, the
+    renderer's own rule."""
 
 
 @dataclass(frozen=True)
@@ -272,7 +273,7 @@ def assign_kind(workspace: Workspace, name: str, kind: TemplateKind) -> AnyTempl
     state = CalibrationStore(workspace).state(name)
     if not isinstance(state, TemplateAbsent):
         state.require()
-        raise TemplateAlreadyCalibratedError(name)
+        raise ConflictError(f"{name!r} already has a template.yaml; delete it to change kind")
     photos = workspace.template_photos(name)
     if not photos:
         raise RefusedError(f"no photos in {name!r}")
@@ -402,10 +403,15 @@ def save_calibration(workspace: Workspace, name: str, save: CalibrationSave) -> 
     )
 
 
+@with_config(WIRE)
 @dataclass(frozen=True)
 class PositionedListing:
+    """A listing holding its own position for a template, which a recalibration may put outside
+    the limits."""
+
     listing: str
     placements: tuple[str, ...]
+    """The ``multiple`` placement IDs it positions; empty for one box."""
 
 
 def positioned_listings(workspace: Workspace, template: str) -> list[PositionedListing]:
@@ -531,19 +537,13 @@ def _scene(
     )
 
 
-@dataclass(frozen=True)
-class LazyMaps:
-    height: Callable[[], FloatMap]
-    luminance: Callable[[], FloatMap]
-
-
 def compose_preview(
     scene: PreviewScene,
     *,
     base: RGB,
     scale: float,
     design: Callable[[Path], RGBA],
-    maps: LazyMaps,
+    maps: DerivedMaps,
 ) -> Image.Image:
     painted = [
         (scaled(cfg, scale), path)

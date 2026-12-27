@@ -4,13 +4,14 @@
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
-import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { useState } from "react";
 import { client, dataOf } from "../../api/client";
 import { Alert } from "../../components/ui/Alert";
+import { Chip } from "../../components/ui/Chip";
 import { Dialog } from "../../components/ui/Dialog";
 import { LoadingLine } from "../../components/ui/EmptyState";
 import { ErrorText } from "../../components/ui/ErrorText";
+import { Pill } from "../../components/ui/Pill";
 import { Spinner } from "../../components/ui/Spinner";
 import { useIsPhone } from "../../phone/usePhone";
 import { loadFailure, useData } from "../../shell/query";
@@ -22,7 +23,7 @@ import {
   matchCount,
   MONTHS,
   newId,
-  NTH,
+  nth,
   type Occasion,
   type OccasionActions,
   occasionListingsQuery,
@@ -86,12 +87,10 @@ function Row({
       <div className="py-occ__head">
         <button type="button" className="py-occ__name" onClick={onEdit}>
           <b>{name}</b>
-          {row.active && <span className="py-badge">Active</span>}
-          <span className="pp-note">{`${dateLine(row)} · ${lead_days} days' lead`}</span>
+          {row.active && <Pill tone="accent">Active</Pill>}
+          <span className="hint m-0">{`${dateLine(row)} · ${lead_days} days' lead`}</span>
         </button>
-        <button type="button" className="py-count" onClick={onView}>
-          {matchCount(row.matches)}
-        </button>
+        <Chip onClick={onView}>{matchCount(row.matches)}</Chip>
       </div>
       <div className="py-track" aria-hidden="true">
         <span
@@ -123,7 +122,7 @@ function PhoneList({
   return (
     <div className="py-phone">
       <div className="py-phone__top">
-        <span className="pp-note">Active occasions lead next week's pins.</span>
+        <span className="hint m-0">Active occasions lead next week's pins.</span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onAdd}>
           <PlusIcon aria-hidden="true" />
           Add
@@ -131,13 +130,13 @@ function PhoneList({
       </div>
       {groups.map((g) => (
         <section key={g.title} aria-label={g.title}>
-          <h3 className="pp-label">{g.title}</h3>
+          <h3 className="eyebrow mt-0 mb-2">{g.title}</h3>
           <ol className="py-phone__list" aria-label={`${g.title}: occasions`}>
             {g.rows.map((r) => (
               <li key={r.occasion.id}>
                 <button type="button" className="py-phone__row" onClick={() => onEdit(r)}>
                   <b>{r.occasion.name}</b>
-                  <span className="pp-note">{`${shortDate(r)} · ${r.matches} listing${r.matches === 1 ? "" : "s"}`}</span>
+                  <span className="hint m-0">{`${shortDate(r)} · ${r.matches} listing${r.matches === 1 ? "" : "s"}`}</span>
                   <CaretRightIcon aria-hidden="true" />
                 </button>
               </li>
@@ -185,7 +184,7 @@ function MatchedDialog({
         {actions.failure && <Alert tone="danger">{actions.failure}</Alert>}
         {read.isPending && <LoadingLine>Finding the listings…</LoadingLine>}
         {failed && <ErrorText>{failed}</ErrorText>}
-        {found && found.matches.length === 0 && <p className="pp-note">No listings match yet.</p>}
+        {found && found.matches.length === 0 && <p className="hint m-0">No listings match yet.</p>}
         {found && (
           <ul className="py-matched" aria-label="Matching listings">
             {found.matches.map((l) => {
@@ -197,7 +196,7 @@ function MatchedDialog({
                     <b className="line-clamp-2" title={l.title || l.name}>
                       {l.title || l.name}
                     </b>
-                    <span className="pp-note">{l.reason}</span>
+                    <span className="hint m-0">{l.reason}</span>
                   </span>
                   <button
                     type="button"
@@ -225,7 +224,7 @@ function MatchedDialog({
                   <s className="line-clamp-2" title={l.title || l.name}>
                     {l.title || l.name}
                   </s>
-                  <span className="pp-note">Never, by hand</span>
+                  <span className="hint m-0">Never, by hand</span>
                 </span>
                 <button
                   type="button"
@@ -277,7 +276,7 @@ function MonthSelect({ value, onChange }: { value: number; onChange: (m: number)
 }
 
 function RuleFields({ rule, onChange }: { rule: Rule; onChange: (r: Rule) => void }) {
-  if (rule.kind === "easter") return <span className="pp-note">Easter Sunday, every year</span>;
+  if (rule.kind === "easter") return <span className="hint m-0">Easter Sunday, every year</span>;
   if (rule.kind === "month")
     return (
       <div className="py-rule">
@@ -309,7 +308,7 @@ function RuleFields({ rule, onChange }: { rule: Rule; onChange: (r: Rule) => voi
       >
         {[1, 2, 3, 4, 5, -1].map((n) => (
           <option key={n} value={n}>
-            {NTH[n]}
+            {nth(n)}
           </option>
         ))}
       </select>
@@ -327,7 +326,7 @@ function RuleFields({ rule, onChange }: { rule: Rule; onChange: (r: Rule) => voi
           </option>
         ))}
       </select>
-      <span className="pp-note">in</span>
+      <span className="hint m-0">in</span>
       <MonthSelect value={rule.month} onChange={(month) => onChange({ ...rule, month })} />
     </div>
   );
@@ -349,22 +348,19 @@ function KeywordChips({
   };
   return (
     <div className="ps-field">
-      <span className="pp-note">
+      <span className="hint m-0">
         Keywords, matched as whole words in titles and tags. Catches listings in a general section
         such as Artistic.
       </span>
-      <div className="pn-chips" role="group" aria-label="Keywords">
+      <div className="chips" role="group" aria-label="Keywords">
         {keywords.map((k) => (
-          <span key={k} className="pn-chip">
+          <Chip
+            key={k}
+            removeLabel={`Remove ${k}`}
+            onRemove={() => onChange(keywords.filter((x) => x !== k))}
+          >
             {k}
-            <button
-              type="button"
-              aria-label={`Remove ${k}`}
-              onClick={() => onChange(keywords.filter((x) => x !== k))}
-            >
-              <XIcon aria-hidden="true" />
-            </button>
-          </span>
+          </Chip>
         ))}
       </div>
       <input
@@ -451,9 +447,9 @@ function OccasionForm({
     >
       <div className="pn-sheet__body">
         {matched && (
-          <button type="button" className="py-count py-count--big" onClick={matched.onView}>
+          <Chip className="justify-self-start" onClick={matched.onView}>
             {matchCount(matched.count)}
-          </button>
+          </Chip>
         )}
         <label className="ps-field">
           Name
@@ -496,9 +492,9 @@ function OccasionForm({
             ))}
           </select>
         </label>
-        <div className="py-match">
+        <div className="card">
           <div className="ps-sec__head">
-            <span className="pp-label mb-0">How it matches listings</span>
+            <span className="eyebrow m-0">How it matches listings</span>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -510,16 +506,14 @@ function OccasionForm({
             </button>
           </div>
           {suggestFailure && <Alert tone="danger">{suggestFailure}</Alert>}
-          <span className="pp-note">Shop sections linked to it</span>
-          <div className="pn-chips" role="group" aria-label="Shop sections">
+          <span className="hint m-0">Shop sections linked to it</span>
+          <div className="chips" role="group" aria-label="Shop sections">
             {chips.map((s) => {
               const on = draft.sections.includes(s);
               return (
-                <button
+                <Chip
                   key={s}
-                  type="button"
-                  className={on ? "py-sec is-on" : "py-sec"}
-                  aria-pressed={on}
+                  on={on}
                   onClick={() =>
                     patch({
                       sections: on ? draft.sections.filter((x) => x !== s) : [...draft.sections, s],
@@ -527,7 +521,7 @@ function OccasionForm({
                   }
                 >
                   {s}
-                </button>
+                </Chip>
               );
             })}
           </div>
@@ -623,7 +617,7 @@ export function YearTab() {
   return (
     <div className="py-page">
       <div className="py-top">
-        <p className="pp-note">
+        <p className="hint m-0">
           The next 12 months, in date order. Each occasion is active from its lead time to its day;
           active ones lead next week's pins on their own.{" "}
           <b>{`Active now: ${active.length ? active.join(", ") : "none"}.`}</b>
@@ -633,7 +627,7 @@ export function YearTab() {
           Add occasion
         </button>
       </div>
-      <div className="pp-card py-year">
+      <div className="card">
         <Scale today={today} at={at} />
         <ol className="py-list" aria-label="This year's occasions">
           {rows.map((r) => (

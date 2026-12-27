@@ -20,7 +20,7 @@ from etsy_listings.core.config.errors import compose_yaml, safe_load_yaml
 from etsy_listings.core.config.layers import layer_ref_entry, raw_layer_refs
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.media import new_canvas_id, new_entry_id
-from etsy_listings.core.errors import ConflictError, MissingError, StaleError
+from etsy_listings.core.errors import ConflictError, MissingError
 from etsy_listings.core.workspace import locks
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, retrying, write_yaml_atomic
 from etsy_listings.core.workspace.revisions import content_revision
@@ -104,11 +104,6 @@ def gallery_version(listing: Listing) -> str:
 
 def _delete(path: Path) -> None:
     retrying(lambda: path.unlink(missing_ok=True))
-
-
-class StaleGalleryError(StaleError):
-    def __init__(self, name: str) -> None:
-        super().__init__(f"the gallery of {name} changed since it was loaded; reload it first")
 
 
 class ListingMissingError(MissingError):

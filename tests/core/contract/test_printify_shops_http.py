@@ -16,12 +16,8 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from etsy_listings.core.clients.printify import (
-    HttpPrintifyClient,
-    PrintifyApiError,
-    PrintifyAuthError,
-)
-from etsy_listings.core.clients.retry import RetryPolicy
+from etsy_listings.core.clients.printify import PrintifyApiError, PrintifyAuthError, PrintifyClient
+from etsy_listings.core.clients.retry import DEFAULT_POLICY
 
 from tests.support.http import Recorder, always, transport
 
@@ -48,73 +44,72 @@ ERROR_PAYLOAD = {
 sentence naming the field, and is the only part worth showing a user."""
 
 
-def _client(handler, token: str = "test-token") -> HttpPrintifyClient:
-    return HttpPrintifyClient(transport(handler, token=token))
+def _client(handler) -> PrintifyClient:
+    return PrintifyClient(transport(handler))
 
 
-def test_shops_carries_the_bearer_token_and_hits_the_documented_path() -> None:
-    seen = Recorder(SHOPS_PAYLOAD)
+def test_shops_are_read_from_the_documented_path_with_the_bearer_token() -> None:
+    seen = Recorder([{**SHOPS_PAYLOAD[0], "some_new_field": "surprise"}])
 
-    _client(seen).shops()
+    shops = _client(seen).shops()
 
-    assert [(r.url.path, r.headers.get("Authorization")) for r in seen.requests] == [
-        ("/v1/shops.json", "Bearer test-token")
-    ]
-
-
-def test_shops_decodes_the_documented_payload_shape() -> None:
-    shops = _client(lambda _: httpx.Response(200, json=SHOPS_PAYLOAD)).shops()
-
+    assert seen.sent == [("GET", "/v1/shops.json")]
+    assert seen.headers["Authorization"] == "Bearer test-token"
     assert [(s.id, s.title, s.sales_channel) for s in shops] == [
         (28819281, "My new store", "disconnected")
-    ]
+    ], "a field Printify adds later is ignored, not fatal"
 
 
 def test_a_shop_without_a_sales_channel_key_is_not_fatal() -> None:
     """Printify omits keys rather than nulling them (`external` on a product
     is absent, not null), so nothing may assume a field is present."""
-    shops = _client(lambda _: httpx.Response(200, json=[{"id": 1, "title": "s"}])).shops()
-
-    assert shops[0].sales_channel is None
-
-
-def test_fields_printify_adds_later_are_ignored_not_fatal() -> None:
-    payload = [{**SHOPS_PAYLOAD[0], "some_new_field": "surprise"}]
-    shops = _client(lambda _: httpx.Response(200, json=payload)).shops()
-
-    assert shops[0].id == 28819281
+    assert _client(Recorder([{"id": 1, "title": "s"}])).shops()[0].sales_channel is None
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_rejected_credentials_become_an_actionable_error(status: int) -> None:
+def test_rejected_credentials_become_an_actionable_error_and_are_not_retried(status: int) -> None:
     """Named separately from any other failure because the fix is a specific
-    human action, not a retry."""
-    with pytest.raises(PrintifyAuthError) as exc_info:
-        _client(lambda _: httpx.Response(status, json={"message": "Unauthenticated."})).shops()
+    human action. A retry just delays the message that says what to fix: the
+    token, where it goes and the scope each half of the client needs."""
+    seen = Recorder(httpx.Response(status, json={"message": "Unauthenticated."}))
 
-    message = str(exc_info.value)
-    assert "PRINTIFY_API_TOKEN" in message
-    assert "printify.com" in message
+    with pytest.raises(PrintifyAuthError) as refused:
+        _client(seen).shops()
 
-
-def test_an_api_error_surfaces_the_reason_verbatim() -> None:
-    """`errors.reason` is the only part of the envelope that says what to fix,
-    so it is what the user must see -- not `code: 8251`."""
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _client(lambda _: httpx.Response(400, json=ERROR_PAYLOAD)).shops()
-
-    error = exc_info.value
-    assert error.code == 8251
-    assert "print_areas.*.variant_ids" in str(error)
+    for words in ("PRINTIFY_API_TOKEN", "printify.com", "catalog.read"):
+        assert words in str(refused.value)
+    assert seen.calls == 1
 
 
-def test_an_error_without_the_envelope_still_reports_something_useful() -> None:
-    """A 500 from a proxy is not JSON at all. The client must not crash while
-    decoding the thing that tells the user what went wrong."""
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _client(lambda _: httpx.Response(502, text="<html>Bad Gateway</html>")).shops()
+@pytest.mark.parametrize(
+    ("answer", "code", "words"),
+    [
+        # `errors.reason` is the only part that says what to fix, so it is what the user sees.
+        (httpx.Response(400, json=ERROR_PAYLOAD), 8251, ERROR_PAYLOAD["errors"]["reason"]),
+        # Not every refusal carries one: the message is then the sentence that says it.
+        (
+            httpx.Response(400, json={"code": 8254, "message": "Shop is not connected"}),
+            8254,
+            "Shop is not connected",
+        ),
+        # Anything else is better shown than swallowed: it is the only evidence there is.
+        (httpx.Response(400, json={"unexpected": "shape"}), None, "unexpected"),
+        (httpx.Response(400, json=["nope"]), None, "nope"),
+        # A 502 from a proxy is not JSON at all.
+        (httpx.Response(502, text="<html>Bad Gateway</html>"), None, "Bad Gateway"),
+        (httpx.Response(500, text=""), None, "no response body"),
+    ],
+    ids=["a reason", "a message", "another object", "a list", "HTML", "nothing"],
+)
+def test_a_refusal_shows_the_best_sentence_it_carries(
+    answer: httpx.Response, code: int | None, words: str
+) -> None:
+    with pytest.raises(PrintifyApiError) as refused:
+        _client(Recorder(answer)).shops()
 
-    assert "502" in str(exc_info.value)
+    assert refused.value.code == code
+    assert words in str(refused.value)
+    assert str(answer.status_code) in str(refused.value)
 
 
 def test_the_token_is_resolved_lazily() -> None:
@@ -126,52 +121,11 @@ def test_the_token_is_resolved_lazily() -> None:
         calls.append("resolved")
         return "late-token"
 
-    client = HttpPrintifyClient(
-        transport(always(httpx.Response(200, json=SHOPS_PAYLOAD)), token=token)
-    )
+    client = PrintifyClient(transport(always(httpx.Response(200, json=SHOPS_PAYLOAD)), token=token))
     assert calls == []
 
     client.shops()
     assert calls == ["resolved"]
-
-
-def test_an_envelope_without_a_reason_falls_back_to_the_message() -> None:
-    """Not every refusal carries `errors.reason` -- an auth-shaped body is
-    just `{"message":...}`. Showing the raw JSON instead would bury the one
-    sentence that says what happened."""
-    body = {"status": "error", "code": 8254, "message": "Shop is not connected"}
-
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _client(lambda _: httpx.Response(400, json=body)).shops()
-
-    assert exc_info.value.code == 8254
-    assert "Shop is not connected" in str(exc_info.value)
-
-
-def test_an_envelope_with_neither_falls_back_to_the_body_text() -> None:
-    """A dict that says nothing recognisable is still better shown than
-    swallowed: whatever it holds is the only evidence there is."""
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _client(lambda _: httpx.Response(400, json={"unexpected": "shape"})).shops()
-
-    error = exc_info.value
-    assert error.code is None
-    assert "unexpected" in str(error)
-
-
-def test_a_json_error_body_that_is_not_an_object_is_survivable() -> None:
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _client(lambda _: httpx.Response(400, json=["nope"])).shops()
-
-    assert "nope" in str(exc_info.value)
-
-
-def test_an_empty_error_body_still_names_the_status() -> None:
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _client(lambda _: httpx.Response(500, text="")).shops()
-
-    assert "500" in str(exc_info.value)
-    assert "no response body" in str(exc_info.value)
 
 
 # ------------------------------------------------------------------- retries
@@ -181,41 +135,17 @@ def test_an_empty_error_body_still_names_the_status() -> None:
 # still sees a real decoded error when the retries run out.
 
 
-def _retrying_client(handler, policy: RetryPolicy) -> HttpPrintifyClient:
-    return HttpPrintifyClient(transport(handler, policy=policy))
-
-
-INSTANT = RetryPolicy(attempts=3, base_delay=0.0, max_delay=0.0, jitter=0.0)
-
-
 def test_a_rate_limited_read_is_retried_and_succeeds() -> None:
-    responses = iter(
-        [
-            httpx.Response(429, headers={"Retry-After": "0"}),
-            httpx.Response(200, json=SHOPS_PAYLOAD),
-        ]
-    )
+    seen = Recorder(httpx.Response(429, headers={"Retry-After": "0"}), SHOPS_PAYLOAD)
 
-    shops = _retrying_client(lambda _: next(responses), INSTANT).shops()
-
-    assert shops[0].id == 28819281
+    assert _client(seen).shops()[0].id == 28819281
+    assert seen.calls == 2
 
 
 def test_retries_that_run_out_surface_the_real_error_not_a_wrapper() -> None:
-    with pytest.raises(PrintifyApiError) as exc_info:
-        _retrying_client(
-            lambda _: httpx.Response(503, json={"message": "Service Unavailable"}), INSTANT
-        ).shops()
+    seen = Recorder(httpx.Response(503, json={"message": "Service Unavailable"}))
 
-    assert "Service Unavailable" in str(exc_info.value)
+    with pytest.raises(PrintifyApiError, match="Service Unavailable"):
+        _client(seen).shops()
 
-
-def test_a_rejected_token_is_not_retried() -> None:
-    """401 is a verdict. Retrying it three times just delays the message that
-    says what to fix."""
-    seen = Recorder(httpx.Response(401, json={"message": "Unauthenticated."}))
-
-    with pytest.raises(PrintifyAuthError):
-        _retrying_client(seen, INSTANT).shops()
-
-    assert seen.calls == 1
+    assert seen.calls == DEFAULT_POLICY.attempts

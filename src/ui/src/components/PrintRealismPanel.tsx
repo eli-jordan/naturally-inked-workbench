@@ -90,7 +90,7 @@ export function PrintRealismPanel({ displace, shade, onDisplaceChange, onShadeCh
         <h3 className={PANEL_HEADING}>Print realism</h3>
         <button
           type="button"
-          className="btn btn-ghost min-h-0 p-0 phone:px-3 phone:py-0 phone:[.app\_\_controls_&]:min-h-[44px]"
+          className="btn btn-ghost p-0 phone:px-3 phone:py-0"
           aria-label="Reset print realism"
           onClick={() => {
             onDisplaceChange(DISPLACE_DEFAULT);

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
-from fastapi import BackgroundTasks, Request
+from fastapi import BackgroundTasks, Depends, Request
 
 from etsy_listings.core.ai.proposals import ProposalStore
 from etsy_listings.core.application.ai.coordinator import AiCoordinator
@@ -69,6 +69,20 @@ def services(request: Request) -> Services:
 
 def workspace(request: Request) -> Workspace:
     return services(request).workspace
+
+
+# FastAPI runs a plain function dependency in its thread pool, where every request
+# would wait for a free thread.
+async def _app(request: Request) -> Services:
+    return services(request)
+
+
+async def _shop(request: Request) -> Workspace:
+    return workspace(request)
+
+
+App = Annotated[Services, Depends(_app)]
+Shop = Annotated[Workspace, Depends(_shop)]
 
 
 @dataclass(frozen=True)

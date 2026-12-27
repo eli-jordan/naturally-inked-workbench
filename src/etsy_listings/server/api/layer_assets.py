@@ -24,13 +24,9 @@ from etsy_listings.core.layers.fonts import (
     font_file,
 )
 from etsy_listings.core.layers.pictures import MEDIA_TYPES, picture_file
-from etsy_listings.server.api import app_state
-from etsy_listings.server.api.files import (
-    IMMUTABLE_CACHE_CONTROL,
-    editor_file_response,
-    thumbnail_response,
-)
-from etsy_listings.server.api.refusal_status import NAME_TAKEN, refusals
+from etsy_listings.server.api.app_state import Shop
+from etsy_listings.server.api.files import editor_file_response, thumbnail_response
+from etsy_listings.server.api.pictures import IMMUTABLE_CACHE_CONTROL, Caching
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(tags=["layer-assets"])
@@ -51,11 +47,11 @@ class FontFamily(ApiModel):
     """Its numeric weights; the renderer draws 400 and 700."""
 
 
-@router.get("/api/fonts/catalogue", responses=refusals(_UNREACHABLE))
-def get_font_catalogue(request: Request) -> list[FontFamily]:
+@router.get("/api/fonts/catalogue")
+def get_font_catalogue(workspace: Shop) -> list[FontFamily]:
     """Most popular first; cached in the workspace for a week."""
     try:
-        found: list[CatalogueFont] = font_catalogue(app_state.workspace(request))
+        found: list[CatalogueFont] = font_catalogue(workspace)
     except CatalogueUnavailableError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return [FontFamily(**family) for family in found]
@@ -64,19 +60,16 @@ def get_font_catalogue(request: Request) -> list[FontFamily]:
 @router.get(
     "/api/fonts/file",
     response_class=FileResponse,
-    responses={
-        200: {"content": {"font/ttf": {}}, "description": "The TrueType file"},
-        **refusals({404: "Google Fonts has no such family", 422: "Not 400 or 700", **_UNREACHABLE}),
-    },
+    responses={200: {"content": {"font/ttf": {}}, "description": "The TrueType file"}},
 )
 def get_font_file(
-    request: Request, family: Annotated[str, Query()], weight: Annotated[int, Query()]
+    workspace: Shop, family: Annotated[str, Query()], weight: Annotated[int, Query()]
 ) -> FileResponse:
     """The family's TTF at ``weight``, fetched from Google Fonts once into the font cache."""
     if weight not in WEIGHTS:
         raise HTTPException(status_code=422, detail="the renderer draws weights 400 and 700")
     try:
-        path = font_file(app_state.workspace(request), family, weight)
+        path = font_file(workspace, family, weight)
     except FontMissingError as exc:
         status = 502 if exc.unreachable else 404
         raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -96,24 +89,17 @@ class StickerBody(ApiModel):
 
 
 @router.get("/api/stickers")
-def list_stickers(request: Request) -> list[StickerBody]:
+def list_stickers(workspace: Shop) -> list[StickerBody]:
     """The seller's own stickers, then every bundled one (Fluent Emoji, MIT)."""
-    return [StickerBody.of(s) for s in stickers.stickers(app_state.workspace(request))]
+    return [StickerBody.of(s) for s in stickers.stickers(workspace)]
 
 
-@router.post(
-    "/api/stickers",
-    responses={
-        **NAME_TAKEN,
-        **refusals({400: "Not a name the workspace takes", 422: "Not a PNG"}),
-    },
-)
+@router.post("/api/stickers")
 async def upload_sticker(
-    request: Request, file: UploadFile, *, overwrite: Annotated[bool, Query()] = False
+    workspace: Shop, file: UploadFile, *, overwrite: Annotated[bool, Query()] = False
 ) -> StickerBody:
     """Adds a PNG to the seller's own stickers. A taken name is a ``409`` naming a free one and
     the listings using it, unless ``overwrite`` replaces it."""
-    workspace = app_state.workspace(request)
     path = save_sticker(workspace, file.filename or "", await file.read(), overwrite=overwrite)
     return StickerBody.of(stickers.Sticker.of_upload(workspace, path))
 
@@ -140,18 +126,15 @@ class PictureQuery(ApiModel):
 @router.get(
     "/api/layer-picture",
     response_class=FileResponse,
-    responses={
-        200: {"content": {"image/*": {}}, "description": "The picture file"},
-        304: {"description": "The browser's copy is current"},
-        **refusals({400: "Not a listing's name", 404: "No picture layers can draw"}),
-    },
+    responses={200: {"content": {"image/*": {}}, "description": "The picture file"}},
 )
-def get_layer_picture(request: Request, query: Annotated[PictureQuery, Query()]) -> Response:
+def get_layer_picture(
+    request: Request, workspace: Shop, query: Annotated[PictureQuery, Query()]
+) -> Response:
     """The file a layer's picture value (``src``) names, as the renderer draws it on an image of
     ``listing``: a sample's proof has its background removed. A graphic component shown without a
     listing leaves ``listing`` out. A small copy (``thumbnail`` or ``editor``) of a picture Pillow
     can't read, such as a sticker's SVG, is the picture as it is."""
-    workspace = app_state.workspace(request)
     path = picture_file(workspace, query.src, query.listing)
     stat = path.stat()
     mode = query.resize
@@ -186,6 +169,6 @@ def _etag(stat: os.stat_result, mode: str | None) -> str:
 def _resized(resize: _Resize, path: Path, cache_dir: Path) -> Response | None:
     """None for a file Pillow can't read, such as a sticker's SVG, which is small already."""
     try:
-        return resize(path, cache_dir=cache_dir)
+        return resize(path, caching=Caching(cache_dir=cache_dir))
     except (OSError, ValueError):
         return None

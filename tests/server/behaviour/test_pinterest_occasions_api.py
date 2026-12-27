@@ -12,65 +12,43 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 from httpx import Response
-from PIL import Image
 
 from etsy_listings.core.config.pinterest import SEEDED_OCCASIONS
 
 from tests.support.builders import copy_listing
+from tests.support.pinterest import MOCKUP, photo
 
-ETSY = {"description": {"lead": ""}, "renewal": "manual"}
+OCCASIONS = "/api/pinterest/occasions"
+SHOP: dict[str, dict[str, Any]] = {
+    "party-tee": {"title": "Happy New Year Party Shirt", "tags": [], "section": "New Years Eve"},
+    "cheers-2027": {"title": "Cheers to 2027 Shirt", "tags": ["nye party"], "section": "Party"},
+    "canyon-sunset": {"title": "Grand Canyon Sunset Tee", "tags": ["hiking"]},
+}
+"""Beside the fixture's listing: one in a New Years Eve section, one tagged NYE, and one whose
+title holds "nye" only inside "canyon"."""
 
 
 @pytest.fixture
 def shop(workspace_root: Path) -> None:
-    """Three listings beside the fixture's: one in a New Years Eve section, one tagged NYE,
-    and one whose title holds "nye" only inside "canyon"."""
-    copy_listing(
-        workspace_root,
-        "party-tee",
-        etsy={
-            **ETSY,
-            "title": "Happy New Year Party Shirt",
-            "tags": [],
-            "section": "New Years Eve",
-        },
-    )
-    copy_listing(
-        workspace_root,
-        "cheers-2027",
-        etsy={**ETSY, "title": "Cheers to 2027 Shirt", "tags": ["nye party"], "section": "Party"},
-    )
-    copy_listing(
-        workspace_root,
-        "canyon-sunset",
-        etsy={**ETSY, "title": "Grand Canyon Sunset Tee", "tags": ["hiking"]},
-    )
+    for name, etsy in SHOP.items():
+        copy_listing(
+            workspace_root, name, etsy={"description": {"lead": ""}, "renewal": "manual", **etsy}
+        )
 
 
-def _today() -> date:
-    """The PC's date, as the server reads it."""
-    return datetime.now(UTC).astimezone().date()
+def _change(client: TestClient, method: str, occasion_id: str, body: Any = None) -> Response:
+    """A PUT or DELETE against the file as it stands."""
+    revision = str(client.get(OCCASIONS).json()["revision"])
+    headers = {"If-Match": revision}
+    return client.request(method, f"{OCCASIONS}/{occasion_id}", json=body, headers=headers)
 
 
-def _revision(client: TestClient) -> str:
-    return str(client.get("/api/pinterest/occasions").json()["revision"])
-
-
-def _put(client: TestClient, occasion_id: str, body: dict[str, Any]) -> Response:
-    return client.put(
-        f"/api/pinterest/occasions/{occasion_id}",
-        json=body,
-        headers={"If-Match": _revision(client)},
-    )
-
-
-def _fixed(day: date, lead_days: int, **fields: object) -> dict[str, Any]:
-    return {
-        "name": "Pi Day",
-        "rule": {"kind": "fixed", "month": day.month, "day": day.day},
-        "lead_days": lead_days,
-        **fields,
-    }
+def _put(client: TestClient, occasion_id: str, day: date, lead: int, **fields: Any) -> Response:
+    rule = {"kind": "fixed", "month": day.month, "day": day.day}
+    body = {"name": "Pi Day", "rule": rule, "lead_days": lead, **fields}
+    answer = _change(client, "PUT", occasion_id, body)
+    assert answer.status_code == 200, answer.text
+    return answer
 
 
 def _rows(answer: Response) -> dict[str, dict[str, Any]]:
@@ -78,34 +56,32 @@ def _rows(answer: Response) -> dict[str, dict[str, Any]]:
 
 
 @pytest.mark.usefixtures("shop")
-def test_with_no_file_the_seeded_occasions_are_listed_in_date_order(
-    client: TestClient,
-) -> None:
-    answer = client.get("/api/pinterest/occasions")
+def test_with_no_file_the_seeded_occasions_are_listed_in_date_order(client: TestClient) -> None:
+    answer = client.get(OCCASIONS)
 
     assert answer.status_code == 200, answer.text
-    rows = answer.json()["occasions"]
-    assert len(rows) == len(SEEDED_OCCASIONS)
-    days = [row["day"] for row in rows]
+    days = [row["day"] for row in answer.json()["occasions"]]
+    assert len(days) == len(SEEDED_OCCASIONS)
     assert days == sorted(days)
     assert answer.json()["sections"] == ["New Years Eve", "Party"]
     nye = _rows(answer)["new-years-eve"]
     assert nye["day"].endswith("-12-31")
     assert nye["matches"] == 2  # party-tee by section, cheers-2027 by its tag
+    assert nye["occasion"]["name"] == "New Year's Eve"
+    assert nye["occasion"]["rule"] == {"kind": "fixed", "month": 12, "day": 31}
+    assert client.get(f"{OCCASIONS}/new-years-eve").json() == nye
 
 
 @pytest.mark.usefixtures("shop")
 def test_an_added_occasion_is_active_within_its_lead_and_counts_its_matches(
     client: TestClient, workspace_root: Path
 ) -> None:
-    soon = _today() + timedelta(days=3)
-    later = _today() + timedelta(days=40)
+    today = datetime.now(UTC).astimezone().date()  # the PC's date, as the server reads it
+    soon = today + timedelta(days=3)
 
-    _put(client, "soon", _fixed(soon, 10, keywords=["hiking"]))
-    answer = _put(client, "later", _fixed(later, 10))
+    _put(client, "soon", soon, 10, keywords=["hiking"])
+    rows = _rows(_put(client, "later", today + timedelta(days=40), 10))
 
-    assert answer.status_code == 200, answer.text
-    rows = _rows(answer)
     assert len(rows) == len(SEEDED_OCCASIONS) + 2
     assert (rows["soon"]["active"], rows["later"]["active"]) == (True, False)
     assert rows["soon"]["day"] == soon.isoformat()
@@ -131,114 +107,76 @@ def test_an_edited_occasion_keeps_its_place_and_the_files_comments(
         b"    lead_days: 60\n"
     )
 
-    answer = _put(client, "halloween", {**_fixed(date(2027, 10, 31), 45), "name": "Halloween"})
+    _put(client, "halloween", date(2027, 10, 31), 45, name="Halloween")
 
-    assert answer.status_code == 200, answer.text
     text = (workspace_root / "pinterest.yaml").read_text(encoding="utf-8")
     assert "# Pi Day sells the geek shirts." in text
     assert "lead_days: 21  # three weeks" in text
-    written = yaml.safe_load(text)
-    assert [o["id"] for o in written["occasions"]] == ["pi-day", "halloween"]
-    assert written["occasions"][1]["lead_days"] == 45
+    written = [(o["id"], o["lead_days"]) for o in yaml.safe_load(text)["occasions"]]
+    assert written == [("pi-day", 21), ("halloween", 45)]
 
 
 def test_an_occasion_with_a_date_its_month_doesnt_have_is_refused(
     client: TestClient, workspace_root: Path
 ) -> None:
-    answer = _put(
-        client,
-        "leap",
-        _fixed(date(2027, 2, 1), 7) | {"rule": {"kind": "fixed", "month": 2, "day": 30}},
-    )
+    rule = {"kind": "fixed", "month": 2, "day": 30}
+    body = {"name": "Leap", "rule": rule, "lead_days": 7}
+
+    answer = _change(client, "PUT", "leap", body)
 
     assert answer.status_code == 422, answer.text
     assert not (workspace_root / "pinterest.yaml").exists()
 
 
 def test_deleting_a_seeded_occasion_leaves_the_others(client: TestClient) -> None:
-    answer = client.delete(
-        "/api/pinterest/occasions/pride", headers={"If-Match": _revision(client)}
-    )
+    answer = _change(client, "DELETE", "pride")
 
     assert answer.status_code == 200, answer.text
     assert len(answer.json()["occasions"]) == len(SEEDED_OCCASIONS) - 1
-    assert "pride" not in _rows(client.get("/api/pinterest/occasions"))
+    assert "pride" not in _rows(client.get(OCCASIONS))
 
 
-def test_deleting_an_occasion_there_isnt_is_not_found(client: TestClient) -> None:
-    answer = client.delete(
-        "/api/pinterest/occasions/pi-day", headers={"If-Match": _revision(client)}
-    )
+def test_an_occasion_there_isnt_is_not_found(client: TestClient) -> None:
+    answers = [
+        client.get(f"{OCCASIONS}/pi-day"),
+        client.get(f"{OCCASIONS}/pi-day/listings"),
+        _change(client, "DELETE", "pi-day"),
+    ]
 
-    assert answer.status_code == 404, answer.text
+    assert [answer.status_code for answer in answers] == [404, 404, 404]
 
 
 @pytest.mark.usefixtures("shop")
 def test_an_occasions_listings_are_its_matches_with_the_nevered_apart(
-    client: TestClient,
+    client: TestClient, workspace_root: Path
 ) -> None:
-    body = _fixed(
+    """Each with its first gallery image as a thumbnail; a listing with none on disk answers
+    not found, so the dialog shows no picture (interactions, *This Year*)."""
+    photo(workspace_root / MOCKUP)
+    _put(
+        client,
+        "new-years-eve",
         date(2027, 12, 31),
         30,
-        name="New Year's Eve",
         sections=["New Years Eve"],
         keywords=["nye"],
         always=["take-a-hike"],
         never=["party-tee"],
     )
-    _put(client, "new-years-eve", body)
 
-    answer = client.get("/api/pinterest/occasions/new-years-eve/listings")
+    answer = client.get(f"{OCCASIONS}/new-years-eve/listings")
 
     assert answer.status_code == 200, answer.text
-    assert [_without_thumbnail(m) for m in answer.json()["matches"]] == [
+    listed = answer.json()
+    thumbnails = {
+        listing["name"]: client.get(listing.pop("thumbnail_url"))
+        for listing in (*listed["matches"], *listed["never"])
+    }
+    assert listed["matches"] == [
         {"name": "cheers-2027", "title": "Cheers to 2027 Shirt", "reason": "Keyword nye"},
         {"name": "take-a-hike", "title": "", "reason": "Always"},
     ]
-    assert [_without_thumbnail(n) for n in answer.json()["never"]] == [
-        {"name": "party-tee", "title": "Happy New Year Party Shirt"}
-    ]
-
-
-def _without_thumbnail(listing: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in listing.items() if key != "thumbnail_url"}
-
-
-@pytest.mark.usefixtures("shop")
-def test_each_listing_an_occasion_lists_has_its_first_gallery_image_as_a_thumbnail(
-    workspace_root: Path, client: TestClient
-) -> None:
-    """The matched dialog shows each listing by its first gallery image (interactions, *This
-    Year*); a listing with none on disk answers not found, so the dialog shows no picture."""
-    mockup = workspace_root / ".cache/renders/take-a-hike/flat-lay-01/moss.png"
-    mockup.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (480, 480), (90, 110, 60)).save(mockup)
-    _put(client, "hikes", _fixed(date(2027, 5, 1), 30, name="Hikes", always=["take-a-hike"]))
-    _put(client, "parties", _fixed(date(2027, 12, 31), 30, name="Parties", never=["party-tee"]))
-
-    [hike] = client.get("/api/pinterest/occasions/hikes/listings").json()["matches"]
-    [party] = client.get("/api/pinterest/occasions/parties/listings").json()["never"]
-
-    thumbnail = client.get(hike["thumbnail_url"])
-    assert thumbnail.status_code == 200, thumbnail.text
-    assert thumbnail.headers["content-type"].startswith("image/")
-    assert client.get(party["thumbnail_url"]).status_code == 404
-
-
-def test_the_listings_of_an_occasion_there_isnt_are_not_found(client: TestClient) -> None:
-    assert client.get("/api/pinterest/occasions/pi-day/listings").status_code == 404
-
-
-@pytest.mark.usefixtures("shop")
-def test_one_occasion_reads_as_its_row(client: TestClient) -> None:
-    answer = client.get("/api/pinterest/occasions/new-years-eve")
-
-    assert answer.status_code == 200, answer.text
-    assert answer.json()["occasion"]["name"] == "New Year's Eve"
-    assert answer.json()["occasion"]["rule"] == {"kind": "fixed", "month": 12, "day": 31}
-    assert answer.json()["day"].endswith("-12-31")
-    assert answer.json()["matches"] == 2
-
-
-def test_an_occasion_there_isnt_is_not_found(client: TestClient) -> None:
-    assert client.get("/api/pinterest/occasions/pi-day").status_code == 404
+    assert listed["never"] == [{"name": "party-tee", "title": "Happy New Year Party Shirt"}]
+    assert thumbnails["take-a-hike"].status_code == 200
+    assert thumbnails["take-a-hike"].headers["content-type"].startswith("image/")
+    assert thumbnails["party-tee"].status_code == 404

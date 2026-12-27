@@ -1,8 +1,9 @@
 // jsdom can't measure layout, so this pins the rules that keep the tray inside Etsy's reply
 // column and the chip a small control in its toolbar row (real-page check: the column is
 // about 560 px on a laptop and narrower in a small window).
+import { preprocessCSS, resolveConfig } from "vite";
 import { describe, expect, it } from "vitest";
-import app from "../../../ui/src/index.css?raw";
+import tokens from "../../../ui/src/tokens.css?raw";
 import css from "./panel.css?raw";
 
 const rule = (selector: string) => {
@@ -33,21 +34,19 @@ describe("the reply-box assist's layout", () => {
   });
 });
 
-/** The custom properties a stylesheet sets; the last of a name wins, as in the cascade. */
-const tokens = (source: string) =>
-  new Map([...source.matchAll(/^ {2}(--[\w-]+): (.+);$/gm)].map((line) => [line[1], line[2]]));
-
 describe("the assist's look", () => {
-  it("has the app's own value for every token it copies", () => {
-    const apps = tokens(app);
-    const own = [...tokens(css)].filter(([name]) => name !== "--font-heading");
-    expect(own.length).toBeGreaterThan(30);
-    expect(own).toEqual(own.map(([name]) => [name, apps.get(name)]));
+  it.each([
+    ["assist", "vite.content.config.ts"],
+    ["popup", "vite.config.ts"],
+  ])("carries the app's tokens into the %s, a shadow root included", async (_name, configFile) => {
+    const built = await resolveConfig({ configFile }, "build");
+    const { code } = await preprocessCSS(css, `${built.root}/src/panel.css`, built);
+    expect(code).toMatch(/:root, :host \{[^}]*--color-accent: #/);
   });
 
   it("sets its titles in the app's heading face and its buttons in the body one", () => {
-    const face = (source: string) => tokens(source).get("--font-heading")?.split(",")[0];
-    expect(face(css)).toBe(face(app));
+    expect(css).toContain('@import "../../../ui/src/tokens.css";');
+    expect(tokens).toContain('--font-heading: "Zilla Slab"');
     expect(rule(".sa-tray__title")).toMatch(/font: 700 .* var\(--font-heading\)/);
     expect(rule(".sa-head__title")).toMatch(/font: 700 .* var\(--font-heading\)/);
     expect(rule("button")).toMatch(/font: 700 .* var\(--font-body\)/);

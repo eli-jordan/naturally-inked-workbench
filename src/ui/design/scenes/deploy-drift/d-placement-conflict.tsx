@@ -76,7 +76,6 @@ export default function Frame() {
         listing={{ name: "line-art-uluru", scene: null }}
         renderSnapshot={null}
         previewsRendered={new Set()}
-        collapsed={false}
         etsyListingId={builtPlan.etsy_listing_id}
         imageUrlForRef={tileFor}
       />

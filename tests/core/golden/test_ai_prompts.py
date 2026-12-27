@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from etsy_listings.core.ai.market_queries import MarketQueriesRequest, build_market_queries_task
 from etsy_listings.core.ai.models import GarmentContext, SeoRequest
 from etsy_listings.core.ai.prompt import build_seo_task
@@ -28,7 +30,7 @@ BLOCK = f'{MARKET_BEGIN}\n{{\n  "ranked_phrases": []\n}}\n{MARKET_END}\n'
 `market/market_block.txt`: this file only cares where the block lands."""
 
 
-def _seo_request(market_block: str = "") -> SeoRequest:
+def _seo_request(market_block: str) -> SeoRequest:
     return SeoRequest(
         brief="Retro 70s sunset over mountains; the text reads TAKE A HIKE.",
         product_type="Unisex Heavy Cotton Tee",
@@ -41,10 +43,6 @@ def _seo_request(market_block: str = "") -> SeoRequest:
     )
 
 
-def _check(name: str, actual: str, *, update_goldens: bool) -> None:
-    check_text(GOLDENS / name, actual, update=update_goldens)
-
-
 def test_the_query_extraction_prompt(*, update_goldens: bool) -> None:
     task = build_market_queries_task(
         SELLER_PROMPT,
@@ -54,28 +52,15 @@ def test_the_query_extraction_prompt(*, update_goldens: bool) -> None:
             design_image=Path("designs/take-a-hike.png"),
         ),
     )
-    _check("market_queries_prompt.txt", task.prompt_text, update_goldens=update_goldens)
+    check_text(GOLDENS / "market_queries_prompt.txt", task.prompt_text, update=update_goldens)
 
 
-def test_the_proposal_prompt_without_market_data(*, update_goldens: bool) -> None:
-    task = build_seo_task(SELLER_PROMPT, _seo_request())
-    assert MARKET_BEGIN not in task.prompt_text
-    _check("seo_prompt.txt", task.prompt_text, update_goldens=update_goldens)
-
-
-def test_the_proposal_prompt_with_market_data(*, update_goldens: bool) -> None:
-    task = build_seo_task(SELLER_PROMPT, _seo_request(BLOCK))
-    _check("seo_prompt_with_market.txt", task.prompt_text, update_goldens=update_goldens)
-
-
-def test_the_market_block_sits_after_the_listing_and_before_the_schema() -> None:
-    """The listing context first, as the data the claims come from; then the
+@pytest.mark.parametrize(
+    ("golden", "block"), [("seo_prompt.txt", ""), ("seo_prompt_with_market.txt", BLOCK)]
+)
+def test_the_proposal_prompt(golden: str, block: str, *, update_goldens: bool) -> None:
+    """The listing context first, as the data the claims come from; then any
     market data; then the contract the answer must meet, last, where a model
     reads it just before it starts writing."""
-    text = build_seo_task(SELLER_PROMPT, _seo_request(BLOCK)).prompt_text
-
-    listing = text.index("<<<END_LISTING_CONTEXT_JSON>>>")
-    market = text.index(MARKET_BEGIN)
-    schema = text.index("<<<RESPONSE_JSON_SCHEMA>>>")
-    assert listing < market < schema
-    assert text.count(MARKET_BEGIN) == 1
+    task = build_seo_task(SELLER_PROMPT, _seo_request(block))
+    check_text(GOLDENS / golden, task.prompt_text, update=update_goldens)

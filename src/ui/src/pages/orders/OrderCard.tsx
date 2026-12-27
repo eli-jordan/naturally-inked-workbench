@@ -13,7 +13,7 @@ import {
   standing,
 } from "./cardText";
 import { EXTEND } from "./extension";
-import { orderActions, type ListActs } from "./orderSwipe";
+import { orderActions, type ListActs } from "./stepActions";
 import { OrderPicture } from "./OrderPicture";
 import { buyerName, dayHeading, monthDay, relativeDay, UNKNOWN } from "./orderText";
 import { reviewPath } from "./review";

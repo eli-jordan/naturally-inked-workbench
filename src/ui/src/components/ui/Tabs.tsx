@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 /** One page tab: `label` may carry a count or an icon after the text. */
 export interface TabItem<T extends string> {
@@ -15,7 +15,6 @@ export function Tabs<T extends string>({
   value,
   onChange,
   idPrefix,
-  listRef,
   className = "",
 }: {
   label: string;
@@ -23,17 +22,15 @@ export function Tabs<T extends string>({
   value: T;
   onChange: (tab: T) => void;
   idPrefix?: string;
-  listRef?: RefObject<HTMLDivElement | null>;
   className?: string;
 }) {
-  const own = useRef<HTMLDivElement>(null);
-  const ref = listRef ?? own;
+  const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = ref.current;
     const on = list?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (list && on && list.scrollWidth > list.clientWidth)
       list.scrollLeft = on.offsetLeft - list.offsetLeft - 12;
-  }, [ref, value]);
+  }, [value]);
   return (
     <div ref={ref} className={`line-tabs ${className}`.trimEnd()} role="tablist" aria-label={label}>
       {tabs.map((tab) => (

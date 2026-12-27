@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from etsy_listings.core.backup.destinations import ChangedFile, CopyOutcome
 from etsy_listings.core.user_directory import user_directory
@@ -20,8 +20,8 @@ HISTORY_FILE = "backup-history.jsonl"
 RunOutcome = Literal["succeeded", "failed", "stopped"]
 
 
-class _Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore", use_attribute_docstrings=True)
+class _Record(BaseModel, extra="ignore", frozen=True, use_attribute_docstrings=True):
+    pass
 
 
 class CheckResult(_Record):

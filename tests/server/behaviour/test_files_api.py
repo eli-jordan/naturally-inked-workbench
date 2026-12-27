@@ -9,8 +9,10 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable
+from functools import partial
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,6 +20,7 @@ from PIL import Image
 
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.designs import BUNDLED_DESIGNS
+from etsy_listings.server.api.pictures import Caching
 
 VIDEOS = Path(__file__).parents[2] / "fixtures" / "video"
 CLIP = VIDEOS / "valid-3s-512.mp4"
@@ -305,25 +308,28 @@ def test_concurrent_cold_thumbnail_requests_render_once(
     calls = 0
     started = threading.Event()
     release = threading.Event()
-    real_render = files_api._render_thumbnail
+    real_render = files_api._shrink
 
-    def slow_render(path: Path, longest: int) -> bytes:
+    def slow_render(*wanted: Any) -> bytes:
         nonlocal calls
         calls += 1
         started.set()
         release.wait(timeout=5)
-        return real_render(path, longest)
+        return real_render(*wanted)
 
-    monkeypatch.setattr(files_api, "_render_thumbnail", slow_render)
-    cache_dir = workspace.cache("thumbnails")
+    monkeypatch.setattr(files_api, "_shrink", slow_render)
+    ask = partial(
+        files_api.thumbnail_response,
+        source,
+        caching=Caching(cache_dir=workspace.cache("thumbnails")),
+    )
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        first = pool.submit(files_api.thumbnail_response, source, cache_dir=cache_dir)
+        first = pool.submit(ask)
         assert started.wait(timeout=5)
-        second = pool.submit(files_api.thumbnail_response, source, cache_dir=cache_dir)
-        third = pool.submit(files_api.thumbnail_response, source, cache_dir=cache_dir)
+        others = [pool.submit(ask) for _ in range(2)]
         release.set()
-        results = [f.result() for f in (first, second, third)]
+        results = [f.result() for f in (first, *others)]
 
     assert calls == 1
     assert all(r.status_code == 200 for r in results)

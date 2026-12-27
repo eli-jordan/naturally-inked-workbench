@@ -29,8 +29,6 @@ import {
 } from "./backupText";
 import { MONO, PANEL, PANEL_LEDE, PANEL_TITLE, Panel } from "../Panel";
 import {
-  DIALOG_BUTTON,
-  DIALOG_FOOT,
   DIALOG_LEDE,
   DIALOG_TITLE,
   FACTS,
@@ -44,14 +42,8 @@ import {
 } from "./ui";
 import { Spinner } from "../../../components/ui/Spinner";
 import { Alert } from "../../../components/ui/Alert";
+import { Pill } from "../../../components/ui/Pill";
 import { ErrorText } from "../../../components/ui/ErrorText";
-
-const PILL = {
-  ok: "bg-accent-2-100 font-semibold text-accent-2-800",
-  warn: `${WARN_TINT} font-semibold text-warning-ink`,
-  bad: "bg-[color-mix(in_srgb,var(--color-danger)_14%,var(--color-bg))] font-semibold text-danger-700",
-  quiet: "bg-neutral-100 font-medium text-neutral-700",
-};
 
 const ICON_WARN = `${WARN_TINT} text-warning-ink`;
 const INTRO_ICON = "mt-[3px] text-accent";
@@ -68,24 +60,6 @@ const ARROW_ICON = "text-accent phone:[transform:rotate(90deg)]";
 const RESULT_TONE = { ok: "text-accent-2-700", warn: "text-warning-ink", bad: "text-danger-700" };
 const CHANGED_ROW =
   "grid grid-cols-[max-content_max-content_minmax(0,1fr)] items-center gap-2 phone:grid-cols-[max-content_minmax(0,1fr)]";
-
-export function Pill({
-  tone,
-  className = "",
-  children,
-}: {
-  tone: keyof typeof PILL;
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <span
-      className={`bk-pill--${tone} inline-flex items-center rounded-pill px-[10px] py-[2px] text-sm whitespace-nowrap ${PILL[tone]} ${className}`}
-    >
-      {children}
-    </span>
-  );
-}
 
 export function NotSetUp({ onStart }: { onStart: () => void }) {
   return (
@@ -265,7 +239,7 @@ export function StoragePipeline({
           <span className={SUB}>
             {status.repository?.snapshots ?? 0} backups. On this computer. Restores read from here.
           </span>
-          <Pill tone={stored.ok ? "ok" : "bad"} className="mt-[4px]">
+          <Pill tone={stored.ok ? "ok" : "danger"} className="mt-[4px]">
             {stored.text}
           </Pill>
         </li>
@@ -392,7 +366,7 @@ export function History({
                 </td>
                 <td className="phone:[grid-area:1/2] phone:[justify-self:end]">
                   {entry.kept_as ? (
-                    <Pill tone="quiet">{KEPT[entry.kept_as]}</Pill>
+                    <Pill tone="neutral">{KEPT[entry.kept_as]}</Pill>
                   ) : (
                     <span className={SUB}>
                       {run.snapshot_id ? "No longer kept" : "Nothing saved"}
@@ -441,7 +415,9 @@ export function ChangedFilesBanner({
           {destination.changed.map((f) => (
             <li key={f.name} className={CHANGED_ROW}>
               <span className={MONO}>{f.name}</span>
-              <Pill tone="warn">Changed</Pill>
+              <Pill tone="warn" className="justify-self-start">
+                Changed
+              </Pill>
               <span className="text-sm phone:col-[1/-1]">
                 {bytes(f.expected_size)} when copied, {bytes(f.actual_size)} now
               </span>
@@ -450,7 +426,9 @@ export function ChangedFilesBanner({
           {destination.unexpected.map((file) => (
             <li key={file} className={CHANGED_ROW}>
               <span className={MONO}>{file}</span>
-              <Pill tone="warn">Unexpected</Pill>
+              <Pill tone="warn" className="justify-self-start">
+                Unexpected
+              </Pill>
               <span className="text-sm phone:col-[1/-1]">
                 Not a name restic writes. Probably an iCloud conflict copy.
               </span>
@@ -509,21 +487,11 @@ export function RepairDialog({
         </p>
       )}
       {error && <ErrorText>{error}</ErrorText>}
-      <div className={DIALOG_FOOT}>
-        <button
-          type="button"
-          className={`btn btn-ghost ${DIALOG_BUTTON}`}
-          onClick={onCancel}
-          disabled={working}
-        >
+      <div className="confirm-dialog__actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={working}>
           Cancel
         </button>
-        <button
-          type="button"
-          className={`btn btn-primary ${DIALOG_BUTTON}`}
-          onClick={onRepair}
-          disabled={working}
-        >
+        <button type="button" className="btn btn-primary" onClick={onRepair} disabled={working}>
           Set aside and copy again
         </button>
       </div>

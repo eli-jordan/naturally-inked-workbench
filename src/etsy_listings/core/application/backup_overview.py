@@ -7,14 +7,21 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
-from etsy_listings.core.application.backup_repository import MIN_PASSWORD_LENGTH, seller_today
+from etsy_listings.core.application.backup_repository import (
+    MIN_PASSWORD_LENGTH,
+    BackupEnvironment,
+    configured_backup,
+    seller_today,
+)
 from etsy_listings.core.application.backup_restore import RestoreStatus
 from etsy_listings.core.backup.destinations import ChangedFile, planned_set_aside
 from etsy_listings.core.backup.repository import Snapshot
 from etsy_listings.core.backup.state import BackupState, CheckResult, RunRecord
 from etsy_listings.core.config.settings import BackupSettings, RetentionSettings
+from etsy_listings.core.errors import UserFacingError
+from etsy_listings.core.workspace.workspace import Workspace
 
 WARN_AFTER = timedelta(hours=24)
 """A last success, or a destination, this far behind warns (spec)."""
@@ -27,8 +34,8 @@ WarningKind = Literal["off", "repository_missing", "stale", "failed", "behind", 
 KeptAs = Literal["recent", "weekly", "monthly"]
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+class _Model(BaseModel, frozen=True, use_attribute_docstrings=True):
+    pass
 
 
 class BackupWarning(_Model):
@@ -109,6 +116,17 @@ class RepositoryReading:
     snapshots: tuple[Snapshot, ...] | None = None
     """Oldest first; None when they could not be read."""
     problem: str | None = None
+
+    @classmethod
+    def of(
+        cls, workspace: Workspace, settings: BackupSettings, env: BackupEnvironment
+    ) -> RepositoryReading:
+        """Takes no repository lock, so it answers while a backup runs."""
+        try:
+            repository = configured_backup(workspace, settings, env).open()
+            return cls(missing=False, snapshots=repository.snapshots(lock=False))
+        except UserFacingError as exc:
+            return cls(missing=False, problem=str(exc))
 
 
 def last_success(reading: RepositoryReading) -> datetime | None:

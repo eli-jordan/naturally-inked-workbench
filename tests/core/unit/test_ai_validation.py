@@ -12,29 +12,30 @@ warnings, not a hard refusal").
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
 import pytest
 
-from etsy_listings.core.ai.models import ProposalWarning
-from etsy_listings.core.ai.validation import ProposalValidationError, validate_proposal
+from etsy_listings.core.ai.answers import decode
+from etsy_listings.core.ai.errors import OutputValidationError
+from etsy_listings.core.ai.proposals import ProposalChoices, SeoWarningEntry
+from etsy_listings.core.ai.validation import SeoAnswer
 from etsy_listings.core.config.listing import MAX_TAG_LENGTH, MAX_TITLE_LENGTH
 
 
-def _rationale(phrase: str = "retro hiking shirt", **overrides: object) -> dict[str, Any]:
-    item: dict[str, Any] = {
+def _rationale(phrase: str) -> dict[str, Any]:
+    return {
         "phrase": phrase,
         "intent": "core_product",
         "reason": "names the product and its style directly",
         "used_in": ["title", "tags"],
     }
-    item.update(overrides)
-    return item
 
 
-def _valid_raw(**overrides: object) -> dict[str, Any]:
-    raw: dict[str, Any] = {
+def _valid_raw() -> dict[str, Any]:
+    return {
         "titles": [
             "Retro Hiking Tee: Take a Hike Graphic T-Shirt",
             "Mountain Trail T-Shirt for Hikers",
@@ -50,295 +51,159 @@ def _valid_raw(**overrides: object) -> dict[str, Any]:
         "warnings": [],
         "observed_text": "TAKE A HIKE",
     }
-    raw.update(overrides)
+
+
+REMOVED = object()
+
+
+def _raw_with(path: tuple[str | int, ...], value: object) -> dict[str, Any]:
+    """A valid answer with the one entry at ``path`` replaced, or REMOVED."""
+    raw = _valid_raw()
+    *parents, last = path
+    holder: Any = raw
+    for key in parents:
+        holder = holder[key]
+    if value is REMOVED:
+        del holder[last]
+    else:
+        holder[last] = value
     return raw
 
 
-def _assert_reason_matches(raw: Mapping[str, Any], *, contains: str) -> None:
-    with pytest.raises(ProposalValidationError) as exc_info:
+def validate_proposal(raw: Mapping[str, Any]) -> ProposalChoices:
+    return decode(SeoAnswer, json.dumps(raw)).choices()
+
+
+def _reasons(raw: Mapping[str, Any]) -> tuple[str, ...]:
+    with pytest.raises(OutputValidationError) as refused:
         validate_proposal(raw)
-    assert any(contains in reason for reason in exc_info.value.reasons), exc_info.value.reasons
+    assert str(refused.value) == "; ".join(refused.value.reasons)
+    return refused.value.reasons
 
 
-# --------------------------------------------------------------- a valid proposal
+# ---------------------------------------------------- valid, or made valid
 
 
-def test_a_valid_proposal_builds_the_full_contract_shape() -> None:
-    proposal = validate_proposal(_valid_raw())
-
-    assert len(proposal.titles) == 3
-    assert len(proposal.tags) == 20
-    assert len(proposal.description_leads) == 3
-    assert len(proposal.rationale) == 7
-    assert proposal.observed_text == "TAKE A HIKE"
-    assert proposal.warnings == ()
-
-
-def test_the_first_thirteen_tags_are_best_13_by_position() -> None:
+def test_a_valid_answer_is_the_proposal_with_its_ranking_order_kept() -> None:
     """Ranking is the tags array's own order -- there is no separate rank
     field to keep in sync with it."""
-    raw = _valid_raw(tags=[f"tag {i:02d}" for i in range(20)])
-    proposal = validate_proposal(raw)
-    assert proposal.tags[:13] == tuple(f"tag {i:02d}" for i in range(13))
-
-
-# -------------------------------------------------------------- normalization, the repairable cases
-
-
-def test_normalization_trims_whitespace_and_strips_wrapping_quotes() -> None:
-    """A response that is only cosmetically malformed becomes valid without
-    ever reaching a hard-validation failure or a repair round-trip."""
-    raw = _valid_raw(
-        titles=[
-            '  "Retro Hiking Tee: Take a Hike Graphic T-Shirt"  ',
-            "Mountain Trail T-Shirt for Hikers",
-            "Take a Hike Vintage Style Hiking Shirt",
-        ]
-    )
-    proposal = validate_proposal(raw)
-    assert proposal.titles[0] == "Retro Hiking Tee: Take a Hike Graphic T-Shirt"
-
-
-def test_normalization_collapses_internal_whitespace_runs() -> None:
-    raw = _valid_raw(
-        description_leads=[
-            "A relaxed   heavyweight tee   printed with a retro hiking graphic for the trail.",
-            "This hiking t-shirt features a bold vintage-style mountain design on the chest.",
-            "A soft cotton tee printed with a hand-drawn take a hike graphic for trail lovers.",
-        ]
-    )
-    proposal = validate_proposal(raw)
-    assert "  " not in proposal.description_leads[0]
-
-
-# --------------------------------------------------------------- exact counts
+    assert validate_proposal(_valid_raw()).model_dump() == _valid_raw()
 
 
 @pytest.mark.parametrize(
-    ("field", "value", "contains"),
+    ("path", "answered", "kept"),
     [
-        ("titles", ["only one"], "titles"),
-        ("description_leads", ["one", "two"], "description_leads"),
-        ("tags", [f"tag {i}" for i in range(19)], "tags"),
-        ("rationale", [_rationale(f"p{i}") for i in range(6)], "rationale"),
+        (("titles", 0), '  "Retro Hiking Tee: Take a Hike"  ', "Retro Hiking Tee: Take a Hike"),
+        (("description_leads", 0), "A relaxed   tee\n  for trails.", "A relaxed tee for trails."),
+        (("observed_text",), "  TAKE A\nHIKE  ", "TAKE A\nHIKE"),
+    ],
+    ids=["wrapping quotes", "whitespace runs", "observed line breaks"],
+)
+def test_cosmetic_faults_are_fixed_without_a_repair(
+    path: tuple[str | int, ...], answered: str, kept: str
+) -> None:
+    proposal = validate_proposal(_raw_with(path, answered))
+    assert proposal.model_dump() == _raw_with(path, kept)
+
+
+# ----------------------------------------------------------- hard failures
+
+
+def _tags(count: int, *more: str) -> list[str]:
+    return [*(f"tag {i}" for i in range(count)), *more]
+
+
+@pytest.mark.parametrize(
+    ("path", "value", "reason"),
+    [
+        (("titles",), ["only one"], "titles: expected exactly 3 entries, got 1"),
+        (("description_leads",), ["a", "b"], "description_leads: expected exactly 3 entries, got"),
+        (("tags",), _tags(19), "tags: expected exactly 20 entries, got 19"),
+        (("rationale",), [_rationale("p")] * 6, "rationale: expected exactly 7 entries, got 6"),
+        (
+            ("titles", 0),
+            "x" * (MAX_TITLE_LENGTH + 1),
+            "titles[0]: 141 characters, over Etsy's 140-character limit",
+        ),
+        (
+            ("tags", 0),
+            "x" * (MAX_TAG_LENGTH + 1),
+            "tags[0]: 21 characters, over Etsy's 20-character limit",
+        ),
+        (("titles", 0), "   ", "titles[0]: must not be empty"),
+        (("tags",), _tags(18, "Hiking Tee", "hiking tee"), "tags: entries must be unique"),
+        (("tags",), _tags(18, "c", "c"), "tags: entries must be unique ignoring case ('c' "),
+        (("rationale", 0, "intent"), "clickbait", "rationale[0].intent: "),
+        (("rationale", 0, "used_in"), ["homepage"], "rationale[0].used_in[0]: "),
+        (("rationale", 0, "phrase"), REMOVED, "rationale[0].phrase: "),
+        (("rationale", 0, "reason"), "   ", "rationale[0].reason: must not be empty"),
+        (("rationale", 0), "just a phrase, not an object", "rationale[0]: "),
+        (("titles", 0), 12345, "titles[0]: Input should be a valid string"),
+        (("tags", 0), 42, "tags[0]: Input should be a valid string"),
+        (("observed_text",), REMOVED, "observed_text: "),
+        (("observed_text",), None, "observed_text: "),
+        *(
+            ((field,), "not a list", f"{field}: ")
+            for field in ("titles", "tags", "description_leads", "warnings", "rationale")
+        ),
     ],
 )
-def test_wrong_counts_are_hard_validation_failures(
-    field: str, value: object, contains: str
+def test_a_broken_rule_is_the_one_reason_given(
+    path: tuple[str | int, ...], value: object, reason: str
 ) -> None:
-    _assert_reason_matches(_valid_raw(**{field: value}), contains=contains)
+    [given] = _reasons(_raw_with(path, value))
+    assert given.startswith(reason)
 
 
-# --------------------------------------------------------------- Etsy limits
-
-
-def test_a_title_over_etsys_character_limit_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["titles"][0] = "x" * (MAX_TITLE_LENGTH + 1)
-    _assert_reason_matches(raw, contains="140")
-
-
-def test_a_tag_over_etsys_character_limit_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["tags"][0] = "x" * (MAX_TAG_LENGTH + 1)
-    _assert_reason_matches(raw, contains="20")
-
-
-def test_an_empty_title_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["titles"][0] = "   "
-    _assert_reason_matches(raw, contains="titles[0]")
-
-
-# --------------------------------------------------------------- uniqueness
-
-
-def test_duplicate_tags_ignoring_case_are_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["tags"] = ["Hiking Tee", *[f"tag {i}" for i in range(18)], "hiking tee"]
-    _assert_reason_matches(raw, contains="unique")
-
-
-# --------------------------------------------------------------- rationale shape
-
-
-def test_a_rationale_item_with_an_unknown_intent_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["rationale"][0]["intent"] = "clickbait"
-    _assert_reason_matches(raw, contains="intent")
-
-
-def test_a_rationale_item_with_an_unknown_used_in_value_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["rationale"][0]["used_in"] = ["homepage"]
-    _assert_reason_matches(raw, contains="used_in")
-
-
-def test_a_rationale_item_missing_a_phrase_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    del raw["rationale"][0]["phrase"]
-    _assert_reason_matches(raw, contains="phrase")
-
-
-def test_a_rationale_item_with_a_blank_reason_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["rationale"][0]["reason"] = "   "
-    _assert_reason_matches(raw, contains="rationale[0].reason")
-
-
-# --------------------------------------------------------------- affiliation/content
-
-
-@pytest.mark.parametrize("term", ["official", "licensed", "endorsed", "authentic", "sponsored"])
-def test_affiliation_claiming_words_are_a_hard_failure(term: str) -> None:
-    raw = _valid_raw()
-    raw["titles"][0] = f"Officially {term.title()} Hiking Tee"
-    _assert_reason_matches(raw, contains="affiliation")
-
-
-def test_affiliation_words_are_checked_case_insensitively_across_every_field() -> None:
-    raw = _valid_raw()
-    raw["description_leads"][1] = "This is the OFFICIAL hiking tee for trail lovers everywhere."
-    _assert_reason_matches(raw, contains="affiliation")
-
-
-def test_affiliation_words_in_tags_are_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["tags"][0] = "official hiking tee"
-    _assert_reason_matches(raw, contains="tags: claims affiliation")
-
-
-def test_affiliation_check_ignores_a_non_string_entry_in_titles_or_leads() -> None:
-    """A wrong-typed entry is already reported by the shape check; the
-    affiliation scan must skip it rather than crash on it."""
-    raw = _valid_raw()
-    raw["titles"][0] = 12345
-    with pytest.raises(ProposalValidationError) as exc_info:
-        validate_proposal(raw)
-    assert not any("affiliation" in reason for reason in exc_info.value.reasons)
-
-
-# --------------------------------------------------------------- trademark: warning only
-
-
-def test_a_known_trademark_name_is_a_warning_not_a_failure() -> None:
-    raw = _valid_raw()
-    raw["titles"][0] = "Disney Hiking Tee: Take a Hike Graphic T-Shirt"
-
-    proposal = validate_proposal(raw)
-
-    assert any(w.kind == "trademark" for w in proposal.warnings)
-    assert any("Disney" in w.message for w in proposal.warnings)
-
-
-def test_provider_supplied_warnings_are_kept_as_general_warnings() -> None:
-    raw = _valid_raw(warnings=["the intended recipient is not stated in the brief"])
-    proposal = validate_proposal(raw)
-    assert (
-        ProposalWarning(message="the intended recipient is not stated in the brief", kind="general")
-        in proposal.warnings
+@pytest.mark.parametrize(
+    "path", [("titles", 0), ("tags", 0), ("description_leads", 1)], ids=lambda path: path[0]
+)
+@pytest.mark.parametrize(
+    "term", ["official", "OFFICIALLY", "Licensed", "endorsed", "authentic", "sponsored"]
+)
+def test_a_word_claiming_affiliation_is_refused_wherever_a_buyer_reads_it(
+    path: tuple[str, int], term: str
+) -> None:
+    assert _reasons(_raw_with(path, f"{term} hike tee")) == (
+        f"{path[0]}[{path[1]}]: claims affiliation/authenticity ({term.casefold()}) "
+        "without it being supplied",
     )
+
+
+def test_the_one_repair_hears_of_every_bad_entry_and_a_bad_list_together() -> None:
+    tags = ["x" * 20 + " official", "Hiking Tee", '"hiking tee"', 42, " ", "licensed trail shirt"]
+    claims = "claims affiliation/authenticity"
+
+    assert _reasons(_raw_with(("tags",), tags) | {"titles": "not a list"}) == (
+        "titles: Input should be a valid list",
+        "tags: expected exactly 20 entries, got 6",
+        "tags: entries must be unique ignoring case ('hiking tee' repeats 'Hiking Tee')",
+        "tags[0]: 29 characters, over Etsy's 20-character limit; "
+        f"{claims} (official) without it being supplied",
+        "tags[3]: Input should be a valid string",
+        "tags[4]: must not be empty",
+        f"tags[5]: {claims} (licensed) without it being supplied",
+    )
+
+
+# ------------------------------------------------- trademarks: warnings only
+
+
+def test_trademark_names_are_warnings_beside_the_provider_s_own() -> None:
+    raw = _raw_with(("titles", 0), "Disney Hiking Tee: Take a Hike Graphic T-Shirt")
+    raw["tags"][0] = "nike style tee"
+    raw["warnings"] = ["the intended recipient is not stated in the brief"]
+
+    given, disney, nike = validate_proposal(raw).warnings
+
+    assert given == SeoWarningEntry(message=raw["warnings"][0], kind="general")
+    assert (disney.kind, nike.kind) == ("trademark", "trademark")
+    assert disney.message.startswith("mentions 'Disney' ")
+    assert nike.message.startswith("mentions 'Nike' ")
 
 
 def test_trademark_matching_ignores_a_word_that_merely_contains_a_watchlisted_term() -> None:
-    """`marvel` must not match inside `marvelous` -- a plain substring test
-    would flag ordinary descriptive copy as a trademark mention it never
-    made."""
-    raw = _valid_raw()
-    raw["description_leads"][0] = (
-        "A relaxed heavyweight tee with a marvelous retro hiking graphic for the trail."
-    )
-
-    proposal = validate_proposal(raw)
-
-    assert not any(w.kind == "trademark" for w in proposal.warnings)
-
-
-def test_trademark_and_general_warnings_can_both_be_present() -> None:
-    raw = _valid_raw(warnings=["uncertain about garment weight"])
-    raw["tags"][0] = "nike style tee"
-
-    proposal = validate_proposal(raw)
-
-    kinds = {w.kind for w in proposal.warnings}
-    assert kinds == {"trademark", "general"}
-
-
-# --------------------------------------------------------------- structural / type failures
-
-
-@pytest.mark.parametrize("field", ["titles", "tags", "description_leads", "warnings", "rationale"])
-def test_a_field_that_is_not_a_list_at_all_is_a_hard_failure(field: str) -> None:
-    """A provider that returns a single string, or an object, instead of an
-    array must fail the same way a wrong-count array does, not raise a
-    `TypeError` out of this module."""
-    _assert_reason_matches(_valid_raw(**{field: "not a list"}), contains=field)
-
-
-def test_a_rationale_entry_that_is_not_an_object_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["rationale"][0] = "just a phrase, not an object"
-    _assert_reason_matches(raw, contains="rationale[0]")
-
-
-def test_a_non_string_entry_inside_a_string_list_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    raw["tags"][0] = 42
-    _assert_reason_matches(raw, contains="tags[0]")
-
-
-def test_affiliation_check_skips_fields_that_are_not_lists() -> None:
-    """The affiliation scan degrades gracefully when a field already failed
-    its own shape check -- it must not itself raise while the rest of hard
-    validation is still collecting every other reason."""
-    raw = _valid_raw(titles="not a list", tags="not a list either")
-    with pytest.raises(ProposalValidationError) as exc_info:
-        validate_proposal(raw)
-    assert not any("affiliation" in reason for reason in exc_info.value.reasons)
-
-
-def test_a_missing_top_level_field_is_a_hard_failure() -> None:
-    raw = _valid_raw()
-    del raw["observed_text"]
-    _assert_reason_matches(raw, contains="observed_text")
-
-
-def test_a_non_string_observed_text_is_a_hard_failure() -> None:
-    raw = _valid_raw(observed_text=None)
-    _assert_reason_matches(raw, contains="observed_text")
-
-
-def test_multiple_simultaneous_failures_are_all_collected() -> None:
-    raw = _valid_raw(titles=["only one"], tags=[f"tag {i}" for i in range(19)])
-    with pytest.raises(ProposalValidationError) as exc_info:
-        validate_proposal(raw)
-    reasons = exc_info.value.reasons
-    assert any("titles" in r for r in reasons)
-    assert any("tags" in r for r in reasons)
-    assert len(reasons) >= 2
-
-
-def test_validation_error_message_joins_every_reason() -> None:
-    raw = _valid_raw(titles=["only one"])
-    with pytest.raises(ProposalValidationError) as exc_info:
-        validate_proposal(raw)
-    for reason in exc_info.value.reasons:
-        assert reason in str(exc_info.value)
-
-
-def test_normalization_keeps_the_line_breaks_in_observed_text() -> None:
-    proposal = validate_proposal(_valid_raw(observed_text="  TAKE A\nHIKE  "))
-
-    assert proposal.observed_text == "TAKE A\nHIKE"
-
-
-def test_affiliation_words_across_several_tags_are_one_reason() -> None:
-    raw = _valid_raw()
-    raw["tags"][0] = "official hiking tee"
-    raw["tags"][1] = "licensed trail shirt"
-
-    with pytest.raises(ProposalValidationError) as exc_info:
-        validate_proposal(raw)
-
-    tag_reasons = [r for r in exc_info.value.reasons if r.startswith("tags: claims affiliation")]
-    assert len(tag_reasons) == 1
+    """`marvel` must not match inside `marvelous`: a plain substring test
+    would flag ordinary descriptive copy."""
+    raw = _raw_with(("description_leads", 0), "A heavyweight tee with a marvelous graphic.")
+    assert validate_proposal(raw).warnings == []

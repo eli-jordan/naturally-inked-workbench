@@ -8,7 +8,7 @@ call."""
 
 from etsy_listings.core.clients.printify.cache import DEFAULT_TTL, CachedCatalogClient
 from etsy_listings.core.clients.printify.carriers import etsy_carrier_name
-from etsy_listings.core.clients.printify.catalog import HttpCatalogClient
+from etsy_listings.core.clients.printify.catalog import CatalogClient
 from etsy_listings.core.clients.printify.fakes import (
     FakeCatalogClient,
     FakePrintifyClient,
@@ -27,7 +27,6 @@ from etsy_listings.core.clients.printify.models import (
 )
 from etsy_listings.core.clients.printify.orders import (
     BEFORE_ON_HOLD,
-    HttpPrintifyOrderClient,
     Order,
     OrderCreateUncertainError,
     OrderLineItem,
@@ -37,8 +36,7 @@ from etsy_listings.core.clients.printify.orders import (
     Shipment,
     ShippingAddress,
 )
-from etsy_listings.core.clients.printify.products import HttpPrintifyClient
-from etsy_listings.core.clients.printify.protocol import CatalogClient, PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.clients.printify.resolve import (
     AmbiguousBlueprintError,
     CatalogResolutionError,
@@ -68,9 +66,6 @@ __all__ = [
     "FakeCatalogClient",
     "FakePrintifyClient",
     "FakePrintifyOrderClient",
-    "HttpCatalogClient",
-    "HttpPrintifyClient",
-    "HttpPrintifyOrderClient",
     "Order",
     "OrderCreateUncertainError",
     "OrderLineItem",

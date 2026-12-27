@@ -33,7 +33,7 @@ function RoundAction({ action, onDone }: { action: SwipeAction; onDone: () => vo
   const face = (
     <>
       <span
-        className={`grid size-[52px] place-items-center rounded-[50%] text-[#fff] [box-shadow:0_6px_18px_rgb(0_0_0/18%)] [&>svg]:size-[24px] ${TONES[action.tone]}`}
+        className={`grid size-[52px] place-items-center rounded-[50%] text-[#fff] [box-shadow:var(--shadow-md)] [&>svg]:size-[24px] ${TONES[action.tone]}`}
       >
         {action.icon}
       </span>

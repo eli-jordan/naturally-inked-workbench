@@ -40,8 +40,7 @@ def test_percentiles(values: list[float | None], expected: list[float]) -> None:
 
 
 def test_default_weights_are_the_spec_table() -> None:
-    weights = MarketWeights()
-    assert weights.model_dump() == {
+    assert MarketWeights().model_dump() == {
         "reviews": 30,
         "favourites_per_day": 30,
         "search_rank": 20,
@@ -64,16 +63,13 @@ def test_preliminary_weights_leave_reviews_out_and_sum_to_one() -> None:
     )
 
 
+def _weights(**given: float) -> MarketWeights:
+    """The ``given`` weights and nothing for every other metric."""
+    return MarketWeights(**{**dict.fromkeys(MarketWeights.model_fields, 0), **given})
+
+
 def test_final_weights_are_relative_so_any_total_works() -> None:
-    weights = MarketWeights(
-        reviews=1,
-        favourites_per_day=1,
-        search_rank=2,
-        views_per_day=0,
-        shop_sales=0,
-        shop_rating=0,
-    )
-    assert rescaled(weights) == pytest.approx(
+    assert rescaled(_weights(reviews=1, favourites_per_day=1, search_rank=2)) == pytest.approx(
         {
             "reviews": 0.25,
             "favourites_per_day": 0.25,
@@ -88,29 +84,15 @@ def test_final_weights_are_relative_so_any_total_works() -> None:
 def test_rescaling_nothing_but_reviews_gives_all_zero_weights() -> None:
     """Only reviews weighted: the preliminary ranking has no signal at all,
     so every weight is zero and search rank's tie-break decides the order."""
-    weights = MarketWeights(
-        reviews=1,
-        favourites_per_day=0,
-        search_rank=0,
-        views_per_day=0,
-        shop_sales=0,
-        shop_rating=0,
-    )
-    assert set(rescaled(weights, exclude={"reviews"}).values()) == {0.0}
+    assert set(rescaled(_weights(reviews=1), exclude={"reviews"}).values()) == {0.0}
 
 
-def test_weights_refuse_negatives_and_an_all_zero_set() -> None:
+@pytest.mark.parametrize(
+    "given", [{"reviews": -1, "search_rank": 5}, {}], ids=["negative", "all zero"]
+)
+def test_weights_refuse_negatives_and_an_all_zero_set(given: dict[str, float]) -> None:
     with pytest.raises(ValidationError):
-        MarketWeights(reviews=-1)
-    with pytest.raises(ValidationError):
-        MarketWeights(
-            reviews=0,
-            favourites_per_day=0,
-            search_rank=0,
-            views_per_day=0,
-            shop_sales=0,
-            shop_rating=0,
-        )
+        _weights(**given)
 
 
 @pytest.mark.parametrize(

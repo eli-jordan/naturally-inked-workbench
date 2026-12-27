@@ -24,8 +24,8 @@ import pytest
 from etsy_listings.core import connections
 from etsy_listings.core.ai.providers import AiProvider, FakeAiProvider
 from etsy_listings.core.application.ai.t3_provider import t3_providers
-from etsy_listings.core.clients.etsy import EtsyAuthError, HttpEtsyListingClient
-from etsy_listings.core.clients.printify import HttpCatalogClient, PrintifyClient, Transport
+from etsy_listings.core.clients.etsy import EtsyAuthError, EtsyListingClient
+from etsy_listings.core.clients.printify import CatalogClient, PrintifyClient, Transport
 from etsy_listings.core.config.secrets import PRINTIFY_TOKEN_VAR, MissingCredentialError, Secrets
 from etsy_listings.core.config.settings import Settings
 from etsy_listings.core.workspace.userpath import to_native_path
@@ -115,7 +115,7 @@ def printify_token(prerequisite_missing) -> str:
 
 
 @pytest.fixture(scope="session")
-def catalog(printify_token: str) -> HttpCatalogClient:
+def catalog(printify_token: str) -> CatalogClient:
     """One client for the whole session.
 
     Read-only: every call through *this* client is a GET against
@@ -123,7 +123,7 @@ def catalog(printify_token: str) -> HttpCatalogClient:
     ``printify_api`` below is the one that writes -- the product drift checks
     create a throwaway product in ``printify_shop`` and delete it in teardown.
     """
-    return HttpCatalogClient(Transport(printify_token))
+    return CatalogClient(Transport(printify_token))
 
 
 @pytest.fixture(scope="session")
@@ -226,7 +226,7 @@ def credentials_workspace(prerequisite_missing: PrerequisiteMissing) -> Workspac
 @pytest.fixture(scope="session")
 def etsy_client(
     credentials_workspace: Workspace, prerequisite_missing: PrerequisiteMissing
-) -> HttpEtsyListingClient:
+) -> EtsyListingClient:
     """The same connection `apply` uses, assembled the same way.
 
     Built through ``connections`` rather than by hand: this fixture was the
@@ -248,7 +248,7 @@ def etsy_client(
     except EtsyAuthError as exc:
         prerequisite_missing(f"Etsy app key rejected: {exc}")
     client = connections.etsy_listing_client(root)
-    assert isinstance(client, HttpEtsyListingClient)
+    assert isinstance(client, EtsyListingClient)
     return client
 
 
@@ -260,7 +260,7 @@ def printify_client(printify_token: str) -> PrintifyClient:
 def point_at_throwaway_shops(
     root: Path,
     credentials_workspace: Workspace,
-    etsy_client: HttpEtsyListingClient,
+    etsy_client: EtsyListingClient,
     prerequisite_missing: PrerequisiteMissing,
 ) -> None:
     """Configure a fresh copy of the fixture workspace for the shops named by

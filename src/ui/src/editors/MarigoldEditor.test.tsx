@@ -23,6 +23,33 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+const MATRIX = {
+  kind: "colour-matrix" as const,
+  labels: [],
+  bounding_box: BOX,
+  renderer: MARIGOLD,
+};
+const MULTIPLE: TemplateConfigState = {
+  kind: "multiple",
+  labels: [],
+  colour_coverage: "exact",
+  placements: [
+    { id: "first", colour: "black", bounding_box: BOX },
+    { id: "second", colour: "white", bounding_box: BOX },
+  ],
+  renderer: MARIGOLD,
+};
+const MULTIPLE_READY = {
+  ...READY,
+  placements: ["first", "second"].map((placement_id) => ({
+    placement_id,
+    mask_available: true,
+    mask_reason: null,
+    undo_count: 0,
+  })),
+};
+
 function setup(
   config: TemplateConfigState = SINGLE,
   ready: preparation.Preparation = READY,
@@ -58,12 +85,28 @@ function setup(
       />
     );
   }
-  const result = render(<Harness />);
-  fireEvent.load(screen.getByAltText("Rendered preview"));
-  return { ...result, config: () => current, edits: () => edits };
+  const { container } = render(<Harness />);
+  fireEvent.load(photo());
+  return {
+    container,
+    config: () => current,
+    edits: () => edits,
+    placements: () =>
+      current.kind === "multiple" ? current.placements.map((placement) => placement.id) : [],
+    boxes: () => [...container.querySelectorAll(".quad-editor__box")],
+  };
 }
-function pointerSpace(svg: SVGSVGElement) {
-  Object.assign(svg, {
+
+const photo = () => screen.getByAltText("Rendered preview");
+const press = (name: string, role = "button") => fireEvent.click(screen.getByRole(role, { name }));
+const pickColour = (value: string) =>
+  fireEvent.change(screen.getByRole("combobox", { name: "Colour" }), { target: { value } });
+const brushes = () => screen.queryByRole("toolbar", { name: "Mask brushes" });
+const escape = (from: Element = document.body) => fireEvent.keyDown(from, { key: "Escape" });
+
+/** Starts Edit mask, the photo drawn at half its size, and answers a brush over it. */
+function editMask(container: HTMLElement) {
+  Object.assign(must(container.querySelector("svg.quad-editor__overlay")), {
     getScreenCTM: () => ({ inverse: () => ({}) }),
     createSVGPoint: () => ({
       x: 0,
@@ -73,7 +116,25 @@ function pointerSpace(svg: SVGSVGElement) {
       },
     }),
   });
+  press("Edit mask");
+  const area = screen.getByLabelText("Mask drawing area");
+  return {
+    area,
+    draw: (...points: [x: number, y: number][]) =>
+      points.forEach(([clientX, clientY], i) =>
+        i === 0
+          ? fireEvent.pointerDown(area, { clientX, clientY, button: 0 })
+          : fireEvent.pointerMove(area, { clientX, clientY }),
+      ),
+  };
 }
+const stroke = (...points: [x: number, y: number][]) => ({
+  type: "stroke",
+  mode: "mask",
+  diameter_px: 24,
+  points,
+});
+
 describe("MarigoldEditor", () => {
   it("keeps the saved single colour without showing a garment colour field", () => {
     const view = setup({ ...SINGLE, colour: "navy" });
@@ -81,355 +142,200 @@ describe("MarigoldEditor", () => {
     fireEvent.change(screen.getByLabelText("Fabric texture"), { target: { value: "62" } });
     expect(view.config()).toMatchObject({ colour: "navy" });
   });
+
   it("calibrates locally without making a render request and hides only box chrome", () => {
-    const { container } = setup();
+    const { container, boxes } = setup();
     expect(calibrator.renderPreview).not.toHaveBeenCalled();
-    expect(container.querySelector("foreignObject img")).toHaveAttribute(
-      "src",
-      "/api/designs/bundled-grid/image",
-    );
-    fireEvent.click(screen.getByRole("switch", { name: "Show design box" }));
-    expect(container.querySelectorAll(".quad-editor__box")).toHaveLength(0);
-    expect(container.querySelector("foreignObject img")).toBeInTheDocument();
+    const design = () => container.querySelector("foreignObject img");
+    expect(design()).toHaveAttribute("src", "/api/designs/bundled-grid/image");
+    press("Show design box", "switch");
+    expect(boxes()).toHaveLength(0);
+    expect(design()).toBeInTheDocument();
   });
+
   it("docks only Edit mask until editing starts, then the brushes and Done", () => {
     setup();
-    expect(screen.getByRole("button", { name: "Edit mask" })).toBeInTheDocument();
-    expect(screen.queryByRole("toolbar", { name: "Mask brushes" })).not.toBeInTheDocument();
+    expect(brushes()).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Edit mask" }));
-    const dock = screen.getByRole("toolbar", { name: "Mask brushes" });
-    expect(within(dock).getByRole("button", { name: "Done" })).toBeInTheDocument();
-    expect(within(dock).getByRole("button", { name: "Undo brush stroke" })).toBeInTheDocument();
+    press("Edit mask");
+    const dock = within(must(brushes()));
+    expect(dock.getByRole("button", { name: "Undo brush stroke" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit mask" })).not.toBeInTheDocument();
-    fireEvent.click(within(dock).getByRole("button", { name: "Done" }));
+    fireEvent.click(dock.getByRole("button", { name: "Done" }));
     expect(screen.getByRole("button", { name: "Edit mask" })).toBeInTheDocument();
   });
-  it("retains whole photo-coordinate strokes on Done and Escape, Undo and Reset affect only the mask", () => {
+
+  it("keeps whole photo-coordinate strokes on Done and Escape; Undo and Reset change only the mask", () => {
     const view = setup();
-    pointerSpace(must(view.container.querySelector<SVGSVGElement>("svg.quad-editor__overlay")));
-    fireEvent.click(screen.getByText("Edit mask"));
-    const area = screen.getByLabelText("Mask drawing area");
-    fireEvent.pointerDown(area, { clientX: 20, clientY: 25, button: 0 });
-    fireEvent.pointerMove(area, { clientX: 30, clientY: 35 });
+    const { area, draw } = editMask(view.container);
+    draw([20, 25], [30, 35]);
     fireEvent.pointerUp(area);
-    expect(view.edits()).toEqual([
-      {
-        placement_id: null,
-        operations: [
-          {
-            type: "stroke",
-            mode: "mask",
-            diameter_px: 24,
-            points: [
-              [40, 50],
-              [60, 70],
-            ],
-          },
-        ],
-      },
-    ]);
-    fireEvent.click(screen.getByText("Done"));
+    const operations = [stroke([40, 50], [60, 70])];
+    expect(view.edits()).toEqual([{ placement_id: null, operations }]);
+    press("Done");
     expect(screen.queryByText("Red = hidden print")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("Edit mask"));
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(screen.queryByRole("toolbar", { name: "Mask brushes" })).not.toBeInTheDocument();
+    press("Edit mask");
+    escape();
+    expect(brushes()).not.toBeInTheDocument();
     expect(view.edits()[0]?.operations).toHaveLength(1);
-    fireEvent.click(screen.getByText("Edit mask"));
-    fireEvent.click(screen.getByRole("button", { name: "Undo brush stroke" }));
+    press("Edit mask");
+    press("Undo brush stroke");
     expect(view.edits()[0]?.operations.at(-1)).toEqual({ type: "undo" });
     expect(screen.getByRole("button", { name: "Undo brush stroke" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Reset mask" }));
+    press("Reset mask");
     expect(view.edits()[0]?.operations.at(-1)).toEqual({ type: "reset" });
     expect(view.config()).toEqual(SINGLE);
   });
+
   it("commits complete cancelled and Escape-ended gestures once", () => {
     const view = setup();
-    pointerSpace(must(view.container.querySelector<SVGSVGElement>("svg.quad-editor__overlay")));
-    fireEvent.click(screen.getByText("Edit mask"));
-    const area = screen.getByLabelText("Mask drawing area");
-    fireEvent.pointerDown(area, { clientX: 20, clientY: 25, button: 0 });
-    fireEvent.pointerMove(area, { clientX: 30, clientY: 35 });
+    const { area, draw } = editMask(view.container);
+    draw([20, 25], [30, 35]);
     fireEvent.pointerCancel(area);
     fireEvent.lostPointerCapture(area);
     expect(view.edits()[0]?.operations).toHaveLength(1);
-    fireEvent.pointerDown(area, { clientX: 40, clientY: 25, button: 0 });
-    fireEvent.pointerMove(area, { clientX: 45, clientY: 30 });
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    expect(view.edits()[0]?.operations).toHaveLength(2);
-    expect(view.edits()[0]?.operations[1]).toMatchObject({
-      type: "stroke",
-      points: [
-        [80, 50],
-        [90, 60],
-      ],
+    draw([40, 25], [45, 30]);
+    escape();
+    expect(view.edits()[0]?.operations.slice(1)).toEqual([stroke([80, 50], [90, 60])]);
+    expect(brushes()).not.toBeInTheDocument();
+  });
+
+  it("shows a persisted stroke checkpoint immediately when Undo is drafted", async () => {
+    const operation = {
+      type: "stroke" as const,
+      mode: "mask" as const,
+      diameter_px: 10,
+      points: [[20, 20]] as [number, number][],
+    };
+    vi.mocked(preparation.getMaskHistory).mockResolvedValue({
+      checksum: "mask",
+      undo_count: 1,
+      strokes: [{ before: "previouspng", operation }],
     });
-    expect(screen.queryByRole("toolbar", { name: "Mask brushes" })).not.toBeInTheDocument();
+    const placements = [{ ...must(READY.placements[0]), undo_count: 1 }];
+    const { container } = setup(SINGLE, { ...READY, placements });
+    await waitFor(() => expect(preparation.getMaskHistory).toHaveBeenCalled());
+    await act(async () => {});
+    press("Edit mask");
+    press("Undo brush stroke");
+    const before = "data:image/png;base64,previouspng";
+    expect(container.querySelector("mask image")).toHaveAttribute("href", before);
   });
-  it("keeps stable placement IDs when duplicated, reordered and removed", () => {
-    const config: TemplateConfigState = {
-      kind: "multiple",
-      labels: [],
-      colour_coverage: "exact",
-      placements: [
-        { id: "first", colour: "black", bounding_box: BOX },
-        { id: "second", colour: "white", bounding_box: BOX },
-      ],
-      renderer: MARIGOLD,
-    };
-    const ready = {
-      ...READY,
-      placements: [
-        { placement_id: "first", mask_available: true, mask_reason: null, undo_count: 0 },
-        { placement_id: "second", mask_available: true, mask_reason: null, undo_count: 0 },
-      ],
-    };
-    const view = setup(config, ready);
-    fireEvent.contextMenu(must(view.container.querySelector(".quad-editor__box")));
-    fireEvent.click(screen.getByText("Duplicate"));
-    let next = view.config();
-    expect(next.kind).toBe("multiple");
-    if (next.kind !== "multiple") throw new Error("wrong kind");
-    expect(next.placements.map((p) => p.id)).toEqual(["first", expect.any(String), "second"]);
-    const copy = next.placements[1]?.id;
-    expect(copy).not.toBe("first");
-    fireEvent.contextMenu(must(view.container.querySelectorAll(".quad-editor__box")[1]));
-    fireEvent.click(screen.getByText("Bring to front"));
-    next = view.config();
-    if (next.kind !== "multiple") throw new Error("wrong kind");
-    expect(next.placements.map((p) => p.id)).toEqual(["first", "second", copy]);
-    fireEvent.keyDown(must(view.container.querySelector(".quad-editor")), { key: "Delete" });
-    next = view.config();
-    if (next.kind !== "multiple") throw new Error("wrong kind");
-    expect(next.placements.map((p) => p.id)).toEqual(["first", "second"]);
+
+  describe("on several placements", () => {
+    it("keeps stable placement IDs when duplicated, reordered and removed", () => {
+      const { container, placements, boxes } = setup(MULTIPLE, MULTIPLE_READY);
+      fireEvent.contextMenu(must(boxes()[0]));
+      fireEvent.click(screen.getByText("Duplicate"));
+      const copy = placements()[1];
+      expect(placements()).toEqual(["first", expect.any(String), "second"]);
+      expect(copy).not.toBe("first");
+      fireEvent.contextMenu(must(boxes()[1]));
+      fireEvent.click(screen.getByText("Bring to front"));
+      expect(placements()).toEqual(["first", "second", copy]);
+      fireEvent.keyDown(must(container.querySelector(".quad-editor")), { key: "Delete" });
+      expect(placements()).toEqual(["first", "second"]);
+    });
+
+    it("has one drawing area and assigns a stroke to the selected stable ID", () => {
+      const view = setup(MULTIPLE, MULTIPLE_READY);
+      fireEvent.click(must(view.boxes()[1]));
+      const { area, draw } = editMask(view.container);
+      expect(view.container.querySelectorAll('[aria-label="Mask drawing area"]')).toHaveLength(1);
+      draw([250, 250]);
+      fireEvent.pointerUp(area);
+      const edits = [{ placement_id: "second", operations: [stroke([399, 199])] }];
+      expect(view.edits()).toEqual(edits);
+      escape(must(brushes()));
+      expect(brushes()).not.toBeInTheDocument();
+      expect(view.edits()).toEqual(edits);
+    });
+
+    it("keeps an interrupted stroke on its starting placement when selection changes", () => {
+      const view = setup(MULTIPLE, MULTIPLE_READY);
+      editMask(view.container).draw([20, 25], [30, 35]);
+      press("white");
+      const operations = [stroke([40, 50], [60, 70])];
+      expect(view.edits()).toEqual([{ placement_id: "first", operations }]);
+      expect(screen.queryByLabelText("Mask drawing area")).not.toBeInTheDocument();
+    });
   });
+
   it("browses colour photos when composition is unavailable without editing shared preparation", async () => {
     vi.mocked(calibrator.renderPreview).mockRejectedValue(new Error("Prepare first"));
-    const config = {
-      kind: "colour-matrix" as const,
-      labels: [],
-      bounding_box: BOX,
-      renderer: MARIGOLD,
-    };
-    const view = setup(config);
+    const view = setup(MATRIX);
     expect(screen.queryByText(/Main photo/)).not.toBeInTheDocument();
-    expect(screen.getByAltText("Rendered preview")).toHaveAttribute(
-      "src",
-      "/api/files/templates/tee/black",
-    );
-    fireEvent.change(screen.getByRole("combobox", { name: "Colour" }), {
-      target: { value: "white" },
-    });
-    await waitFor(() =>
-      expect(calibrator.renderPreview).toHaveBeenCalledWith(
-        "tee",
-        expect.objectContaining({ colour: "white" }),
-        "bundled-grid",
-        "editor",
-      ),
-    );
-    expect(screen.getByAltText("Rendered preview")).toHaveAttribute(
-      "src",
-      "/api/files/templates/tee/white",
-    );
-    expect(view.config()).toEqual(config);
+    expect(photo()).toHaveAttribute("src", "/api/files/templates/tee/black");
+    pickColour("white");
+    const white = expect.objectContaining({ colour: "white" });
+    const asked = ["tee", white, "bundled-grid", "editor"];
+    await waitFor(() => expect(calibrator.renderPreview).toHaveBeenCalledWith(...asked));
+    expect(photo()).toHaveAttribute("src", "/api/files/templates/tee/white");
+    expect(view.config()).toEqual(MATRIX);
     expect(view.edits()).toEqual([]);
   });
+
   it("composites the selected colour and still renders every colour in Preview", async () => {
     vi.mocked(calibrator.renderPreview).mockImplementation(
       async (_name, body) => "blob:" + ("colour" in body ? body.colour : "scene"),
     );
-    const config = {
-      kind: "colour-matrix" as const,
-      labels: [],
-      bounding_box: BOX,
-      renderer: MARIGOLD,
-    };
-    const view = setup(config);
-    await waitFor(() =>
-      expect(screen.getByAltText("Rendered preview")).toHaveAttribute("src", "blob:black"),
-    );
-    fireEvent.change(screen.getByRole("combobox", { name: "Colour" }), {
-      target: { value: "white" },
-    });
-    await waitFor(() =>
-      expect(screen.getByAltText("Rendered preview")).toHaveAttribute("src", "blob:white"),
-    );
-    expect(view.config()).toEqual(config);
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
-    await waitFor(() =>
-      expect(calibrator.renderPreview).toHaveBeenCalledWith(
-        "tee",
-        expect.objectContaining({ colour: "black" }),
-        "bundled-grid",
-        "full",
-      ),
-    );
-    expect(calibrator.renderPreview).toHaveBeenCalledWith(
+    const view = setup(MATRIX);
+    await waitFor(() => expect(photo()).toHaveAttribute("src", "blob:black"));
+    pickColour("white");
+    await waitFor(() => expect(photo()).toHaveAttribute("src", "blob:white"));
+    expect(view.config()).toEqual(MATRIX);
+    press("Preview", "tab");
+    const full = (colour: string) => [
       "tee",
-      expect.objectContaining({ colour: "white" }),
+      expect.objectContaining({ colour }),
       "bundled-grid",
       "full",
-    );
+    ];
+    await waitFor(() => expect(calibrator.renderPreview).toHaveBeenCalledWith(...full("black")));
+    expect(calibrator.renderPreview).toHaveBeenCalledWith(...full("white"));
     expect(screen.queryByRole("combobox", { name: "Colour" })).not.toBeInTheDocument();
   });
-  it.each([{ colours: [] }, { colours: ["black"] }])(
-    "offers no colour choice for a set with $colours",
-    ({ colours }) => {
-      setup(
-        { kind: "colour-matrix", labels: [], bounding_box: BOX, renderer: MARIGOLD },
-        READY,
-        colours,
-      );
-      expect(screen.queryByRole("combobox", { name: "Colour" })).not.toBeInTheDocument();
-    },
-  );
-  it("offers no colour selector for a single scene", () => {
-    setup();
+
+  it.each([
+    ["a set with no colours", MATRIX, []],
+    ["a set with one", MATRIX, ["black"]],
+    ["a single scene", SINGLE, undefined],
+  ])("offers no colour choice for %s", (_, config, colours) => {
+    setup(config, READY, colours);
     expect(screen.queryByRole("combobox", { name: "Colour" })).not.toBeInTheDocument();
   });
-  it("allows unsaved appearance preview but blocks missing maps and unsaved mask edits", async () => {
+
+  it("allows unsaved appearance preview but blocks unsaved mask edits", async () => {
     const view = setup();
     fireEvent.change(screen.getByLabelText("Fabric texture"), { target: { value: "60" } });
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    press("Preview", "tab");
     await waitFor(() => expect(calibrator.renderPreview).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: "Re-render" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("tab", { name: "Calibrate" }));
-    fireEvent.click(screen.getByText("Edit mask"));
-    fireEvent.click(screen.getByRole("button", { name: "Reset mask" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    press("Calibrate", "tab");
+    press("Edit mask");
+    press("Reset mask");
+    press("Preview", "tab");
     expect(screen.getByRole("button", { name: "Re-render" })).toBeDisabled();
     expect(view.edits()).toHaveLength(1);
   });
+
   it("blocks full-quality Preview with missing maps while allowing transient editor frames", async () => {
     vi.useFakeTimers();
-    setup(SINGLE, {
-      ...READY,
-      maps: {
-        ...READY.maps,
-        can_render: false,
-        state: "needs_preparation",
-        message: "Prepare the template first.",
-      },
-    });
-    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    const message = "Prepare the template first.";
+    const maps = { can_render: false, state: "needs_preparation" as const, message };
+    setup(SINGLE, { ...READY, maps: { ...READY.maps, ...maps } });
+    press("Preview", "tab");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS);
     });
-    expect(calibrator.renderPreview).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(calibrator.renderPreview).mock.calls[0]?.[3]).toBe("editor");
-    expect(screen.getByText("Prepare the template first.")).toBeInTheDocument();
+    const sizes = vi.mocked(calibrator.renderPreview).mock.calls.map(([, , , size]) => size);
+    expect(sizes).toEqual(["editor"]);
+    expect(screen.getByText(message)).toBeInTheDocument();
   });
-  it("shows a persisted stroke checkpoint immediately when Undo is drafted", async () => {
-    vi.mocked(preparation.getMaskHistory).mockResolvedValue({
-      checksum: "mask",
-      undo_count: 1,
-      strokes: [
-        {
-          before: "previouspng",
-          operation: { type: "stroke", mode: "mask", diameter_px: 10, points: [[20, 20]] },
-        },
-      ],
-    });
-    const view = setup(SINGLE, {
-      ...READY,
-      placements: [{ ...must(READY.placements[0]), undo_count: 1 }],
-    });
-    await waitFor(() => expect(preparation.getMaskHistory).toHaveBeenCalled());
+
+  it("refuses an automatic full preview from Photo warp not-required status", async () => {
+    setup(SINGLE, { ...READY, maps: { state: "not_required", can_render: true } });
     await act(async () => {});
-    fireEvent.click(screen.getByText("Edit mask"));
-    fireEvent.click(screen.getByRole("button", { name: "Undo brush stroke" }));
-    expect(view.container.querySelector("mask image")).toHaveAttribute(
-      "href",
-      "data:image/png;base64,previouspng",
-    );
+    expect(calibrator.renderPreview).not.toHaveBeenCalled();
   });
-});
-
-it("has one drawing area and assigns a multiple mask stroke to the selected stable ID", () => {
-  const config: TemplateConfigState = {
-    kind: "multiple",
-    labels: [],
-    colour_coverage: "exact",
-    placements: [
-      { id: "first", colour: "black", bounding_box: BOX },
-      { id: "second", colour: "white", bounding_box: BOX },
-    ],
-    renderer: MARIGOLD,
-  };
-  const ready = {
-    ...READY,
-    placements: config.placements.map((p) => ({
-      placement_id: p.id,
-      mask_available: true,
-      mask_reason: null,
-      undo_count: 0,
-    })),
-  };
-  const view = setup(config, ready);
-  fireEvent.click(must(view.container.querySelectorAll(".quad-editor__box")[1]));
-  fireEvent.click(screen.getByText("Edit mask"));
-  expect(view.container.querySelectorAll('[aria-label="Mask drawing area"]')).toHaveLength(1);
-  pointerSpace(must(view.container.querySelector<SVGSVGElement>("svg.quad-editor__overlay")));
-  const area = screen.getByLabelText("Mask drawing area");
-  fireEvent.pointerDown(area, { button: 0, clientX: 250, clientY: 250 });
-  fireEvent.pointerUp(area);
-  expect(view.edits()).toEqual([
-    {
-      placement_id: "second",
-      operations: [{ type: "stroke", mode: "mask", diameter_px: 24, points: [[399, 199]] }],
-    },
-  ]);
-  fireEvent.keyDown(screen.getByRole("toolbar", { name: "Mask brushes" }), { key: "Escape" });
-  expect(screen.queryByRole("toolbar", { name: "Mask brushes" })).not.toBeInTheDocument();
-  expect(view.edits()).toHaveLength(1);
-});
-
-it("refuses an automatic full preview from Photo warp not-required status", async () => {
-  setup(SINGLE, { ...READY, maps: { state: "not_required", can_render: true } });
-  await act(async () => {});
-  expect(calibrator.renderPreview).not.toHaveBeenCalled();
-});
-
-it("keeps an interrupted stroke on its starting placement when selection changes", () => {
-  const config: TemplateConfigState = {
-    kind: "multiple",
-    labels: [],
-    colour_coverage: "exact",
-    placements: [
-      { id: "first", colour: "black", bounding_box: BOX },
-      { id: "second", colour: "white", bounding_box: BOX },
-    ],
-    renderer: MARIGOLD,
-  };
-  const view = setup(config, {
-    ...READY,
-    placements: [
-      { placement_id: "first", mask_available: true, mask_reason: null, undo_count: 0 },
-      { placement_id: "second", mask_available: true, mask_reason: null, undo_count: 0 },
-    ],
-  });
-  pointerSpace(must(view.container.querySelector<SVGSVGElement>("svg.quad-editor__overlay")));
-  fireEvent.click(screen.getByText("Edit mask"));
-  const area = screen.getByLabelText("Mask drawing area");
-  fireEvent.pointerDown(area, { clientX: 20, clientY: 25, button: 0 });
-  fireEvent.pointerMove(area, { clientX: 30, clientY: 35 });
-  fireEvent.click(screen.getByRole("button", { name: "white" }));
-  expect(view.edits()).toEqual([
-    {
-      placement_id: "first",
-      operations: [
-        {
-          type: "stroke",
-          mode: "mask",
-          diameter_px: 24,
-          points: [
-            [40, 50],
-            [60, 70],
-          ],
-        },
-      ],
-    },
-  ]);
-  expect(screen.queryByLabelText("Mask drawing area")).not.toBeInTheDocument();
 });

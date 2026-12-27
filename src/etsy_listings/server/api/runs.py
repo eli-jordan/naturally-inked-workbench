@@ -1,46 +1,34 @@
 """The runs resource: each write is a call into
 :class:`~etsy_listings.core.application.deploy.deployments.Deployments`, and this
-module only turns requests into run commands and answers into HTTP."""
+module only adds the listings a request leaves to the server and turns answers into HTTP."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, assert_never
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from etsy_listings.core.application import batch_workflow
-from etsy_listings.core.application.deploy.deployments import Deployments
+from etsy_listings.core.application.deploy.deployments import Conflict, Deployments
 from etsy_listings.core.application.deploy.events import RunScope
-from etsy_listings.core.application.deploy.registry import (
-    BatchApply,
-    BatchPlan,
-    Conflict,
-    ListingApply,
-    ListingPlan,
+from etsy_listings.core.application.deploy.run import (
+    BatchPlanRequest,
     Run,
-    RunCommand,
-    WorkspaceApply,
-    WorkspacePlan,
+    RunRequest,
+    WorkspacePlanRequest,
 )
-from etsy_listings.core.application.deploy.run_view import RunDelta
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import Refusal, RunConflict, refusals, run_conflict
+from etsy_listings.server.api.refusal_status import run_conflict
 from etsy_listings.server.api.schemas import (
     ApplyRunDetail,
     ApplyRunSummary,
-    BatchApplyRequest,
-    BatchPlanRequest,
-    CreateRunRequest,
-    ListingApplyRequest,
-    ListingPlanRequest,
     PlanRunDetail,
     PlanRunSummary,
     RunDetail,
     RunSummary,
-    WorkspaceApplyRequest,
-    WorkspacePlanRequest,
     from_object,
 )
 from etsy_listings.server.api.sse import event_stream
@@ -74,86 +62,41 @@ def target(request: Request, run_id: str) -> Target:
 def _summary(run: Run, deployments: Deployments) -> RunSummary:
     waiting = deployments.waiting_for_backup(run)
     if run.kind == "plan":
-        return from_object(
-            PlanRunSummary,
-            run,
-            kind="plan",
-            listings=list(run.listings),
-            phase=run.plan_phase,
-            waiting_for_backup=waiting,
-            finished=run.finished,
-        )
-    return from_object(
-        ApplyRunSummary,
-        run,
-        kind="apply",
-        listings=list(run.listings),
-        phase=run.apply_phase,
-        waiting_for_backup=waiting,
-        finished=run.finished,
-    )
+        return from_object(PlanRunSummary, run, waiting_for_backup=waiting)
+    return from_object(ApplyRunSummary, run, waiting_for_backup=waiting)
 
 
 def _detail(run: Run, deployments: Deployments) -> RunDetail:
-    summary = _summary(run, deployments)
-    if isinstance(summary, PlanRunSummary):
-        return PlanRunDetail(**summary.model_dump(), view=run.view)
-    return ApplyRunDetail(**summary.model_dump(), view=run.view)
+    waiting = deployments.waiting_for_backup(run)
+    if run.kind == "plan":
+        return from_object(PlanRunDetail, run, waiting_for_backup=waiting)
+    return from_object(ApplyRunDetail, run, waiting_for_backup=waiting)
 
 
-@router.post(
-    "",
-    status_code=202,
-    response_model=RunSummary,
-    responses={
-        **refusals({404: "No such batch"}),
-        409: {
-            "model": RunConflict | Refusal,
-            "description": "The run already holding one of these listings, to reattach to; or "
-            "an apply that is not exactly its review, or a batch plan with nothing to deploy",
-        },
-    },
-)
-def create_run(request: Request, body: CreateRunRequest) -> RunSummary | JSONResponse:
+@router.post("", status_code=202, response_model=RunSummary)
+def create_run(request: Request, body: RunRequest) -> RunSummary | JSONResponse:
     """Queue a plan or apply run."""
     deployments = _deployments(request)
-    result = deployments.submit(_run_command(request, body))
+    result = deployments.submit(body, _listings(request, body))
     if isinstance(result, Conflict):
         return run_conflict(result.active_run, "A deploy is already running for these listings.")
     return _summary(result, deployments)
 
 
-def _run_command(request: Request, body: CreateRunRequest) -> RunCommand:
-    workspace = app_state.services(request).workspace
+def _listings(request: Request, body: RunRequest) -> Sequence[str]:
+    services = app_state.services(request)
     match body:
-        case ListingPlanRequest():
-            return ListingPlan(tuple(body.listings), publish=body.publish)
         case WorkspacePlanRequest():
-            return WorkspacePlan(tuple(workspace.listing_names()), publish=body.publish)
+            return services.workspace.listing_names()
         case BatchPlanRequest():
-            listings = batch_workflow.batch_deploy_listings(
-                workspace, app_state.services(request).batch_store, body.batch_id
-            )
-            return BatchPlan(body.batch_id, listings, publish=body.publish)
-        case ListingApplyRequest():
-            return ListingApply(tuple(body.listings), body.expect, publish=body.publish)
-        case BatchApplyRequest():
-            return BatchApply(
-                body.batch_id,
-                tuple(body.listings),
-                body.expect,
-                body.reviewed_run_id,
-                publish=body.publish,
-            )
-        case WorkspaceApplyRequest():
-            return WorkspaceApply(
-                tuple(body.listings), body.expect, body.reviewed_run_id, publish=body.publish
+            return batch_workflow.batch_deploy_listings(
+                services.workspace, services.batch_store, body.batch_id
             )
         case _:
-            assert_never(body)
+            return body.listings
 
 
-@router.get("", response_model=list[RunSummary])
+@router.get("")
 def list_runs(
     request: Request,
     listing: str | None = None,
@@ -168,28 +111,23 @@ def list_runs(
     return [_summary(run, deployments) for run in runs]
 
 
-@router.get("/{run_id}", response_model=RunDetail)
+@router.get("/{run_id}")
 def get_run(target: Annotated[Target, Depends(target)]) -> RunDetail:
     return _detail(target.run, target.deployments)
 
 
-@router.delete(
-    "/{run_id}",
-    response_model=RunSummary,
-    responses=refusals({404: "No such run", 409: "An apply, or a finished run"}),
-)
+@router.delete("/{run_id}")
 def cancel_run(target: Annotated[Target, Depends(target)]) -> RunSummary:
     """Cancel a queued or running plan. Leaving the page never cancels an
     apply."""
-    result = target.deployments.cancel(target.run.id)
-    if result == "refused":
+    if not target.deployments.cancel(target.run):
         raise HTTPException(status_code=409, detail="this run cannot be cancelled")
     return _summary(target.run, target.deployments)
 
 
-@router.post("/{run_id}/seen", response_model=RunSummary)
+@router.post("/{run_id}/seen")
 def mark_seen(target: Annotated[Target, Depends(target)]) -> RunSummary:
-    target.run.mark_seen()
+    target.run.seen = True
     return _summary(target.run, target.deployments)
 
 
@@ -200,12 +138,4 @@ def stream_events(
     """``text/event-stream`` of what each event past ``Last-Event-ID`` changed in the
     run's view, then each one the worker appends next, until the run reaches a terminal
     phase."""
-    return event_stream(request, _Deltas(target.run), lambda delta: delta.id)
-
-
-@dataclass(frozen=True)
-class _Deltas:
-    run: Run
-
-    def wait_for_events(self, after: int, /, *, timeout: float) -> tuple[list[RunDelta], bool]:
-        return self.run.wait_for_deltas(after, timeout=timeout)
+    return event_stream(request, target.run, lambda delta: delta.id)

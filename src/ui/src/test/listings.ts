@@ -1,4 +1,4 @@
-import { type Mock, vi } from "vitest";
+import { vi } from "vitest";
 import type {
   CommonCopySummary,
   CreateListingRequest,
@@ -85,81 +85,41 @@ export function listingSummary(over: Partial<ListingSummary> = {}): ListingSumma
   };
 }
 
-type Answer<T> = Promise<T | Response>;
 type Document = Record<string, unknown>;
+type Named = [name: string];
+type Answers<T, Asked extends unknown[] = []> = (...asked: Asked) => Promise<T | Response>;
 
-/** The listings routes on the test's fake server, each answered by a handle a test changes or
- * reads, in the shape the client sent it. */
-export interface FakeListings {
-  /** `GET /api/listings`: none unless a test gives some. */
-  listListings: Mock<() => Answer<ListingSummary[]>>;
-  /** `GET /api/listings/{name}`. */
-  getListing: Mock<(name: string) => Answer<ListingDetail>>;
-  /** `PATCH /api/listings/{name}`. */
-  patchListing: Mock<(name: string, patch: Document) => Answer<ListingDetail>>;
-  /** `GET /api/listing-draft?kind=`. */
-  getListingDraft: Mock<(kind: string) => Answer<ListingDetail>>;
-  /** `POST /api/listing-draft`. */
-  describeListingDraft: Mock<(document: Document) => Answer<ListingDetail>>;
-  /** `POST /api/listings`. */
-  createListing: Mock<(body: CreateListingRequest) => Answer<ListingDetail>>;
-  /** `DELETE /api/listings/{name}`: gone (a 204) unless it answers the summary that stays. */
-  deleteListing: Mock<(name: string) => Answer<ListingSummary | null>>;
-  /** `POST /api/listings/{name}/rename`. */
-  renameListing: Mock<(name: string, newName: string) => Answer<ListingDetail>>;
-  /** `POST /api/listings/{name}/deleted-on-etsy`. */
-  relinkDeletedListing: Mock<(name: string, choice: string) => Promise<Response | undefined>>;
-  /** `GET /api/garment-profiles`. */
-  listGarmentProfiles: Mock<() => Answer<GarmentProfileSummary[]>>;
-  /** `GET /api/pricing-plans?garment_profile=`. */
-  listPricingPlans: Mock<(garmentProfile: string) => Answer<PricingPlanSummary[]>>;
-  /** `GET /api/common-media`. */
-  listCommonMedia: Mock<() => Answer<MediaFileSummary[]>>;
-  /** `GET /api/listings/{listing}/media-files`. */
-  listListingMediaFiles: Mock<(listing: string) => Answer<MediaFileSummary[]>>;
-  /** `GET /api/common-copy`. */
-  listCommonCopy: Mock<() => Answer<CommonCopySummary[]>>;
-  /** `GET /api/workspace`. */
-  getWorkspace: Mock<() => Answer<WorkspaceSummary>>;
-  /** `GET /api/listing-designs`. */
-  listListingDesigns: Mock<() => Answer<ListingDesignSummary[]>>;
-  /** `GET /api/etsy/sections`: unavailable unless a test says otherwise. */
-  listEtsySections: Mock<() => Answer<EtsySectionsResponse>>;
-  /** `POST /api/etsy/sections`. */
-  createEtsySection: Mock<(title: string) => Answer<EtsySectionSummary>>;
-}
+const none = async () => [];
+const gone = async () => refusal(404, "no listing given");
 
-let made: { server: FakeApi; listings: FakeListings } | null = null;
-
-/**
- * The listings routes on the test's fake server: lists answer none, and a read or write of one
- * listing a 404, until a test says otherwise. One per test: every call in a test answers with
- * the same handles.
- */
-export function fakeListings(): FakeListings {
-  const server = fakeApi();
-  if (made?.server === server) return made.listings;
-  const gone = async () => refusal(404, "no listing given");
-  const none = async () => [];
-  const l: FakeListings = {
-    listListings: vi.fn(none),
-    getListing: vi.fn(gone),
-    patchListing: vi.fn(gone),
-    getListingDraft: vi.fn(gone),
-    describeListingDraft: vi.fn(gone),
-    createListing: vi.fn(gone),
-    deleteListing: vi.fn(async () => null),
-    renameListing: vi.fn(gone),
-    relinkDeletedListing: vi.fn(async () => undefined),
-    listGarmentProfiles: vi.fn(none),
-    listPricingPlans: vi.fn(none),
-    listCommonMedia: vi.fn(none),
-    listListingMediaFiles: vi.fn(none),
-    listCommonCopy: vi.fn(none),
-    getWorkspace: vi.fn(gone),
-    listListingDesigns: vi.fn(none),
-    listEtsySections: vi.fn(async () => ({ available: false, sections: [] })),
-    createEtsySection: vi.fn(gone),
+/** The listings routes on `server`, each answered by a handle a test changes or reads, in the
+ * shape the client sent it. */
+function serveListings(server: FakeApi) {
+  const l = {
+    listListings: vi.fn<Answers<ListingSummary[]>>(none),
+    getListing: vi.fn<Answers<ListingDetail, Named>>(gone),
+    patchListing: vi.fn<Answers<ListingDetail, [...Named, patch: Document]>>(gone),
+    getListingDraft: vi.fn<Answers<ListingDetail, [kind: string]>>(gone),
+    describeListingDraft: vi.fn<Answers<ListingDetail, [document: Document]>>(gone),
+    createListing: vi.fn<Answers<ListingDetail, [body: CreateListingRequest]>>(gone),
+    /** Gone (a 204) unless it answers the summary that stays. */
+    deleteListing: vi.fn<Answers<ListingSummary | null, Named>>(async () => null),
+    renameListing: vi.fn<Answers<ListingDetail, [...Named, newName: string]>>(gone),
+    relinkDeletedListing: vi.fn<Answers<undefined, [...Named, choice: string]>>(
+      async () => undefined,
+    ),
+    listGarmentProfiles: vi.fn<Answers<GarmentProfileSummary[]>>(none),
+    listPricingPlans: vi.fn<Answers<PricingPlanSummary[], [garmentProfile: string]>>(none),
+    listCommonMedia: vi.fn<Answers<MediaFileSummary[]>>(none),
+    listListingMediaFiles: vi.fn<Answers<MediaFileSummary[], Named>>(none),
+    listCommonCopy: vi.fn<Answers<CommonCopySummary[]>>(none),
+    getWorkspace: vi.fn<Answers<WorkspaceSummary>>(gone),
+    listListingDesigns: vi.fn<Answers<ListingDesignSummary[]>>(none),
+    listEtsySections: vi.fn(async (): Promise<EtsySectionsResponse | Response> => ({
+      available: false,
+      sections: [],
+    })),
+    createEtsySection: vi.fn<Answers<EtsySectionSummary, [title: string]>>(gone),
   };
   const name = (params: Record<string, string | undefined>) => params.name ?? "";
   const field = (body: unknown, key: string) => String((body as Document)[key]);
@@ -196,6 +156,16 @@ export function fakeListings(): FakeListings {
     .on("GET", "/api/listing-designs", () => l.listListingDesigns())
     .on("GET", "/api/etsy/sections", () => l.listEtsySections())
     .on("POST", "/api/etsy/sections", ({ body }) => l.createEtsySection(field(body, "title")));
-  made = { server, listings: l };
   return l;
+}
+
+let made: { server: FakeApi; listings: ReturnType<typeof serveListings> } | null = null;
+
+/** The listings routes on the test's fake server: lists answer none, and a read or write of one
+ * listing a 404, until a test says otherwise. One per test: every call in a test answers with
+ * the same handles. */
+export function fakeListings() {
+  const server = fakeApi();
+  if (made?.server !== server) made = { server, listings: serveListings(server) };
+  return made.listings;
 }

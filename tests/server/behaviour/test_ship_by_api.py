@@ -15,51 +15,44 @@ from etsy_listings.core.orders.store import OrderStore
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
+from tests.support.custom_order import Api
 from tests.support.follow_ups import FollowUps
 
 RECEIPT = 4271500002
 NOW = datetime.now(UTC).replace(microsecond=0)
 DUE = NOW + timedelta(hours=20)
 ESTIMATE = NOW + timedelta(days=4)
-PAGE = f"/api/orders/{RECEIPT}"
+WEEK_LATER = DUE + timedelta(days=7)
 EXTENSION = f"/api/extension/orders/{RECEIPT}/ship-by"
 
 
 @pytest.fixture
-def workspace(workspace_root: Path) -> Workspace:
-    return Workspace.discover(root_override=workspace_root)
-
-
-@pytest.fixture
-def client(workspace: Workspace, tmp_path: Path) -> TestClient:
-    FollowUps(workspace).save(
-        FollowUp(
-            receipt=RECEIPT,
-            ordered_at=NOW - timedelta(days=5),
-            buyer_first_name="Judy",
-            buyer_name="Judy Rivera",
-            buyer_name_looked_up=True,
-            recipient_name="Monica Bell",
-            is_gift=True,
-            ship_by=DUE,
-            printify_ship=PrintifyShip(status="in-production", ships_at=ESTIMATE),
-        )
+def api(workspace: Workspace, tmp_path: Path) -> Api:
+    """The API to a gift Printify expects to ship after its date, for any extension build."""
+    gift = FollowUp(
+        receipt=RECEIPT,
+        ordered_at=NOW - timedelta(days=5),
+        buyer_first_name="Judy",
+        buyer_name="Judy Rivera",
+        buyer_name_looked_up=True,
+        recipient_name="Monica Bell",
+        is_gift=True,
+        ship_by=DUE,
+        printify_ship=PrintifyShip(status="in-production", ships_at=ESTIMATE),
     )
-    return TestClient(create_app(workspace, extension_dir=tmp_path))
+    FollowUps(workspace).save(gift)
+    return Api(TestClient(create_app(workspace, extension_dir=tmp_path))).of(RECEIPT)
 
 
-def _row(client: TestClient) -> dict[str, object]:
-    [row] = client.get("/api/orders").json()["orders"]
-    return dict(row)
+def _change(workspace: Workspace, **fields: object) -> None:
+    OrderStore(workspace).update(RECEIPT, lambda order: order.model_copy(update=fields))
 
 
-def test_the_list_and_the_page_name_the_etsy_buyer_and_the_recipient(
-    client: TestClient,
-) -> None:
+def test_the_list_and_the_page_name_the_etsy_buyer_and_the_recipient(api: Api) -> None:
     names = {"buyer": "Judy Rivera", "recipient": "Monica Bell"}
 
-    assert _row(client)["people"] == names
-    assert client.get(PAGE).json()["people"] == names
+    assert api.rows()[RECEIPT]["people"] == names
+    assert api.get()["people"] == names
 
 
 @pytest.mark.parametrize(
@@ -71,40 +64,35 @@ def test_the_list_and_the_page_name_the_etsy_buyer_and_the_recipient(
     ],
 )
 def test_a_gift_calls_nobody_the_buyer_until_etsy_names_them(
-    client: TestClient, workspace: Workspace, known: dict[str, bool], buyer: str | None
+    api: Api, workspace: Workspace, known: dict[str, bool], buyer: str | None
 ) -> None:
-    OrderStore(workspace).update(
-        RECEIPT, lambda o: o.model_copy(update={"buyer_name": None, **known})
-    )
+    _change(workspace, buyer_name=None, **known)
 
-    assert _row(client)["people"] == {"buyer": buyer, "recipient": "Monica Bell"}
+    assert api.rows()[RECEIPT]["people"] == {"buyer": buyer, "recipient": "Monica Bell"}
 
 
-def test_an_order_at_risk_offers_only_dates_after_printifys_estimate(client: TestClient) -> None:
-    shown = client.get(PAGE).json()
+def test_an_order_at_risk_offers_only_dates_after_printifys_estimate(api: Api) -> None:
+    shown = api.get()
 
     assert shown["next_step"]["kind"] == "ship_by"
     ship_by = shown["ship_by"]
     assert ship_by["risk"].startswith("Printify expects to ship it on")
     assert ship_by["can_extend"]
-    assert all(datetime.fromisoformat(d) > ESTIMATE for d in ship_by["dates"])
+    assert all(datetime.fromisoformat(date) > ESTIMATE for date in ship_by["dates"])
     assert ship_by["suggested"] in ship_by["dates"]
-    row = _row(client)
+    row = api.rows()[RECEIPT]
     assert row["ship_by_risk"] == ship_by["risk"]
     assert row["printify_ships_at"] == ship_by["printify_ships_at"]
 
 
-def test_the_seller_says_they_moved_the_date_on_etsy(client: TestClient) -> None:
-    to = DUE + timedelta(days=7)
+def test_the_seller_says_they_moved_the_date_on_etsy(api: Api) -> None:
+    moved = api.post("/ship-by", {"to": WEEK_LATER.isoformat()})["ship_by"]
+    api.post("/ship-by", {"to": (DUE + timedelta(days=30)).isoformat()}, status=422)
 
-    moved = client.post(f"{PAGE}/ship-by", json={"to": to.isoformat()}).json()
-    refused = client.post(f"{PAGE}/ship-by", json={"to": (DUE + timedelta(days=30)).isoformat()})
-
-    assert datetime.fromisoformat(moved["ship_by"]["due"]) == to
-    assert datetime.fromisoformat(moved["ship_by"]["moved_from"]) == DUE
-    assert (moved["ship_by"]["can_extend"], moved["ship_by"]["risk"]) == (False, None)
-    assert datetime.fromisoformat(str(_row(client)["ship_by"])) == to
-    assert refused.status_code == 422
+    assert datetime.fromisoformat(moved["due"]) == WEEK_LATER
+    assert datetime.fromisoformat(moved["moved_from"]) == DUE
+    assert (moved["can_extend"], moved["risk"]) == (False, None)
+    assert datetime.fromisoformat(api.rows()[RECEIPT]["ship_by"]) == WEEK_LATER
 
 
 @pytest.mark.parametrize(
@@ -116,54 +104,44 @@ def test_the_seller_says_they_moved_the_date_on_etsy(client: TestClient) -> None
     ],
 )
 def test_the_list_says_when_an_order_shipped_and_by_when_it_had_to(
-    client: TestClient,
+    api: Api,
     workspace: Workspace,
     fields: dict[str, datetime],
     shown: tuple[datetime | None, datetime | None],
 ) -> None:
-    OrderStore(workspace).update(RECEIPT, lambda o: o.model_copy(update=fields))
+    _change(workspace, **fields)
 
-    row = _row(client)
+    row = api.rows()[RECEIPT]
 
     dates = [row["shipped_at"], row["ship_by"]]
-    assert tuple(datetime.fromisoformat(str(d)) if d else None for d in dates) == shown
+    assert tuple(datetime.fromisoformat(date) if date else None for date in dates) == shown
 
 
-def test_a_dismissed_warning_leaves_the_order_waiting(client: TestClient) -> None:
-    shown = client.post(f"{PAGE}/ship-by/dismiss").json()
+def test_a_dismissed_warning_leaves_the_order_waiting(api: Api) -> None:
+    shown = api.post("/ship-by/dismiss")
 
     assert (shown["ship_by"]["risk"], shown["group"]) == (None, "waiting")
 
 
-def test_the_extension_fills_etsys_dialog_and_reports_the_date_it_took(client: TestClient) -> None:
-    to = int((DUE + timedelta(days=7)).timestamp())
+def test_the_extension_fills_etsys_dialog_and_reports_the_date_it_took(api: Api) -> None:
+    to = int(WEEK_LATER.timestamp())
 
-    filled = client.get(EXTENSION, params={"to": to}).json()
-    reported = client.post(EXTENSION, json={"to": to})
+    filled = api.get(EXTENSION, to=to)
+    copied = api.get("/ship-by/note", to=WEEK_LATER.isoformat())
+    api.post(EXTENSION, {"to": to})
 
     assert filled["to"] == to
     assert filled["note"].startswith("Hi Judy,")
-    assert reported.status_code == 200
-    due = client.get(PAGE).json()["ship_by"]["due"]
+    assert copied["note"] == filled["note"], "a phone gets the same note to copy"
+    due = api.get()["ship_by"]["due"]
     assert int(datetime.fromisoformat(due).timestamp()) == to
 
 
-def test_a_phone_gets_the_same_note_to_copy(client: TestClient) -> None:
-    to = DUE + timedelta(days=7)
+def test_an_order_the_app_doesnt_know_is_a_404(api: Api) -> None:
+    missing = api.of(1)
+    extension = "/api/extension/orders/1/ship-by"
 
-    copied = client.get(f"{PAGE}/ship-by/note", params={"to": to.isoformat()}).json()
-    filled = client.get(EXTENSION, params={"to": int(to.timestamp())}).json()
-
-    assert copied["note"].startswith("Hi Judy,")
-    assert copied["note"] == filled["note"]
-
-
-def test_an_order_the_app_doesnt_know_is_a_404(client: TestClient) -> None:
-    missing = "/api/extension/orders/1/ship-by"
-
-    assert client.get(missing, params={"to": 1}).status_code == 404
-    assert client.post(missing, json={"to": 1}).status_code == 404
-    assert client.post("/api/orders/1/ship-by/dismiss").status_code == 404
-    assert (
-        client.get("/api/orders/1/ship-by/note", params={"to": NOW.isoformat()}).status_code == 404
-    )
+    missing.get(extension, 404, to=1)
+    missing.post(extension, {"to": 1}, status=404)
+    missing.post("/ship-by/dismiss", status=404)
+    missing.get("/ship-by/note", 404, to=NOW.isoformat())

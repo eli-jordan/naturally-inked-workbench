@@ -1,19 +1,23 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import * as api from "../../api/workspaceSettings";
-import type { WorkspaceSettings, SettingsOutcome } from "../../api/workspaceSettings";
+import type { WorkspaceSettings } from "../../api/workspaceSettings";
 import { SettingsPanel } from "./SettingsPanel";
-import { serveSettings, THREE_PROVIDERS, workspaceSettings } from "../../test/settings";
+import {
+  serveSettings,
+  storeSettings,
+  THREE_PROVIDERS,
+  workspaceSettings,
+} from "../../test/settings";
 
 // ADR-0057 in the Admin page: the floor, the coupled saves and the notice.
 
 const settings = (changes: Partial<WorkspaceSettings> = {}) =>
   workspaceSettings({ providers: THREE_PROVIDERS, ...changes });
-const saved = (): SettingsOutcome => ({ kind: "saved", settings: settings({ revision: "s2" }) });
 
 let save: MockInstance<typeof api.saveSettings>;
 beforeEach(() => {
-  save = vi.spyOn(api, "saveSettings").mockResolvedValue(saved());
+  save = storeSettings();
 });
 afterEach(() => vi.restoreAllMocks());
 

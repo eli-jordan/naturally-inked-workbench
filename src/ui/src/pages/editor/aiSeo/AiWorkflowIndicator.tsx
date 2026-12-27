@@ -6,6 +6,7 @@ import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { type ReactNode, useEffect, useId, useState } from "react";
+import { prefersReducedMotion } from "../../../phone/motion";
 import type { WorkflowStep } from "../../../types";
 
 type StepId = WorkflowStep["id"];
@@ -61,13 +62,6 @@ function summary(steps: WorkflowStep[]): { text: string; tone: Tone } | null {
 
 const READY_FOR_MS = 4000;
 const FADE_MS = 300;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 function connectorSolid(state: StepState): boolean {
   return state === "done" || state === "skipped" || state === "warning";

@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { PageHead } from "../components/ui/PageHead";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { batchPath } from "../api/batches";
-import { client, dataOf } from "../api/client";
+import { batchQuery } from "../api/batches";
+import { client } from "../api/client";
+import { listingsQuery } from "../api/queries";
 import { getRun, startRun } from "../api/runs";
-import type { ListingSummary, RunDetail, RunView } from "../types";
+import type { ListingRunView, ListingSummary, RunDetail, RunView } from "../types";
 import { BatchAggregateStages } from "./batchDeploy/BatchAggregateStages";
 import { BatchListingDrawer } from "./batchDeploy/BatchListingDrawer";
 import { BatchListingGroups } from "./batchDeploy/BatchListingGroups";
-import {
-  batchDeployState,
-  type BatchDeployState,
-  type BatchListingState,
-} from "./batchDeploy/batchDeployState";
 import {
   BatchResultCallout,
   FooterAction,
@@ -41,6 +37,7 @@ import { openRunStream, type RunStreamHandle } from "./deploy/runStream";
 import { MARK_SEEN_GRACE_MS } from "./deploy/runPhases";
 import { Spinner } from "../components/ui/Spinner";
 import { Alert } from "../components/ui/Alert";
+import { queryClient, useData } from "../shell/query";
 import { usePageUsable } from "../telemetry/usable";
 
 function formatGeneratedAt(value: string | null): string {
@@ -51,25 +48,35 @@ function formatGeneratedAt(value: string | null): string {
     : `Generated ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date)}`;
 }
 
-function renderSnapshotOf(listing: BatchListingState | null) {
-  const plan = listing === null ? null : (listing.plan ?? listing.reviewedPlan);
+/** Why the listings as last read may be out of date: `applied` once there is a result. */
+function listingsProblem(error: Error | null, applied: boolean): string {
+  if (!error) return "";
+  return applied
+    ? "Could not refresh listing statuses after the batch result."
+    : "Could not load listing details for this review.";
+}
+
+function renderSnapshotOf(listing: ListingRunView | null) {
+  const plan = listing === null ? null : (listing.plan ?? listing.reviewed_plan);
   return plan?.stage_plans.find((stage) => stage.stage === "render")?.snapshot ?? null;
 }
 
-function reviewedListings(state: BatchDeployState): BatchListingState[] {
-  return state.reviewedListingOrder
-    .map((listing) => state.listings[listing])
-    .filter((listing): listing is BatchListingState => listing?.reviewedPlan !== null);
+/** `Object.entries(view.listings)` won't do: JavaScript sorts integer-like names numerically. */
+function reviewedListings(view: RunView): [string, ListingRunView][] {
+  return view.reviewed_listing_order.flatMap((name) => {
+    const listing = view.listings[name];
+    return listing?.reviewed_plan ? [[name, listing] as const] : [];
+  });
 }
 
-/** What a review shows of `state`, with drafts published or not. */
-function reviewFacts(state: BatchDeployState, publish: boolean) {
-  const { overview, phase, applyStarted } = state;
+/** What a review shows of `view`, with drafts published or not. */
+function reviewFacts(view: RunView, publish: boolean) {
+  const { overview, phase, apply_started: applyStarted } = view;
   const { stage, previews } = overview;
   const work = publish ? overview.work_publishing : overview.work;
   const reviewing = phase === "ready" && !applyStarted;
   return {
-    listings: reviewedListings(state),
+    listings: reviewedListings(view),
     counts: overview.counts,
     stages: overview.stages,
     requiredPreviews: previews.required,
@@ -91,21 +98,24 @@ function reviewFacts(state: BatchDeployState, publish: boolean) {
 }
 
 type ReviewFacts = ReturnType<typeof reviewFacts>;
+type Summaries = ReadonlyMap<string, ListingSummary>;
 
 /** Whether a listing deploy's apply removed its listing: the refreshed listings leave it out. */
 function listingGone(
   listing: string | null,
   facts: ReviewFacts,
-  summaries: ReadonlyMap<string, ListingSummary> | null,
+  summaries: Summaries | undefined,
 ): boolean {
-  return listing !== null && facts.terminalApply && summaries !== null && !summaries.has(listing);
+  return (
+    listing !== null && facts.terminalApply && summaries !== undefined && !summaries.has(listing)
+  );
 }
 
 /** The Etsy listing a listing deploy can open, unless its apply removed it. */
 function etsyIdAfter(
   listing: string,
   gone: boolean,
-  summaries: ReadonlyMap<string, ListingSummary> | null,
+  summaries: Summaries | undefined,
 ): number | null {
   return gone ? null : (summaries?.get(listing)?.etsy_listing_id ?? null);
 }
@@ -113,7 +123,7 @@ function etsyIdAfter(
 /** The footer's apply or plan-again action for `facts`. */
 function footerAction(
   facts: ReviewFacts,
-  phase: BatchDeployState["phase"],
+  phase: RunView["phase"],
   applyPending: boolean,
 ): Omit<ComponentProps<typeof FooterAction>, "onPlanAgain" | "onApply"> {
   const { stage, nothingToDo, runnableCount, previewsReady } = facts;
@@ -129,7 +139,7 @@ function footerAction(
 }
 
 /** The footer's sentence for `facts`. */
-function footerMessage(facts: ReviewFacts, phase: BatchDeployState["phase"]): string {
+function footerMessage(facts: ReviewFacts, phase: RunView["phase"]): string {
   return batchFooterMessage({
     stage: facts.stage,
     result: facts.result,
@@ -147,8 +157,6 @@ const DRAWER_MODES: Record<BatchStage, "applying" | "applied" | "review"> = {
   applied: "applied",
   review: "review",
 };
-
-const INITIAL_STATE = batchDeployState(initialRunView);
 
 /** What a phone's back link names: the page Back returns to. */
 function phoneBackLabel(run: RunDetail | null, batchLabel: string | null, gone: boolean): string {
@@ -190,7 +198,7 @@ function pageMeta(batchId: string | null, batchLabel: string | null, planTimesta
  * fixed, so it rests in place at the end of the page and nothing below it is ever covered.
  * Two actions (after apply: Back and Open on Etsy) share its width under the sentence. */
 const FOOT =
-  "dv-foot flex flex-wrap gap-y-[10px] gap-x-[16px] items-center justify-end [&_p]:text-ink-soft [&_p]:text-md [&_p]:[margin:0_auto_0_0] [&_p]:max-w-[60ch] phone:bottom-[var(--phone-tabbar-h)] phone:z-20 phone:flex-nowrap phone:gap-3 phone:[&_p]:flex-[1_1_auto] phone:[&_p]:min-w-0 phone:[&_p]:text-sm phone:[&_p]:leading-[1.35] phone:[&_.btn]:flex-none phone:[&_.btn]:min-h-[46px] phone:[&_.btn]:justify-center phone:[&:has(>.btn+.btn)]:flex-wrap phone:[&:has(>.btn+.btn)_p]:basis-full phone:[&:has(>.btn+.btn)_.btn]:flex-[1_1_0] phone:[&:has(>.btn+.btn)_.btn]:min-w-0 phone:[&:has(>.btn+.btn)_.btn]:px-2";
+  "dv-foot flex flex-wrap gap-y-[10px] gap-x-[16px] items-center justify-end [&_p]:text-ink-soft [&_p]:text-md [&_p]:[margin:0_auto_0_0] [&_p]:max-w-[60ch] phone:bottom-[var(--phone-tabbar-h)] phone:z-20 phone:flex-nowrap phone:gap-3 phone:[&_p]:flex-[1_1_auto] phone:[&_p]:min-w-0 phone:[&_p]:text-sm phone:[&_p]:leading-[1.35] phone:[&_.btn]:flex-none phone:[&_.btn]:justify-center phone:[&:has(>.btn+.btn)]:flex-wrap phone:[&:has(>.btn+.btn)_p]:basis-full phone:[&:has(>.btn+.btn)_.btn]:flex-[1_1_0] phone:[&:has(>.btn+.btn)_.btn]:min-w-0 phone:[&:has(>.btn+.btn)_.btn]:px-2";
 
 /** The status line, publish choice and actions under a review, or in a listing deploy's drawer. */
 function ReviewFoot({
@@ -237,8 +245,7 @@ export function BatchDeployPage() {
   const navigate = useNavigate();
   const [run, setRun] = useState<RunDetail | null>(null);
   const [view, setView] = useState<RunView>(initialRunView);
-  const state = useMemo(() => batchDeployState(view), [view]);
-  const [summaries, setSummaries] = useState<ListingSummary[] | null>(null);
+  const listings = useData(listingsQuery);
   const [selectedListing, setSelectedListing] = useState<string | null>(() =>
     searchParams.get("listing"),
   );
@@ -250,7 +257,6 @@ export function BatchDeployPage() {
   const applyStartRef = useRef<Promise<void> | null>(null);
   const leavingRef = useRef(false);
   const [applyPending, setApplyPending] = useState(false);
-  const [batchLabel, setBatchLabel] = useState<string | null>(null);
   const [publishChoice, setPublishChoice] = useState<{ run: string; publish: boolean } | null>(
     null,
   );
@@ -297,17 +303,8 @@ export function BatchDeployPage() {
   useEffect(() => {
     activeRunRef.current = runId;
     seenRef.current = null;
-    let current = true;
-    void dataOf(client.GET("/api/listings"))
-      .then((loaded) => {
-        if (current) setSummaries(loaded);
-      })
-      .catch(() => {
-        if (current) setStatus("Could not load listing details for this review.");
-      });
     void Promise.resolve().then(() => attach(runId));
     return () => {
-      current = false;
       if (activeRunRef.current === runId) activeRunRef.current = null;
       streamRef.current?.close();
     };
@@ -319,7 +316,7 @@ export function BatchDeployPage() {
       run.id !== runId ||
       run.seen ||
       seenRef.current === run.id ||
-      !state.overview.finished
+      !view.overview.finished
     ) {
       return;
     }
@@ -332,61 +329,40 @@ export function BatchDeployPage() {
         .catch(() => {});
     };
 
-    if (state.overview.stage !== "applied") {
+    if (view.overview.stage !== "applied") {
       markSeen();
       return;
     }
     const timer = window.setTimeout(markSeen, MARK_SEEN_GRACE_MS);
     return () => window.clearTimeout(timer);
-  }, [run, runId, state]);
+  }, [run, runId, view]);
 
   useEffect(() => {
-    if (state.overview.stage !== "applied") return;
-    let current = true;
-    void dataOf(client.GET("/api/listings"))
-      .then((loaded) => {
-        if (current) setSummaries(loaded);
-      })
-      .catch(() => {
-        if (current) setStatus("Could not refresh listing statuses after the batch result.");
-      });
-    return () => {
-      current = false;
-    };
-  }, [state]);
+    if (view.overview.stage === "applied") void queryClient.invalidateQueries(listingsQuery);
+  }, [view]);
 
   // Until this URL's detail arrives, keep a previous route's plan out of the
-  // approval surface; the detail replay resets the state itself.
+  // approval surface; the detail replay resets the view itself.
   const shown = run?.id === runId ? run : null;
   usePageUsable(shown !== null);
-  const visibleState = shown === null ? INITIAL_STATE : state;
+  const visibleView = shown === null ? initialRunView : view;
   const batchId = shown?.batch_id ?? null;
   const copy = scopeCopy(shown);
   const sole = soleListing(shown);
 
-  useEffect(() => {
-    if (batchId === null) return;
-    let current = true;
-    dataOf(client.GET("/api/batches/{batch_id}", batchPath(batchId)))
-      .then((loaded) => {
-        if (current) setBatchLabel(loaded.label);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [batchId]);
+  const batch = useData({ ...batchQuery(batchId ?? ""), enabled: batchId !== null });
+  const batchLabel = batch.data?.label ?? null;
   const publishDrafts = publishChoice?.run === runId && publishChoice.publish;
   const facts = useMemo(
-    () => reviewFacts(visibleState, publishDrafts),
-    [visibleState, publishDrafts],
+    () => reviewFacts(visibleView, publishDrafts),
+    [visibleView, publishDrafts],
   );
   const { stage, nothingToDo } = facts;
   const summaryByName = useMemo(
-    () => (summaries === null ? null : new Map(summaries.map((each) => [each.name, each]))),
-    [summaries],
+    () => listings.data && new Map(listings.data.map((each) => [each.name, each])),
+    [listings.data],
   );
-  const selected = visibleState.listings[selectedListing ?? ""] ?? null;
+  const selected = visibleView.listings[selectedListing ?? ""] ?? null;
   const soleGone = listingGone(sole, facts, summaryByName);
   const back = soleGone ? "← Back to listings" : copy.back;
   // A listing deploy keeps its drawer open across plan and apply runs.
@@ -405,13 +381,13 @@ export function BatchDeployPage() {
     }
   }
 
-  async function requestApply(plan: RunDetail, listingsToApply: BatchListingState[]) {
+  async function requestApply(plan: RunDetail, listingsToApply: [string, ListingRunView][]) {
     try {
       const created = await startRun(
         applyRequest(plan, {
-          listings: listingsToApply.map((listing) => listing.listing),
+          listings: listingsToApply.map(([name]) => name),
           expect: Object.fromEntries(
-            listingsToApply.map((listing) => [listing.listing, listing.fingerprint as string]),
+            listingsToApply.map(([name, listing]) => [name, listing.fingerprint as string]),
           ),
           publish: publishDrafts,
         }),
@@ -423,9 +399,9 @@ export function BatchDeployPage() {
   }
 
   async function handleApply() {
-    if (shown?.kind !== "plan" || visibleState.phase !== "ready" || !facts.previewsReady) return;
-    const reviewed = reviewedListings(visibleState);
-    const listingsToApply = reviewed.filter((listing) => listing.fingerprint !== null);
+    if (shown?.kind !== "plan" || visibleView.phase !== "ready" || !facts.previewsReady) return;
+    const reviewed = reviewedListings(visibleView);
+    const listingsToApply = reviewed.filter(([, listing]) => listing.fingerprint !== null);
     if (listingsToApply.length !== reviewed.length) return;
     setSelectedListing(drawerListing);
     const pending = requestApply(shown, listingsToApply);
@@ -444,7 +420,7 @@ export function BatchDeployPage() {
     // Wait for the apply POST to register its run, not for the apply: a fast Back
     // would otherwise leave the old, already-seen plan's page offering it.
     await applyStartRef.current;
-    if (shown?.kind === "plan" && visibleState.overview.stage === "planning") {
+    if (shown?.kind === "plan" && visibleView.overview.stage === "planning") {
       await client
         .DELETE("/api/runs/{run_id}", { params: { path: { run_id: shown.id } } })
         .catch(() => {});
@@ -454,7 +430,7 @@ export function BatchDeployPage() {
   }
 
   const remedies = useListingRemedies(startFreshPlan, setStatus);
-  const phase = visibleState.phase;
+  const phase = visibleView.phase;
   const planningNote = facts.planning ? (
     <PlanningNote
       title={copy.titles.planning}
@@ -466,7 +442,7 @@ export function BatchDeployPage() {
 
   const foot = (
     <ReviewFoot
-      status={status}
+      status={status || listingsProblem(listings.error, facts.terminalApply)}
       publish={
         facts.offerPublish && {
           checked: publishDrafts,
@@ -503,7 +479,7 @@ export function BatchDeployPage() {
         back={back}
         onBack={() => void handleBack()}
         title={copy.titles[stage]}
-        meta={pageMeta(batchId, batchLabel, formatGeneratedAt(visibleState.generatedAt))}
+        meta={pageMeta(batchId, batchLabel, formatGeneratedAt(visibleView.generated_at))}
       />
 
       {planningNote}
@@ -561,7 +537,7 @@ export function BatchDeployPage() {
             <>
               <BatchAggregateStages stages={facts.stages} onOpenListing={setSelectedListing} />
               <BatchListingGroups
-                listings={Object.values(visibleState.listings)}
+                listings={visibleView.listings}
                 onOpenListing={setSelectedListing}
               />
             </>

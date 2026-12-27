@@ -63,11 +63,8 @@ def used_refs(custom: CustomListing) -> set[str]:
 
 
 def _custom_block(workspace: Workspace, name: str) -> CustomListing | None:
-    try:
-        listing = workspace.load_listing(name)
-    except (OSError, ValueError):
-        return None
-    if listing.kind != "custom":
+    listing = workspace.listing_if_readable(name)
+    if listing is None or listing.kind != "custom":
         return None
     return listing.custom or CustomListing()
 

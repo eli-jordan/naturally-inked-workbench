@@ -8,16 +8,9 @@ import uuid
 from datetime import datetime
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict
-
-from etsy_listings.core.application.pinterest.weeks import (
-    DESCRIPTION_MAX,
-    TITLE_MAX,
-    WEEK_LOCK,
-    FieldError,
-)
+from etsy_listings.core.application.pinterest.weeks import WEEK_LOCK, FieldError, wording_refusals
 from etsy_listings.core.errors import ConflictError
-from etsy_listings.core.pinterest.model import PinStatus, SeoVariant
+from etsy_listings.core.pinterest.model import PinModel, PinStatus, SeoVariant
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.listing_documents import ListingMissingError
 from etsy_listings.core.workspace.workspace import Workspace
@@ -38,11 +31,7 @@ class VariantsHeldError(ConflictError):
         )
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class NewVariant(_Model):
+class NewVariant(PinModel):
     title: str
     """Up to 100 characters, leading with the phrase pinners search."""
     description: str
@@ -51,13 +40,13 @@ class NewVariant(_Model):
     """The phrases it targets: the bulk CSV's Keywords column."""
 
 
-class SeoVariants(_Model):
+class SeoVariants(PinModel):
     """What ``seo set`` sends: the listing's new variants, replacing every stored one."""
 
     variants: tuple[NewVariant, ...]
 
 
-class SeoAnswer(_Model):
+class SeoAnswer(PinModel):
     ok: bool
     listing: str
     variants: tuple[SeoVariant, ...] = ()
@@ -111,12 +100,6 @@ def _refusals(new: SeoVariants) -> tuple[FieldError, ...]:
         message = f"give {FEWEST} to {MOST} variants, not {len(new.variants)}"
         errors.append(FieldError(field="variants", message=message))
     for n, variant in enumerate(new.variants, start=1):
-        for name, value, longest in (
-            ("title", variant.title, TITLE_MAX),
-            ("description", variant.description, DESCRIPTION_MAX),
-        ):
-            length = len(value.strip())
-            if not 1 <= length <= longest:
-                message = f"give a {name} of 1 to {longest} characters, not {length}"
-                errors.append(FieldError(field=f"variants[{n}].{name}", message=message))
+        refused = wording_refusals(variant.title, variant.description)
+        errors += [FieldError(field=f"variants[{n}].{f}", message=m) for f, m in refused.items()]
     return tuple(errors)

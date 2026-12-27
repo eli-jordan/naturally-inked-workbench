@@ -68,6 +68,9 @@ class SimRecords(BaseModel):
     uploads: int = 0
     """How many uploads have been named; the next takes the next number."""
 
+    def receipt(self, receipt: int) -> dict[str, Any] | None:
+        return next((r for r in self.receipts if r.get("receipt_id") == receipt), None)
+
     def conversation(self, receipt: int) -> SimConversation | None:
         return next((c for c in self.conversations if c.receipt == receipt), None)
 

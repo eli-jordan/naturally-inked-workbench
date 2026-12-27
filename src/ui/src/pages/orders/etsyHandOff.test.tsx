@@ -40,7 +40,6 @@ describe("etsyHandOff", () => {
       before: "Sending goes through the Etsy extension in Chrome, so it happens on your computer.",
       after:
         "Ready on your computer: open this order there and press Send proof for approval. The extension fills in the Etsy message.",
-      done: "Ready on your computer",
     },
     {
       sending: CUSTOM,
@@ -53,7 +52,6 @@ describe("etsyHandOff", () => {
       before: "Sending goes through the Etsy extension in Chrome, so it happens on your computer.",
       after:
         "Ready on your computer: open this order there and press Send proof for approval. The extension fills in the Etsy message.",
-      done: "Ready on your computer",
     },
     {
       sending: CUSTOM,
@@ -66,7 +64,6 @@ describe("etsyHandOff", () => {
       before: null,
       after:
         "Opened the order on Etsy in a new tab. Open the buyer's conversation from it to send the message; the status moves on when the app sees it sent.",
-      done: "Opened",
     },
     {
       sending: CUSTOM,
@@ -79,7 +76,6 @@ describe("etsyHandOff", () => {
       before: null,
       after:
         "Opened the order on Etsy in a new tab. Open the buyer's conversation from it to send the message; the status moves on when the app sees it sent.",
-      done: "Opened",
     },
     {
       sending: FOLLOW_UP,
@@ -93,7 +89,6 @@ describe("etsyHandOff", () => {
         "Copies the message and opens your conversation with Meagan. Paste it and send it; this moves on once the app reads the conversation.",
       after:
         "Copied. Paste it into your conversation with Meagan and send it. This moves on once the app reads the conversation.",
-      done: "Copied",
     },
     {
       sending: FOLLOW_UP,
@@ -107,7 +102,6 @@ describe("etsyHandOff", () => {
         "Copies the message and opens the order on Etsy. Tap Message buyer (or Reply), then paste and send it.",
       after:
         "Copied. On the order, tap Message buyer (or Reply), then paste it and send it. This moves on once the app reads the conversation.",
-      done: "Copied",
     },
     {
       sending: FOLLOW_UP,
@@ -121,7 +115,6 @@ describe("etsyHandOff", () => {
         "The Listings extension fills it into the Etsy conversation, and this moves on once you press Send there.",
       after:
         "Opened the conversation with Meagan. Use the Listings extension to insert the message, then press Send.",
-      done: "Opened on Etsy",
     },
     {
       sending: FOLLOW_UP,
@@ -135,7 +128,6 @@ describe("etsyHandOff", () => {
         "The Listings extension fills it into the Etsy conversation, and this moves on once you press Send there.",
       after:
         "Opened the order on Etsy. Open the conversation with Meagan and use the Listings extension to insert the message.",
-      done: "Opened on Etsy",
     },
   ])(
     "$sending.part on a phone: $phone, conversation $conversation → $how",

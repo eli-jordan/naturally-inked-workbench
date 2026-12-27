@@ -279,19 +279,8 @@ function avatar(initial: string): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-/** Etsy's reply box: the extension attaches files through the hidden file input and fills
- * the textarea; Send posts both as the seller. `initial` is what Etsy fills it with. */
-export function ReplyBox({
-  hidden,
-  send,
-  say,
-  initial = "",
-}: {
-  hidden: boolean;
-  send: (text: string, files: File[]) => Promise<void>;
-  say: Say;
-  initial?: string;
-}) {
+/** What a reply box holds and how it sends: cleared once sent, kept when that fails. */
+function useComposer(send: (text: string, files: File[]) => Promise<void>, say: Say, initial = "") {
   const [text, setText] = useState(initial);
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
@@ -302,6 +291,7 @@ export function ReplyBox({
     event.target.value = "";
     setFiles((now) => [...now, ...added]);
   };
+  const remove = (index: number) => setFiles((now) => now.filter((_, i) => i !== index));
 
   const submit = async () => {
     if (sending || (!text.trim() && files.length === 0)) return;
@@ -316,6 +306,27 @@ export function ReplyBox({
       setSending(false);
     }
   };
+  return { text, setText, files, attach, remove, input, sending, submit };
+}
+
+/** Etsy's reply box: the extension attaches files through the hidden file input and fills
+ * the textarea; Send posts both as the seller. `initial` is what Etsy fills it with. */
+export function ReplyBox({
+  hidden,
+  send,
+  say,
+  initial = "",
+}: {
+  hidden: boolean;
+  send: (text: string, files: File[]) => Promise<void>;
+  say: Say;
+  initial?: string;
+}) {
+  const { text, setText, files, attach, remove, input, sending, submit } = useComposer(
+    send,
+    say,
+    initial,
+  );
 
   return (
     <div className="compose sim-compose" hidden={hidden}>
@@ -329,7 +340,7 @@ export function ReplyBox({
                 type="button"
                 className="sim-chip__x"
                 aria-label={`Remove ${file.name}`}
-                onClick={() => setFiles((now) => now.filter((_, i) => i !== index))}
+                onClick={() => remove(index)}
               >
                 ×
               </button>
@@ -418,25 +429,8 @@ function BuyerBox({
   send: (text: string, files: File[]) => Promise<void>;
   say: Say;
 }) {
-  const [text, setText] = useState("");
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [sending, setSending] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
+  const { text, setText, files, attach, remove, input, sending, submit } = useComposer(send, say);
   const first = buyer.split(" ")[0];
-
-  const submit = async () => {
-    if (sending || (!text.trim() && photos.length === 0)) return;
-    setSending(true);
-    try {
-      await send(text, photos);
-      setText("");
-      setPhotos([]);
-    } catch (error) {
-      say({ text: errorMessage(error), error: true });
-    } finally {
-      setSending(false);
-    }
-  };
 
   return (
     <div className="sim-buyerbox">
@@ -448,9 +442,9 @@ function BuyerBox({
           </button>
         ))}
       </div>
-      {photos.length > 0 && (
+      {files.length > 0 && (
         <div className="sim-quick">
-          {photos.map((photo, index) => (
+          {files.map((photo, index) => (
             <span key={`${photo.name}-${index}`} className="sim-attached">
               <Thumb file={photo} />
               {photo.name}
@@ -458,7 +452,7 @@ function BuyerBox({
                 type="button"
                 className="sim-chip__x"
                 aria-label={`Remove photo ${photo.name}`}
-                onClick={() => setPhotos((now) => now.filter((_, i) => i !== index))}
+                onClick={() => remove(index)}
               >
                 ×
               </button>
@@ -486,11 +480,7 @@ function BuyerBox({
           type="file"
           accept=".jpg,.jpeg,.png,.webp"
           className="sim-hidden"
-          onChange={(event) => {
-            const added = [...(event.target.files ?? [])];
-            event.target.value = "";
-            setPhotos((now) => [...now, ...added]);
-          }}
+          onChange={attach}
         />
         <button
           type="button"

@@ -3,11 +3,9 @@ written where missing, and the guitar pet listing's hand-made images become laye
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import math
 import shutil
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +26,7 @@ from etsy_listings.core.layers.components import list_components, read_component
 from etsy_listings.core.layers.files import GalleryImage, LayerFiles
 from etsy_listings.core.layers.fonts import using_font_client
 from etsy_listings.core.layers.renderer import LayerRenderer, using_renderer
+from etsy_listings.core.layers.seeds import POLAROID, seed_components, write_seed
 from etsy_listings.core.workspace import listing_documents
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -42,6 +41,7 @@ from tests.support.builders import (
     write_sample,
 )
 from tests.support.google_fonts import PACIFICO, FakeGoogleFonts
+from tests.support.scripts import load_script
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "migrate_layer_editor.py"
 STAGES = [RenderStage(), EtsyMediaStage()]
@@ -51,14 +51,24 @@ IDS = ["flat-lay-01-black", "flat-lay-01-blue-jean", "flat-lay-01-ivory", "flat-
 
 
 @pytest.fixture(scope="module")
-def migrate() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("migrate_layer_editor", SCRIPT)
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+def script() -> ModuleType:
+    return load_script(SCRIPT)
+
+
+@pytest.fixture
+def migrate(
+    script: ModuleType, workspace_root: Path, capsys: pytest.CaptureFixture[str]
+) -> Migrate:
+    def run(*args: str) -> str:
+        capsys.readouterr()
+        script.main([str(workspace_root), *args])
+        return capsys.readouterr().out
+
+    return run
+
+
+Migrate = Callable[..., str]
+"""Runs the script on a workspace and returns what it said."""
 
 
 @pytest.fixture
@@ -125,13 +135,13 @@ def _lock(ctx: RunContext) -> Lockfile:
 
 
 def test_stock_migration_preserves_render_hash_scene_keys_and_deployed_manifest(
-    migrate: ModuleType, ctx: RunContext
+    migrate: Migrate, ctx: RunContext
 ) -> None:
     stage = RenderStage()
     before = stage.desired(ctx, LISTING, None)
     deployed = _deployed_before_ids(ctx)
 
-    migrate.main([str(ctx.workspace.root)])
+    migrate()
 
     lock = _lock(ctx)
     assert lock.remote[IMAGE_IDS_KEY] == deployed.remote[IMAGE_IDS_KEY]
@@ -145,7 +155,7 @@ def test_stock_migration_preserves_render_hash_scene_keys_and_deployed_manifest(
     assert not any(p.will_run for p in plans)
 
 
-def test_every_mockup_entry_gets_an_id(migrate: ModuleType, workspace_root: Path) -> None:
+def test_every_mockup_entry_gets_an_id(migrate: Migrate, workspace_root: Path) -> None:
     copy_listing(workspace_root, "custom-pet", kind="custom", custom={"proofs": [{"model": "m"}]})
     _without_ids(
         workspace_root,
@@ -156,7 +166,7 @@ def test_every_mockup_entry_gets_an_id(migrate: ModuleType, workspace_root: Path
     )
     _without_ids(workspace_root, media=[*_document(workspace_root)["media"], "common-media/a.png"])
 
-    migrate.main([str(workspace_root)])
+    migrate()
 
     assert _ids(workspace_root) == [*IDS, None]
     assert _document(workspace_root, "custom-pet")["media"] == [
@@ -170,7 +180,7 @@ def test_every_mockup_entry_gets_an_id(migrate: ModuleType, workspace_root: Path
 
 
 def test_a_second_entry_on_the_same_template_and_colour_gets_a_new_id_and_uploads(
-    migrate: ModuleType, ctx: RunContext
+    migrate: Migrate, ctx: RunContext
 ) -> None:
     _deployed_before_ids(ctx)
     media = _document(ctx.workspace.root)["media"]
@@ -178,27 +188,12 @@ def test_a_second_entry_on_the_same_template_and_colour_gets_a_new_id_and_upload
     assert isinstance(ctx.etsy, FakeEtsyListingClient)
     uploads = len(ctx.etsy.uploads)
 
-    migrate.main([str(ctx.workspace.root)])
+    migrate()
 
     assert _ids(ctx.workspace.root) == [*IDS, "flat-lay-01-black-2"]
     lock = _lock(ctx)
     execute(ctx, build_plan(ctx, LISTING, lock, STAGES), lock)
     assert len(ctx.etsy.uploads) == uploads + 1
-
-
-@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "second-run"])
-def test_a_dry_run_or_second_run_changes_nothing(
-    migrate: ModuleType, ctx: RunContext, *, dry_run: bool
-) -> None:
-    _deployed_before_ids(ctx)
-    if not dry_run:
-        migrate.main([str(ctx.workspace.root)])
-    files = [listing_file(ctx.workspace.root), ctx.workspace.lock_file(LISTING)]
-    before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in files]
-
-    migrate.main([str(ctx.workspace.root), *(["--dry-run"] if dry_run else [])])
-
-    assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in files] == before
 
 
 @pytest.mark.parametrize(
@@ -211,27 +206,22 @@ def test_a_dry_run_or_second_run_changes_nothing(
     ids=["broken-yaml", "not-utf-8", "broken-lockfile"],
 )
 def test_a_listing_that_cannot_be_read_is_left_alone_and_the_rest_migrate(
-    migrate: ModuleType,
-    workspace_root: Path,
-    capsys: pytest.CaptureFixture[str],
-    file: str,
-    data: bytes,
+    migrate: Migrate, workspace_root: Path, file: str, data: bytes
 ) -> None:
     _without_ids(workspace_root)
     broken = copy_listing(workspace_root, "broken") / file
     broken.write_bytes(data)
 
-    migrate.main([str(workspace_root)])
+    said = migrate()
 
-    report = capsys.readouterr().out
-    assert "broken: left alone: " in report
-    assert f"{LISTING}: adding gallery ids" in report
-    assert "graphic components: adding " in report
+    assert "broken: left alone: " in said
+    assert f"{LISTING}: adding gallery ids" in said
+    assert "graphic components: adding " in said
     assert broken.read_bytes() == data
 
 
 def test_a_second_run_leaves_refs_alone_when_an_id_spells_another_old_ref(
-    migrate: ModuleType, workspace_root: Path
+    migrate: Migrate, workspace_root: Path
 ) -> None:
     """``flat-lay-01:black`` becomes ``flat-lay-01-black``, which is also the old ref of a
     colourless template of that name; that template's id is ``flat-lay-01-black-2``."""
@@ -248,8 +238,8 @@ def test_a_second_run_leaves_refs_alone_when_an_id_spells_another_old_ref(
         remote={IMAGE_IDS_KEY: {"flat-lay-01:black": 1, "flat-lay-01-black": 2}},
     ).write(Workspace.discover(root_override=workspace_root).lock_file(LISTING))
 
-    migrate.main([str(workspace_root)])
-    migrate.main([str(workspace_root)])
+    migrate()
+    migrate()
 
     lock = Lockfile.read(Workspace.discover(root_override=workspace_root).lock_file(LISTING))
     assert lock is not None
@@ -267,11 +257,19 @@ def _files(root: Path) -> dict[str, bytes]:
     }
 
 
-def test_the_seed_components_read_back_as_the_editors_own(
-    migrate: ModuleType, workspace_root: Path
-) -> None:
-    migrate.main([str(workspace_root)])
+def _own_component(root: Path, name: str, data: bytes) -> Path:
+    path = root / "graphic-components" / f"{name}.yaml"
+    path.parent.mkdir()
+    path.write_bytes(data)
+    return path
 
+
+def test_the_seed_components_read_back_as_the_editors_own(
+    migrate: Migrate, workspace_root: Path
+) -> None:
+    said = migrate()
+
+    assert f"{GUITAR}: no such listing" in said
     workspace = Workspace.discover(root_override=workspace_root)
     assert [summary.component.name for summary in list_components(workspace)] == [
         "Name tag",
@@ -284,30 +282,26 @@ def test_the_seed_components_read_back_as_the_editors_own(
     for seed in SEEDS:
         read = read_component(workspace, seed["id"]).value
         assert read.model_dump(mode="json", exclude_none=True) == seed
-    written = workspace_root / "graphic-components" / "polaroid.yaml"
-    assert yaml.safe_load(written.read_bytes())["variables"]["caption"] == {
+    written = (workspace_root / "graphic-components" / "polaroid.yaml").read_bytes()
+    assert yaml.safe_load(written)["variables"]["caption"] == {
         "label": "Caption",
         "kind": "text",
         "default": "your photo",
     }
-    assert b"\r" not in written.read_bytes()
+    assert b"\r" not in written
 
 
 def test_a_component_already_there_is_left_byte_for_byte(
-    migrate: ModuleType, workspace_root: Path, capsys: pytest.CaptureFixture[str]
+    migrate: Migrate, workspace_root: Path
 ) -> None:
-    mine = workspace_root / "graphic-components" / "ribbon.yaml"
-    mine.parent.mkdir()
-    mine.write_bytes(b"# mine\nname: My ribbon\nsize: [100, 60]\nelements: []\n")
-    before = mine.read_bytes()
+    before = b"# mine\nname: My ribbon\nsize: [100, 60]\nelements: []\n"
+    mine = _own_component(workspace_root, "ribbon", before)
 
-    migrate.main([str(workspace_root)])
+    said = migrate()
 
     assert mine.read_bytes() == before
     assert len(list(mine.parent.iterdir())) == len(SEEDS)
-    assert "adding name-tag, polaroid, polaroid-design, round-badge, speech" in (
-        capsys.readouterr().out
-    )
+    assert "adding name-tag, polaroid, polaroid-design, round-badge, speech" in said
 
 
 GUITAR = "custom-metal-guitar-pet"
@@ -411,88 +405,71 @@ def _polaroid(root: Path, entry_id: str) -> dict[str, Any]:
 
 
 def test_the_hand_made_images_become_mockups_with_a_polaroid_in_the_same_places(
-    migrate: ModuleType, workspace_root: Path, guitar: Path
+    migrate: Migrate, ctx: RunContext, guitar: Path
 ) -> None:
-    migrate.main([str(workspace_root)])
+    root = ctx.workspace.root
+    _deployed_before_ids(ctx)
+    _without_ids(root, GUITAR)
+    before = _files(root)
 
-    media = _media(workspace_root)
+    dry_run = migrate("--dry-run")
+
+    assert _files(root) == before
+    assert f"[dry run] {LISTING}: adding gallery ids" in dry_run
+    assert "[dry run] graphic components: adding name-tag, polaroid" in dry_run
+
+    migrate()
+
+    media = _media(root)
     assert len(media) == len(GALLERY)
-    assert [media[0], media[4], media[5]] == [
-        {
-            "id": TANK,
-            "template": OVERSIZE,
-            "colour": "mustard",
-            "sample": {"id": "s2", "proof": "v2"},
-            "layers": f"./layers/{TANK}.yaml",
-        },
-        {
-            "id": TACO,
-            "template": TATTOOS,
-            "colour": "ivory",
-            "sample": {"id": "s5", "proof": "v2"},
-            "layers": f"./layers/{TACO}.yaml",
-        },
-        {
-            "id": SALEM,
-            "template": FENCE,
-            "colour": "butter",
-            "sample": {"id": "s4", "proof": "v2"},
-            "layers": f"./layers/{SALEM}.yaml",
-        },
-    ]
     assert media[1:4] == KEPT
-    copy = {"id": "polaroid", "type": "component", "component": "polaroid"}
     # A 580 x 700 card turned 6 degrees covers 650 x 757 px, and turned 5 degrees 639 x 748.
     # The photos are 2048 x 2458.
-    assert _polaroid(workspace_root, TANK) == {**copy, "x": 1653, "y": 2010, "rotation": 6}
-    assert _polaroid(workspace_root, TACO) == {**copy, "x": 1659, "y": 444, "rotation": -5}
-    assert _polaroid(workspace_root, SALEM) == {**copy, "x": 1659, "y": 2014, "rotation": 5}
+    for position, template, colour, sample, (x, y, rotation) in (
+        (1, OVERSIZE, "mustard", "s2", (1653, 2010, 6)),
+        (5, TATTOOS, "ivory", "s5", (1659, 444, -5)),
+        (6, FENCE, "butter", "s4", (1659, 2014, 5)),
+    ):
+        entry_id = MIGRATED[position]
+        assert f"image {position}" in dry_run
+        assert entry_id in dry_run
+        assert media[position - 1] == {
+            "id": entry_id,
+            "template": template,
+            "colour": colour,
+            "sample": {"id": sample, "proof": "v2"},
+            "layers": f"./layers/{entry_id}.yaml",
+        }
+        assert _polaroid(root, entry_id) == {
+            "id": "polaroid",
+            "type": "component",
+            "component": "polaroid",
+            "x": x,
+            "y": y,
+            "rotation": rotation,
+        }
     for ref in PNGS:
         assert (guitar / ref).read_bytes() == f"hand-made {ref}".encode()
 
+    finished = _files(root)
+    written = [listing_file(root), listing_file(root, GUITAR), ctx.workspace.lock_file(LISTING)]
+    times = [path.stat().st_mtime_ns for path in written]
 
-def test_a_smaller_mockup_gets_a_smaller_polaroid(
-    migrate: ModuleType, workspace_root: Path
-) -> None:
+    again = migrate()
+
+    assert _files(root) == finished
+    assert [path.stat().st_mtime_ns for path in written] == times
+    for ref in PNGS:
+        assert f"{ref}: left alone: it is not in the gallery (already replaced" in again
+
+
+def test_a_smaller_mockup_gets_a_smaller_polaroid(migrate: Migrate, workspace_root: Path) -> None:
     guitar_pet(workspace_root, width=1024)
 
-    migrate.main([str(workspace_root)])
+    migrate()
 
     tank = _polaroid(workspace_root, TANK)
     assert (tank["x"], tank["y"], tank["scale"]) == (827, 1005, 0.5)
-
-
-def test_a_second_run_leaves_the_whole_workspace_alone(
-    migrate: ModuleType, workspace_root: Path, guitar: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    migrate.main([str(workspace_root)])
-    before = _files(workspace_root)
-    capsys.readouterr()
-
-    migrate.main([str(workspace_root)])
-
-    assert _files(workspace_root) == before
-    said = capsys.readouterr().out
-    for ref in PNGS:
-        assert f"{ref}: left alone: it is not in the gallery (already replaced" in said
-
-
-def test_a_dry_run_says_what_every_step_would_do_and_writes_nothing(
-    migrate: ModuleType, workspace_root: Path, guitar: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _without_ids(workspace_root)
-    _without_ids(workspace_root, GUITAR)
-    before = _files(workspace_root)
-
-    migrate.main([str(workspace_root), "--dry-run"])
-
-    assert _files(workspace_root) == before
-    said = capsys.readouterr().out
-    assert f"[dry run] {LISTING}: adding gallery ids" in said
-    assert "[dry run] graphic components: adding name-tag, polaroid" in said
-    for position, entry_id in MIGRATED.items():
-        assert f"image {position}" in said
-        assert entry_id in said
 
 
 def _files_of_others(root: Path) -> dict[str, bytes]:
@@ -507,7 +484,7 @@ def _render_identity(ctx: RunContext, listing: str) -> tuple[str, list[str]]:
 
 
 def test_other_listings_keep_their_files_and_render_identity(
-    migrate: ModuleType, ctx: RunContext, guitar: Path
+    migrate: Migrate, ctx: RunContext, guitar: Path
 ) -> None:
     root = ctx.workspace.root
     other = copy_listing(root, "custom-cat", source=GUITAR)
@@ -515,7 +492,7 @@ def test_other_listings_keep_their_files_and_render_identity(
     identities = [_render_identity(ctx, name) for name in (LISTING, "custom-cat")]
     files = _files_of_others(root)
 
-    migrate.main([str(root)])
+    migrate()
 
     assert _files_of_others(root) == files
     assert [_render_identity(ctx, name) for name in (LISTING, "custom-cat")] == identities
@@ -616,20 +593,16 @@ def _own_layer_file(folder: Path) -> None:
     ],
 )
 def test_an_image_that_isnt_as_expected_is_left_alone(
-    migrate: ModuleType,
-    guitar: Path,
-    capsys: pytest.CaptureFixture[str],
-    spoil: Callable[[Path], object],
-    reason: str,
+    migrate: Migrate, guitar: Path, spoil: Callable[[Path], object], reason: str
 ) -> None:
     workspace_root = guitar.parents[1]
     spoil(guitar)
     media = _media(workspace_root)
     layer_files = set(guitar.glob("layers/*"))
 
-    migrate.main([str(workspace_root)])
+    said = migrate()
 
-    (line,) = [line for line in capsys.readouterr().out.splitlines() if TACO_PNG in line]
+    (line,) = [line for line in said.splitlines() if TACO_PNG in line]
     assert "left alone" in line
     assert reason in line
     after = _media(workspace_root)
@@ -641,9 +614,9 @@ def test_an_image_that_isnt_as_expected_is_left_alone(
 
 @pytest.mark.layers_node
 def test_the_migrated_images_are_drawn_by_the_real_renderer(
-    migrate: ModuleType, ctx: RunContext, guitar: Path, layer_renderer: LayerRenderer
+    migrate: Migrate, ctx: RunContext, guitar: Path, layer_renderer: LayerRenderer
 ) -> None:
-    migrate.main([str(ctx.workspace.root)])
+    migrate()
 
     render_layered(ctx, layer_renderer)
 
@@ -664,39 +637,32 @@ def test_the_migrated_images_are_drawn_by_the_real_renderer(
     ids=["other-variables", "unreadable"],
 )
 def test_a_polaroid_of_the_sellers_own_that_cannot_hold_the_photo_stops_every_image(
-    migrate: ModuleType, workspace_root: Path, guitar: Path, mine: bytes
+    migrate: Migrate, workspace_root: Path, guitar: Path, mine: bytes
 ) -> None:
-    (workspace_root / "graphic-components").mkdir()
-    (workspace_root / "graphic-components" / "polaroid.yaml").write_bytes(mine)
+    _own_component(workspace_root, "polaroid", mine)
 
-    migrate.main([str(workspace_root)])
+    migrate()
 
     assert _media(workspace_root) == GALLERY
     assert not (guitar / "layers").exists()
 
 
 def test_a_polaroid_the_seller_restyled_still_shows_the_photo_and_caption(
-    migrate: ModuleType, workspace_root: Path, guitar: Path
+    migrate: Migrate, workspace_root: Path, guitar: Path
 ) -> None:
-    mine = {k: v for k, v in SEEDS[0].items() if k != "id"}
-    mine["variables"] = {
-        v["name"]: {**v, "default": "my pet" if v["name"] == "caption" else v["default"]}
-        for v in mine["variables"]
-    }
-    for variable in mine["variables"].values():
-        del variable["name"]
-    (workspace_root / "graphic-components").mkdir()
-    (workspace_root / "graphic-components" / "polaroid.yaml").write_bytes(
-        yaml.safe_dump(mine).encode()
-    )
+    path = workspace_root / "graphic-components" / "polaroid.yaml"
+    write_seed(path, seed_components()[POLAROID])
+    mine = yaml.safe_load(path.read_bytes())
+    mine["variables"]["caption"]["default"] = "my pet"
+    path.write_bytes(yaml.safe_dump(mine).encode())
 
-    migrate.main([str(workspace_root)])
+    migrate()
 
     assert _polaroid(workspace_root, TANK)["values"] == {"caption": "your photo"}
 
 
 def test_a_failed_write_leaves_that_image_as_it_was_and_a_later_run_finishes_it(
-    migrate: ModuleType, workspace_root: Path, guitar: Path, monkeypatch: pytest.MonkeyPatch
+    migrate: Migrate, workspace_root: Path, guitar: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write = listing_documents.write_yaml_atomic
 
@@ -707,34 +673,26 @@ def test_a_failed_write_leaves_that_image_as_it_was_and_a_later_run_finishes_it(
 
     with monkeypatch.context() as patched:
         patched.setattr(listing_documents, "write_yaml_atomic", refuse_taco)
-        migrate.main([str(workspace_root)])
+        migrate()
 
     media = _media(workspace_root)
     assert media[4] == TACO_PNG
     assert media[5]["id"] == SALEM
     assert not (guitar / "layers" / f"{TACO}.yaml").exists()
 
-    migrate.main([str(workspace_root)])
+    migrate()
     assert [_media(workspace_root)[p - 1]["id"] for p in MIGRATED] == list(MIGRATED.values())
 
 
 def test_a_run_killed_between_its_two_writes_is_finished_by_the_next(
-    migrate: ModuleType, workspace_root: Path, guitar: Path
+    migrate: Migrate, workspace_root: Path, guitar: Path
 ) -> None:
     listing = listing_file(workspace_root, GUITAR)
     before = listing.read_bytes()
-    migrate.main([str(workspace_root)])
+    migrate()
     finished = _files(workspace_root)
     listing.write_bytes(before)
 
-    migrate.main([str(workspace_root)])
+    migrate()
 
     assert _files(workspace_root) == finished
-
-
-def test_a_workspace_without_the_listing_says_so(
-    migrate: ModuleType, workspace_root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    migrate.main([str(workspace_root)])
-
-    assert f"{GUITAR}: no such listing" in capsys.readouterr().out

@@ -83,7 +83,6 @@
     background: none;
     font-family: var(--font-body);
     font-size: var(--text-2xs);
-    font-weight: 600;
     letter-spacing: 0.01em;
     white-space: nowrap;
     color: var(--ink-soft);
@@ -147,7 +146,7 @@
   }
 
   .shell--detail .shell__main {
-    padding-top: calc(64px + env(safe-area-inset-top, 0px));
+    padding-top: calc(68px + env(safe-area-inset-top, 0px));
   }
 
   /* — The ⋯ menu (components/ui/HeadMore.tsx): a glass popover hanging under
@@ -163,7 +162,7 @@
 
   .head-more-sheet {
     width: min(280px, calc(100% - 24px));
-    margin: calc(var(--phone-pin-top) + 46px) var(--phone-pin-right) 0 0;
+    margin: calc(var(--phone-pin-top) + 50px) var(--phone-pin-right) 0 0;
     padding: 6px;
     border-radius: 26px;
     background: color-mix(in srgb, #fff 62%, transparent);
@@ -176,6 +175,33 @@
   .head-more-sheet > .sheet-grabber,
   .head-more-sheet > .phone-sheet__head {
     display: none;
+  }
+
+  /* A menu in the same glass: a held order's, and the More tab's. */
+  .more-menu {
+    gap: 0;
+    padding: 6px;
+    border: 0;
+    border-radius: 26px;
+  }
+
+  .more-menu .menu__item {
+    gap: var(--space-3);
+    align-items: center;
+    min-height: 48px;
+    padding: 6px var(--space-4);
+    border-radius: 20px;
+    font-size: var(--text-base);
+    font-weight: 400;
+  }
+
+  .more-menu .menu__item:active {
+    background: var(--glass-fill-strong);
+  }
+
+  .more-menu .menu__item svg {
+    width: 22px;
+    height: 22px;
   }
 
   /* Pressed, a pinned button or a tab sinks a little. */
@@ -286,7 +312,7 @@
     border-radius: 50%;
     background: var(--color-surface);
     color: var(--color-accent-800);
-    box-shadow: 0 2px 10px color-mix(in srgb, var(--color-text) 20%, transparent);
+    box-shadow: var(--shadow-md);
     opacity: 0;
     pointer-events: none;
   }

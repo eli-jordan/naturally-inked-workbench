@@ -14,9 +14,11 @@ from pathlib import Path
 import pytest
 
 import etsy_listings
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.backup_run import EXCLUDES, BackupRunner
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.backup.restic import Restic, tree_path
+from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -82,17 +84,14 @@ WRITERS: dict[str, tuple[str, str]] = {
     ),
 }
 
-SQLITE_CACHE_FILES = (
-    ".cache/cache.db",
-    ".cache/cache.db-wal",
-    ".cache/cache.db-shm",
-)
-
-SQLITE_STATE_FILES = (
-    ".state/state.db",
-    ".state/state.db-wal",
-    ".state/state.db-shm",
-)
+SQLITE_FILES = {
+    f"{folder}/{database}{suffix}"
+    for folder, database in (
+        (layout.CACHE_DIR, layout.CACHE_DB_FILE),
+        (layout.STATE_DIR, layout.STATE_DB_FILE),
+    )
+    for suffix in ("", "-wal", "-shm")
+}
 
 KEPT = (
     ".env",
@@ -117,20 +116,8 @@ def test_each_writer_still_names_its_temporaries_as_the_list_expects(writer: str
     )
 
 
-def test_sqlite_cache_files_are_excluded_from_backups() -> None:
-    assert 'CACHE_DB_FILE = "cache.db"' in (SOURCE / "core/workspace/layout.py").read_text(
-        encoding="utf-8"
-    )
-    for pattern in SQLITE_CACHE_FILES:
-        assert pattern in EXCLUDES
-
-
-def test_sqlite_state_files_are_excluded_from_backups() -> None:
-    assert 'STATE_DB_FILE = "state.db"' in (SOURCE / "core/workspace/layout.py").read_text(
-        encoding="utf-8"
-    )
-    for pattern in SQLITE_STATE_FILES:
-        assert pattern in EXCLUDES
+def test_live_sqlite_files_are_excluded_from_backups() -> None:
+    assert set(EXCLUDES) >= SQLITE_FILES
 
 
 @pytest.mark.restic
@@ -139,22 +126,24 @@ def test_the_backup_leaves_out_every_temporary_and_keeps_its_neighbours(
 ) -> None:
     monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(restic_binary))
     workspace = configure_backups(workspace_root, tmp_path / "backups", password=None)
-    binaries = ResticBinaries(home=tmp_path / "home")
     initialise(workspace, tmp_path / "home")
-    excluded_samples = sorted({sample for _, sample in WRITERS.values()} | set(SQLITE_CACHE_FILES))
-    for relative in excluded_samples + list(KEPT[1:]):
+    samples = {sample for _, sample in WRITERS.values()} | SQLITE_FILES
+    live_database = f"{layout.STATE_DIR}/{layout.STATE_DB_FILE}"
+    for relative in {*samples, *KEPT[1:]}:
+        if relative.startswith(live_database):
+            continue
         path = workspace_root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x")
     with state_db(workspace).write() as conn:
         conn.execute("INSERT INTO meta (key, value) VALUES ('backed_up', 'yes')")
 
-    record = BackupRunner(workspace, binaries, home=tmp_path / "home").run()
+    record = BackupRunner(workspace, BackupEnvironment(home=tmp_path / "home")).run()
     stored = _snapshot_files(workspace, Restic(restic_binary, tmp_path / "backups", PASSWORD))
 
     assert record.outcome == "succeeded", record.message
     assert sorted((set(KEPT) | {".state/state.snapshot.db"}) - stored) == []
-    assert sorted(stored & (set(excluded_samples) | set(SQLITE_STATE_FILES))) == []
+    assert sorted(stored & samples) == []
 
 
 def _snapshot_files(workspace: Workspace, restic: Restic) -> set[str]:

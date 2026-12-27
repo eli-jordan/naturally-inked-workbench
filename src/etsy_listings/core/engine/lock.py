@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeVar
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 AppliedT = TypeVar("AppliedT", bound=BaseModel)
 """A stage's applied document. Always a model, never a dict: that is what
@@ -51,15 +51,11 @@ class StageApplyResult:
     remote: dict[str, Any] = field(default_factory=dict)
 
 
-class IncompleteApply(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class IncompleteApply(BaseModel, extra="forbid"):
     stage: str
 
 
-class Lockfile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class Lockfile(BaseModel, extra="forbid"):
     schema_version: int = SCHEMA_VERSION
     tool_version: str
     applied_at: str

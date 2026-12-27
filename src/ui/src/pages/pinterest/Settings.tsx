@@ -6,6 +6,7 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Alert } from "../../components/ui/Alert";
 import { LoadingLine } from "../../components/ui/EmptyState";
 import { ErrorText } from "../../components/ui/ErrorText";
+import { SplitBar } from "../../components/ui/SplitBar";
 import { Switch } from "../../components/ui/Switch";
 import { loadFailure, useData } from "../../shell/query";
 import { TypeChip } from "./pieces";
@@ -18,7 +19,6 @@ import {
   useSettingsSave,
   WEEK,
 } from "./pinSettings";
-import { SplitBar } from "./SplitBar";
 import { MONTHS } from "./occasions";
 
 type Save = ReturnType<typeof useSettingsSave>["save"];
@@ -130,8 +130,8 @@ function ScheduleSection({ schedule, save }: { schedule: Schedule; save: Save })
   const change = (changes: Partial<Schedule>) => void save("schedule", () => changes);
   return (
     <section className="pp-section">
-      <h2 className="pp-section__title">Schedule</h2>
-      <div className="pp-card py-0">
+      <h2 className="mt-0 mb-2 text-lg">Schedule</h2>
+      <div className="card gap-0 py-0">
         <div className="ps-row">
           <span className="ps-row__text">
             <span className="ps-row__label">Pins per week</span>
@@ -237,7 +237,7 @@ function WhatToPin({ settings, save }: { settings: PinterestSettings; save: Save
   const automatic = auto ? settings.automatic : null;
   const shares = automatic?.shares ?? hand;
   return (
-    <div className="pp-card pn-balance" role="group" aria-label="What to pin">
+    <div className="card" role="group" aria-label="What to pin">
       <div className="ps-sec__head">
         <span className="ps-row__label">What to pin</span>
         <AutoSwitch
@@ -247,18 +247,58 @@ function WhatToPin({ settings, save }: { settings: PinterestSettings; save: Save
         />
       </div>
       <SplitBar
-        name="What to pin"
         labels={REASONS.map((r) => r.label)}
         colors={REASONS.map((r) => r.color)}
         shares={REASONS.map((r) => shares[r.key])}
         locked={auto}
+        lockedDividers={false}
+        caption={(share, label) => <SegLabel label={label} share={share} />}
+        classes={{ bar: auto ? "mb-2 opacity-90" : "mb-2", segment: "last:rounded-r-sm" }}
         onChange={([seasonal = 0, fresh = 0, best = 0]) => {
           const next = { seasonal, new: fresh, best };
           void save("balance", () => ({ shares: next }));
         }}
-      />
-      <p className="pp-note">{balanceNote(auto, automatic)}</p>
+      >
+        {(shown) => <Legend shares={shown} />}
+      </SplitBar>
+      <p className="hint m-0">{balanceNote(auto, automatic)}</p>
     </div>
+  );
+}
+
+/** A segment's words: its label and share when it is wide enough, the share alone when
+ * narrower. A phone is too narrow for labels at all, so it shows the shares and the legend
+ * under the bar names them. */
+function SegLabel({ label, share }: { label: string; share: number }) {
+  if (share < 6) return null;
+  if (share < 12) return <>{`${share}%`}</>;
+  return (
+    <>
+      {/* A flex segment trims a plain trailing space. */}
+      <span className="phone:hidden">{`${label}\u00a0`}</span>
+      {`${share}%`}
+    </>
+  );
+}
+
+/** A phone's bar is too narrow for labels, so this names its shares. */
+function Legend({ shares }: { shares: number[] }) {
+  return (
+    <ul
+      className="m-0 hidden list-none flex-wrap gap-x-4 gap-y-1 p-0 text-sm font-semibold phone:flex"
+      aria-label="What to pin shares"
+    >
+      {REASONS.map(({ key, label, color }, i) => (
+        <li key={key} className="flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-full"
+            style={{ background: color }}
+            aria-hidden="true"
+          />
+          {`${label} ${shares[i]}%`}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -280,7 +320,7 @@ function PinTypes({ settings, save }: { settings: PinterestSettings; save: Save 
   const scenes = automatic?.scenes_per_week ?? Math.min(scenes_per_week, perWeek);
   const videos = automatic?.videos_per_week ?? Math.min(videos_per_week, perWeek - scenes);
   return (
-    <div className="pp-card pn-balance" role="group" aria-label="Pin types">
+    <div className="card" role="group" aria-label="Pin types">
       <div className="ps-sec__head">
         <span className="ps-row__label">Pin types</span>
         <AutoSwitch
@@ -304,7 +344,7 @@ function PinTypes({ settings, save }: { settings: PinterestSettings; save: Save 
         </span>
       </div>
       {auto ? (
-        <p className="pp-note">
+        <p className="hint m-0">
           {automatic
             ? `${automatic.mix_reason}. Re-checked each Monday.`
             : "Each Monday the mix leans toward the type whose pins earn more outbound clicks, " +
@@ -342,7 +382,7 @@ function PinTypes({ settings, save }: { settings: PinterestSettings; save: Save 
               }
             />
           </div>
-          <p className="pp-note">The rest are app-made pins.</p>
+          <p className="hint m-0">The rest are app-made pins.</p>
         </>
       )}
     </div>
@@ -360,8 +400,8 @@ function AiScenes({ settings, save }: { settings: PinterestSettings; save: Save 
   const next = MONTHS[(thisMonth + 1) % 12];
   return (
     <section className="pp-section">
-      <h2 className="pp-section__title">AI scenes</h2>
-      <div className="pp-card">
+      <h2 className="mt-0 mb-2 text-lg">AI scenes</h2>
+      <div className="card">
         <div className="ps-sec__head">
           <span className="ps-row__label">{budget} a month</span>
           <Stepper
@@ -385,7 +425,7 @@ function AiScenes({ settings, save }: { settings: PinterestSettings; save: Save 
         >
           <span style={{ width: `${Math.min(100, (used / Math.max(1, budget)) * 100)}%` }} />
         </div>
-        <p className="pp-note">
+        <p className="hint m-0">
           {`${used} used in ${MONTHS[thisMonth]}, ${left} left. Model shots and flat lays, new or changed, each use one. Resets ${next} 1.`}
         </p>
       </div>
@@ -409,7 +449,7 @@ export function SettingsTab() {
       )}
       <ScheduleSection schedule={settings.schedule} save={save} />
       <section className="pp-section">
-        <h2 className="pp-section__title">Adjusted from clicks</h2>
+        <h2 className="mt-0 mb-2 text-lg">Adjusted from clicks</h2>
         <div className="grid gap-3">
           <WhatToPin settings={settings} save={save} />
           <PinTypes settings={settings} save={save} />

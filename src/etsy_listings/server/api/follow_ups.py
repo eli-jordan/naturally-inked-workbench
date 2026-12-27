@@ -6,9 +6,7 @@ the Orders page lists follow-ups with the orders (``order_list``)."""
 
 from __future__ import annotations
 
-from typing import Final
-
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from pydantic import BaseModel
 
 from etsy_listings.core.application import message_files
@@ -25,16 +23,12 @@ from etsy_listings.core.config.follow_ups import (
 )
 from etsy_listings.core.follow_ups.model import FollowUp, Reading
 from etsy_listings.core.orders.store import OrderStore
-from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import Shop
 from etsy_listings.server.api.message_files import MessageFileBody, file_body
 from etsy_listings.server.api.message_previews import MessagePreview, message_preview
 from etsy_listings.server.api.order_page import OrderPage, order_page
-from etsy_listings.server.api.refusal_status import refusals
 
 router = APIRouter(prefix="/api/follow-ups", tags=["follow-ups"])
-
-_MISSING: Final = {404: "The app doesn't follow up that order"}
-_REFUSED: Final = {404: "The app doesn't follow up that order", 422: "Refused, with the reason"}
 
 
 class FollowUpKindBody(BaseModel):
@@ -76,8 +70,7 @@ class FollowUpMessages(BaseModel):
 
 
 @router.get("/messages")
-def follow_up_messages(request: Request) -> FollowUpMessages:
-    workspace = app_state.workspace(request)
+def follow_up_messages(workspace: Shop) -> FollowUpMessages:
     return FollowUpMessages(
         templates=[
             FollowUpTemplate(
@@ -95,18 +88,17 @@ def follow_up_messages(request: Request) -> FollowUpMessages:
     )
 
 
-@router.post("/messages/preview", responses=refusals({422: "A placeholder no follow-up fills"}))
-def preview_follow_up_message(request: Request, body: FollowUpPreviewBody) -> MessagePreview:
+@router.post("/messages/preview")
+def preview_follow_up_message(workspace: Shop, body: FollowUpPreviewBody) -> MessagePreview:
     """``text`` filled for a sample order, signed as ``settings.yaml`` says, by the rule drafts
     use: a line whose placeholder is empty is left out."""
-    return message_preview(preview(app_state.workspace(request), body.text))
+    return message_preview(preview(workspace, body.text))
 
 
-@router.post("/{receipt}/sent", responses=refusals(_MISSING))
-def mark_sent(request: Request, receipt: int, body: FollowUpKindBody) -> OrderPage:
+@router.post("/{receipt}/sent")
+def mark_sent(workspace: Shop, receipt: int, body: FollowUpKindBody) -> OrderPage:
     """**Mark as sent**: the seller sent it some other way than through the extension. The
     timeline keeps the message as drafted now, until the extension reads it on Etsy."""
-    workspace = app_state.workspace(request)
     f = FollowUp.of(OrderStore(workspace).require(receipt))
     text = draft(workspace, f, body.kind, workspace.capture_settings().follow_ups)
     actions.mark_sent_by_hand(workspace, receipt, body.kind, text=text, at=utc_now())
@@ -114,34 +106,32 @@ def mark_sent(request: Request, receipt: int, body: FollowUpKindBody) -> OrderPa
     return order_page(workspace, receipt)
 
 
-@router.post("/{receipt}/skip", responses=refusals(_REFUSED))
-def skip(request: Request, receipt: int, body: FollowUpKindBody) -> OrderPage:
-    workspace = app_state.workspace(request)
+@router.post("/{receipt}/skip")
+def skip(workspace: Shop, receipt: int, body: FollowUpKindBody) -> OrderPage:
     actions.skip(workspace, receipt, body.kind)
     outbox.withdraw(workspace, receipt, body.kind, now=utc_now())
     return order_page(workspace, receipt)
 
 
-@router.post("/{receipt}/prepare-review-request", responses=refusals(_REFUSED))
-def prepare_review_request(request: Request, receipt: int) -> OrderPage:
+@router.post("/{receipt}/prepare-review-request")
+def prepare_review_request(workspace: Shop, receipt: int) -> OrderPage:
     """Prepare the review request while an order is waiting for a reply."""
-    actions.prepare_review_request(app_state.workspace(request), receipt, at=utc_now())
-    return order_page(app_state.workspace(request), receipt)
+    actions.prepare_review_request(workspace, receipt, at=utc_now())
+    return order_page(workspace, receipt)
 
 
-@router.post("/{receipt}/unskip", responses=refusals(_MISSING))
-def unskip(request: Request, receipt: int, body: FollowUpKindBody) -> OrderPage:
+@router.post("/{receipt}/unskip")
+def unskip(workspace: Shop, receipt: int, body: FollowUpKindBody) -> OrderPage:
     """Undo a skip."""
-    actions.unskip(app_state.workspace(request), receipt, body.kind)
-    return order_page(app_state.workspace(request), receipt)
+    actions.unskip(workspace, receipt, body.kind)
+    return order_page(workspace, receipt)
 
 
-@router.post("/{receipt}/reading", responses=refusals(_REFUSED))
-def read_as(request: Request, receipt: int, body: ReadingBody) -> OrderPage:
+@router.post("/{receipt}/reading")
+def read_as(workspace: Shop, receipt: int, body: ReadingBody) -> OrderPage:
     """The seller's reading of the buyer's reply: *happy* queues the review request, and any
     other closes the order."""
-    workspace = app_state.workspace(request)
     readings.read_as_seller(
         workspace, receipt, "follow_up", body.reading, message=None, at=utc_now()
     )
-    return order_page(app_state.workspace(request), receipt)
+    return order_page(workspace, receipt)

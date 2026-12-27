@@ -1,3 +1,4 @@
+import { Pill } from "../../components/ui/Pill";
 import { CurrencyCircleDollarIcon } from "@phosphor-icons/react/dist/csr/CurrencyCircleDollar";
 import { LinkSimpleIcon } from "@phosphor-icons/react/dist/csr/LinkSimple";
 import { LockSimpleIcon } from "@phosphor-icons/react/dist/csr/LockSimple";
@@ -162,9 +163,9 @@ function Row({
       <span className="phone:col-[2/-1] phone:row-2 phone:min-w-0 phone:[overflow-wrap:anywhere]">
         <RowValue row={row} connected={connected} missing={missing} />
       </span>
-      <span className="inline-flex items-center gap-[4px] rounded-pill bg-surface px-[8px] py-[2px] text-sm font-semibold text-ink-soft">
+      <Pill tone="neutral">
         <LockSimpleIcon size={12} /> Read-only
-      </span>
+      </Pill>
     </div>
   );
 }

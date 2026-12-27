@@ -36,7 +36,7 @@ export function ZoomImage({
     <>
       <button
         type="button"
-        className={`block flex-none cursor-zoom-in p-0 [border:0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent [&:hover_img]:brightness-[0.94] ${fill ? "size-full" : ""}`}
+        className={`block flex-none cursor-zoom-in p-0 [border:0] [&:hover_img]:brightness-[0.94] ${fill ? "size-full" : ""}`}
         aria-label={`View ${label} full size`}
         title={`View ${label} full size`}
         onClick={() => setOpen(true)}

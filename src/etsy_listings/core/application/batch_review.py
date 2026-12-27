@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal
 
 import yaml
+from pydantic import with_config
 
 from etsy_listings.core.application.batch_workflow import deployable, read_batch, reviewable_row
 from etsy_listings.core.application.dependencies import EtsyStates
@@ -15,7 +16,7 @@ from etsy_listings.core.application.listing_reads import (
     read_listing,
 )
 from etsy_listings.core.application.picture_versions import PictureVersions
-from etsy_listings.core.application.setup_choices import Choice, SetupChoices
+from etsy_listings.core.application.setup_choices import PartChoice, ReviewSetup, SetupChoices
 from etsy_listings.core.batches import (
     Batch,
     BatchRow,
@@ -46,6 +47,7 @@ from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.layers.context import scene_size
 from etsy_listings.core.layers.images import digest
 from etsy_listings.core.render.config import AnyTemplate, SingleTemplate, scene_boxes
+from etsy_listings.core.wire import WIRE
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.listing_documents import ListingDocuments
@@ -53,23 +55,28 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 
 @dataclass(frozen=True, kw_only=True)
-class SetupLine(Choice):
+class ReviewSetupLine(PartChoice):
     """One setup part of a listing beside the batch's."""
 
     part: SetupPart
     state: SetupState
+    """``open`` while the listing has something else than its batch, ``kept`` once the seller
+    said to keep that. A kept part that changes later is ``open`` again."""
     offer_batch: bool
+    """Whether the batch's choice can be put on the listing: never a garment, nor prices while
+    the garment is another."""
 
 
 @dataclass(frozen=True)
-class Blocker:
+class ReviewBlocker:
     part: Literal["title", "lead", "other"]
+    """``title`` and ``lead`` are mended where the review shows them."""
     where: str
     message: str
 
 
 @dataclass(frozen=True)
-class Print:
+class PrintSpot:
     """Where the artwork is: the centre and width of its box, in per cent of the photo."""
 
     x: float
@@ -77,32 +84,45 @@ class Print:
     width: float
 
 
+@with_config(WIRE)
 @dataclass(frozen=True)
 class ReviewImage:
     id: str
     """The gallery entry's, or a file's ref."""
     entry: MediaEntry
     kind: ImageKind
+    """``shared``: a file every listing of the batch got. ``colour``: one of the pictures that
+    show the listing's colours."""
     label: str
     editable: bool = False
+    """A mockup or a canvas, which the editor's image page opens."""
     colour: str | None = None
-    print: Print | None = None
+    print: PrintSpot | None = None
+    """``None`` for a file, a canvas, a mockup that prints in several places, and a photo that
+    can't be read."""
 
 
+@with_config(WIRE)
 @dataclass(frozen=True)
 class ReviewListing:
     row: str
+    """The batch row's id."""
     name: str
     title: str
     lead: str
     tags: list[str]
     reviewed: bool
     deployable: bool
+    """As on a batch row: approved, with changes its last apply did not deploy."""
     on_etsy: bool
-    blocked: list[Blocker]
-    setup: list[SetupLine]
+    """An apply has made its Etsy listing."""
+    blocked: list[ReviewBlocker]
+    """For a listing whose file can't be read, the reason; it then has no setup and no images."""
+    setup: list[ReviewSetupLine]
     flags: list[FlaggedImage]
+    """In the order they were put on."""
     images: list[ReviewImage]
+    """The whole gallery in its order: the first that isn't a video is what buyers see first."""
     picture_versions: dict[str, PictureVersions]
 
     def scenes_state(self) -> str:
@@ -111,13 +131,18 @@ class ReviewListing:
         return digest({entry: shown.scene for entry, shown in self.picture_versions.items()})
 
 
+@with_config(WIRE)
 @dataclass(frozen=True)
 class BatchReview:
+    """Every listing of a batch the seller can check, in the batch's order."""
+
     id: str
     label: str
     listing_template: str
     drafting: int
-    setup: dict[SetupPart, Choice]
+    """Rows not in ``listings`` yet: queued or drafting, or their listing still being made."""
+    setup: ReviewSetup
+    """What the listing template chose when the batch was made, whatever it says now."""
     listings: list[ReviewListing]
 
 
@@ -200,7 +225,7 @@ class _Reading:
         frozen = self._workspace.batch_template_dir(self._batch.id)
         return self._workspace.resolve_frozen_template_ref(ref, frozen_dir=frozen)
 
-    def _setup(self, row: BatchRow, view: ListingView) -> list[SetupLine]:
+    def _setup(self, row: BatchRow, view: ListingView) -> list[ReviewSetupLine]:
         listing = view.listing
         choices = self._choices.of(listing, view.resolved_prices)
         states = setup_states(listing, self._template, row.setup)
@@ -214,7 +239,7 @@ class _Reading:
             return own if own != batchs else name_apart(part, listing, self._template)
 
         return [
-            SetupLine(
+            ReviewSetupLine(
                 part=part,
                 name=name(part),
                 about=choices[part].about,
@@ -247,7 +272,7 @@ class _Reading:
             deployable=deployable(self._workspace, row),
             on_etsy=view.etsy_listing_id is not None,
             blocked=[
-                Blocker(_MISSING_WORDS.get(issue, "other"), issue.where, issue.message)
+                ReviewBlocker(_MISSING_WORDS.get(issue, "other"), issue.where, issue.message)
                 for issue in view.issues
                 if issue.severity == "block"
             ],
@@ -277,7 +302,7 @@ class _Reading:
             reviewed=row.reviewed,
             deployable=False,
             on_etsy=False,
-            blocked=[Blocker(part, layout.LISTING_FILE, message)],
+            blocked=[ReviewBlocker(part, layout.LISTING_FILE, message)],
             setup=[],
             flags=[],
             images=[],
@@ -313,7 +338,7 @@ class _Reading:
 
     def _print(
         self, entry: TemplateMediaEntry, config: AnyTemplate, positions: TemplatePositions | None
-    ) -> Print | None:
+    ) -> PrintSpot | None:
         boxes = scene_boxes(config, layer_boxes(positions, entry.template))
         photo = self._photo_size(entry) if len(boxes) == 1 else None
         if photo is None:
@@ -322,7 +347,7 @@ class _Reading:
         (box,) = boxes
         left, right = (pick(corner.x for corner in box) for pick in (min, max))
         top, bottom = (pick(corner.y for corner in box) for pick in (min, max))
-        return Print(
+        return PrintSpot(
             x=round((left + right) / 2 / across * 100, 2),
             y=round((top + bottom) / 2 / down * 100, 2),
             width=round((right - left) / across * 100, 2),

@@ -115,12 +115,11 @@ class Notifier:
             return None
 
     def _write(self, state: NotifiedState) -> None:
-        with self._db.write() as conn:
-            conn.execute(
-                "INSERT INTO push_notified (id, payload_json) VALUES (1, ?) "
-                "ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json",
-                (state.model_dump_json(),),
-            )
+        self._db.execute(
+            "INSERT INTO push_notified (id, payload_json) VALUES (1, ?) "
+            "ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json",
+            (state.model_dump_json(),),
+        )
 
 
 def _pushes(

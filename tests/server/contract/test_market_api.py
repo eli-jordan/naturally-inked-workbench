@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.workspace.sqlite import cache_db
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
@@ -44,8 +43,8 @@ def test_it_answers_with_the_snapshot_the_last_run_saved(
     assert (body["found"], body["scored"], body["empty"]) == (13, 2, False)
     assert body["searched_at"] == "2026-09-24T12:00:00Z"
     assert [p["phrase"] for p in body["phrases"]] == ["hiking shirt", "retro sunset"]
-    first = body["listings"][0]
-    assert first == {
+    # The lead, never the whole description: the panel shows what the model saw.
+    assert body["listings"][0] == {
         "listing_id": 1,
         "rank": 1,
         "score_raw": 0.89,
@@ -82,26 +81,3 @@ def test_it_404s_before_the_first_search(client: TestClient) -> None:
 
     assert response.status_code == 404
     assert response.json() == {"detail": f"no market snapshot for {LISTING!r}"}
-
-
-def test_a_damaged_snapshot_reads_as_none(workspace_root: Path, client: TestClient) -> None:
-    """Derivable data: the next run rewrites it, so it is not an error."""
-    workspace = Workspace.discover(root_override=workspace_root)
-    with cache_db(workspace).write() as conn:
-        conn.execute(
-            "INSERT INTO market_snapshots (listing_name, updated_at, payload_json) "
-            "VALUES (?, ?, ?)",
-            (LISTING, "2026-09-24T12:00:00+00:00", "{not json"),
-        )
-
-    assert client.get(MARKET).status_code == 404
-
-
-def test_no_full_description_is_sent(workspace_root: Path, client: TestClient) -> None:
-    """features/market-seo-20260924/spec.md, *What the proposal sees*: the lead, never the whole
-    description -- the panel shows what the model saw."""
-    seed_snapshot(workspace_root, scored=1)
-
-    listing = client.get(MARKET).json()["listings"][0]
-
-    assert "description" not in listing

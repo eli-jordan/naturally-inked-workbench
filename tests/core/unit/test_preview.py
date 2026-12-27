@@ -6,7 +6,6 @@ from __future__ import annotations
 from etsy_listings.core.engine.change import Plan, StagePlan
 from etsy_listings.core.engine.plan import PlannedRun, StageState
 from etsy_listings.core.engine.preview import needs_preview
-from etsy_listings.core.engine.stage import Blocked
 from etsy_listings.core.engine.stages.render import (
     RenderSceneSnapshot,
     RenderSceneState,
@@ -15,17 +14,22 @@ from etsy_listings.core.engine.stages.render import (
 )
 
 
-def _plan(*, snapshot: RenderSnapshot | None, desired: object | None = None) -> PlannedRun:
+def _plan(*, snapshot: RenderSnapshot | None = None, blocked: str | None = None) -> PlannedRun:
     stage = RenderStage()
+    stage_plan = (
+        StagePlan.no_work("render", snapshot=snapshot)
+        if blocked is None
+        else StagePlan.block("render", blocked)
+    )
     return PlannedRun(
         plan=Plan(listing="take-a-hike", is_live=False, etsy_listing_id=None, stage_plans=()),
         states=(
             StageState(
                 stage=stage,
-                desired=object() if desired is None else desired,
+                desired=object(),
                 applied=None,
                 live=None,
-                stage_plan=StagePlan.no_work("render", snapshot=snapshot),
+                stage_plan=stage_plan,
             ),
         ),
     )
@@ -67,12 +71,7 @@ def test_cached_does_not_need_a_preview() -> None:
 
 
 def test_a_blocked_render_stage_does_not() -> None:
-    assert not needs_preview(
-        _plan(
-            snapshot=RenderSnapshot(scenes=(_scene(state="missing", preview=False),)),
-            desired=Blocked("no garment profile"),
-        )
-    )
+    assert not needs_preview(_plan(blocked="no garment profile"))
 
 
 def test_a_plan_with_no_render_stage_does_not() -> None:

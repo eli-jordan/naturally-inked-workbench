@@ -3,18 +3,11 @@ diagram (*Data model*), through one function that refuses every other move."""
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
-
 import pytest
 
-from etsy_listings.core.pinterest.model import (
-    IllegalPinMoveError,
-    MockupSource,
-    Pin,
-    PinStatus,
-    moved,
-)
+from etsy_listings.core.pinterest.model import IllegalPinMoveError, PinStatus, moved
+
+from tests.support.pinterest import make_pin
 
 ALLOWED: list[tuple[PinStatus, PinStatus]] = [
     ("pending", "approved"),
@@ -32,24 +25,9 @@ ALLOWED: list[tuple[PinStatus, PinStatus]] = [
 ]
 
 
-def _pin(status: PinStatus) -> Pin:
-    return Pin(
-        id="2026-12-28-1",
-        week_id=date(2026, 12, 28),
-        slot_at=datetime(2026, 12, 28, 20, 0, tzinfo=ZoneInfo("America/New_York")),
-        listing_name="moss",
-        status=status,
-        pattern="mockup",
-        source=MockupSource(mockup="listings/moss/renders/lead.png"),
-        title="Moss tee",
-        description="A moss-green tee.",
-        board="Plant shirts",
-    )
-
-
 @pytest.mark.parametrize(("start", "end"), ALLOWED)
 def test_every_move_in_the_status_diagram_is_allowed(start: PinStatus, end: PinStatus) -> None:
-    pin = _pin(start)
+    pin = make_pin(status=start)
 
     after = moved(pin, end)
 
@@ -68,4 +46,4 @@ def test_every_move_in_the_status_diagram_is_allowed(start: PinStatus, end: PinS
 )
 def test_a_move_off_the_diagram_is_refused(start: PinStatus, end: PinStatus) -> None:
     with pytest.raises(IllegalPinMoveError, match=f"from {start} to {end}"):
-        moved(_pin(start), end)
+        moved(make_pin(status=start), end)

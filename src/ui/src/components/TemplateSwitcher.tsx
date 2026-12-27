@@ -9,14 +9,12 @@ import { usePager } from "../phone/usePager";
 import { stepPosition } from "./templateStep";
 import { ErrorText } from "./ui/ErrorText";
 import { EmptyThumb } from "./ui/EmptyState";
+import { IconButton } from "./ui/IconButton";
 
 /** Swipes on the header only: on the photo a finger drags the box's corners. */
 
 /** One button between two arrows: followed 1:1 it would slide over them. */
 const DRAG_FOLLOW = 0.35;
-
-const STEP =
-  "grid size-[44px] place-items-center rounded-pill [border:0] [background:transparent] p-0 text-text disabled:opacity-25 [&_svg]:size-[20px]";
 
 interface SwitcherProps {
   names: readonly string[];
@@ -63,17 +61,15 @@ export function TemplateSwitcher({
       ref={zone}
       className="tswitch grid grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-1 overflow-x-clip"
     >
-      <button
-        type="button"
-        className={STEP}
-        aria-label="Previous template"
+      <IconButton
+        label="Previous template"
         disabled={!previous}
         onClick={() => {
           if (previous) onSelect(previous);
         }}
       >
         <CaretLeftIcon aria-hidden="true" />
-      </button>
+      </IconButton>
       <button
         ref={current}
         type="button"
@@ -98,17 +94,15 @@ export function TemplateSwitcher({
           </span>
         </span>
       </button>
-      <button
-        type="button"
-        className={STEP}
-        aria-label="Next template"
+      <IconButton
+        label="Next template"
         disabled={!next}
         onClick={() => {
           if (next) onSelect(next);
         }}
       >
         <CaretRightIcon aria-hidden="true" />
-      </button>
+      </IconButton>
       <div className="col-span-full flex flex-wrap justify-center gap-x-2 gap-y-[2px] text-sm">
         {contentsAndSaveState}
       </div>
@@ -124,11 +118,7 @@ function RenameRow({ name, rename }: { name: string; rename: TemplateRename }) {
     return (
       <div className="flex items-center gap-2 border-b border-b-divider px-0 py-2 phone-landscape:py-[2px]">
         <span className="min-w-0 flex-1 text-md font-semibold wrap-anywhere">{name}</span>
-        <button
-          type="button"
-          className="btn btn-secondary min-h-[44px]"
-          onClick={() => setText(name)}
-        >
+        <button type="button" className="btn btn-secondary" onClick={() => setText(name)}>
           Rename
         </button>
       </div>
@@ -158,10 +148,10 @@ function RenameRow({ name, rename }: { name: string; rename: TemplateRename }) {
       />
       {refused && <ErrorText className="text-md">{rename.refusal?.message}</ErrorText>}
       <div className="flex justify-end gap-2">
-        <button type="button" className="btn btn-ghost min-h-[44px]" onClick={() => setText(null)}>
+        <button type="button" className="btn btn-ghost" onClick={() => setText(null)}>
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary min-h-[44px]" disabled={rename.busy}>
+        <button type="submit" className="btn btn-primary" disabled={rename.busy}>
           {rename.busy ? "Renaming…" : "Save name"}
         </button>
       </div>

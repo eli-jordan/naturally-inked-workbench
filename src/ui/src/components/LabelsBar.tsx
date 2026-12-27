@@ -18,7 +18,7 @@ function Option({ onPick, children }: { onPick: () => void; children: React.Reac
       type="button"
       role="option"
       aria-selected={false}
-      className="flex w-full cursor-pointer items-center justify-start gap-2 rounded-sm [border:none] [background:transparent] px-2 py-[6px] text-left font-body text-[13px] [line-height:normal] font-normal text-text hover:[background:color-mix(in_srgb,var(--color-accent)_12%,transparent)]"
+      className="menu__item items-center"
       onClick={onPick}
     >
       {children}
@@ -53,7 +53,7 @@ function AddLabel({
   return (
     <div className="relative">
       <input
-        className="input w-[200px] py-[4px] text-md"
+        className="input w-[200px]"
         autoFocus
         aria-label="Add a label"
         placeholder="Add a label…"
@@ -67,7 +67,7 @@ function AddLabel({
         }}
       />
       {(shown.length > 0 || isNew) && (
-        <div className="absolute top-[calc(100%+4px)] left-0 z-20 w-[220px] p-1 rounded-md bg-neutral-100 [box-shadow:var(--shadow-lg)]">
+        <div className="menu absolute top-[calc(100%+4px)] left-0 z-20 w-[220px]">
           <div role="listbox" aria-label="Label suggestions">
             {shown.map((label) => (
               <Option key={label} onPick={() => onAdd(label)}>

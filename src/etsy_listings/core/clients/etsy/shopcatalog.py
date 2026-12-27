@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import cached_property
 
 from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.models import (
@@ -34,81 +35,46 @@ class ReturnPolicyTerms:
 
 
 class EtsyShopCatalog:
+    """Each list is asked for once, when first needed. A ``*_title`` or ``*_label``
+    names an id read back, from the list if it was already fetched."""
+
     def __init__(self, client: EtsyListingClient, shop_id: int) -> None:
         self._client = client
         self._shop_id = shop_id
-        self._sections: list[ShopSection] | None = None
-        self._shipping_profiles: list[ShippingProfile] | None = None
-        self._return_policies: list[ReturnPolicy] | None = None
-        self._production_partners: list[ProductionPartner] | None = None
 
-    def _all_sections(self) -> list[ShopSection]:
-        if self._sections is None:
-            self._sections = self._client.shop_sections(self._shop_id)
-        return self._sections
+    @cached_property
+    def shop_sections(self) -> list[ShopSection]:
+        return self._client.shop_sections(self._shop_id)
 
-    def _all_shipping_profiles(self) -> list[ShippingProfile]:
-        if self._shipping_profiles is None:
-            self._shipping_profiles = [
-                profile
-                for profile in self._client.shipping_profiles(self._shop_id)
-                if not profile.is_deleted
-            ]
-        return self._shipping_profiles
-
-    def _all_return_policies(self) -> list[ReturnPolicy]:
-        if self._return_policies is None:
-            self._return_policies = self._client.return_policies(self._shop_id)
-        return self._return_policies
-
-    def _all_production_partners(self) -> list[ProductionPartner]:
-        if self._production_partners is None:
-            self._production_partners = self._client.production_partners(self._shop_id)
-        return self._production_partners
-
+    @cached_property
     def shipping_profiles(self) -> list[ShippingProfile]:
-        return list(self._all_shipping_profiles())
+        profiles = self._client.shipping_profiles(self._shop_id)
+        return [profile for profile in profiles if not profile.is_deleted]
 
+    @cached_property
     def return_policies(self) -> list[ReturnPolicy]:
-        return list(self._all_return_policies())
+        return self._client.return_policies(self._shop_id)
 
+    @cached_property
     def production_partners(self) -> list[ProductionPartner]:
-        return list(self._all_production_partners())
+        return self._client.production_partners(self._shop_id)
 
     def shop_section(self, name: str) -> ShopSection:
-        for section in self._all_sections():
-            if section.title == name:
-                return section
-        raise ShopCatalogError(
-            f"no shop section named {name!r}. {_options(s.title for s in self._all_sections())}"
-        )
+        return _titled("shop section", name, self.shop_sections)
 
     def shop_section_title(self, section_id: int | None) -> str | None:
-        """A section id read back as its name for drift labelling, from the
-        sections already fetched (``None`` if they were not)."""
-        if section_id is None or self._sections is None:
-            return None
-        return next((s.title for s in self._sections if s.shop_section_id == section_id), None)
+        fetched: list[ShopSection] = vars(self).get("shop_sections", [])
+        return next((s.title for s in fetched if s.shop_section_id == section_id), None)
 
     def shipping_profile(self, name: str) -> ShippingProfile:
-        for profile in self._all_shipping_profiles():
-            if profile.title == name:
-                return profile
-        raise ShopCatalogError(
-            f"no shipping profile named {name!r}. "
-            f"{_options(p.title for p in self._all_shipping_profiles())}"
-        )
+        return _titled("shipping profile", name, self.shipping_profiles)
 
     def shipping_profile_title(self, profile_id: int | None) -> str | None:
-        if profile_id is None or self._shipping_profiles is None:
-            return None
-        return next(
-            (p.title for p in self._shipping_profiles if p.shipping_profile_id == profile_id),
-            None,
-        )
+        fetched: list[ShippingProfile] = vars(self).get("shipping_profiles", [])
+        return next((p.title for p in fetched if p.shipping_profile_id == profile_id), None)
 
     def return_policy(self, terms: ReturnPolicyTerms | None) -> ReturnPolicy:
-        policies = self._all_return_policies()
+        policies = self.return_policies
         if terms is None:
             if len(policies) == 1:
                 return policies[0]
@@ -129,13 +95,11 @@ class EtsyShopCatalog:
         )
 
     def return_policy_label(self, policy_id: int | None) -> str | None:
-        if policy_id is None or self._return_policies is None:
-            return None
-        policy = next((p for p in self._return_policies if p.return_policy_id == policy_id), None)
-        return policy.describe() if policy is not None else None
+        fetched: list[ReturnPolicy] = vars(self).get("return_policies", [])
+        return next((p.describe() for p in fetched if p.return_policy_id == policy_id), None)
 
     def production_partner(self, name: str | None) -> ProductionPartner:
-        partners = self._all_production_partners()
+        partners = self.production_partners
         if not partners:
             raise ShopCatalogError(
                 "the shop has no production partners, and none can be created "
@@ -156,6 +120,13 @@ class EtsyShopCatalog:
             "several production partners exist and none was named. Set "
             f"production_partner: to one of: {_options(_partner_labels(partners))}"
         )
+
+
+def _titled[T: (ShopSection, ShippingProfile)](kind: str, title: str, found: list[T]) -> T:
+    for item in found:
+        if item.title == title:
+            return item
+    raise ShopCatalogError(f"no {kind} named {title!r}. {_options(i.title for i in found)}")
 
 
 def _partner_labels(partners: list[ProductionPartner]) -> list[str]:

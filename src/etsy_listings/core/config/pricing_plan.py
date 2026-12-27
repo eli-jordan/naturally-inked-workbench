@@ -2,15 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, model_validator
+from pydantic import BaseModel, ValidationInfo, model_validator
 
-from etsy_listings.core.config.errors import ConfigLoadError, format_validation_error, parse_yaml
+from etsy_listings.core.config.errors import load_model
 from etsy_listings.core.config.money import Money, require_currency
 
 
-class PricingPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class PricingPlan(BaseModel, extra="forbid"):
     garment_profile: str
     prices: dict[str, Money]
     price_overrides: dict[str, dict[str, Money]] = {}
@@ -31,13 +29,8 @@ class PricingPlan(BaseModel):
 
     @classmethod
     def load(cls, path: Path, *, currency: str) -> PricingPlan:
-        if not path.is_file():
-            raise ConfigLoadError(path, "pricing plan file not found")
-        raw = parse_yaml(path, path.read_text(encoding="utf-8")) or {}
-        try:
-            return cls.model_validate(raw, context={"currency": currency})
-        except ValidationError as exc:
-            raise format_validation_error(path, exc) from exc
+        context = {"currency": currency}
+        return load_model(cls, path, context=context, missing="pricing plan file not found")
 
     def resolved_price(self, color: str, size: str) -> Money | None:
         override = self.price_overrides.get(color, {}).get(size)

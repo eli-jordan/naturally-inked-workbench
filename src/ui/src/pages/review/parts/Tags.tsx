@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useEffectEvent, useRef } from "react";
+import { type RefObject, useEffect, useEffectEvent } from "react";
 import { useCover } from "../useCover";
 import { useTagField } from "../useTagField";
 import { TagList } from "./TagList";
@@ -18,9 +18,8 @@ export function Tags({
   onClose: () => void;
   className: string;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
   const field = useTagField(tags, onChange);
-  useCover(panel, onClose);
+  const panel = useCover(onClose);
   useEffect(() => field.ref.current?.focus({ preventScroll: true }), [field.ref]);
 
   const pressed = useEffectEvent((event: MouseEvent) => {

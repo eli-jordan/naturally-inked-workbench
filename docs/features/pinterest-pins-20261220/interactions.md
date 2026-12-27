@@ -59,8 +59,7 @@ mentions. Where they differ, this document wins:
     keep in the UI;
   - `Remake.tsx`: `SettingsSteering`, `WhatToPin`, `PinTypes`, `AutoSwitch` (the file name is
     historical; only these parts survive);
-  - `SplitBar.tsx` (adapted from Admin's market weights; reuse `admin/marketWeights.css` as it
-    does);
+  - `SplitBar.tsx`, shared with Admin's market weights in `components/ui/`;
   - `PinStats.tsx`: `RangePicker`, `ClicksChart`, `WinsInset`, the tiles;
   - `pinterestPrototype.css`, minus rules for the removed parts.
 - **Don't copy**: `store.ts` and `data.ts` (fake data and the fake agent), the floating

@@ -14,6 +14,7 @@ import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle"
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 import { Menu } from "../../components/ui/Menu";
+import { Pill, type PillTone } from "../../components/ui/Pill";
 import { Spinner } from "../../components/ui/Spinner";
 import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
@@ -68,19 +69,19 @@ const PATTERN_LABEL: Record<Pattern, string> = {
 
 /* ——— Chips ——— */
 
-const REASON_CHIP: Record<Reason, [string, string]> = {
-  seasonal: ["tag tag-accent", "Seasonal"],
-  new: ["tag tag-accent-2", "New"],
-  best: ["tag tag-neutral", "Best seller"],
+const REASON_CHIP: Record<Reason, [PillTone, string]> = {
+  seasonal: ["accent", "Seasonal"],
+  new: ["ok", "New"],
+  best: ["neutral", "Best seller"],
 };
 
 /** The row card's why chip: "Seasonal · New Years Eve", "New" or "Best seller". */
 function WhyChip({ pin }: { pin: Pin }) {
   const reason = reasonOf(pin);
-  if (reason === null) return <span className="tag tag-neutral">Your pick</span>;
-  const [cls, text] = REASON_CHIP[reason];
+  if (reason === null) return <Pill tone="neutral">Your pick</Pill>;
+  const [tone, text] = REASON_CHIP[reason];
   const occasion = pin.reasons.seasonal[0];
-  return <span className={cls}>{occasion ? `${text} · ${occasion.name}` : text}</span>;
+  return <Pill tone={tone}>{occasion ? `${text} · ${occasion.name}` : text}</Pill>;
 }
 
 /** The row card's type chip: "App-made", "AI scene" or "App-made video". */
@@ -108,49 +109,33 @@ export function PatternLabel({ pin }: { pin: Pin }) {
 const check = <CheckIcon key="i" weight="bold" aria-hidden="true" />;
 
 /** Each status's words, chip and icon; text, not colour alone (interactions, *Accessibility*). */
-const STATUS: Record<PinStatus, [string, string, ReactNode]> = {
-  pending: ["To review", "tag tag-warn", null],
-  approved: ["Approved", "tag tag-accent-2", check],
-  skipped: ["Skipped", "tag tag-neutral", null],
-  uploading: ["Uploading", "tag tag-neutral", <Spinner key="i" size={11} />],
-  scheduled: [
-    "Scheduled",
-    "tag tag-neutral",
-    <ClockIcon key="i" weight="bold" aria-hidden="true" />,
-  ],
-  posted: ["Posted", "tag tag-accent-2", check],
-  dropped: ["Missed", "tag tag-neutral", null],
-  removed: ["Removed", "tag tag-neutral", null],
+const STATUS: Record<PinStatus, [string, PillTone, ReactNode]> = {
+  pending: ["To review", "warn", null],
+  approved: ["Approved", "ok", check],
+  skipped: ["Skipped", "neutral", null],
+  uploading: ["Uploading", "neutral", <Spinner key="i" size={11} />],
+  scheduled: ["Scheduled", "neutral", <ClockIcon key="i" weight="bold" aria-hidden="true" />],
+  posted: ["Posted", "ok", check],
+  dropped: ["Missed", "neutral", null],
+  removed: ["Removed", "neutral", null],
 };
 
-const DIDNT_POST: [string, string, ReactNode] = [
+const DIDNT_POST: [string, PillTone, ReactNode] = [
   "Didn't post",
-  "tag tag-warn",
+  "warn",
   <WarningCircleIcon key="i" weight="bold" aria-hidden="true" />,
 ];
 
 /** The pin's status chip; with its slot, its day too: "To review · Mon Dec 28". An approved
  * pin that the check didn't find says "Didn't post" (interactions, *States and failures*). */
 export function PinStatusTag({ pin, dated = false }: { pin: Pin; dated?: boolean }) {
-  return <StatusTag status={pin.status} at={dated ? pin.slot_at : null} failed={didntPost(pin)} />;
-}
-
-/** The status chip; with the pin's slot, its day too: "To review · Mon Dec 28". */
-export function StatusTag({
-  status,
-  at,
-  failed = false,
-}: {
-  status: PinStatus;
-  at?: string | null;
-  failed?: boolean;
-}) {
-  const [text, cls, icon] = failed ? DIDNT_POST : STATUS[status];
+  const [text, tone, icon] = didntPost(pin) ? DIDNT_POST : STATUS[pin.status];
+  const at = dated ? pin.slot_at : null;
   return (
-    <span className={`${cls} pp-status`}>
+    <Pill tone={tone} className="pp-status">
       {icon}
       {at ? `${text} · ${weekday(at)} ${monthDay(at)}` : text}
-    </span>
+    </Pill>
   );
 }
 
@@ -160,11 +145,11 @@ export function PinChips({ pin }: { pin: Pin }) {
   const busy = imageBusy(pin);
   return (
     <span className="pad-chips">
-      {busy && <span className="tag tag-neutral">{busy}</span>}
+      {busy && <Pill tone="neutral">{busy}</Pill>}
       {pin.status !== "pending" && <PinStatusTag pin={pin} />}
       <WhyChip pin={pin} />
       <TypeChip pattern={pin.pattern} />
-      {pin.new_board && <span className="tag tag-accent">New board · {pin.board}</span>}
+      {pin.new_board && <Pill tone="accent">New board · {pin.board}</Pill>}
     </span>
   );
 }
@@ -175,7 +160,7 @@ export function PostingNote({ pin }: { pin: Pin }) {
   if (didntPost(pin))
     return (
       <div className="pp-posting">
-        <p className="pp-note pp-note--warn">{pin.error}</p>
+        <p className="hint m-0 text-warning-ink">{pin.error}</p>
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -185,7 +170,7 @@ export function PostingNote({ pin }: { pin: Pin }) {
         </button>
       </div>
     );
-  if (pin.status === "dropped" && pin.error) return <p className="pp-note">{pin.error}</p>;
+  if (pin.status === "dropped" && pin.error) return <p className="hint m-0">{pin.error}</p>;
   return null;
 }
 
@@ -209,7 +194,7 @@ function BoardField({ pin, boards }: { pin: Pin; boards: readonly string[] }) {
         }}
       >
         <input
-          className="input input-sm"
+          className="input"
           value={name}
           placeholder="Valentines Day Shirts"
           aria-label="New board name"
@@ -227,7 +212,7 @@ function BoardField({ pin, boards }: { pin: Pin; boards: readonly string[] }) {
   return (
     <span className="pp-board">
       <select
-        className="pp-board__select"
+        className="input max-w-full"
         aria-label="Board"
         value={pin.board}
         onChange={(e) => {
@@ -245,7 +230,7 @@ function BoardField({ pin, boards }: { pin: Pin; boards: readonly string[] }) {
         ))}
         <option value="__new">New board…</option>
       </select>
-      {pin.new_board && <span className="tag tag-accent">New board</span>}
+      {pin.new_board && <Pill tone="accent">New board</Pill>}
     </span>
   );
 }
@@ -313,10 +298,10 @@ function OnPinterest({ pin }: { pin: Pin }) {
             On Pinterest ↗
           </a>
         ) : (
-          <span className="pp-note">Link arrives with Monday's read-back</span>
+          <span className="hint m-0">Link arrives with Monday's read-back</span>
         )}
         {latest && (
-          <span className="pp-note block">
+          <span className="hint m-0 block">
             {n(latest.impressions)} impressions · {n(latest.saves)} saves ·{" "}
             {n(latest.outbound_clicks)} outbound clicks
           </span>
@@ -344,7 +329,9 @@ export function Variants({ pin, variants }: { pin: Pin; variants: readonly Varia
     : [...variants];
   return (
     <fieldset className="pp-variants">
-      <legend className="pp-label">Title and description · {plural(all.length, "version")}</legend>
+      <legend className="eyebrow mt-0 mb-2">
+        Title and description · {plural(all.length, "version")}
+      </legend>
       {all.map((v) => {
         const on = v.id === (pin.variant_id ?? null);
         return (
@@ -360,8 +347,16 @@ export function Variants({ pin, variants }: { pin: Pin; variants: readonly Varia
             <span className="pp-variant__text">
               <span className="pp-variant__title">
                 {v.title}
-                {v.id === null && <span className="tag tag-neutral ml-2">Edited</span>}
-                {v.used_at && <span className="tag tag-neutral ml-2">Used</span>}
+                {v.id === null && (
+                  <Pill tone="neutral" className="ml-2">
+                    Edited
+                  </Pill>
+                )}
+                {v.used_at && (
+                  <Pill tone="neutral" className="ml-2">
+                    Used
+                  </Pill>
+                )}
               </span>
               {on && <span className="pp-variant__desc">{v.description}</span>}
             </span>
@@ -458,7 +453,7 @@ function ImageChoices({
           key={scene}
           type="button"
           role={role}
-          className="pp-change__opt"
+          className="menu__item pp-change__opt"
           disabled={options.scenes_left === 0}
           onClick={() => onScene(scene)}
         >
@@ -550,7 +545,7 @@ export function PromptUsed({ pin }: { pin: Pin }) {
   if (!("prompt" in pin.source) || TYPE_OF[pin.pattern] !== "scene") return null;
   return (
     <div className="pp-used" role="group" aria-label="Prompt used">
-      <p className="pp-label">Prompt used</p>
+      <p className="eyebrow mt-0 mb-2">Prompt used</p>
       <p className={open ? "pp-used__text" : "pp-used__text is-clamped"}>{pin.source.prompt}</p>
       <button type="button" className="btn-quiet" onClick={() => setOpen((v) => !v)}>
         {open ? "Show less" : "Show all"}
@@ -581,7 +576,7 @@ export function PinTools({
       <div ref={root} className="pp-change">
         <button
           type="button"
-          className="pp-action w-full"
+          className="btn btn-secondary w-full phone:min-h-[44px]"
           disabled={rendering || remaking}
           aria-haspopup="menu"
           aria-expanded={open}
@@ -598,7 +593,7 @@ export function PinTools({
           </div>
         )}
       </div>
-      <button type="button" className="pp-action" onClick={onEdit}>
+      <button type="button" className="btn btn-secondary phone:min-h-[44px]" onClick={onEdit}>
         <PencilSimpleIcon aria-hidden="true" />
         Edit text
       </button>
@@ -688,7 +683,7 @@ export function DayChips({ pin }: { pin: Pin }) {
   const twice = (at: string) => week.slots.filter((s) => weekday(s.at) === weekday(at)).length > 1;
   return (
     <div>
-      <p className="pp-label">Move to another day</p>
+      <p className="eyebrow mt-0 mb-2">Move to another day</p>
       <div className="pp-daychips">
         {week.slots.map((slot) => {
           const here = slot.pin?.id === pin.id;

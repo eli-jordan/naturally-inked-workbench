@@ -14,13 +14,13 @@ from pydantic import ValidationError
 from etsy_listings.core.clients import fx_rate as fx_rates
 from etsy_listings.core.clients.fx_rate import FxRate
 from etsy_listings.core.clients.printify import unofficial_variant_costs
+from etsy_listings.core.clients.printify.catalog import CatalogClient
 from etsy_listings.core.clients.printify.models import (
     Blueprint,
     PrintProvider,
     ShippingRates,
     VariantSet,
 )
-from etsy_listings.core.clients.printify.protocol import CatalogClient
 from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.config.pricing_plan import PricingPlan

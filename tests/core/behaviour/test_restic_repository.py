@@ -7,21 +7,17 @@ import os
 import subprocess
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.backup.restic import (
-    RepositoryLockedError,
-    RepositoryNotFoundError,
-    Restic,
-    ResticError,
-    WrongPasswordError,
-)
+from etsy_listings.core.backup.repository import ResticError, WrongPasswordError
+from etsy_listings.core.backup.restic import Restic
+
+from tests.support.backups import PASSWORD
 
 pytestmark = pytest.mark.restic
-
-PASSWORD = "correct horse battery staple"
 
 
 @pytest.fixture
@@ -29,68 +25,13 @@ def restic(restic_binary: Path, tmp_path: Path) -> Restic:
     return Restic(restic_binary, tmp_path / "repository", PASSWORD)
 
 
-def test_init_creates_a_repository_with_no_snapshots(restic: Restic) -> None:
-    assert len(restic.init()) == 64
-    assert (restic.repository / "config").is_file()
-    assert restic.snapshots() == ()
-
-
-def test_a_second_init_is_refused(restic: Restic) -> None:
-    restic.init()
-
-    with pytest.raises(ResticError, match="already exists"):
-        restic.init()
-
-
-def test_lockless_snapshot_reads_bypass_a_cache_being_created(
-    restic: Restic, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cache = tmp_path / "restic-cache"
-    monkeypatch.setenv("RESTIC_CACHE_DIR", str(cache))
-    source = tmp_path / "workspace"
-    source.mkdir()
-    (source / "shop.yaml").write_bytes(b"shop: naturally inked\n")
-    repository_id = restic.init()
-
-    restic.run("backup", str(source), "--host", "test")
-    (cache / repository_id / "version").write_bytes(b"")
-    snapshots = restic.snapshots(lock=False)
-
-    assert len(snapshots) == 1
-    assert snapshots[0].hostname == "test"
-    assert (snapshots[0].files, snapshots[0].size) == (1, 22)
-
-
-def test_a_folder_that_is_not_a_repository_is_reported(restic: Restic) -> None:
-    restic.repository.mkdir()
-    (restic.repository / "notes.txt").write_text("not restic", encoding="utf-8")
-
-    with pytest.raises(RepositoryNotFoundError, match="repository does not exist"):
-        restic.snapshots()
-
-
-def test_the_wrong_password_is_reported_without_echoing_it(
-    restic: Restic, restic_binary: Path
-) -> None:
-    restic.init()
-    wrong = Restic(restic_binary, restic.repository, "not the password at all")
-
-    with pytest.raises(WrongPasswordError) as caught:
-        wrong.snapshots()
-
-    assert "wrong password" in str(caught.value)
-    assert "not the password at all" not in str(caught.value)
-
-
-@pytest.fixture
-def exclusive_lock(restic: Restic, restic_binary: Path) -> Iterator[None]:
+@contextmanager
+def _exclusive_lock(restic: Restic) -> Iterator[None]:
     """``restic key passwd`` takes the exclusive lock, then waits on stdin for
     the new password; an open pipe keeps it waiting with the lock held."""
-    restic.init()
-    env = {**os.environ, "RESTIC_PASSWORD": PASSWORD}
     holder = subprocess.Popen(
-        [str(restic_binary), "--repo", str(restic.repository), "key", "passwd"],
-        env=env,
+        [str(restic.binary), "--repo", str(restic.repository), "key", "passwd"],
+        env={**os.environ, "RESTIC_PASSWORD": PASSWORD},
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -106,9 +47,45 @@ def exclusive_lock(restic: Restic, restic_binary: Path) -> Iterator[None]:
         holder.wait()
 
 
-@pytest.mark.usefixtures("exclusive_lock")
-def test_a_repository_locked_elsewhere_is_reported(restic: Restic) -> None:
-    with pytest.raises(RepositoryLockedError, match="locked exclusively") as caught:
+def test_init_makes_an_empty_repository_once_and_each_refusal_is_named(restic: Restic) -> None:
+    restic.repository.mkdir()
+    notes = restic.repository / "notes.txt"
+    notes.write_text("not restic", encoding="utf-8")
+    with pytest.raises(ResticError, match="repository does not exist") as missing:
         restic.snapshots()
+    assert missing.value.exit_code == 10
+    notes.unlink()
 
-    assert caught.value.exit_code == 11
+    assert len(restic.init()) == 64
+    assert (restic.repository / "config").is_file()
+    assert restic.snapshots() == ()
+
+    with pytest.raises(ResticError, match="already exists"):
+        restic.init()
+    wrong = Restic(restic.binary, restic.repository, "not the password at all")
+    with pytest.raises(WrongPasswordError, match="wrong password") as refused:
+        wrong.snapshots()
+    assert "not the password at all" not in str(refused.value)
+    with (
+        _exclusive_lock(restic),
+        pytest.raises(ResticError, match="locked exclusively") as locked,
+    ):
+        restic.snapshots()
+    assert locked.value.exit_code == 11
+
+
+def test_lockless_snapshot_reads_bypass_a_cache_being_created(
+    restic: Restic, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "restic-cache"
+    monkeypatch.setenv("RESTIC_CACHE_DIR", str(cache))
+    source = tmp_path / "workspace"
+    source.mkdir()
+    (source / "shop.yaml").write_bytes(b"shop: naturally inked\n")
+    repository_id = restic.init()
+
+    restic.run("backup", str(source), "--host", "test")
+    (cache / repository_id / "version").write_bytes(b"")
+    (snapshot,) = restic.snapshots(lock=False)
+
+    assert (snapshot.hostname, snapshot.files, snapshot.size) == ("test", 1, 22)

@@ -21,7 +21,6 @@ export type OrderEvent = components["schemas"]["OrderEvent"];
 export type OrderRun = components["schemas"]["OrderRun"];
 export type OrderMockup = components["schemas"]["OrderMockup"];
 export type OrderTone = OrderRow["tone"];
-export type BuyerReading = components["schemas"]["BuyerReading"];
 export type TimelineEntry = components["schemas"]["TimelineEntry"];
 /** One stage of an order's stepper and where the order is with it, as the server says. */
 export type Stage = components["schemas"]["Stage"];
@@ -33,7 +32,6 @@ export type NextStep = components["schemas"]["NextStep"];
 export type StepMessage = components["schemas"]["StepMessage"];
 export type NextAction = components["schemas"]["NextAction"];
 export type StartRun = components["schemas"]["StartRunRequest"];
-export type EditorModel = components["schemas"]["EditorModel"];
 export type Classification = components["schemas"]["ReclassifyRequest"]["classification"];
 export type AskingCard = components["schemas"]["AskingCard"];
 export type SellerTag = components["schemas"]["SellerTag"];

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from etsy_listings.core.config.template_refs import rename_template_refs
 from etsy_listings.core.workspace.atomic import read_model, write_model
@@ -24,9 +24,7 @@ STAGING_LIFETIME = timedelta(days=7)
 """staging expiry: a staging session expires seven days after its last edit."""
 
 
-class _Record(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class _Record(BaseModel, populate_by_name=True):
     schema_version: int = Field(SCHEMA, alias="schema")
     id: str
     listing_template: str
@@ -363,16 +361,14 @@ class BatchStore(_Store[Batch]):
         super().__init__(workspace, Batch, workspace.batch_file, self._batch_ids)
 
     def _batch_ids(self) -> list[str]:
-        with self._db.read() as conn:
-            rows = conn.execute("SELECT id FROM batches ORDER BY id").fetchall()
+        rows = self._db.rows("SELECT id FROM batches ORDER BY id")
         return [str(row[0]) for row in rows]
 
     def _ids_for_listing(self, listing: str) -> list[str]:
-        with self._db.read() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT batch_id FROM batch_rows WHERE listing_name = ? ORDER BY batch_id",
-                (listing,),
-            ).fetchall()
+        rows = self._db.rows(
+            "SELECT DISTINCT batch_id FROM batch_rows WHERE listing_name = ? ORDER BY batch_id",
+            (listing,),
+        )
         return [str(row[0]) for row in rows]
 
     def load(self, record: str) -> Batch | None:
@@ -411,8 +407,7 @@ class BatchStore(_Store[Batch]):
         return loaded
 
     def remove(self, batch: str) -> None:
-        with self._db.write() as conn:
-            conn.execute("DELETE FROM batches WHERE id = ?", (batch,))
+        self._db.execute("DELETE FROM batches WHERE id = ?", (batch,))
         directory = self._workspace.batch_dir(batch)
         if directory.is_dir():
             remove_tree(directory)

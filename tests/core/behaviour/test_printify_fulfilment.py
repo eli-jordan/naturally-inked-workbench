@@ -6,6 +6,7 @@ Shapes are spike 1's receipt and spike 3's order, through the Printify and Etsy 
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -30,10 +31,10 @@ from etsy_listings.core.clients.printify.fakes import (
     FakePrintifyClient,
     FakePrintifyOrderClient,
 )
-from etsy_listings.core.orders import CustomPart, OrderStore, transitions
-from etsy_listings.core.workspace.workspace import Workspace
+from etsy_listings.core.orders import CustomPart, Variant, transitions
 
-from tests.support.builders import edit_garment_profile, edit_listing, set_etsy_shop_id, set_shop_id
+from tests.support.builders import edit_garment_profile, set_etsy_shop_id, set_shop_id
+from tests.support.custom_order import BoughtOrder, custom_shop
 from tests.support.etsy_cassettes import cassette
 from tests.support.pipeline import GARMENT_PROFILE, a_catalog, variants
 from tests.support.print_files import AT, finishing_order, key_design
@@ -41,311 +42,286 @@ from tests.support.print_files import AT, finishing_order, key_design
 RECEIPT = 4271093384
 SHOP_ID = 28877318
 ETSY_SHOP_ID = 67961328
+PLACED = "fake-order-1"
+"""The id Printify's fake gives the first order made."""
 IVORY_M = 1000 + 2 * 10 + 1
 """``tests.support.pipeline.variants``' id for the order's Ivory / M."""
+ANY_ADDRESS = ShippingAddress(
+    first_name="T", last_name="B", country="US", address1="1", city="c", zip="z"
+)
+
+
+class PrintifyOrders(FakePrintifyOrderClient):
+    """Printify's fake, which can refuse a create."""
+
+    refuses: int | None = None
+    """The status a create is refused with."""
+
+    def create_order(self, shop_id: int, spec: OrderSpec) -> str:
+        if self.refuses is not None:
+            raise PrintifyApiError(self.refuses, code=8201, reason="Validation failed")
+        return super().create_order(shop_id, spec)
+
+
+def _etsy() -> FakeEtsyReceiptClient:
+    """Spike 1's receipt is the order's."""
+    etsy = FakeEtsyReceiptClient()
+    receipt = {**cassette("receipt-paid.json"), "receipt_id": RECEIPT}
+    etsy.seed_receipt(ETSY_SHOP_ID, Receipt.model_validate(receipt))
+    return etsy
+
+
+@dataclass(frozen=True)
+class Finishing(BoughtOrder):
+    """A custom order whose print file is ready, and what step 4 talks to, as fakes."""
+
+    receipt: int = RECEIPT
+    uploads: FakePrintifyClient = field(default_factory=FakePrintifyClient)
+    orders: PrintifyOrders = field(default_factory=PrintifyOrders)
+    catalog: FakeCatalogClient = field(default_factory=a_catalog)
+    etsy: FakeEtsyReceiptClient = field(default_factory=_etsy)
+
+    @property
+    def clients(self) -> PrintifyFulfilment:
+        return PrintifyFulfilment(self.uploads, self.orders, self.catalog, self.etsy)
+
+    @property
+    def printify_order_id(self) -> str | None:
+        return self.store.require(RECEIPT).printify_order_id
+
+    def place(self, after: timedelta = timedelta(0)) -> CustomPart:
+        return place_printify_order(self.workspace, RECEIPT, self.clients, at=AT + after)
+
+    def cancel(self) -> CustomPart:
+        """Etsy says the order is cancelled, and the app cancels it in Printify."""
+        transitions.cancelled(self.store, RECEIPT, at=AT)
+        return cancel_printify_order(self.workspace, RECEIPT, self.clients, at=AT)
+
+    def landed_unrecorded(self) -> None:
+        """Printify made the order, and the app stopped before it recorded the answer."""
+        item = OrderLineItemSpec(706, 29, IVORY_M, {"front": "https://images.printify.test/x.png"})
+        made = OrderSpec(external_id=str(RECEIPT), line_items=(item,), address_to=ANY_ADDRESS)
+        self.orders.create_order(SHOP_ID, made)
+        self.change(printify_create_started=AT)
 
 
 @pytest.fixture
-def workspace(workspace_root: Path) -> Workspace:
-    edit_listing(workspace_root, kind="custom", custom={"proofs": [{"model": "nano-banana-2.1"}]})
+def order(workspace_root: Path) -> Finishing:
     set_shop_id(workspace_root, SHOP_ID)
     set_etsy_shop_id(workspace_root, ETSY_SHOP_ID)
-    return Workspace.discover(root_override=workspace_root)
+    uploads = FakePrintifyClient()
+    orders = PrintifyOrders(products=uploads)
+    order = Finishing(custom_shop(workspace_root), uploads=uploads, orders=orders)
+    finishing_order(order.store, RECEIPT, key_design())
+    return order
 
 
-@pytest.fixture
-def store(workspace: Workspace) -> OrderStore:
-    return OrderStore(workspace)
-
-
-class Printify:
-    """The clients step 4 talks to, as fakes: spike 1's receipt is the order's."""
-
-    def __init__(self, catalog: FakeCatalogClient | None = None) -> None:
-        self.uploads = FakePrintifyClient()
-        self.orders = FakePrintifyOrderClient(products=self.uploads)
-        self.etsy = FakeEtsyReceiptClient()
-        receipt = {**cassette("receipt-paid.json"), "receipt_id": RECEIPT}
-        self.etsy.seed_receipt(ETSY_SHOP_ID, Receipt.model_validate(receipt))
-        self.fulfilment = PrintifyFulfilment(
-            uploads=self.uploads,
-            orders=self.orders,
-            catalog=catalog or a_catalog(),
-            receipts=self.etsy,
-        )
-
-
-@pytest.fixture
-def printify() -> Printify:
-    return Printify()
-
-
-MINUTE = timedelta(minutes=1)
-GRACE = timedelta(minutes=10)
-
-
-def _place(store: OrderStore, printify: Printify) -> CustomPart:
-    return place_printify_order(store.workspace, RECEIPT, printify.fulfilment, at=AT)
-
-
-def test_a_finishing_order_is_created_on_hold_with_the_receipt_s_address(
-    store: OrderStore, printify: Printify
+def test_a_finishing_order_is_created_on_hold_with_the_receipt_s_address_and_only_once(
+    order: Finishing,
 ) -> None:
-    printed = finishing_order(store, RECEIPT, key_design())
+    (order.folder / "print" / "print.png").write_bytes(b"the checked print file")
 
-    order = _place(store, printify)
+    placed = order.place()
 
-    [(upload_id, contents)] = printify.uploads.uploads.items()
-    assert contents == printed
-    assert printify.orders.created == [
-        OrderSpec(
-            external_id=str(RECEIPT),
-            line_items=(
-                OrderLineItemSpec(
-                    blueprint_id=706,
-                    print_provider_id=29,
-                    variant_id=IVORY_M,
-                    print_areas={"front": f"https://images.printify.test/{upload_id}.png"},
-                ),
+    [(upload_id, contents)] = order.uploads.uploads.items()
+    assert contents == b"the checked print file"
+    spec = OrderSpec(
+        external_id=str(RECEIPT),
+        line_items=(
+            OrderLineItemSpec(
+                blueprint_id=706,
+                print_provider_id=29,
+                variant_id=IVORY_M,
+                print_areas={"front": f"https://images.printify.test/{upload_id}.png"},
             ),
-            address_to=ShippingAddress(
-                first_name="Test",
-                last_name="Buyer",
-                country="US",
-                region="NJ",
-                address1="1 Example Street",
-                address2="Apt 2",
-                city="Springfield",
-                zip="07000-0001",
-            ),
-        )
-    ]
-    assert order.status == "on_hold_in_printify"
-    assert store.require(order.receipt).printify_order_id == "fake-order-1"
-    live = printify.orders.get_order(SHOP_ID, "fake-order-1")
+        ),
+        address_to=ShippingAddress(
+            first_name="Test",
+            last_name="Buyer",
+            country="US",
+            region="NJ",
+            address1="1 Example Street",
+            address2="Apt 2",
+            city="Springfield",
+            zip="07000-0001",
+        ),
+    )
+    assert order.orders.created == [spec]
+    assert (placed.status, order.printify_order_id) == ("on_hold_in_printify", PLACED)
+    live = order.orders.get_order(SHOP_ID, PLACED)
     assert live is not None
     assert live.status == "on-hold"
 
+    with pytest.raises(transitions.TransitionRefusedError):
+        order.place()
+    assert order.orders.created == [spec]
 
-def test_the_order_prints_as_many_shirts_as_the_buyer_paid_for(
-    store: OrderStore, printify: Printify
-) -> None:
-    finishing_order(store, RECEIPT, key_design())
-    store.update_custom(RECEIPT, lambda o: o.model_copy(update={"quantity": 2}))
 
-    _place(store, printify)
+def test_the_order_prints_as_many_shirts_as_the_buyer_paid_for(order: Finishing) -> None:
+    order.change(quantity=2)
 
-    [spec] = printify.orders.created
+    order.place()
+
+    [spec] = order.orders.created
     assert [item.quantity for item in spec.line_items] == [2]
 
 
-def test_an_order_on_hold_is_never_created_again(store: OrderStore, printify: Printify) -> None:
-    finishing_order(store, RECEIPT, key_design())
-    _place(store, printify)
-
-    with pytest.raises(transitions.TransitionRefusedError):
-        _place(store, printify)
-
-    assert len(printify.orders.created) == 1
-
-
-def test_a_create_that_timed_out_after_landing_is_found_by_external_id(
-    store: OrderStore, printify: Printify
-) -> None:
+def test_a_create_that_timed_out_after_landing_is_found_by_external_id(order: Finishing) -> None:
     """technical design, *Idempotency*: a create that times out is resolved by looking the
     order up by ``external_id`` before retrying."""
-    finishing_order(store, RECEIPT, key_design())
-    printify.orders.create_times_out = "landed"
+    order.orders.create_times_out = "landed"
 
-    order = _place(store, printify)
+    assert order.place().status == "on_hold_in_printify"
 
-    assert order.status == "on_hold_in_printify"
-    assert store.require(order.receipt).printify_order_id == "fake-order-1"
-    assert len(printify.orders.created) == 1
+    assert order.printify_order_id == PLACED
+    assert len(order.orders.created) == 1
 
 
 def test_a_create_that_timed_out_before_landing_is_looked_up_then_made_on_the_next_run(
-    store: OrderStore, printify: Printify
+    order: Finishing,
 ) -> None:
-    finishing_order(store, RECEIPT, key_design())
-    printify.orders.create_times_out = "lost"
+    order.orders.create_times_out = "lost"
 
-    waiting = _place(store, printify)
-    soon = place_printify_order(store.workspace, RECEIPT, printify.fulfilment, at=AT + MINUTE)
-    order = place_printify_order(store.workspace, RECEIPT, printify.fulfilment, at=AT + GRACE)
-
-    assert waiting.status == "finishing"
-    assert waiting.printify_create_started == AT
+    waiting = order.place()
     # A slow create can still land: it is only looked for until the grace period ends.
+    soon = order.place(after=timedelta(minutes=1))
+    placed = order.place(after=timedelta(minutes=10))
+
+    assert (waiting.status, waiting.printify_create_started) == ("finishing", AT)
     assert soon.status == "finishing"
-    warnings = [e.payload["title"] for e in store.events(RECEIPT) if e.kind == "warning"]
+    warnings = [warning["title"] for warning in order.payloads("warning")]
     assert warnings == ["Printify didn't answer the create; the app looks it up before retrying"]
-    assert order.status == "on_hold_in_printify"
-    assert store.require(order.receipt).printify_order_id == "fake-order-1"
-    assert len(printify.orders.created) == 1
+    assert (placed.status, order.printify_order_id) == ("on_hold_in_printify", PLACED)
+    assert len(order.orders.created) == 1
 
 
-def test_a_create_that_landed_before_a_crash_is_adopted_not_made_again(
-    store: OrderStore, printify: Printify
+def test_a_create_that_landed_before_a_crash_is_adopted_not_made_again(order: Finishing) -> None:
+    """The create was marked started first, so the next run looks before it creates."""
+    order.landed_unrecorded()
+
+    assert order.place().status == "on_hold_in_printify"
+
+    assert order.printify_order_id == PLACED
+    assert len(order.orders.created) == 1
+
+
+def test_the_first_order_printify_still_has_is_adopted_and_the_extra_one_named(
+    order: Finishing,
 ) -> None:
-    """The app stopped between Printify's answer and recording it: the create was marked
-    started first, so the next run looks before it creates."""
-    finishing_order(store, RECEIPT, key_design())
-    printify.orders.create_order(SHOP_ID, _spec())
-    store.update_custom(RECEIPT, lambda o: o.model_copy(update={"printify_create_started": AT}))
+    for _ in range(3):
+        order.landed_unrecorded()
+    order.orders.cancel_order(SHOP_ID, PLACED)
 
-    order = _place(store, printify)
+    order.place()
 
-    assert order.status == "on_hold_in_printify"
-    assert store.require(order.receipt).printify_order_id == "fake-order-1"
-    assert len(printify.orders.created) == 1
-
-
-def _spec() -> OrderSpec:
-    address = ShippingAddress(
-        first_name="T", last_name="B", country="US", address1="1", city="c", zip="z"
-    )
-    item = OrderLineItemSpec(706, 29, IVORY_M, {"front": "https://images.printify.test/x.png"})
-    return OrderSpec(external_id=str(RECEIPT), line_items=(item,), address_to=address)
+    assert (order.printify_order_id, len(order.orders.created)) == ("fake-order-2", 3)
+    assert [warning["orders"] for warning in order.payloads("warning")] == [["28877318.3"]]
 
 
 def test_the_order_names_the_garment_profile_s_provider_not_the_shop_s_preferred(
-    workspace: Workspace, store: OrderStore
+    order: Finishing,
 ) -> None:
     """design.md, *Fulfilment*: Printify Choice may reroute an order, so it names the garment
     profile's provider; the shop's preferred provider is only a default for new listings."""
-    edit_garment_profile(workspace.root, GARMENT_PROFILE, print_provider="SwiftPOD")
-    catalog = a_catalog()
-    catalog_providers = [
-        PrintProvider(id=29, title="Monster Digital"),
-        PrintProvider(id=39, title="SwiftPOD"),
-    ]
-    printify = Printify(
-        FakeCatalogClient(
-            catalog.blueprints(),
-            {706: catalog_providers},
-            {(706, 29): variants(), (706, 39): variants()},
-        )
+    edit_garment_profile(order.workspace.root, GARMENT_PROFILE, print_provider="SwiftPOD")
+    providers = {29: "Monster Digital", 39: "SwiftPOD"}
+    catalog = FakeCatalogClient(
+        a_catalog().blueprints(),
+        {706: [PrintProvider(id=n, title=title) for n, title in providers.items()]},
+        {(706, n): variants() for n in providers},
     )
-    finishing_order(store, RECEIPT, key_design())
 
-    _place(store, printify)
+    replace(order, catalog=catalog).place()
 
-    [spec] = printify.orders.created
+    [spec] = order.orders.created
     assert spec.line_items[0].print_provider_id == 39
 
 
-class RefusingOrders(FakePrintifyOrderClient):
-    def create_order(self, shop_id: int, spec: OrderSpec) -> str:
-        raise PrintifyApiError(400, code=8201, reason="Validation failed")
+def test_a_refused_create_blocks_the_order_and_retry_tries_again(order: Finishing) -> None:
+    order.orders.refuses = 400
 
+    refused = order.place()
 
-def test_a_refused_create_blocks_the_order_and_retry_tries_again(
-    store: OrderStore, printify: Printify
-) -> None:
-    finishing_order(store, RECEIPT, key_design())
-    refusing = Printify()
-    refusing.fulfilment = PrintifyFulfilment(
-        uploads=refusing.uploads,
-        orders=RefusingOrders(),
-        catalog=a_catalog(),
-        receipts=refusing.etsy,
+    assert refused.status == "blocked"
+    assert refused.blocked_reason is not None
+    assert (refused.blocked_reason.cause, refused.blocked_reason.resume) == (
+        "printify",
+        "finishing",
     )
+    assert "Validation failed" in refused.blocked_reason.detail
+    assert refused.printify_create_started is None
 
-    order = _place(store, refusing)
-
-    assert order.status == "blocked"
-    assert order.blocked_reason is not None
-    assert (order.blocked_reason.cause, order.blocked_reason.resume) == ("printify", "finishing")
-    assert "Validation failed" in order.blocked_reason.detail
-    assert order.printify_create_started is None
-    transitions.retried(store, RECEIPT, at=AT)
-    assert _place(store, printify).status == "on_hold_in_printify"
+    order.orders.refuses = None
+    transitions.retried(order.store, RECEIPT, at=AT)
+    assert order.place().status == "on_hold_in_printify"
 
 
-def test_a_colour_the_provider_does_not_make_blocks_the_order(
-    store: OrderStore, printify: Printify
-) -> None:
-    finishing_order(store, RECEIPT, key_design())
-    store.update_custom(
-        RECEIPT,
-        lambda o: o.model_copy(update={"variant": o.variant.model_copy(update={"colour": "Pink"})}),
-    )
+def test_a_rate_limited_create_leaves_the_order_for_the_next_run(order: Finishing) -> None:
+    order.orders.refuses = 429
 
-    order = _place(store, printify)
+    with pytest.raises(PrintifyApiError):
+        order.place()
 
-    assert order.status == "blocked"
-    assert order.blocked_reason is not None
-    assert "Pink / M" in order.blocked_reason.detail
-    assert printify.orders.created == []
+    assert order.status == "finishing"
 
 
-def _cancel(store: OrderStore, printify: Printify) -> CustomPart:
-    return cancel_printify_order(store.workspace, RECEIPT, printify.fulfilment, at=AT)
+def test_a_colour_the_provider_does_not_make_blocks_the_order(order: Finishing) -> None:
+    order.change(variant=Variant(colour="Pink", size="M"))
+
+    refused = order.place()
+
+    assert refused.status == "blocked"
+    assert refused.blocked_reason is not None
+    assert "Pink / M" in refused.blocked_reason.detail
+    assert order.orders.created == []
 
 
-def test_a_cancellation_cancels_the_on_hold_printify_order(
-    store: OrderStore, printify: Printify
-) -> None:
+def test_a_cancellation_cancels_the_on_hold_printify_order(order: Finishing) -> None:
     """design.md, *Flow*: an on-hold Printify order is cancelled through the API."""
-    finishing_order(store, RECEIPT, key_design())
-    _place(store, printify)
-    transitions.cancelled(store, RECEIPT, at=AT + timedelta(hours=1))
+    order.place()
 
-    order = _cancel(store, printify)
+    assert order.cancel().printify_cancel_needed is False
 
-    assert printify.orders.cancelled == ["fake-order-1"]
-    assert order.printify_cancel_needed is False
-    notes = [e.payload.get("note") for e in store.events(RECEIPT) if e.kind == "app"]
+    assert order.orders.cancelled == [PLACED]
+    notes = [note.get("note") for note in order.payloads("app")]
     assert "Cancelled Printify order 28877318.1 too." in notes
 
 
 def test_a_cancellation_during_an_unresolved_create_cancels_what_the_lookup_finds(
-    store: OrderStore, printify: Printify
+    order: Finishing,
 ) -> None:
-    finishing_order(store, RECEIPT, key_design())
-    printify.orders.create_order(SHOP_ID, _spec())
-    store.update_custom(RECEIPT, lambda o: o.model_copy(update={"printify_create_started": AT}))
-    transitions.cancelled(store, RECEIPT, at=AT)
+    order.landed_unrecorded()
 
-    _cancel(store, printify)
+    order.cancel()
 
-    assert printify.orders.cancelled == ["fake-order-1"]
+    assert order.orders.cancelled == [PLACED]
 
 
-def test_a_cancellation_waits_while_printify_is_still_costing_the_order(
-    store: OrderStore, printify: Printify
-) -> None:
+def test_a_cancellation_waits_while_printify_is_still_costing_the_order(order: Finishing) -> None:
     """A real API order reads ``cost-calculation`` after ``pending`` (2026-12-03): not yet
     cancellable, and not yet made, so the next run cancels it."""
-    finishing_order(store, RECEIPT, key_design())
-    _place(store, printify)
-    live = printify.orders.get_order(SHOP_ID, "fake-order-1")
+    order.place()
+    live = order.orders.get_order(SHOP_ID, PLACED)
     assert live is not None
-    printify.orders.seed_order(SHOP_ID, live.model_copy(update={"status": "cost-calculation"}))
-    transitions.cancelled(store, RECEIPT, at=AT)
+    order.orders.seed_order(SHOP_ID, live.model_copy(update={"status": "cost-calculation"}))
 
-    order = _cancel(store, printify)
+    assert order.cancel().printify_cancel_needed is True
 
-    assert printify.orders.cancelled == []
-    assert order.printify_cancel_needed is True
-    assert [e for e in store.events(RECEIPT) if e.kind == "warning"] == []
+    assert order.orders.cancelled == []
+    assert order.payloads("warning") == []
 
 
 def test_an_order_printify_already_makes_is_flagged_to_the_seller_not_cancelled(
-    store: OrderStore, printify: Printify
+    order: Finishing,
 ) -> None:
     """The seller approved it in Printify before the hourly check saw it."""
-    finishing_order(store, RECEIPT, key_design())
-    _place(store, printify)
-    printify.orders.submit(SHOP_ID, "fake-order-1")
-    transitions.cancelled(store, RECEIPT, at=AT)
+    order.place()
+    order.orders.submit(SHOP_ID, PLACED)
 
-    order = _cancel(store, printify)
+    assert order.cancel().printify_cancel_needed is False
 
-    assert printify.orders.cancelled == []
-    assert order.printify_cancel_needed is False
-    [warning] = [e.payload for e in store.events(RECEIPT) if e.kind == "warning"]
+    assert order.orders.cancelled == []
+    [warning] = order.payloads("warning")
     assert warning["title"] == (
         "Printify order 28877318.1 is already in-production: cancel it in Printify yourself"
     )

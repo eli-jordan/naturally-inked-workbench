@@ -11,22 +11,19 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final, Protocol
+from typing import Final
 
-from etsy_listings.core.application.orders.design_runs import owner_lock, t3_project_of
-from etsy_listings.core.application.orders.t3_project import ORDER_GROUP_INSTRUCTIONS
+from etsy_listings.core.application.orders import turns
 from etsy_listings.core.application.receipts.receipt import Receipt, load, load_all
 from etsy_listings.core.application.receipts.vocabularies import VOCABULARIES, Answer, Vocabulary
-from etsy_listings.core.clients.t3 import ThreadRun, ThreadStart
+from etsy_listings.core.clients.t3 import ThreadRun
 from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.orders.model import MAX_READ_ATTEMPTS, ReadingVocabulary, ReplyTurn
 from etsy_listings.core.orders.runs import (
     ACTIVE,
-    AgentThread,
+    Owner,
     RunRecord,
     order_runs,
-    order_thread,
-    save_order_thread,
     save_run,
 )
 from etsy_listings.core.orders.store import OrderStore
@@ -41,15 +38,7 @@ NO_READING: Final = (
 )
 
 
-class Threads(Protocol):
-    """``T3Client``'s two calls the job makes."""
-
-    def start_thread(self, start: ThreadStart) -> ThreadRun: ...
-
-    def send(self, thread_id: str, message: str) -> ThreadRun: ...
-
-
-def send_readings(workspace: Workspace, threads: Threads, *, now: datetime) -> int:
+def send_readings(workspace: Workspace, threads: turns.Threads, *, now: datetime) -> int:
     """Sends each order's unread reply, one order at a time; answers how many went."""
     for order in OrderStore(workspace).all_custom():
         _adopt_classify_runs(workspace, order.receipt, now)
@@ -78,7 +67,7 @@ def _left_from_before(record: RunRecord) -> bool:
 @dataclass(frozen=True)
 class _Job:
     workspace: Workspace
-    threads: Threads
+    threads: turns.Threads
     now: datetime
 
     def tend(self, found: Receipt) -> bool:
@@ -101,9 +90,11 @@ class _Job:
     def _send(
         self, found: Receipt, vocabulary: Vocabulary, turn: ReplyTurn, messages: list[str]
     ) -> bool:
-        brief = ORDER_GROUP_INSTRUCTIONS + vocabulary.brief(self.workspace, found, messages)
+        owner = Owner(self.workspace, found.receipt)
+        title = None if found.custom else f"Order {found.receipt}"
+        brief = vocabulary.brief(self.workspace, found, messages)
         try:
-            run = _deliver(self.workspace, self.threads, found, brief, self.now)
+            run = turns.deliver(owner, self.threads, brief, at=self.now, title=title)
         except Exception as exc:
             logger.exception("order %s: sending the reply to T3 Code failed", found.receipt)
             run = ThreadRun("failed", error=str(exc) or type(exc).__name__)
@@ -135,44 +126,6 @@ def _change_turn(workspace: Workspace, receipt: int, message: str, **changes: ob
         store.save(store.require(receipt).with_turn(message, change))
 
 
-def _deliver(
-    workspace: Workspace, threads: Threads, found: Receipt, brief: str, now: datetime
-) -> ThreadRun:
-    """Into the order's one thread, started now when it has none: under the owner's lock the
-    design runs take too, so the two never start two threads for one order."""
-    with owner_lock(workspace, str(found.receipt)):
-        thread = order_thread(workspace, found.receipt)
-        if thread is not None:
-            return threads.send(thread.thread_id, brief)
-        return _start(workspace, threads, found, brief, now)
-
-
-def _start(
-    workspace: Workspace, threads: Threads, found: Receipt, brief: str, now: datetime
-) -> ThreadRun:
-    settings = workspace.capture_settings().custom_designs.design_runs
-    kind = "Custom order" if found.custom else "Order"
-    start = ThreadStart(
-        project=t3_project_of(workspace, settings),
-        brief=brief,
-        provider=settings.provider,
-        model=settings.model,
-        options=settings.options,
-        title=f"{kind} {found.receipt}",
-    )
-    run = threads.start_thread(start)
-    if run.thread_id is not None:
-        started = AgentThread(thread_id=run.thread_id, link=run.link, started_at=now)
-        with OrderStore(workspace).lock(found.receipt):
-            save_order_thread(workspace, found.receipt, started)
-    return run
-
-
-class AlreadyReadError(RefusedError):
-    def __init__(self) -> None:
-        super().__init__("that reply is already read")
-
-
 def not_this_vocabulary(choices: tuple[str, ...], value: str) -> RefusedError:
     return RefusedError(
         f"{value!r} isn't a reading of this message: use one of {', '.join(choices)}"
@@ -195,7 +148,7 @@ def record_reading(  # noqa: PLR0913 -- the reply, its reading and when
         if value not in vocabulary.values:
             raise not_this_vocabulary(vocabulary.values, value)
         if vocabulary.is_read(found.conversation, message):
-            raise AlreadyReadError
+            raise RefusedError("that reply is already read")
         answer = Answer(_covered(vocabulary, found, message), value, note, at)
         vocabulary.apply(workspace, receipt, answer)
         _change_turn(workspace, receipt, message, read_error=None)

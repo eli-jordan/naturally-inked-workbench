@@ -28,8 +28,8 @@ from etsy_listings.core.orders.ship_by import ship_by_shown, waits_to_ship
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.order_page import OrderPeople, printify_page
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import from_object
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
@@ -122,8 +122,7 @@ class OrderList(BaseModel):
 
 
 @router.get("")
-def list_orders(request: Request) -> OrderList:
-    workspace = app_state.workspace(request)
+def list_orders(request: Request, workspace: Shop) -> OrderList:
     synced = sync_state(workspace)
     rows = [
         _row(workspace, shown, synced.listing_images)
@@ -141,19 +140,11 @@ def list_orders(request: Request) -> OrderList:
     )
 
 
-@router.post(
-    "/sync",
-    responses=refusals(
-        {
-            502: "Reading orders from Etsy failed; the server log says why",
-            503: "This server doesn't read orders",
-        }
-    ),
-)
-def sync_orders(request: Request) -> OrderList:
+@router.post("/sync")
+def sync_orders(request: Request, workspace: Shop, services: App) -> OrderList:
     """**Sync orders**: take in new custom orders, shipments, deliveries and reviews now,
     after any hourly run already going, then list the orders."""
-    scheduler = app_state.services(request).scheduler
+    scheduler = services.scheduler
     jobs = [job for job in (RECEIPTS_JOB, FOLLOW_UPS_JOB) if job in scheduler.job_names]
     if not jobs:
         raise HTTPException(status_code=503, detail="This server doesn't sync orders.")
@@ -162,7 +153,7 @@ def sync_orders(request: Request) -> OrderList:
         raise HTTPException(
             status_code=502, detail="The sync with Etsy didn't finish; the server log says why."
         )
-    return list_orders(request)
+    return list_orders(request, workspace)
 
 
 def _row(workspace: Workspace, shown: ReceiptShown, images: dict[int, str]) -> OrderRow:

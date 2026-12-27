@@ -5,27 +5,22 @@ import {
   useRef,
   useState,
   type MouseEvent,
-  type PointerEvent,
   type ReactNode,
 } from "react";
-import { stageBlocked, type PlanDTO, type RenderSnapshot } from "../../types";
+import { stageBlocked, type ListingRunView, type PlanDTO, type RenderSnapshot } from "../../types";
 import { Callouts, type Relink } from "../deploy/Callouts";
 import { ComparisonView } from "../deploy/ComparisonView";
 import { buildComparison, type Comparison, type DriftedField } from "../deploy/comparison";
 import { scrollToDriftRow } from "../deploy/driftRowAnchor";
 import { PriceTable } from "../deploy/PriceTable";
 import { StepStrip } from "../deploy/StepStrip";
-import type { DrawerBounds } from "./drawerSheet";
 import { GROUP_LABELS } from "./batchDeployView";
-import type { BatchListingState } from "./batchDeployState";
-import { useDrawerSwipe } from "./useDrawerSwipe";
+import { useDrawerHeight } from "./useDrawerHeight";
 import { useIsPhone } from "../../phone/usePhone";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useModal } from "../../hooks/useModal";
 
 export type BatchDrawerMode = "review" | "applying" | "applied";
-
-const NO_PREVIEWS: ReadonlySet<string> = new Set();
 
 function dialogIsOpen(dialog: HTMLDialogElement): boolean {
   return dialog.open || dialog.hasAttribute("open");
@@ -43,41 +38,12 @@ function openNativeDialog(dialog: HTMLDialogElement) {
   else dialog.setAttribute("open", "");
 }
 
-const FALLBACK_COLLAPSED_GAP = 32;
-const FALLBACK_EXPANDED_GAP = 16;
-const MINIMUM_HEIGHT_RATIO = 0.3;
-
-function cssPixels(element: HTMLElement, property: string, fallback: number): number {
-  const value = Number.parseFloat(getComputedStyle(element).getPropertyValue(property));
-  return Number.isFinite(value) ? value : fallback;
-}
-
-function drawerBounds(panel: HTMLElement): DrawerBounds {
-  const viewportHeight = window.innerHeight;
-  const collapsedGap = cssPixels(panel, "--space-8", FALLBACK_COLLAPSED_GAP);
-  const expandedGap = cssPixels(panel, "--space-4", FALLBACK_EXPANDED_GAP);
-  const collapsed = Math.min(viewportHeight * 0.74, viewportHeight - collapsedGap);
-  return {
-    minimum: Math.min(viewportHeight * MINIMUM_HEIGHT_RATIO, collapsed),
-    collapsed,
-    expanded: Math.min(viewportHeight * 0.92, viewportHeight - expandedGap),
-  };
-}
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(Math.max(value, minimum), maximum);
-}
-
 function drawerSummary(
-  listing: BatchListingState | null,
+  listing: ListingRunView | null,
   comparison: ReturnType<typeof buildComparison> | null,
 ): string {
-  if (listing?.planFailure !== null && listing?.planFailure !== undefined) {
-    return listing.planFailure;
-  }
-  if (listing?.failureMessage !== null && listing?.failureMessage !== undefined) {
-    return listing.failureMessage;
-  }
+  const failure = listing?.plan_failure ?? listing?.failure_message ?? null;
+  if (failure !== null) return failure;
   const blockedStage = listing?.plan?.stage_plans.find((stage) => stageBlocked(stage) !== null);
   const blocked = blockedStage === undefined ? null : stageBlocked(blockedStage);
   return blocked ?? (comparison?.impacts.join(" · ") || "No changes planned");
@@ -97,8 +63,8 @@ export interface ListingRemedies {
   onRelink?: (choice: Relink) => void;
 }
 
-function appliedCleanly(listing: BatchListingState): boolean {
-  return listing.failureMessage === null && listing.planFailure === null && !listing.stale;
+function appliedCleanly(listing: ListingRunView): boolean {
+  return listing.failure_message === null && listing.plan_failure === null && !listing.stale;
 }
 
 function DrawerPlan({
@@ -108,18 +74,14 @@ function DrawerPlan({
   comparison,
   mode,
   renderSnapshot,
-  collapsed,
-  imageUrlForRef,
   remedies,
 }: {
   name: string;
-  listing: BatchListingState | null;
+  listing: ListingRunView | null;
   plan: PlanDTO;
   comparison: Comparison;
   mode: BatchDrawerMode;
   renderSnapshot: RenderSnapshot | null;
-  collapsed: boolean;
-  imageUrlForRef: ((ref: string) => string | null) | undefined;
   remedies: ListingRemedies;
 }) {
   const [openDrift, setOpenDrift] = useState<string | null>(null);
@@ -138,19 +100,17 @@ function DrawerPlan({
       />
       <StepStrip
         plan={plan}
-        stageRuntime={listing?.stageRuntime ?? {}}
+        stageRuntime={listing?.stage_runtime ?? {}}
         heading={STEP_HEADINGS[mode]}
       />
       <ComparisonView
         comparison={comparison}
         listing={{ name }}
         renderSnapshot={renderSnapshot}
-        previewsWaiting={listing?.previewsWaiting ?? NO_PREVIEWS}
-        collapsed={collapsed}
+        previewsWaiting={new Set(listing?.previews_waiting)}
         etsyListingId={plan.etsy_listing_id}
         openDrift={openDrift}
         onOpenDriftChange={setOpenDrift}
-        {...(imageUrlForRef === undefined ? {} : { imageUrlForRef })}
       />
       <PriceTable rows={comparison.priceRows} />
     </>
@@ -159,25 +119,21 @@ function DrawerPlan({
 
 export function BatchListingDrawer({
   open,
-  name: shownName = null,
+  name: shownName,
   listing,
   mode = "review",
   renderSnapshot = null,
-  collapsed = false,
-  imageUrlForRef,
   pending = null,
   footer = null,
   onClose,
   ...remedies
 }: {
   open: boolean;
-  /** The listing's name, before its run says anything about it. */
-  name?: string | null;
-  listing: BatchListingState | null;
+  /** Null while the drawer is closed. */
+  name: string | null;
+  listing: ListingRunView | null;
   mode?: BatchDrawerMode;
   renderSnapshot?: RenderSnapshot | null;
-  collapsed?: boolean;
-  imageUrlForRef?: (ref: string) => string | null;
   /** Shown in place of a plan not made yet. */
   pending?: ReactNode;
   /** Under the body: a listing deploy's apply actions. */
@@ -189,14 +145,13 @@ export function BatchListingDrawer({
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
-  const suppressHandleClickRef = useRef(false);
   const [entered, setEntered] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [drawerHeight, setDrawerHeight] = useState<number | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const name = shownName ?? listing?.listing ?? "Listing";
-  const plan = listing?.plan ?? listing?.reviewedPlan ?? null;
+  const { height, expanded, dragging, handle } = useDrawerHeight(panelRef, {
+    open,
+    onDismiss: onClose,
+  });
+  const name = shownName ?? "Listing";
+  const plan = listing?.plan ?? listing?.reviewed_plan ?? null;
   const titleId = `batch-drawer-title-${name.replace(/[^a-z0-9]+/gi, "-")}`;
   const comparison = useMemo(() => (plan === null ? null : buildComparison(plan)), [plan]);
   const category = GROUP_LABELS[listing?.group ?? "attention"];
@@ -205,15 +160,6 @@ export function BatchListingDrawer({
   const resetSideways = useEffectEvent((dialog: HTMLDialogElement) => {
     if (isPhone) dialog.scrollLeft = 0;
   });
-  useDrawerSwipe(panelRef, {
-    open,
-    bounds: drawerBounds,
-    onHeight: setDrawerHeight,
-    onDragging: setDragging,
-    onExpanded: setExpanded,
-    onDismiss: onClose,
-  });
-
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog === null) return;
@@ -251,61 +197,6 @@ export function BatchListingDrawer({
     if (event.target === event.currentTarget) onClose();
   }
 
-  function handleHandlePointerDown(event: PointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0) return;
-    // useDrawerSwipe owns a finger's drag on a phone.
-    if (isPhone && event.pointerType === "touch") return;
-    const panel = panelRef.current;
-    if (panel === null) return;
-    const bounds = drawerBounds(panel);
-    const measuredHeight = panel.getBoundingClientRect().height;
-    dragRef.current = {
-      startY: event.clientY,
-      startHeight: clamp(
-        measuredHeight || drawerHeight || (expanded ? bounds.expanded : bounds.collapsed),
-        bounds.minimum,
-        bounds.expanded,
-      ),
-    };
-    suppressHandleClickRef.current = false;
-    setDragging(true);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  }
-
-  function handleHandlePointerMove(event: PointerEvent<HTMLButtonElement>) {
-    const drag = dragRef.current;
-    const panel = panelRef.current;
-    if (drag === null || panel === null) return;
-    const bounds = drawerBounds(panel);
-    const height = clamp(
-      drag.startHeight - (event.clientY - drag.startY),
-      bounds.minimum,
-      bounds.expanded,
-    );
-    setDrawerHeight(height);
-    setExpanded(height > (bounds.collapsed + bounds.expanded) / 2);
-    if (Math.abs(event.clientY - drag.startY) >= 4) suppressHandleClickRef.current = true;
-  }
-
-  function handleHandlePointerEnd(event: PointerEvent<HTMLButtonElement>) {
-    dragRef.current = null;
-    setDragging(false);
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
-  }
-
-  function handleHandleClick() {
-    if (suppressHandleClickRef.current) {
-      suppressHandleClickRef.current = false;
-      return;
-    }
-    const panel = panelRef.current;
-    if (panel === null) return;
-    const nextExpanded = !expanded;
-    setExpanded(nextExpanded);
-    const bounds = drawerBounds(panel);
-    setDrawerHeight(nextExpanded ? bounds.expanded : bounds.collapsed);
-  }
-
   return (
     <dialog
       ref={dialogRef}
@@ -322,10 +213,10 @@ export function BatchListingDrawer({
       <div
         ref={panelRef}
         className={`batch-drawer-panel absolute right-0 bottom-0 left-[var(--shell-sidebar-width)] flex flex-col [border-top:1px_solid_var(--color-divider)] rounded-t-md bg-bg [box-shadow:var(--shadow-lg)] [@media(max-width:1000px)]:left-0 phone:rounded-t-[18px] motion-reduce:[transition:none] motion-reduce:[&_.spinner]:[animation:none] ${expanded ? "batch-drawer-panel--expanded h-[min(92vh,calc(100vh-var(--space-4)))]" : "h-[min(74vh,calc(100vh-var(--space-8)))]"} ${entered ? "[transform:translateY(0)]" : ""} ${dragging ? "[transition:none]" : ""}`}
-        style={drawerHeight === null ? undefined : { height: `${drawerHeight}px` }}
+        style={height === null ? undefined : { height: `${height}px` }}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="batch-drawer__head flex items-start justify-between gap-3 px-6 pt-6 pb-3 [border-bottom:1px_solid_var(--color-divider)] [&_h2]:[margin:var(--space-1)_0] [&_h2]:text-lg [&_h2]:[overflow-wrap:anywhere] [&_p]:m-0 [&_p]:text-md [&_p]:text-ink-soft phone:px-3 phone:pt-[26px] phone:[&_.btn]:min-h-[40px] phone:[&>div]:min-w-0 phone:[&>div]:[overflow-wrap:anywhere]">
+        <header className="batch-drawer__head flex items-start justify-between gap-3 px-6 pt-6 pb-3 [border-bottom:1px_solid_var(--color-divider)] [&_h2]:[margin:var(--space-1)_0] [&_h2]:text-lg [&_h2]:[overflow-wrap:anywhere] [&_p]:m-0 [&_p]:text-md [&_p]:text-ink-soft phone:px-3 phone:pt-[26px] phone:[&>div]:min-w-0 phone:[&>div]:[overflow-wrap:anywhere]">
           <div>
             <span className="eyebrow">{category}</span>
             <h2 id={titleId}>{name}</h2>
@@ -341,11 +232,7 @@ export function BatchListingDrawer({
           aria-label={expanded ? "Collapse drawer" : "Expand drawer"}
           aria-expanded={expanded}
           aria-controls={`${titleId}-panel`}
-          onClick={handleHandleClick}
-          onPointerDown={handleHandlePointerDown}
-          onPointerMove={handleHandlePointerMove}
-          onPointerUp={handleHandlePointerEnd}
-          onPointerCancel={handleHandlePointerEnd}
+          {...handle}
         >
           <span
             className="block w-8 h-1 rounded-pill bg-neutral-400 [transition:background-color_0.12s_ease] group-hover/handle:bg-text group-focus-visible/handle:bg-text phone:w-[40px] phone:h-[5px] phone:bg-ink-22"
@@ -366,8 +253,6 @@ export function BatchListingDrawer({
               comparison={comparison}
               mode={mode}
               renderSnapshot={renderSnapshot}
-              collapsed={collapsed}
-              imageUrlForRef={imageUrlForRef}
               remedies={remedies}
             />
           )}

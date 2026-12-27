@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { ListingSave } from "../../../hooks/listingAutosave";
 import { client, dataOf } from "../../../api/client";
+import { keepWhile, queryClient, useData } from "../../../shell/query";
 import type { ListingDetail, ListingProposal } from "../../../types";
 import { representative } from "../artwork";
 import { useProposalReview } from "./useProposalReview";
@@ -38,42 +39,24 @@ export interface AiSeoMode {
 /** How often the editor looks again while batch work or a deploy owns the listing. */
 export const READINESS_POLL_MS = 3000;
 
-interface RemoteReadiness {
-  ready: boolean;
-  reason: string | null;
-  /** Whether the run has an image to look at: on a custom listing, a sample proof or the
-   * style reference, which only the server can see. */
-  hasDesign: boolean;
-  batchPending: boolean;
-  deploying: boolean;
-}
-
-const NOT_READY: RemoteReadiness = {
+/** `has_design`: whether the run has an image to look at, which on a custom listing is a sample
+ * proof or the style reference, and only the server can see. */
+const NOT_READY = {
   ready: false,
   reason: null,
-  hasDesign: false,
-  batchPending: false,
+  has_design: false,
+  batch_pending: false,
   deploying: false,
 };
 
-interface DesignRequirement {
-  label: string;
-  ready: boolean;
-  /** Only the server can tell, so the readiness check runs without it. */
-  fromServer: boolean;
-}
+const readinessKey = (name: string) => ["ai-readiness", name];
 
 /** AI Mode's design requirement. A custom listing has no design file: its run looks at the
  * newest sample proof or the style reference, which the server finds. */
-function designRequirement(detail: ListingDetail, serverHasDesign: boolean): DesignRequirement {
-  if (detail.kind === "custom") {
-    return { label: "A sample or style reference", ready: serverHasDesign, fromServer: true };
-  }
-  return {
-    label: "Design selected",
-    ready: representative(detail.design) !== null,
-    fromServer: false,
-  };
+function designRequirement(detail: ListingDetail, serverHasDesign: boolean) {
+  return detail.kind === "custom"
+    ? { label: "A sample or style reference", ready: serverHasDesign }
+    : { label: "Design selected", ready: representative(detail.design) !== null };
 }
 
 export function useAiSeoMode(
@@ -83,12 +66,6 @@ export function useAiSeoMode(
   save?: ListingSave,
   onAdopt?: (patch: Record<string, unknown>) => void,
 ): AiSeoMode {
-  // Only what the endpoint answered. The prerequisites below come straight
-  // from `detail`, so an edit the server has not seen yet disables the
-  // control at once.
-  const [remote, setRemote] = useState<RemoteReadiness>(NOT_READY);
-  const { batchPending, deploying } = remote;
-  const [poll, setPoll] = useState(0);
   const review = useProposalReview(detail, onUpdate, onFlush, save);
   const latestDetail = useRef(detail);
   const latestOnAdopt = useRef(onAdopt);
@@ -104,38 +81,34 @@ export function useAiSeoMode(
   const run = useAiRun(detail, save, { onBrief, onProposal: review.onProposal });
   const market = useMarketPanel(detail.name, run);
 
-  const design = designRequirement(detail, remote.hasDesign);
-  const hasDesign = design.ready;
-  const hasBrief = detail.brief.trim() !== "";
   const name = detail.name;
   // Checked before any network call. An empty brief is not one: the button
   // drafts it. A listing with no name or no design cannot have had a run.
-  const prerequisitesMet = name !== "" && (design.fromServer || hasDesign);
+  const prerequisitesMet =
+    name !== "" && (detail.kind === "custom" || representative(detail.design) !== null);
   const saved = save === undefined || save.kind === "saved";
   const canCheck = prerequisitesMet && saved;
 
-  useEffect(() => {
-    if (!canCheck) return;
-    let current = true;
-    dataOf(client.GET("/api/listings/{name}/ai-seo/readiness", { params: { path: { name } } }))
-      .then((response) => {
-        if (current) {
-          setRemote({
-            ready: response.ready,
-            reason: response.reason ?? null,
-            hasDesign: response.has_design,
-            batchPending: response.batch_pending,
-            deploying: response.deploying,
-          });
-        }
-      })
-      .catch(() => {
-        if (current) setRemote({ ...NOT_READY, reason: "Could not check AI setup." });
-      });
-    return () => {
-      current = false;
-    };
-  }, [canCheck, name, detail.modified_at, save, poll]);
+  // Only what the endpoint answered. The prerequisites come straight from `detail`, so an edit
+  // the server has not seen yet disables the control at once.
+  const { data: remote = NOT_READY } = useData({
+    queryKey: [...readinessKey(name), detail.modified_at, save],
+    queryFn: () =>
+      dataOf(
+        client.GET("/api/listings/{name}/ai-seo/readiness", { params: { path: { name } } }),
+      ).catch(() => ({ ...NOT_READY, reason: "Could not check AI setup." })),
+    enabled: canCheck,
+    placeholderData: keepWhile(readinessKey(name)),
+    gcTime: 0,
+  });
+  const recheck = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: readinessKey(name) }),
+    [name],
+  );
+  const { batch_pending: batchPending, deploying } = remote;
+  const design = designRequirement(detail, remote.has_design);
+  const hasDesign = design.ready;
+  const hasBrief = detail.brief.trim() !== "";
 
   const follow = run.follow;
   const refreshProposal = review.refresh;
@@ -143,11 +116,11 @@ export function useAiSeoMode(
     if (!batchPending && !deploying) return;
     const timer = setInterval(() => {
       if (batchPending) follow();
-      setPoll((n) => n + 1);
+      recheck();
       refreshProposal();
     }, READINESS_POLL_MS);
     return () => clearInterval(timer);
-  }, [batchPending, deploying, follow, refreshProposal]);
+  }, [batchPending, deploying, follow, recheck, refreshProposal]);
 
   const ready = canCheck && remote.ready;
   const reason = canCheck && !ready ? (remote.reason ?? "Checking AI setup...") : null;
@@ -157,7 +130,6 @@ export function useAiSeoMode(
     { label: "SEO prompt and AI provider ready", ready },
   ];
 
-  const recheck = useCallback(() => setPoll((n) => n + 1), []);
   const startRun = run.start;
   const generate = useCallback(
     () => startRun({ draftBrief: latestDetail.current.brief.trim() === "" }),

@@ -21,7 +21,8 @@ from etsy_listings.core.ai.proposals import ProposalStore
 from etsy_listings.core.application.ai.coordinator import AiCoordinator
 from etsy_listings.core.application.ai.readiness import ProviderFactory
 from etsy_listings.core.application.ai.t3_provider import t3_providers
-from etsy_listings.core.application.backup_coordinator import BackupCoordinator, BackupEnvironment
+from etsy_listings.core.application.backup_coordinator import BackupCoordinator
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.common_media import SharedNameTakenError
 from etsy_listings.core.application.dependencies import (
     DEFAULT_CLIENTS,
@@ -37,6 +38,10 @@ from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.application.preparation.coordinator import Preparations
 from etsy_listings.core.application.preparation.dependencies import PreparationRuntime
 from etsy_listings.core.application.push_jobs import push_jobs
+from etsy_listings.core.application.refusals import (
+    DocumentRevisionConflictError,
+    InvalidDocumentEditError,
+)
 from etsy_listings.core.application.scene_warming import SceneWarmer, warm_scene
 from etsy_listings.core.application.scheduler import Scheduler, TimedJob
 from etsy_listings.core.application.simulator.pin_week import RecordingT3, seed_pin_week
@@ -80,11 +85,17 @@ from etsy_listings.server.api.pinterest_review import router as pinterest_review
 from etsy_listings.server.api.pinterest_weeks import router as pinterest_weeks_router
 from etsy_listings.server.api.preparation import router as preparation_router
 from etsy_listings.server.api.push import router as push_router
-from etsy_listings.server.api.refusal_status import REFUSAL_STATUS, NameTaken, StagingRefusal
+from etsy_listings.server.api.refusal_status import (
+    REFUSAL_STATUS,
+    NameTaken,
+    SaveRefusal,
+    StagingRefusal,
+    refusal_status,
+)
 from etsy_listings.server.api.request_timing import EVENT_STREAM, RequestTiming, UnclaimedRequests
 from etsy_listings.server.api.runs import router as runs_router
 from etsy_listings.server.api.samples import router as samples_router
-from etsy_listings.server.api.scene_responses import warm_rendered_webp
+from etsy_listings.server.api.scene_responses import SCENE_PREVIEWS, warm_rendered_webp
 from etsy_listings.server.api.seo import router as seo_router
 from etsy_listings.server.api.shop import router as shop_router
 from etsy_listings.server.api.simulator import SimulatorMode, add_pages
@@ -115,8 +126,7 @@ def _warm_scene_with_webp(
     sample: SampleChoice | None,
 ) -> None:
     rendered = warm_scene(workspace, name, template, colour, sample)
-    if rendered is not None:
-        warm_rendered_webp(rendered, workspace.cache("scene-previews"))
+    warm_rendered_webp(rendered, workspace.cache(SCENE_PREVIEWS))
 
 
 class _Starts(Protocol):
@@ -328,6 +338,8 @@ API_ROUTERS = (
 def register_refusals(app: FastAPI) -> None:
     for category, status in REFUSAL_STATUS.items():
         app.add_exception_handler(category, _refusal_handler(status))
+    app.add_exception_handler(DocumentRevisionConflictError, _save_refusal)
+    app.add_exception_handler(InvalidDocumentEditError, _save_refusal)
     app.add_exception_handler(StagingRefusedError, _staging_refusal)
     app.add_exception_handler(SharedNameTakenError, _name_taken)
 
@@ -337,6 +349,12 @@ def _refusal_handler(status: int) -> Callable[[Request, Exception], Awaitable[Re
         return JSONResponse(status_code=status, content={"detail": str(exc)})
 
     return answer
+
+
+async def _save_refusal(_request: Request, exc: Exception) -> Response:
+    errors = exc.field_errors if isinstance(exc, InvalidDocumentEditError) else {}
+    refusal = SaveRefusal(detail=str(exc), field_errors=errors)
+    return JSONResponse(status_code=refusal_status(exc), content=refusal.model_dump())
 
 
 async def _staging_refusal(_request: Request, exc: Exception) -> Response:

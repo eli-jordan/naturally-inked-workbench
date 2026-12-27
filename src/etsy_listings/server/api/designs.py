@@ -13,8 +13,9 @@ from etsy_listings.core.application.calibration_designs import (
     uploaded_design,
 )
 from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api import app_state
-from etsy_listings.server.api.scene_responses import cached_png_response
+from etsy_listings.server.api.app_state import Shop
+from etsy_listings.server.api.pictures import Caching
+from etsy_listings.server.api.scene_responses import png_file_response
 from etsy_listings.server.api.schemas import DesignSummary
 
 router = APIRouter(prefix="/api/designs", tags=["designs"])
@@ -43,9 +44,8 @@ def resolve_design(workspace: Workspace, design: str) -> Path:
     return uploaded_design(workspace, design)
 
 
-@router.get("", response_model=list[DesignSummary])
-def list_designs(request: Request) -> list[DesignSummary]:
-    workspace = app_state.workspace(request)
+@router.get("")
+def list_designs(workspace: Shop) -> list[DesignSummary]:
     bundled = [
         DesignSummary(id=design_id, label=BUNDLED_LABELS[design_id], source="bundled")
         for design_id in BUNDLED_DESIGNS
@@ -57,15 +57,15 @@ def list_designs(request: Request) -> list[DesignSummary]:
     return bundled + uploads
 
 
-@router.post("", response_model=DesignSummary)
-async def upload_design(request: Request, file: UploadFile) -> DesignSummary:
+@router.post("")
+async def upload_design(workspace: Shop, file: UploadFile) -> DesignSummary:
     payload = await file.read()
-    design = save_uploaded_design(app_state.workspace(request), file.filename or "", payload)
+    design = save_uploaded_design(workspace, file.filename or "", payload)
     return DesignSummary(id=design, label=design, source="upload")
 
 
 @router.get("/{design}/image")
-def design_image(request: Request, design: str) -> Response:
+def design_image(request: Request, workspace: Shop, design: str) -> Response:
     """Original RGBA artwork for responsive local placement, without rendering."""
-    path = resolve_design(app_state.workspace(request), design)
-    return cached_png_response(path, if_none_match=request.headers.get("if-none-match"))
+    path = resolve_design(workspace, design)
+    return png_file_response(path, Caching(request.headers.get("if-none-match")))

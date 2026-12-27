@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.application.orders import buyer_replies
 from etsy_listings.core.application.orders.buyer_replies import (
@@ -27,10 +27,8 @@ from etsy_listings.core.orders.store import OrderStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 
-class SentReport(BaseModel):
+class SentReport(BaseModel, extra="forbid", frozen=True):
     """A message the extension saw the seller send."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     receipt: int
     message_id: str = Field(min_length=1)

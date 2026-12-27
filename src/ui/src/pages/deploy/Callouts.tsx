@@ -2,6 +2,7 @@ import { Alert } from "../../components/ui/Alert";
 import type { Comparison, DriftedField } from "./comparison";
 import { stageBlocked, stageWillRun, type PlanDTO } from "../../types";
 import { Chip } from "../../components/ui/Chip";
+import { Pill } from "../../components/ui/Pill";
 
 function DriftWarning({
   drifted,
@@ -137,9 +138,9 @@ export function Callouts({
           <h2>Apply will change what buyers see</h2>
           <div className="flex flex-wrap gap-[6px]">
             {comparison.impacts.map((tag) => (
-              <span key={tag} className="tag tag-accent">
+              <Pill key={tag} tone="accent">
                 {tag}
-              </span>
+              </Pill>
             ))}
           </div>
         </div>

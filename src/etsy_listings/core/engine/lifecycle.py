@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 
 from etsy_listings.core.config.custom_listing import ListingKind
 from etsy_listings.core.config.listing import Listing
+from etsy_listings.core.config.listing_validation import MISSING_LISTING_YAML, check_lifecycle_verb
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.stage import AnyStage
@@ -17,7 +18,6 @@ from etsy_listings.core.engine.stages import pipeline_for
 from etsy_listings.core.engine.stages.etsy_draft import EtsyDraftStage
 from etsy_listings.core.engine.stages.etsy_media import EtsyMediaStage
 from etsy_listings.core.engine.stages.etsy_target import etsy_listing_id
-from etsy_listings.core.engine.stages.gates import check_lifecycle_verb, check_listing_yaml_present
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY, PrintifyProductStage
 from etsy_listings.core.engine.stages.render import RenderStage
 from etsy_listings.core.engine.stages.retract import RetractStage
@@ -123,9 +123,8 @@ def walk(
     if unprovable is not None:
         return LifecycleWalk(stages=pipeline, published=False, blocked=unprovable)
     proven = publication == "live"
-    verb_block = check_lifecycle_verb(config.lifecycle, published=proven)
-    if verb_block is not None:
-        return LifecycleWalk(stages=pipeline, published=proven, blocked=verb_block.message)
+    for issue in check_lifecycle_verb(config.lifecycle, published=proven):
+        return LifecycleWalk(stages=pipeline, published=proven, blocked=issue.message)
     if config.lifecycle == "deleted":
         retract = RetractStage(delete_on_etsy=config.kind == "custom")
         return LifecycleWalk(stages=[retract], published=proven)
@@ -170,11 +169,8 @@ def _without_yaml(
         return None
     if not ctx.workspace.lock_file(listing).is_file():
         ctx.workspace.load_listing(listing)
-    yaml_block = check_listing_yaml_present(present=False)
-    if yaml_block is None:
-        return None
     pipeline = pipeline_for(deployed_kind(lock) or "stock", stages)
-    return LifecycleWalk(stages=pipeline, published=False, blocked=yaml_block.message)
+    return LifecycleWalk(stages=pipeline, published=False, blocked=MISSING_LISTING_YAML)
 
 
 def after_apply(ctx: RunContext, listing: str, planned: PlannedRun) -> None:
