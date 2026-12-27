@@ -356,7 +356,7 @@ record per receipt:
 `write_json_atomic` for the snapshot. Events append one JSON line under the
 same lock and are never rewritten; a reader tolerates a torn last line. The
 store's `load`, `require`, `all`, `save`, `update` and `upsert` act on the whole
-order; `load_custom`, `update_custom`, `create_custom`, `commit_custom` and the
+order; `load_custom`, `update_custom`, `create_custom` and the
 rest on the custom part, so no custom-order sweep reaches a regular order.
 
 ### Statuses

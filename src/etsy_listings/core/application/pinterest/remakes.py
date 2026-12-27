@@ -15,34 +15,27 @@ from typing import Final
 from pydantic import BaseModel
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
-from etsy_listings.core.application.pinterest.review import EDITABLE, PinRefusedError
+from etsy_listings.core.application.pinterest.review import PinRefusedError, editable
 from etsy_listings.core.application.pinterest.weeks import (
+    FAILED_TITLES,
     NO_SCENES,
-    SKILL,
     WEEK_LOCK,
-    PinMissingError,
     PinterestPushes,
     design_ref,
+    existing_pin,
     existing_week,
-    host_words,
     pin_path,
-    run_folder,
+    send_turn,
+    to_review,
+    turn_brief,
 )
 from etsy_listings.core.clients.t3 import T3Client
-from etsy_listings.core.pinterest.model import (
-    Pin,
-    PinWeek,
-    Remaking,
-    ScenePattern,
-    SceneSource,
-    moved,
-)
+from etsy_listings.core.pinterest.model import Pin, PinWeek, Remaking, ScenePattern, SceneSource
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 _PATTERN_WORDS: Final[dict[ScenePattern, str]] = {"model": "model shot", "flatlay": "flat lay"}
-_FAILED: Final = "A Pinterest remake needs you"
 _LATE: Final = "The new AI scene didn't arrive in time. The pin keeps its image."
 
 
@@ -79,7 +72,7 @@ def remake(
     store = PinterestStore(workspace)
     settings = read_pinterest(workspace).model
     with WEEK_LOCK:
-        pin = _remakeable(store.pin(pin_id), pin_id)
+        pin = _remakeable(existing_pin(store, pin_id))
         week = existing_week(store, pin.week_id)
         if week.thread_id is None:
             raise PinRefusedError("the week's agent thread hasn't started: wait for the build")
@@ -89,27 +82,19 @@ def remake(
         prompt = _prompt(pin, request)
         brief = _brief(workspace, week, pin, request.pattern, prompt)
         deadline = now + timedelta(minutes=settings.agent.timeout_minutes)
-        waiting = pin if pin.status == "pending" else moved(pin, "pending")
         remaking = Remaking(pattern=request.pattern, prompt=prompt, sent_at=now, deadline=deadline)
         # Recorded before the send, so a second remake meanwhile sees this one's scene held.
-        store.put_pin(waiting.model_copy(update={"remaking": remaking}))
-    sent = t3.send(week.thread_id, brief + host_words())
-    if sent.outcome != "started":
+        store.put_pin(to_review(pin).model_copy(update={"remaking": remaking}))
+    if (refusal := send_turn(t3, week.thread_id, brief, "remake")) is not None:
         with WEEK_LOCK:
             store.put_pin(pin)
-        raise PinRefusedError(f"T3 Code didn't take the remake: {sent.error or 'no answer'}")
-    found = store.pin(pin_id)
-    assert found is not None
-    return found
+        raise PinRefusedError(refusal)
+    return existing_pin(store, pin_id)
 
 
-def _remakeable(pin: Pin | None, pin_id: str) -> Pin:
-    if pin is None:
-        raise PinMissingError(pin_id)
-    if pin.status not in EDITABLE:
-        raise PinRefusedError(f"pin {pin_id} is {pin.status}: it can't change now")
-    if pin.remaking is not None:
-        raise PinRefusedError(f"pin {pin_id} is already being remade")
+def _remakeable(pin: Pin) -> Pin:
+    if editable(pin).remaking is not None:
+        raise PinRefusedError(f"pin {pin.id} is already being remade")
     return pin
 
 
@@ -123,7 +108,6 @@ def _brief(
     workspace: Workspace, week: PinWeek, pin: Pin, pattern: ScenePattern, prompt: str
 ) -> str:
     """Short, like the other turns' briefs: the skill's remake section says how."""
-    day = week.id.isoformat()
     design = design_ref(workspace, pin.listing_name, workspace.load_listing(pin.listing_name))
     reference = (
         f"Print (Kittl's reference image): {(workspace.root / design).as_posix()}\n"
@@ -132,11 +116,10 @@ def _brief(
     )
     asked = f"Prompt:\n{prompt}\n" if prompt else "Prompt: none given; write one.\n"
     new_board = " --new-board" if pin.new_board else ""
-    return (
-        f"Use the {SKILL} skill.\n"
-        "Turn: remake\n"
-        f"Week: {day}\n"
-        f"Run folder: {run_folder(workspace, week.id)}\n"
+    return turn_brief(
+        workspace,
+        "remake",
+        week.id,
         f"Pin: {pin.id}\n"
         f"Listing: {pin.listing_name}\n"
         f"Pattern: {pattern} (AI {_PATTERN_WORDS[pattern]})\n"
@@ -145,8 +128,8 @@ def _brief(
         f"End this turn with `etsy-listings pinterest pin replace {pin.id} --pattern {pattern} "
         '--image FILE --prompt "..." --title "..." --description "..." '
         f'--board "..."{new_board}` (keep the title, description and board unless the scene '
-        f"needs other words), or with `etsy-listings pinterest turn failed --week {day} "
-        f'--pin {pin.id} --reason "..."` if you can\'t.\n'
+        "needs other words)",
+        pin_id=pin.id,
     )
 
 
@@ -164,4 +147,4 @@ def end_overdue_remakes(workspace: Workspace, pushes: PinterestPushes, *, now: d
             if current is None or current.remaking != waiting.remaking:
                 continue
             store.put_pin(current.model_copy(update={"remaking": None}))
-        pushes.send(workspace, _FAILED, _LATE, now=now, path=pin_path(waiting.id))
+        pushes.send(workspace, FAILED_TITLES["remake"], _LATE, now=now, path=pin_path(waiting.id))

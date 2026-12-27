@@ -7091,11 +7091,6 @@ export interface components {
       /** Status */
       status: string;
     };
-    /** DesignPickRequest */
-    DesignPickRequest: {
-      /** Version */
-      version: string;
-    };
     /** DesignReclassifyRequest */
     DesignReclassifyRequest: {
       /**
@@ -7108,27 +7103,6 @@ export interface components {
        * @description The buyer message's id, as the timeline and `design context` name it.
        */
       message: string;
-    };
-    /**
-     * DesignRunFinishRequest
-     * @description ``etsy-listings design finish``: the turn's summary and what its job's end applies,
-     *     or ``asking``, the question it stops to ask the seller.
-     */
-    DesignRunFinishRequest: {
-      /** Asking */
-      asking?: string | null;
-      /**
-       * Photo Problem
-       * @description photo-check only: the sentence the photo request quotes.
-       */
-      photo_problem?: string | null;
-      /**
-       * Spend
-       * @description US dollars the run spent; the run's ledger when absent.
-       */
-      spend?: number | null;
-      /** Summary */
-      summary?: string | null;
     };
     /** DesignRunLogRequest */
     DesignRunLogRequest: {
@@ -11965,7 +11939,7 @@ export interface components {
     };
     /**
      * ProposalChoices
-     * @description The validated proposal the seller chooses from.
+     * @description The validated proposal the seller chooses from. The order of ``tags`` is their rank.
      */
     ProposalChoices: {
       /** Description Leads */
@@ -14621,6 +14595,27 @@ export interface components {
        */
       week_id: string;
     };
+    /**
+     * TurnEnd
+     * @description What ``etsy-listings design finish`` says: the turn's summary and what the job's end
+     *     applies, or the question it stops to ask.
+     */
+    TurnEnd: {
+      /** Asking */
+      asking?: string | null;
+      /**
+       * Photo Problem
+       * @description photo-check only: the sentence the photo request quotes.
+       */
+      photo_problem?: string | null;
+      /**
+       * Spend
+       * @description US dollars the run spent; the run's ledger when absent.
+       */
+      spend?: number | null;
+      /** Summary */
+      summary?: string | null;
+    };
     /** TurnFailedRequest */
     TurnFailedRequest: {
       /**
@@ -16370,7 +16365,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["DesignRunFinishRequest"];
+        "application/json": components["schemas"]["TurnEnd"];
       };
     };
     responses: {
@@ -16508,7 +16503,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["DesignPickRequest"];
+        "application/json": components["schemas"]["PickVersionRequest"];
       };
     };
     responses: {

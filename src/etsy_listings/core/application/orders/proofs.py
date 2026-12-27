@@ -126,10 +126,7 @@ def proof_mockup(workspace: Workspace, order: CustomPart) -> ProofMockup | None:
     """The order's own mockup, else its listing's ``proof_mockup``."""
     if order.mockup is not None:
         return ProofMockup(template=order.mockup.template, position=order.mockup.position)
-    try:
-        custom = workspace.load_listing(order.listing).custom
-    except (OSError, ValueError):
-        return None
+    custom = workspace.custom_if_readable(order.listing)
     return custom.proof_mockup if custom else None
 
 

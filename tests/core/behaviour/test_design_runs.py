@@ -44,15 +44,14 @@ from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
 from etsy_listings.core.orders import CustomPart, OrderStore, Variant, transitions
 from etsy_listings.core.orders.runs import (
     AgentThread,
+    Owner,
     RunJob,
     RunLogLine,
     RunState,
     load_run,
     order_runs,
-    order_thread,
     run_dir,
     save_run,
-    save_thread,
 )
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -242,7 +241,7 @@ def test_an_order_s_jobs_share_one_thread_the_first_starts(
 
     assert agent.sent == [("start", THREAD), ("send", THREAD)]
     assert agent.titles == [f"Custom order {RECEIPT}"]
-    thread = order_thread(workspace, RECEIPT)
+    thread = Owner(workspace, RECEIPT).thread()
     assert thread is not None
     assert (thread.thread_id, thread.link, thread.started_at) == (THREAD, LINK, NOW)
     assert [(r.thread_id, r.link) for r in order_runs(workspace, RECEIPT)] == [
@@ -458,7 +457,7 @@ def test_a_restart_watches_a_sent_run_again_rather_than_sending_it_twice(
     record = request_run(workspace, RECEIPT, job="photo-check", at=NOW)
     sent = {"state": "running", "started_at": NOW, "sent_at": NOW, "thread_id": THREAD}
     save_run(workspace, record.model_copy(update=sent))
-    save_thread(workspace, record.id, AgentThread(thread_id=THREAD))
+    Owner.of(workspace, record.id).save_thread(AgentThread(thread_id=THREAD))
     agent = DesignAgent(workspace, {"generate": _saves_a_version(workspace)})
     queue = started.queue(agent, idle_grace=3600)
 
@@ -486,27 +485,6 @@ def test_a_restart_sends_a_run_whose_turn_was_never_sent(
     [first, *_] = order_runs(workspace, RECEIPT)
     assert (first.id, first.state) == (record.id, "finished")
     assert _status(workspace) == "awaiting_review"
-
-
-def test_a_generate_run_that_saved_no_version_blocks_the_order(
-    workspace: Workspace, started: Started
-) -> None:
-    agent = DesignAgent(
-        workspace,
-        {
-            "photo-check": _photo_ok(workspace),
-            "generate": lambda _run: turn_finished({"summary": "Nothing saved."}),
-        },
-    )
-    queue = started.queue(agent)
-    request_run(workspace, RECEIPT, job="photo-check", at=NOW)
-
-    _run_until_idle(queue)
-
-    order = OrderStore(workspace).require_custom(RECEIPT)
-    assert order.status == "blocked"
-    assert order.blocked_reason is not None
-    assert order.blocked_reason.detail == "The design run ended without saving a version."
 
 
 def test_a_run_whose_watch_raises_ends_failed_instead_of_starting_again(
@@ -585,14 +563,19 @@ def test_finish_is_refused_for_an_ended_run_and_without_a_summary(
     del queue
 
 
-def test_a_photo_check_that_passed_the_photo_without_a_crop_blocks_the_order(
-    workspace: Workspace, started: Started
+@pytest.mark.parametrize(
+    ("job", "resume", "says"),
+    [
+        ("photo-check", "photo_check", "saved no crop"),
+        ("generate", "generating", "ended without saving a version"),
+    ],
+)
+def test_a_turn_that_finished_without_its_files_blocks_the_order(
+    workspace: Workspace, started: Started, job: RunJob, resume: str, says: str
 ) -> None:
-    """The generate run works from the crop, so a check that saved none can't hand on."""
-    agent = DesignAgent(
-        workspace, {"photo-check": lambda _run: turn_finished({"summary": "Looks fine."})}
-    )
-    queue = started.queue(agent)
+    """Left in its step, the order would get another paid run at every tick."""
+    answers = {**_jobs(workspace), job: lambda _run: turn_finished({"summary": "Done."})}
+    queue = started.queue(DesignAgent(workspace, answers))
     request_run(workspace, RECEIPT, job="photo-check", at=NOW)
 
     _run_until_idle(queue)
@@ -600,11 +583,8 @@ def test_a_photo_check_that_passed_the_photo_without_a_crop_blocks_the_order(
     order = OrderStore(workspace).require_custom(RECEIPT)
     assert order.status == "blocked"
     assert order.blocked_reason is not None
-    assert (order.blocked_reason.cause, order.blocked_reason.resume) == (
-        "run_failed",
-        "photo_check",
-    )
-    assert "saved no crop" in order.blocked_reason.detail
+    assert (order.blocked_reason.cause, order.blocked_reason.resume) == ("run_failed", resume)
+    assert says in order.blocked_reason.detail
 
 
 def test_a_photo_check_that_failed_the_photo_needs_no_crop(
@@ -850,7 +830,7 @@ def _agent_run(workspace: Workspace, job: RunJob, state: RunState) -> str:
         store = OrderStore(workspace)
         transitions.photo_checked(store, RECEIPT, problem=None, at=NOW)
         record = order_run(workspace, RECEIPT, job=job, notes="", at=NOW)
-        (run_dir(workspace, record) / "brief.txt").write_bytes(b"Use the skill.")
+        (run_dir(workspace, record.id) / "brief.txt").write_bytes(b"Use the skill.")
     save_run(workspace, record.model_copy(update={"state": state, "started_at": NOW}))
     return record.id
 

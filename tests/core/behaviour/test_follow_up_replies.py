@@ -13,18 +13,16 @@ from etsy_listings.core.application.follow_ups import actions
 from etsy_listings.core.application.orders.buyer_replies import Captured, CapturedMessage
 from etsy_listings.core.application.receipts import reports
 from etsy_listings.core.application.receipts.readings import (
-    AlreadyReadError,
     read_as_seller,
     record_reading,
     send_readings,
 )
-from etsy_listings.core.application.receipts.vocabularies import NoReplyError
 from etsy_listings.core.clients.t3 import ThreadRun, ThreadStart
 from etsy_listings.core.conversations import ConversationStore
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.follow_ups import FollowUp, Reply, SentOrSkipped, replies
 from etsy_listings.core.orders import CustomPart, OrderStore, Variant, transitions
-from etsy_listings.core.orders.runs import AgentThread, order_thread, save_thread
+from etsy_listings.core.orders.runs import AgentThread, Owner
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import FIXTURE_LISTING
@@ -159,7 +157,7 @@ def test_a_later_reply_goes_into_the_same_thread(workspace: Workspace, store: Fo
     [(thread_id, brief)] = threads.sent
     assert thread_id == "thread-1"
     assert f"design reading {RECEIPT} m2 " in brief
-    assert order_thread(workspace, RECEIPT) is not None
+    assert Owner(workspace, RECEIPT).thread() is not None
 
 
 def test_a_shipped_custom_orders_reply_goes_into_its_design_thread(
@@ -176,7 +174,7 @@ def test_a_shipped_custom_orders_reply_goes_into_its_design_thread(
     shipped = order.model_copy(update={"status": "shipped"})
     orders.save(whole.model_copy(update={"custom": shipped}))
     design = AgentThread(thread_id="design-7", started_at=NOW)
-    save_thread(workspace, f"{RECEIPT}-1", design)
+    Owner.of(workspace, f"{RECEIPT}-1").save_thread(design)
     _capture(workspace, [_message("m1", "Perfect", NOW)], at=NOW)
     threads = ScriptedThreads()
 
@@ -193,7 +191,7 @@ def test_the_sellers_reading_wins_over_the_agents(workspace: Workspace, store: F
 
     read_as_seller(workspace, RECEIPT, "follow_up", "happy", message=None, at=NOW)
 
-    with pytest.raises(AlreadyReadError):
+    with pytest.raises(RefusedError, match="already read"):
         record_reading(workspace, RECEIPT, message="m1", value="unclear", note="", at=NOW)
     assert send_readings(workspace, threads, now=NOW + timedelta(minutes=20)) == 0
     reply = _replies(workspace)[-1]
@@ -201,7 +199,7 @@ def test_the_sellers_reading_wins_over_the_agents(workspace: Workspace, store: F
 
 
 def test_reading_without_a_reply_is_refused(workspace: Workspace, store: FollowUps) -> None:
-    with pytest.raises(NoReplyError):
+    with pytest.raises(RefusedError, match="hasn't replied"):
         read_as_seller(workspace, RECEIPT, "follow_up", "happy", message=None, at=NOW)
 
 

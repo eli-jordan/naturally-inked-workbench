@@ -11,22 +11,23 @@ around it is `test_ai_orchestrator.py`'s.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from etsy_listings.core.ai import brief as brief_module
+from etsy_listings.core.ai.answers import decode
 from etsy_listings.core.ai.brief import (
     BRIEF_RESPONSE_SCHEMA,
     MAX_BRIEF_LENGTH,
     BriefRequest,
-    BriefValidationError,
     DesignBrief,
     build_brief_task,
     default_brief_prompt_text,
-    validate_brief,
 )
+from etsy_listings.core.ai.errors import OutputValidationError
 from etsy_listings.core.ai.prompt import CONTEXT_BEGIN, CONTEXT_END, SCHEMA_BEGIN, SCHEMA_END
 
 
@@ -108,6 +109,10 @@ def test_the_image_is_the_whole_input() -> None:
 # ---------------------------------------------------------------- validation
 
 
+def validate_brief(answer: object) -> DesignBrief:
+    return decode(DesignBrief, json.dumps(answer))
+
+
 def test_a_well_formed_response_becomes_a_design_brief() -> None:
     brief = validate_brief({"brief": 'Retro sunset mountains reading "TAKE A HIKE".'})
 
@@ -123,25 +128,31 @@ def test_surrounding_and_internal_whitespace_is_normalised_away() -> None:
     assert brief.brief == "Retro sunset mountains."
 
 
+def test_quotes_around_a_brief_stay_because_they_may_be_the_designs_own_words() -> None:
+    text = '"TAKE A HIKE" in an arc over "EST. 1987"'
+
+    assert validate_brief({"brief": text}).brief == text
+
+
 def test_a_non_object_response_is_refused() -> None:
-    with pytest.raises(BriefValidationError) as excinfo:
+    with pytest.raises(OutputValidationError) as excinfo:
         validate_brief(["brief"])
 
-    assert excinfo.value.reasons == ("response: expected a JSON object",)
+    assert excinfo.value.reasons == ("response: Input should be an object",)
 
 
 def test_a_missing_or_non_string_brief_is_refused() -> None:
-    with pytest.raises(BriefValidationError) as excinfo:
+    with pytest.raises(OutputValidationError) as excinfo:
         validate_brief({"brief": 12})
 
-    assert excinfo.value.reasons == ("brief: expected a string",)
+    assert excinfo.value.reasons == ("brief: Input should be a valid string",)
 
-    with pytest.raises(BriefValidationError):
+    with pytest.raises(OutputValidationError):
         validate_brief({})
 
 
 def test_an_empty_brief_is_refused_rather_than_written_to_the_listing() -> None:
-    with pytest.raises(BriefValidationError) as excinfo:
+    with pytest.raises(OutputValidationError) as excinfo:
         validate_brief({"brief": "   \n "})
 
     assert excinfo.value.reasons == ("brief: must not be empty",)
@@ -150,7 +161,7 @@ def test_an_empty_brief_is_refused_rather_than_written_to_the_listing() -> None:
 def test_an_over_long_brief_is_refused_rather_than_truncated() -> None:
     """A truncated brief reads as a complete one, and would be silently
     wrong about the design."""
-    with pytest.raises(BriefValidationError) as excinfo:
+    with pytest.raises(OutputValidationError) as excinfo:
         validate_brief({"brief": "x" * (MAX_BRIEF_LENGTH + 1)})
 
     assert "over the" in excinfo.value.reasons[0]

@@ -15,17 +15,19 @@ from datetime import date, datetime, time, timedelta
 from typing import Final
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
-from etsy_listings.core.application.pinterest.posting import settle_new_boards, turn_head
+from etsy_listings.core.application.pinterest.posting import settle_new_boards
 from etsy_listings.core.application.pinterest.weeks import (
+    FAILED_TITLES,
     WEEK_LOCK,
     FieldError,
     PinterestPushes,
     existing_week,
-    host_words,
     run_folder,
+    send_turn,
+    turn_brief,
 )
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import PinterestSettings
@@ -33,11 +35,13 @@ from etsy_listings.core.pinterest.adjust import adjust, mix_shares, read_auto, w
 from etsy_listings.core.pinterest.model import (
     Board,
     Pin,
+    PinModel,
     PinStats,
     PinWeek,
     Readback,
     same_words,
 )
+from etsy_listings.core.pinterest.stats import monday
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -45,14 +49,9 @@ READ_BACK: Final = timedelta(weeks=4)
 """How far back the read-back looks: the pins of the last 4 weeks (technical design)."""
 DUE: Final = time(9)
 """9 am on the PC's clock each Monday."""
-NEEDS_YOU: Final = "Pinterest stats need you"
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class FoundPin(_Model):
+class FoundPin(PinModel):
     """One pin as the agent found it on Pinterest."""
 
     title: str
@@ -67,13 +66,13 @@ class FoundPin(_Model):
     """Over the last 4 weeks, which for a pin that young is its whole life so far."""
 
 
-class FoundBoard(_Model):
+class FoundBoard(PinModel):
     name: str
     url: str | None = None
     pin_count: int | None = None
 
 
-class ReadBack(_Model):
+class ReadBack(PinModel):
     """What ``week readback --file`` sends."""
 
     pins: tuple[FoundPin, ...] = ()
@@ -84,7 +83,7 @@ class ReadBack(_Model):
     """The stats' last day; the Sunday before the read-back's Monday when left out."""
 
 
-class ReadbackAnswer(_Model):
+class ReadbackAnswer(PinModel):
     ok: bool
     matched: tuple[str, ...] = ()
     """This app's pins that were found, in the order found."""
@@ -99,37 +98,30 @@ class ReadbackAnswer(_Model):
 # The turn
 
 
-def monday_of(now: datetime) -> date:
-    today = now.astimezone().date()
-    return today - timedelta(days=today.weekday())
-
-
 def send_readback(
     workspace: Workspace, t3: T3Client, pushes: PinterestPushes, *, now: datetime
 ) -> None:
     """This Monday's read-back, from 9 am, once, into the newest week with a thread: the week
     starting today, or last week's while the new one has none. Nothing to read, no turn."""
-    monday = monday_of(now)
-    if now < datetime.combine(monday, DUE).astimezone():
+    on = monday(now.astimezone().date())
+    if now < datetime.combine(on, DUE).astimezone():
         return
     store = PinterestStore(workspace)
     weeks = store.weeks()
-    if any(w.readback is not None and w.readback.on == monday for w in weeks):
+    if any(w.readback is not None and w.readback.on == on for w in weeks):
         return
     week = next((w for w in weeks if w.thread_id is not None), None)
     pins = readable(store, now)
     if week is None or week.thread_id is None or not pins:
         return
     settings = read_pinterest(workspace).model
-    sent = t3.send(week.thread_id, _brief(workspace, week, monday, pins, settings) + host_words())
-    error = None
-    if sent.outcome != "started":
-        error = f"T3 Code didn't take the readback turn: {sent.error or 'no answer'}"
+    brief = _brief(workspace, week, on, pins, settings)
+    error = send_turn(t3, week.thread_id, brief, "readback turn")
     with WEEK_LOCK:
-        held = Readback(on=monday, sent_at=now, error=error)
+        held = Readback(on=on, sent_at=now, error=error)
         store.put_week(existing_week(store, week.id).model_copy(update={"readback": held}))
     if error is not None:
-        pushes.send(workspace, NEEDS_YOU, error, now=now)
+        pushes.send(workspace, FAILED_TITLES["readback"], error, now=now)
 
 
 def readable(store: PinterestStore, now: datetime) -> list[Pin]:
@@ -149,15 +141,15 @@ def _publish_date(pin: Pin, settings: PinterestSettings) -> date:
 def _brief(
     workspace: Workspace,
     week: PinWeek,
-    monday: date,
+    on: date,
     pins: Sequence[Pin],
     settings: PinterestSettings,
 ) -> str:
-    """Writes ``readback-<monday>.json``, the pins to look for, and returns the brief."""
+    """Writes ``readback-<on>.json``, the pins to look for, and returns the brief."""
     run = run_folder(workspace, week.id)
     run.mkdir(parents=True, exist_ok=True)
     look_for = {
-        "monday": monday.isoformat(),
+        "monday": on.isoformat(),
         "pins": [
             {
                 "id": pin.id,
@@ -169,16 +161,16 @@ def _brief(
             for pin in pins
         ],
     }
-    name = f"readback-{monday.isoformat()}"
+    name = f"readback-{on}"
     (run / f"{name}.json").write_bytes(json.dumps(look_for, indent=2).encode("utf-8"))
     report = run / f"{name}-found.json"
-    day = week.id.isoformat()
-    return (
-        turn_head("readback", week.id, run)
-        + f"Look for: {name}.json, this app's pins of the last 4 weeks.\n"
+    return turn_brief(
+        workspace,
+        "readback",
+        week.id,
+        f"Look for: {name}.json, this app's pins of the last 4 weeks.\n"
         f"Write what you find to {report}, then end this turn with `etsy-listings pinterest "
-        f"week readback --week {day} --file {report}`, or with `etsy-listings pinterest turn "
-        f'failed --week {day} --reason "..."` if you can\'t.\n'
+        f"week readback --week {week.id} --file {report}`",
     )
 
 

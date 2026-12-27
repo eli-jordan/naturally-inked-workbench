@@ -40,8 +40,5 @@ def run_budget(
 
 
 def allowed_models(workspace: Workspace, listing: str) -> list[str]:
-    try:
-        custom = workspace.load_listing(listing).custom
-    except (OSError, ValueError):
-        return []
+    custom = workspace.custom_if_readable(listing)
     return list(dict.fromkeys(proof.model for proof in custom.proofs)) if custom else []

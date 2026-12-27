@@ -3,16 +3,16 @@ step and run budgets."""
 
 from __future__ import annotations
 
-import json
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 
+from etsy_listings.core.ai.answers import decode
 from etsy_listings.core.ai.brief import (
     BriefRequest,
     DesignBrief,
     build_brief_task,
-    validate_brief,
 )
 from etsy_listings.core.ai.errors import (
     OutputValidationError,
@@ -26,7 +26,6 @@ from etsy_listings.core.ai.market_queries import (
     MarketQueries,
     MarketQueriesRequest,
     build_market_queries_task,
-    validate_market_queries,
 )
 from etsy_listings.core.ai.models import (
     Deadline,
@@ -34,34 +33,16 @@ from etsy_listings.core.ai.models import (
     RawProviderResult,
     RepairContext,
     RunBudget,
-    SeoProposal,
     SeoRequest,
 )
 from etsy_listings.core.ai.prompt import build_seo_task
+from etsy_listings.core.ai.proposals import ProposalChoices
 from etsy_listings.core.ai.providers import AiProvider
-from etsy_listings.core.ai.validation import validate_proposal
+from etsy_listings.core.ai.validation import SeoAnswer
 
 
-def _decoded(raw_output: str) -> Mapping[str, object]:
-    try:
-        parsed = json.loads(raw_output)
-    except json.JSONDecodeError as exc:
-        raise OutputValidationError(f"response was not valid JSON: {exc}") from exc
-    if not isinstance(parsed, Mapping):
-        raise OutputValidationError("response: expected a JSON object") from None
-    return parsed
-
-
-def _seo_decoder(raw_output: str) -> SeoProposal:
-    return validate_proposal(_decoded(raw_output))
-
-
-def _brief_decoder(raw_output: str) -> DesignBrief:
-    return validate_brief(dict(_decoded(raw_output)))
-
-
-def _market_queries_decoder(raw_output: str) -> MarketQueries:
-    return validate_market_queries(dict(_decoded(raw_output)))
+def _seo_decoder(raw_output: str) -> ProposalChoices:
+    return decode(SeoAnswer, raw_output).choices()
 
 
 def _out_of_time(provider_name: str, budget: RunBudget, what: str) -> SeoDeadlineExceededError:
@@ -158,7 +139,7 @@ def generate_proposal(
     *,
     budget: RunBudget | None = None,
     cancel_event: threading.Event | None = None,
-) -> SeoProposal:
+) -> ProposalChoices:
     return run_task(
         build_seo_task(seller_prompt, request),
         _seo_decoder,
@@ -178,7 +159,7 @@ def generate_brief(
 ) -> DesignBrief:
     return run_task(
         build_brief_task(seller_prompt, request),
-        _brief_decoder,
+        partial(decode, DesignBrief),
         providers,
         budget=budget,
         cancel_event=cancel_event,
@@ -196,7 +177,7 @@ def generate_market_queries(
     """Never cached: a second request is free to try different queries."""
     return run_task(
         build_market_queries_task(seller_prompt, request),
-        _market_queries_decoder,
+        partial(decode, MarketQueries),
         providers,
         budget=budget,
         cancel_event=cancel_event,

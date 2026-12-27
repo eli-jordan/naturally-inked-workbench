@@ -69,7 +69,7 @@ def _run(workspace: Workspace, job: Any = "photo-check", state: RunState = "runn
         store = OrderStore(workspace)
         transitions.photo_checked(store, RECEIPT, problem=None, at=NOW)
         record = order_run(store.workspace, RECEIPT, job=job, notes="", at=NOW)
-        (run_dir(store.workspace, record) / "brief.txt").write_bytes(
+        (run_dir(store.workspace, record.id) / "brief.txt").write_bytes(
             b"Use the custom-order-design skill."
         )
     started = record.model_copy(update={"state": state, "started_at": NOW})
@@ -116,7 +116,7 @@ def test_the_caps_come_from_run_json_not_the_budget_the_agent_can_write(
     caps = RunCaps(max_generations=1, max_spend=0.5, max_versions=1, allowed_models=[MODEL])
     save_run(workspace, run.model_copy(update={"caps": caps}))
     lifted = {"max_versions": 99, "allowed_models": [MODEL, "gpt-image-2"]}
-    (run_dir(workspace, run) / "budget.json").write_text(json.dumps(lifted), encoding="utf-8")
+    (run_dir(workspace, run.id) / "budget.json").write_text(json.dumps(lifted), encoding="utf-8")
     assert _add(client, run.id, key_design()).status_code == 201
 
     past_cap = _add(client, run.id, key_design())

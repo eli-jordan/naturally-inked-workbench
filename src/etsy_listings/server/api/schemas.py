@@ -1026,18 +1026,6 @@ class DesignRunLogRequest(ApiModel):
     """One line for the run's timeline step."""
 
 
-class DesignRunFinishRequest(ApiModel):
-    """``etsy-listings design finish``: the turn's summary and what its job's end applies,
-    or ``asking``, the question it stops to ask the seller."""
-
-    summary: str | None = None
-    spend: float | None = Field(default=None, ge=0)
-    """US dollars the run spent; the run's ledger when absent."""
-    photo_problem: str | None = None
-    """photo-check only: the sentence the photo request quotes."""
-    asking: str | None = None
-
-
 class DesignSessionRequest(ApiModel):
     owner: str = Field(min_length=1)
     """The order's receipt, or the custom listing's name."""
@@ -1055,10 +1043,6 @@ class DesignRunRequest(ApiModel):
 class DesignRunQueued(ApiModel):
     run: str
     """The queued run, which starts as the order's next turn."""
-
-
-class DesignPickRequest(ApiModel):
-    version: str = Field(min_length=1)
 
 
 class DesignReclassifyRequest(ApiModel):

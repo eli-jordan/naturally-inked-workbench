@@ -22,7 +22,7 @@ from etsy_listings.core.conversations import ConversationStore, Entry, FollowUpR
 from etsy_listings.core.follow_ups import FollowUp, ReplyTurn, SentOrSkipped
 from etsy_listings.core.follow_ups.model import Item
 from etsy_listings.core.orders import Parcel
-from etsy_listings.core.orders.runs import AgentThread, save_order_thread
+from etsy_listings.core.orders.runs import AgentThread, Owner
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
@@ -313,7 +313,7 @@ def test_a_t3_turn_records_its_reading_and_the_row_links_its_thread(
 ) -> None:
     _checked_in(store, _reply())
     thread = AgentThread(thread_id="t-1", link="http://t3/t-1")
-    save_order_thread(store.workspace, RECEIPT, thread)
+    Owner(store.workspace, RECEIPT).save_thread(thread)
 
     read = client.post(
         f"/api/orders/{RECEIPT}/messages/m1/reading",

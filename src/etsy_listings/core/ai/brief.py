@@ -1,6 +1,6 @@
 """Drafting a listing `brief` from its design image: the request
-shape, the packaged default `prompts/brief.md`, the response schema, and the
-hard validation a draft passes before it can reach an editor field.
+shape, the packaged default `prompts/brief.md`, and the answer a draft must
+be before it can reach an editor field.
 """
 
 from __future__ import annotations
@@ -8,9 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Any, Final
+from typing import Annotated, Final
 
-from etsy_listings.core.ai.errors import OutputValidationError
+from pydantic import AfterValidator
+
+from etsy_listings.core.ai.answers import Answer, Line, response_schema
 from etsy_listings.core.ai.models import CustomListingNote, ProviderTask
 from etsy_listings.core.ai.prompt import build_task_prompt, task_title
 
@@ -30,25 +32,17 @@ class BriefRequest:
     listing: str = ""
 
 
-@dataclass(frozen=True)
-class DesignBrief:
-    brief: str
+def _within_limit(text: str) -> str:
+    if len(text) > MAX_BRIEF_LENGTH:
+        raise ValueError(f"is {len(text)} characters, over the {MAX_BRIEF_LENGTH}-character limit")
+    return text
 
 
-BRIEF_RESPONSE_SCHEMA: Final[dict[str, Any]] = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["brief"],
-    "properties": {"brief": {"type": "string"}},
-}
-"""The JSON Schema the T3 thread's output must match, and the shape
-:func:`validate_brief` hard-validates independently of whatever T3
-itself enforced -- same rule as `ai/prompt.py.RESPONSE_SCHEMA`: a schema a
-provider ignores or only partially honours must never reach the editor
-unchecked."""
+class DesignBrief(Answer):
+    brief: Annotated[Line, AfterValidator(_within_limit)]
 
 
-class BriefValidationError(OutputValidationError): ...
+BRIEF_RESPONSE_SCHEMA: Final = response_schema(DesignBrief)
 
 
 def default_brief_prompt_text() -> str:
@@ -68,24 +62,3 @@ def build_brief_task(seller_prompt: str, request: BriefRequest) -> ProviderTask:
         design_image=request.design_image,
         title=task_title(request.listing, "brief"),
     )
-
-
-def validate_brief(parsed: object) -> DesignBrief:
-    if not isinstance(parsed, dict):
-        raise BriefValidationError("response: expected a JSON object")
-
-    value = parsed.get("brief")
-    if not isinstance(value, str):
-        raise BriefValidationError("brief: expected a string")
-
-    text = " ".join(value.split())
-    reasons: list[str] = []
-    if not text:
-        reasons.append("brief: must not be empty")
-    if len(text) > MAX_BRIEF_LENGTH:
-        reasons.append(
-            f"brief: is {len(text)} characters, over the {MAX_BRIEF_LENGTH}-character limit"
-        )
-    if reasons:
-        raise BriefValidationError(*reasons)
-    return DesignBrief(brief=text)

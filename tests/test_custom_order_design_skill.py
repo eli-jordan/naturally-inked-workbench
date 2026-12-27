@@ -12,11 +12,13 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 from typer.testing import CliRunner
 
 from etsy_listings.cli import design
 from etsy_listings.cli.app import app
-from etsy_listings.server.api.schemas import DesignRunFinishRequest, ReadingRequest
+from etsy_listings.core.application.orders.design_runs import TurnEnd
+from etsy_listings.server.api.schemas import ReadingRequest
 
 SKILL = Path(__file__).parents[1] / ".claude/skills/custom-order-design/SKILL.md"
 EXAMPLE = re.compile(r"^```sh\n(.*?)^```", re.MULTILINE | re.DOTALL)
@@ -80,7 +82,7 @@ def test_each_example_sends_a_request_the_server_accepts(
 ) -> None:
     body = sent(finishes()[job], monkeypatch)
 
-    said = DesignRunFinishRequest.model_validate(body)
+    said = TypeAdapter(TurnEnd).validate_python(body)
     assert said.asking if job == "asking" else said.summary
 
 

@@ -17,7 +17,7 @@ from etsy_listings.core.conversations.model import CustomRead, Message, Sent
 from etsy_listings.core.follow_ups.tracking import carrier_tracking_url
 from etsy_listings.core.orders.events import tracking_sent_note
 from etsy_listings.core.orders.log import OrderLog
-from etsy_listings.core.orders.runs import order_thread
+from etsy_listings.core.orders.runs import Owner
 from etsy_listings.core.orders.store import OrderStore
 from etsy_listings.core.orders.timeline import (
     AskingCard,
@@ -86,7 +86,7 @@ def order_thread_link(workspace: Workspace, found: Receipt) -> str | None:
     """The order's one T3 Code thread, where every reading of the order's messages happens;
     shown once the buyer has replied to the check-in, the reading the follow-up page waits on."""
     f = found.follow_up
-    thread = order_thread(workspace, f.receipt) if f.turns("follow_up") else None
+    thread = Owner(workspace, f.receipt).thread() if f.turns("follow_up") else None
     return thread.link if thread else None
 
 

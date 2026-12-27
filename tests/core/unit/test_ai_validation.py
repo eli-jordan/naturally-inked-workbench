@@ -12,13 +12,16 @@ warnings, not a hard refusal").
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
 import pytest
 
-from etsy_listings.core.ai.models import ProposalWarning
-from etsy_listings.core.ai.validation import ProposalValidationError, validate_proposal
+from etsy_listings.core.ai.answers import decode
+from etsy_listings.core.ai.errors import OutputValidationError
+from etsy_listings.core.ai.proposals import ProposalChoices, SeoWarningEntry
+from etsy_listings.core.ai.validation import SeoAnswer
 from etsy_listings.core.config.listing import MAX_TAG_LENGTH, MAX_TITLE_LENGTH
 
 
@@ -54,8 +57,12 @@ def _valid_raw(**overrides: object) -> dict[str, Any]:
     return raw
 
 
+def validate_proposal(raw: Mapping[str, Any]) -> ProposalChoices:
+    return decode(SeoAnswer, json.dumps(raw)).choices()
+
+
 def _assert_reason_matches(raw: Mapping[str, Any], *, contains: str) -> None:
-    with pytest.raises(ProposalValidationError) as exc_info:
+    with pytest.raises(OutputValidationError) as exc_info:
         validate_proposal(raw)
     assert any(contains in reason for reason in exc_info.value.reasons), exc_info.value.reasons
 
@@ -71,7 +78,7 @@ def test_a_valid_proposal_builds_the_full_contract_shape() -> None:
     assert len(proposal.description_leads) == 3
     assert len(proposal.rationale) == 7
     assert proposal.observed_text == "TAKE A HIKE"
-    assert proposal.warnings == ()
+    assert proposal.warnings == []
 
 
 def test_the_first_thirteen_tags_are_best_13_by_position() -> None:
@@ -79,7 +86,7 @@ def test_the_first_thirteen_tags_are_best_13_by_position() -> None:
     field to keep in sync with it."""
     raw = _valid_raw(tags=[f"tag {i:02d}" for i in range(20)])
     proposal = validate_proposal(raw)
-    assert proposal.tags[:13] == tuple(f"tag {i:02d}" for i in range(13))
+    assert proposal.tags[:13] == [f"tag {i:02d}" for i in range(13)]
 
 
 # -------------------------------------------------------------- normalization, the repairable cases
@@ -159,6 +166,12 @@ def test_duplicate_tags_ignoring_case_are_a_hard_failure() -> None:
     _assert_reason_matches(raw, contains="unique")
 
 
+def test_a_one_character_tag_twice_is_a_hard_failure() -> None:
+    raw = _valid_raw()
+    raw["tags"] = ["c", *[f"tag {i}" for i in range(18)], "c"]
+    _assert_reason_matches(raw, contains="unique")
+
+
 # --------------------------------------------------------------- rationale shape
 
 
@@ -205,7 +218,7 @@ def test_affiliation_words_are_checked_case_insensitively_across_every_field() -
 def test_affiliation_words_in_tags_are_a_hard_failure() -> None:
     raw = _valid_raw()
     raw["tags"][0] = "official hiking tee"
-    _assert_reason_matches(raw, contains="tags: claims affiliation")
+    _assert_reason_matches(raw, contains="tags[0]: claims affiliation")
 
 
 def test_affiliation_check_ignores_a_non_string_entry_in_titles_or_leads() -> None:
@@ -213,7 +226,7 @@ def test_affiliation_check_ignores_a_non_string_entry_in_titles_or_leads() -> No
     affiliation scan must skip it rather than crash on it."""
     raw = _valid_raw()
     raw["titles"][0] = 12345
-    with pytest.raises(ProposalValidationError) as exc_info:
+    with pytest.raises(OutputValidationError) as exc_info:
         validate_proposal(raw)
     assert not any("affiliation" in reason for reason in exc_info.value.reasons)
 
@@ -235,7 +248,7 @@ def test_provider_supplied_warnings_are_kept_as_general_warnings() -> None:
     raw = _valid_raw(warnings=["the intended recipient is not stated in the brief"])
     proposal = validate_proposal(raw)
     assert (
-        ProposalWarning(message="the intended recipient is not stated in the brief", kind="general")
+        SeoWarningEntry(message="the intended recipient is not stated in the brief", kind="general")
         in proposal.warnings
     )
 
@@ -292,7 +305,7 @@ def test_affiliation_check_skips_fields_that_are_not_lists() -> None:
     its own shape check -- it must not itself raise while the rest of hard
     validation is still collecting every other reason."""
     raw = _valid_raw(titles="not a list", tags="not a list either")
-    with pytest.raises(ProposalValidationError) as exc_info:
+    with pytest.raises(OutputValidationError) as exc_info:
         validate_proposal(raw)
     assert not any("affiliation" in reason for reason in exc_info.value.reasons)
 
@@ -310,7 +323,7 @@ def test_a_non_string_observed_text_is_a_hard_failure() -> None:
 
 def test_multiple_simultaneous_failures_are_all_collected() -> None:
     raw = _valid_raw(titles=["only one"], tags=[f"tag {i}" for i in range(19)])
-    with pytest.raises(ProposalValidationError) as exc_info:
+    with pytest.raises(OutputValidationError) as exc_info:
         validate_proposal(raw)
     reasons = exc_info.value.reasons
     assert any("titles" in r for r in reasons)
@@ -320,7 +333,7 @@ def test_multiple_simultaneous_failures_are_all_collected() -> None:
 
 def test_validation_error_message_joins_every_reason() -> None:
     raw = _valid_raw(titles=["only one"])
-    with pytest.raises(ProposalValidationError) as exc_info:
+    with pytest.raises(OutputValidationError) as exc_info:
         validate_proposal(raw)
     for reason in exc_info.value.reasons:
         assert reason in str(exc_info.value)
@@ -332,13 +345,33 @@ def test_normalization_keeps_the_line_breaks_in_observed_text() -> None:
     assert proposal.observed_text == "TAKE A\nHIKE"
 
 
-def test_affiliation_words_across_several_tags_are_one_reason() -> None:
+def test_each_tag_that_claims_affiliation_is_named() -> None:
     raw = _valid_raw()
     raw["tags"][0] = "official hiking tee"
     raw["tags"][1] = "licensed trail shirt"
 
-    with pytest.raises(ProposalValidationError) as exc_info:
+    with pytest.raises(OutputValidationError) as exc_info:
         validate_proposal(raw)
 
-    tag_reasons = [r for r in exc_info.value.reasons if r.startswith("tags: claims affiliation")]
-    assert len(tag_reasons) == 1
+    claims = "claims affiliation/authenticity"
+    assert exc_info.value.reasons == (
+        f"tags[0]: {claims} (official) without it being supplied",
+        f"tags[1]: {claims} (licensed) without it being supplied",
+    )
+
+
+def test_the_one_repair_hears_of_a_bad_entry_and_a_bad_list_together() -> None:
+    raw = _valid_raw()
+    raw["tags"] = ["x" * 20 + " official", "Hiking Tee", '"hiking tee"', 42, " "]
+
+    with pytest.raises(OutputValidationError) as exc_info:
+        validate_proposal(raw)
+
+    assert exc_info.value.reasons == (
+        "tags: expected exactly 20 entries, got 5",
+        "tags: entries must be unique ignoring case ('hiking tee' repeats 'Hiking Tee')",
+        "tags[0]: 29 characters, over Etsy's 20-character limit; claims "
+        "affiliation/authenticity (official) without it being supplied",
+        "tags[3]: Input should be a valid string",
+        "tags[4]: must not be empty",
+    )

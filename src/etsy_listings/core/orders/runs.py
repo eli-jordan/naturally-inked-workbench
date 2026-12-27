@@ -13,8 +13,10 @@ server stays the only writer (ADR-0065).
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+import re
+from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
@@ -22,6 +24,8 @@ from typing import Final, Literal
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from etsy_listings.core.errors import MissingError
+from etsy_listings.core.orders.events import EventBody
+from etsy_listings.core.orders.model import new_event
 from etsy_listings.core.orders.store import OrderStore
 from etsy_listings.core.workspace import layout, locks
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, read_model, write_model
@@ -132,51 +136,90 @@ class RunRecord(BaseModel, extra="forbid", frozen=True):
     caps: RunCaps
 
     @property
+    def number(self) -> int:
+        return int(self.id.rpartition("-")[2])
+
+    @property
     def order_receipt(self) -> int:
         if self.receipt is None:
             raise MissingError(f"no design run {self.id!r}")
         return self.receipt
 
 
-def is_samples_run(run_id: str) -> bool:
-    return run_id.startswith(SAMPLES_PREFIX)
+@dataclass(frozen=True)
+class Owner:
+    """Whose one T3 thread a design run is a turn in: an order's, or a listing's samples'
+    (``receipt`` is ``None``)."""
 
+    workspace: Workspace
+    receipt: int | None = None
+    listing: str = ""
 
-def receipt_of(run_id: str) -> int:
-    receipt, _, number = run_id.partition("-")
-    if not (receipt.isdigit() and number.isdigit()):
+    @classmethod
+    def of(cls, workspace: Workspace, run_id: str) -> Owner:
+        key, _, number = run_id.rpartition("-")
+        listing = key.removeprefix(SAMPLES_PREFIX)
+        if number.isdigit() and key.isdigit():
+            return cls(workspace, int(key))
+        if number.isdigit() and listing and listing != key:
+            return cls(workspace, listing=listing)
         raise MissingError(f"no design run {run_id!r}")
-    return int(receipt)
+
+    @property
+    def key(self) -> str:
+        return f"{SAMPLES_PREFIX}{self.listing}" if self.receipt is None else str(self.receipt)
+
+    @property
+    def title(self) -> str:
+        """The thread's title in T3 Code."""
+        samples = self.receipt is None
+        return f"Samples: {self.listing}" if samples else f"Custom order {self.receipt}"
+
+    @property
+    def folder(self) -> Path:
+        if self.receipt is None:
+            return self.workspace.listing_samples_dir(self.listing) / SAMPLES_RUNS_DIR
+        return self.workspace.order_dir(self.receipt) / layout.ORDER_RUNS_DIR
+
+    def lock(self) -> AbstractContextManager[object]:
+        if self.receipt is None:
+            return locks.hold(self.workspace, "listing", self.listing)
+        return OrderStore(self.workspace).lock(self.receipt)
+
+    def runs(self) -> list[RunRecord]:
+        """Oldest first, without a folder whose ``run.json`` doesn't read. A run whose id names
+        another owner, left by a rename or a copied folder, is not this one's."""
+        found = (read_model(p, RunRecord, None) for p in self.folder.glob(f"*/{RUN_FILE}"))
+        mine = re.compile(rf"{re.escape(self.key)}-\d+")
+        return sorted((r for r in found if r and mine.fullmatch(r.id)), key=lambda r: r.number)
+
+    def next_id(self) -> str:
+        """From the folders, not the readable records: a torn ``run.json`` still owns its id."""
+        tails = [p.name.removeprefix(f"{self.key}-") for p in self.folder.glob(f"{self.key}-*")]
+        return f"{self.key}-{max((int(n) for n in tails if n.isdigit()), default=0) + 1}"
+
+    def thread(self) -> AgentThread | None:
+        """The one the owner's page links to; ``None`` before its first job."""
+        return read_model(self.folder / THREAD_FILE, AgentThread, None)
+
+    def save_thread(self, thread: AgentThread) -> None:
+        with self.lock():
+            self.folder.mkdir(parents=True, exist_ok=True)
+            write_model(self.folder / THREAD_FILE, thread)
+
+    def tell(self, body: EventBody, at: datetime) -> None:
+        """On the order's timeline, whose open pages reload; the samples panel polls."""
+        if self.receipt is not None:
+            OrderStore(self.workspace).append(self.receipt, new_event(body, at))
 
 
-def listing_of(run_id: str) -> str:
-    listing, _, number = run_id.removeprefix(SAMPLES_PREFIX).rpartition("-")
-    if not (is_samples_run(run_id) and listing and number.isdigit()):
-        raise MissingError(f"no design run {run_id!r}")
-    return listing
-
-
-def run_dir(workspace: Workspace, run: RunRecord | str) -> Path:
-    run_id = run if isinstance(run, str) else run.id
-    if is_samples_run(run_id):
-        return workspace.listing_samples_dir(listing_of(run_id)) / SAMPLES_RUNS_DIR / run_id
-    return workspace.order_dir(receipt_of(run_id)) / layout.ORDER_RUNS_DIR / run_id
-
-
-@contextmanager
-def run_lock(workspace: Workspace, run_id: str) -> Iterator[None]:
-    """The owner's lock: the order's for its runs, the listing's for its samples runs."""
-    if is_samples_run(run_id):
-        with locks.hold(workspace, "listing", listing_of(run_id)):
-            yield
-    else:
-        with OrderStore(workspace).lock(receipt_of(run_id)):
-            yield
+def run_dir(workspace: Workspace, run_id: str) -> Path:
+    return Owner.of(workspace, run_id).folder / run_id
 
 
 def save_run(workspace: Workspace, record: RunRecord) -> None:
-    with run_lock(workspace, record.id):
-        write_model(run_dir(workspace, record) / RUN_FILE, record)
+    with Owner.of(workspace, record.id).lock():
+        write_model(run_dir(workspace, record.id) / RUN_FILE, record)
 
 
 def load_run(workspace: Workspace, run_id: str) -> RunRecord:
@@ -193,34 +236,20 @@ def update_run(
 ) -> RunRecord:
     """Read, change and write ``run.json`` under the owner's lock, so a write the agent made
     meanwhile (a version, a log line) is never lost."""
-    with run_lock(workspace, run_id):
+    with Owner.of(workspace, run_id).lock():
         changed = change(load_run(workspace, run_id))
         save_run(workspace, changed)
         return changed
 
 
 def order_runs(workspace: Workspace, receipt: int) -> list[RunRecord]:
-    """The order's runs, oldest first; a folder without a readable ``run.json`` is skipped."""
-    folder = workspace.order_dir(receipt) / layout.ORDER_RUNS_DIR
-    return _sorted(_read_all(folder), lambda record: record.receipt == receipt)
+    return Owner(workspace, receipt).runs()
 
 
-def listing_runs(workspace: Workspace, listing: str) -> list[RunRecord]:
-    """The listing's samples runs, oldest first. A run whose id names another listing, left
-    by a rename or a copied folder, is not this listing's: its folder resolves elsewhere."""
-    folder = workspace.listing_samples_dir(listing) / SAMPLES_RUNS_DIR
-    prefix = f"{SAMPLES_PREFIX}{listing}-"
-    return _sorted(
-        _read_all(folder),
-        lambda record: record.id.startswith(prefix) and record.id.removeprefix(prefix).isdigit(),
-    )
-
-
-def all_listing_runs(workspace: Workspace) -> list[RunRecord]:
-    """Every listing's samples runs, for the design-run queue."""
-    return [
-        r for name in workspace.listing_directory_names() for r in listing_runs(workspace, name)
-    ]
+def samples_owners(workspace: Workspace) -> list[Owner]:
+    """The listings with samples runs, for the design-run queue."""
+    owners = (Owner(workspace, listing=name) for name in workspace.listing_directory_names())
+    return [owner for owner in owners if owner.folder.is_dir()]
 
 
 class AgentThread(BaseModel, extra="forbid", frozen=True):
@@ -229,39 +258,6 @@ class AgentThread(BaseModel, extra="forbid", frozen=True):
     thread_id: str
     link: str | None = None
     started_at: datetime | None = None
-
-
-def saved_thread(workspace: Workspace, run_id: str) -> AgentThread | None:
-    """The thread saved for the run's owner; ``None`` before its first job."""
-    return _read_thread(run_dir(workspace, run_id).parent)
-
-
-def save_thread(workspace: Workspace, run_id: str, thread: AgentThread) -> None:
-    """Under the owner's lock, which the caller holds."""
-    folder = run_dir(workspace, run_id).parent
-    write_model(folder / THREAD_FILE, thread)
-
-
-def order_thread(workspace: Workspace, receipt: int) -> AgentThread | None:
-    """The thread the order page links to."""
-    return _read_thread(workspace.order_dir(receipt) / layout.ORDER_RUNS_DIR)
-
-
-def save_order_thread(workspace: Workspace, receipt: int, thread: AgentThread) -> None:
-    """The order's one thread, started by a job with no run (a reply's reading turn) or
-    carried over by the orders migration; under the order's lock, which the caller holds."""
-    folder = workspace.order_dir(receipt) / layout.ORDER_RUNS_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    write_model(folder / THREAD_FILE, thread)
-
-
-def listing_thread(workspace: Workspace, listing: str) -> AgentThread | None:
-    """The thread the samples panel links to."""
-    return _read_thread(workspace.listing_samples_dir(listing) / SAMPLES_RUNS_DIR)
-
-
-def _read_thread(folder: Path) -> AgentThread | None:
-    return read_model(folder / THREAD_FILE, AgentThread, None)
 
 
 def ledger_spend(workspace: Workspace, run_id: str) -> float:
@@ -299,55 +295,3 @@ def output_text(output: JsonValue, key: str) -> str | None:
     when it gives none or only whitespace."""
     value = output.get(key) if isinstance(output, dict) else None
     return value if isinstance(value, str) and value.strip() else None
-
-
-def run_number(run_id: str) -> int:
-    tail = run_id.rpartition("-")[2]
-    return int(tail) if tail.isdigit() else 0
-
-
-def next_run_id(folder: Path, prefix: str) -> str:
-    """From the folders, not the readable records: a torn ``run.json`` still owns its id."""
-    numbers = [
-        int(path.name.removeprefix(prefix))
-        for path in (folder.iterdir() if folder.is_dir() else ())
-        if path.name.startswith(prefix) and path.name.removeprefix(prefix).isdigit()
-    ]
-    return f"{prefix}{max(numbers, default=0) + 1}"
-
-
-def new_run(  # noqa: PLR0913 -- the run's job, notes, first state, messages and caps
-    workspace: Workspace,
-    receipt: int,
-    *,
-    job: RunJob,
-    notes: str,
-    at: datetime,
-    caps: RunCaps,
-    state: RunState = "queued",
-    messages: list[str] | None = None,
-) -> RunRecord:
-    """An order's run, numbered after its last."""
-    with OrderStore(workspace).lock(receipt):
-        folder = workspace.order_dir(receipt) / layout.ORDER_RUNS_DIR
-        record = RunRecord(
-            id=next_run_id(folder, f"{receipt}-"),
-            receipt=receipt,
-            job=job,
-            notes=notes,
-            queued_at=at,
-            state=state,
-            messages=messages or [],
-            caps=caps,
-        )
-        save_run(workspace, record)
-        return record
-
-
-def _read_all(folder: Path) -> list[RunRecord]:
-    found = (read_model(path, RunRecord, None) for path in folder.glob(f"*/{RUN_FILE}"))
-    return [record for record in found if record is not None]
-
-
-def _sorted(records: list[RunRecord], mine: Callable[[RunRecord], bool]) -> list[RunRecord]:
-    return sorted((r for r in records if mine(r)), key=lambda record: run_number(record.id))

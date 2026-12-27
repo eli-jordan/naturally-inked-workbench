@@ -18,11 +18,10 @@ from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.orders import samples as sample_records
 from etsy_listings.core.orders.runs import (
     AgentThread,
+    Owner,
     RunLogLine,
     RunRecord,
     RunState,
-    listing_runs,
-    listing_thread,
 )
 from etsy_listings.core.orders.samples import Sample
 from etsy_listings.server.api.listings import Target, target
@@ -83,11 +82,12 @@ class StartSamplesRunRequest(ApiModel):
 
 def _page(target: Target) -> SamplesPage:
     workspace, name = target.workspace, target.name
-    runs = [SampleRun.of(record) for record in listing_runs(workspace, name)]
+    owner = Owner(workspace, listing=name)
+    runs = [SampleRun.of(record) for record in owner.runs()]
     return SamplesPage(
         samples=sample_records.list_samples(workspace, name),
         run=runs[-1] if runs else None,
-        thread=listing_thread(workspace, name),
+        thread=owner.thread(),
         max_spend=workspace.capture_settings().custom_designs.budget.max_spend,
     )
 

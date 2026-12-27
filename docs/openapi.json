@@ -5265,20 +5265,6 @@
         "title": "DesignOrderState",
         "type": "object"
       },
-      "DesignPickRequest": {
-        "properties": {
-          "version": {
-            "minLength": 1,
-            "title": "Version",
-            "type": "string"
-          }
-        },
-        "required": [
-          "version"
-        ],
-        "title": "DesignPickRequest",
-        "type": "object"
-      },
       "DesignReclassifyRequest": {
         "properties": {
           "classification": {
@@ -5303,60 +5289,6 @@
           "classification"
         ],
         "title": "DesignReclassifyRequest",
-        "type": "object"
-      },
-      "DesignRunFinishRequest": {
-        "description": "``etsy-listings design finish``: the turn's summary and what its job's end applies,\nor ``asking``, the question it stops to ask the seller.",
-        "properties": {
-          "asking": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Asking"
-          },
-          "photo_problem": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "photo-check only: the sentence the photo request quotes.",
-            "title": "Photo Problem"
-          },
-          "spend": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "US dollars the run spent; the run's ledger when absent.",
-            "title": "Spend"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Summary"
-          }
-        },
-        "title": "DesignRunFinishRequest",
         "type": "object"
       },
       "DesignRunLogRequest": {
@@ -16505,7 +16437,7 @@
         "type": "object"
       },
       "ProposalChoices": {
-        "description": "The validated proposal the seller chooses from.",
+        "description": "The validated proposal the seller chooses from. The order of ``tags`` is their rank.",
         "properties": {
           "description_leads": {
             "items": {
@@ -22536,6 +22468,60 @@
         "title": "TopPin",
         "type": "object"
       },
+      "TurnEnd": {
+        "description": "What ``etsy-listings design finish`` says: the turn's summary and what the job's end\napplies, or the question it stops to ask.",
+        "properties": {
+          "asking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asking"
+          },
+          "photo_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "photo-check only: the sentence the photo request quotes.",
+            "title": "Photo Problem"
+          },
+          "spend": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "US dollars the run spent; the run's ledger when absent.",
+            "title": "Spend"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "TurnEnd",
+        "type": "object"
+      },
       "TurnFailedRequest": {
         "properties": {
           "pin": {
@@ -25238,7 +25224,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DesignRunFinishRequest"
+                "$ref": "#/components/schemas/TurnEnd"
               }
             }
           },
@@ -25441,7 +25427,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DesignPickRequest"
+                "$ref": "#/components/schemas/PickVersionRequest"
               }
             }
           },

@@ -9,16 +9,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Any, Final, Literal, get_args
+from typing import Any, Final, Literal
 
-from etsy_listings.core.ai.models import (
-    RATIONALE_ENTRIES,
-    CustomListingNote,
-    ProviderTask,
-    RationaleField,
-    RationaleIntent,
-    SeoRequest,
-)
+from etsy_listings.core.ai.answers import response_schema
+from etsy_listings.core.ai.models import CustomListingNote, ProviderTask, SeoRequest
+from etsy_listings.core.ai.validation import SeoAnswer
 
 CONTEXT_BEGIN: Final = "<<<LISTING_CONTEXT_JSON>>>"
 CONTEXT_END: Final = "<<<END_LISTING_CONTEXT_JSON>>>"
@@ -41,55 +36,7 @@ CUSTOM_LISTING_NOTE: Final = (
 """Written by the app, not the seller, so it sits outside the data markers; the style brief
 and question labels it points at are the seller's words and stay inside them."""
 
-_RATIONALE_ITEM_SCHEMA: Final[dict[str, Any]] = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["phrase", "intent", "reason", "used_in"],
-    "properties": {
-        "phrase": {"type": "string"},
-        "intent": {"enum": list(get_args(RationaleIntent))},
-        "reason": {"type": "string"},
-        "used_in": {
-            "type": "array",
-            "items": {"enum": list(get_args(RationaleField))},
-        },
-    },
-}
-
-RESPONSE_SCHEMA: Final[dict[str, Any]] = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": [
-        "titles",
-        "tags",
-        "description_leads",
-        "rationale",
-        "warnings",
-        "observed_text",
-    ],
-    "properties": {
-        "titles": {"type": "array", "items": {"type": "string"}, "minItems": 3, "maxItems": 3},
-        "tags": {"type": "array", "items": {"type": "string"}, "minItems": 20, "maxItems": 20},
-        "description_leads": {
-            "type": "array",
-            "items": {"type": "string"},
-            "minItems": 3,
-            "maxItems": 3,
-        },
-        "rationale": {
-            "type": "array",
-            "items": _RATIONALE_ITEM_SCHEMA,
-            "minItems": RATIONALE_ENTRIES,
-            "maxItems": RATIONALE_ENTRIES,
-        },
-        "warnings": {"type": "array", "items": {"type": "string"}},
-        "observed_text": {"type": "string"},
-    },
-}
-"""The JSON Schema the T3 thread's output must match, and the shape
-`ai/validation.py` hard-validates independently of whatever T3 itself
-enforced: a schema an agent only partially honours must never reach the UI
-unchecked."""
+RESPONSE_SCHEMA: Final = response_schema(SeoAnswer)
 
 
 def default_seo_prompt_text() -> str:

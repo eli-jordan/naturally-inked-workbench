@@ -14,12 +14,11 @@ import pytest
 
 from etsy_listings.core.application.orders import buyer_replies
 from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
-from etsy_listings.core.application.orders.design_runs import owner_lock
+from etsy_listings.core.application.orders.turns import owner_lock
 from etsy_listings.core.application.receipts import readings
 from etsy_listings.core.application.receipts.readings import (
     NO_READING,
     READ_WAIT,
-    AlreadyReadError,
     record_reading,
     send_readings,
 )
@@ -33,13 +32,7 @@ from etsy_listings.core.orders import (
 from etsy_listings.core.orders.events import Warned
 from etsy_listings.core.orders.log import OrderLog
 from etsy_listings.core.orders.model import MAX_READ_ATTEMPTS, ReplyTurn
-from etsy_listings.core.orders.runs import (
-    AgentThread,
-    load_run,
-    order_runs,
-    order_thread,
-    save_order_thread,
-)
+from etsy_listings.core.orders.runs import AgentThread, Owner, load_run, order_runs
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import edit_listing, set_follow_up_message
@@ -94,7 +87,7 @@ def _proof_sent(workspace: Workspace) -> OrderStore:
     ordered = SENT - timedelta(days=1)
     advance_to(store, RECEIPT, "awaiting_review", at=ordered, model=MODEL)
     advance_to(store, RECEIPT, "proof_sent", at=SENT)
-    save_order_thread(workspace, RECEIPT, AgentThread(thread_id="design-7", started_at=ordered))
+    Owner(workspace, RECEIPT).save_thread(AgentThread(thread_id="design-7", started_at=ordered))
     return store
 
 
@@ -179,7 +172,7 @@ def test_a_follow_up_reply_starts_the_orders_one_thread(workspace: Workspace) ->
     assert f"etsy-listings design reading {RECEIPT} m1 <happy|unhappy|question|unclear>" in (
         start.brief
     )
-    assert order_thread(workspace, RECEIPT) == AgentThread(
+    assert Owner(workspace, RECEIPT).thread() == AgentThread(
         thread_id="thread-1", link="http://t3/thread-1", started_at=NOW
     )
     assert _turn(store, "m1").sent_at == NOW
@@ -233,7 +226,7 @@ def test_a_reading_in_the_other_vocabulary_or_twice_is_refused(workspace: Worksp
     with pytest.raises(MissingError, match="has no reply"):
         record_reading(workspace, RECEIPT, message="nope", value="note", note="", at=NOW)
     record_reading(workspace, RECEIPT, message="m1", value="note", note="", at=NOW)
-    with pytest.raises(AlreadyReadError):
+    with pytest.raises(RefusedError, match="already read"):
         record_reading(workspace, RECEIPT, message="m1", value="approval", note="", at=NOW)
 
 
@@ -273,7 +266,7 @@ def test_the_sellers_reading_goes_through_one_action_and_wins(
     assert read is not None
     assert (read.by, read.value) == ("seller", value)
     assert send_readings(workspace, threads, now=NOW + READ_WAIT) == 0
-    with pytest.raises(AlreadyReadError):
+    with pytest.raises(RefusedError, match="already read"):
         record_reading(workspace, RECEIPT, message="m1", value=value, note="", at=NOW)
 
 
@@ -298,7 +291,7 @@ def test_two_starters_for_one_order_start_one_thread(workspace: Workspace) -> No
         for _ in range(2)
     ]
 
-    with owner_lock(workspace, str(RECEIPT)):
+    with owner_lock(Owner(workspace, RECEIPT)):
         for job in jobs:
             job.start()
         time.sleep(0.1)
@@ -308,6 +301,6 @@ def test_two_starters_for_one_order_start_one_thread(workspace: Workspace) -> No
 
     assert len(threads.started) == 1
     assert [thread for thread, _ in threads.sent] in ([], ["thread-1"])
-    saved = order_thread(workspace, RECEIPT)
+    saved = Owner(workspace, RECEIPT).thread()
     assert saved is not None
     assert saved.thread_id == "thread-1"

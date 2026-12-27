@@ -130,7 +130,7 @@ def test_a_session_opens_in_the_order_s_thread_with_no_version_cap(
     assert (record.thread_id, record.link) == (THREAD, LINK)
     assert record.caps is not None
     assert (record.caps.max_versions, record.caps.max_spend) == (None, 0.6)
-    brief = (run_dir(workspace, record) / "brief.txt").read_text(encoding="utf-8")
+    brief = (run_dir(workspace, record.id) / "brief.txt").read_text(encoding="utf-8")
     assert f"Run: {record.id}" in brief
     for _ in range(10):
         _add(workspace, record.id)
@@ -157,7 +157,7 @@ def test_the_app_s_next_job_closes_the_session_with_its_cost(
     record = open_session(workspace, str(RECEIPT), at=NOW)
     _add(workspace, record.id)
     ledger = {"id": "a1", "state": "reserved", "model": NB, "cost": 0.03}
-    (run_dir(workspace, record) / "ledger.jsonl").write_bytes(f"{json.dumps(ledger)}\n".encode())
+    (run_dir(workspace, record.id) / "ledger.jsonl").write_bytes(f"{json.dumps(ledger)}\n".encode())
     store = OrderStore(workspace)
     transitions.proof_sent(store, RECEIPT, at=NOW, settings=CustomDesignsSettings())
     transitions.reply_classified(
@@ -228,7 +228,7 @@ def test_a_session_past_its_spend_cap_takes_no_writes(
     record = open_session(workspace, str(RECEIPT), at=NOW)
     entries = [{"id": f"e{n}", "state": "reserved", "model": NB, "cost": 0.31} for n in range(2)]
     lines = "".join(f"{json.dumps(entry)}\n" for entry in entries)
-    (run_dir(workspace, record) / "ledger.jsonl").write_bytes(lines.encode())
+    (run_dir(workspace, record.id) / "ledger.jsonl").write_bytes(lines.encode())
 
     with pytest.raises(ConflictError, match="budget: tell the seller, and open a"):
         _add(workspace, record.id)

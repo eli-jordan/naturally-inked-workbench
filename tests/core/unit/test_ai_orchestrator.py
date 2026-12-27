@@ -257,7 +257,9 @@ def test_valid_json_that_is_not_an_object_is_treated_as_malformed() -> None:
     proposal = orchestrator.generate_proposal(_request(), _PROMPT, [codex])
 
     assert proposal.titles[0] == "a" * 10
-    assert any("expected a JSON object" in reason for reason in codex.repairs[1].reasons)  # type: ignore[union-attr]
+    repair = codex.repairs[1]
+    assert repair is not None
+    assert any("Input should be an object" in reason for reason in repair.reasons)
 
 
 def test_provider_becoming_unavailable_during_repair_surfaces_as_try_again() -> None:
@@ -314,7 +316,7 @@ def test_a_malformed_brief_gets_the_same_one_repair_attempt() -> None:
 
 def test_an_invalid_brief_that_survives_repair_surfaces_as_try_again() -> None:
     """The validation reason reaches the repair prompt, which is the whole
-    point of `ai/brief.py.BriefValidationError` carrying reasons at all."""
+    point of `OutputValidationError` carrying reasons at all."""
     codex = FakeAiProvider(name="codex", responses=['{"brief": ""}', '{"brief": "  "}'])
 
     with pytest.raises(SeoTryAgainError):

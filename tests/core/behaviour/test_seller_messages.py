@@ -17,7 +17,7 @@ from etsy_listings.core.application.follow_ups import actions
 from etsy_listings.core.application.follow_ups import messages as follow_up_messages
 from etsy_listings.core.application.orders import messages as order_messages
 from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
-from etsy_listings.core.application.receipts import reports, sent
+from etsy_listings.core.application.receipts import reports
 from etsy_listings.core.application.receipts.reports import SentReport
 from etsy_listings.core.application.receipts.sendable import PanelKind
 from etsy_listings.core.application.receipts.sent import OWN_WORDS, Placed
@@ -402,7 +402,7 @@ def test_an_undecided_message_moves_nothing_and_waits_for_a_kind(workspace: Work
 
     assert store.require_custom(RECEIPT) == before
     conversation = ConversationStore(workspace).load(RECEIPT)
-    assert [m.message_id for m in sent.undecided(conversation)] == ["e1"]
+    assert _placed(conversation) is None
 
 
 def test_a_message_read_undecided_is_applied_when_the_extension_reports_it(

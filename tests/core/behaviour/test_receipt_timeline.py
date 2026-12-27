@@ -32,7 +32,7 @@ from etsy_listings.core.orders import (
 )
 from etsy_listings.core.orders.events import AppNote
 from etsy_listings.core.orders.presentation import present
-from etsy_listings.core.orders.runs import AgentThread, save_order_thread
+from etsy_listings.core.orders.runs import AgentThread, Owner
 from etsy_listings.core.orders.timeline import BuyerReading, TimelineEntry
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -316,7 +316,7 @@ def test_two_messages_with_the_same_words_both_show(workspace: Workspace) -> Non
 def test_a_shipped_custom_order_carries_on_with_its_follow_up(workspace: Workspace) -> None:
     store = _custom(workspace)
     _ship(workspace, store)
-    save_order_thread(workspace, RECEIPT, AgentThread(thread_id="t1", link="http://t3/t1"))
+    Owner(workspace, RECEIPT).save_thread(AgentThread(thread_id="t1", link="http://t3/t1"))
     _follow_up(
         workspace,
         messages={"shipped": SentOrSkipped(skipped="seller")},

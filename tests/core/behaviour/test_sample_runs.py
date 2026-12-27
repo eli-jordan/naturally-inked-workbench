@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import json
 import shutil
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 import yaml
 
-from etsy_listings.core.application.orders import samples
+from etsy_listings.core.application.orders import samples, turns
 from etsy_listings.core.application.orders.agent_api import (
     AgentVersion,
     VersionCapError,
@@ -25,16 +26,9 @@ from etsy_listings.core.application.orders.agent_api import (
     open_session,
 )
 from etsy_listings.core.application.orders.design_runs import DesignRuns
-from etsy_listings.core.clients.t3 import T3Client
+from etsy_listings.core.clients.t3 import T3Client, ThreadRun
 from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
-from etsy_listings.core.orders.runs import (
-    all_listing_runs,
-    listing_runs,
-    listing_thread,
-    load_run,
-    run_dir,
-    save_run,
-)
+from etsy_listings.core.orders.runs import Owner, load_run, run_dir, samples_owners, save_run
 from etsy_listings.core.orders.samples import list_samples
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -166,7 +160,8 @@ def _queue(agent: DesignAgent) -> DesignRuns:
 
 
 def _end(workspace: Workspace, run: str) -> None:
-    samples.end_run(workspace, run, state="finished", at=NOW, summary=None, spend=None, error=None)
+    ending = turns.RUNNING | turns.ASKING
+    turns.end(Owner.of(workspace, run), run, ThreadRun("completed"), NOW, ending=ending)
 
 
 def test_the_queue_runs_the_samples_job_and_its_proofs_land_on_each_sample(
@@ -216,7 +211,7 @@ def test_every_generate_goes_into_the_listing_s_one_thread(workspace: Workspace)
     assert agent.sent == [("start", THREAD), ("send", THREAD)]
     assert agent.titles == [f"Samples: {LISTING}"]
     assert all("t3_thread_group" not in brief for brief in agent.briefs)
-    thread = listing_thread(workspace, LISTING)
+    thread = Owner(workspace, listing=LISTING).thread()
     assert thread is not None
     assert (thread.thread_id, thread.link) == (THREAD, LINK)
 
@@ -390,11 +385,28 @@ def test_a_seller_session_on_the_samples_goes_in_the_listing_s_thread(
     assert (record.state, record.thread_id, record.link) == ("interactive", THREAD, LINK)
     assert record.caps is not None
     assert record.caps.max_versions is None
-    assert "--sample" in (run_dir(workspace, record) / "brief.txt").read_text("utf-8")
+    brief = (run_dir(workspace, record.id) / "brief.txt").read_text("utf-8")
+    assert "save each proof they ask for with `etsy-listings design add-version --sample`" in brief
+    assert "design finish" not in brief
     for _ in range(6):
         _add(workspace, record.id, "s2")
     assert [p.model for p in list_samples(workspace, LISTING)[1].proofs] == [NB]
     assert open_session(workspace, LISTING, at=NOW).id == record.id
+
+
+def test_a_locked_listing_with_no_run_in_hand_doesnt_hold_up_the_queue(
+    workspace: Workspace,
+) -> None:
+    _end(workspace, _running(workspace))
+    tick = threading.Thread(target=_queue(DesignAgent(workspace, {})).tick)
+
+    with Owner(workspace, listing=LISTING).lock():
+        tick.start()
+        tick.join(timeout=10)
+        waited = tick.is_alive()
+    tick.join()
+
+    assert not waited
 
 
 def test_runs_named_for_another_listing_are_left_out(workspace: Workspace) -> None:
@@ -405,6 +417,6 @@ def test_runs_named_for_another_listing_are_left_out(workspace: Workspace) -> No
     copy.mkdir()
     shutil.copytree(workspace.listing_samples_dir(LISTING), copy / "samples")
 
-    assert listing_runs(workspace, "pet-copy") == []
-    assert [r.id for r in all_listing_runs(workspace)] == [run.id]
+    assert Owner(workspace, listing="pet-copy").runs() == []
+    assert [r.id for owner in samples_owners(workspace) for r in owner.runs()] == [run.id]
     assert len(list_samples(workspace, "pet-copy")) == 2

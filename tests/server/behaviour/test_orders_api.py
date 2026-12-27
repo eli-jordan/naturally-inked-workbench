@@ -41,13 +41,13 @@ from etsy_listings.core.orders import (
 )
 from etsy_listings.core.orders.runs import (
     AgentThread,
+    Owner,
     RunRecord,
     RunState,
     load_run,
     order_runs,
     run_dir,
     save_run,
-    save_thread,
 )
 from etsy_listings.core.workspace.sqlite import KV_INTAKE_HEALTH, kv_set, state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -562,7 +562,7 @@ def test_the_order_page_links_the_order_s_thread_once_it_has_one(
     save_run(workspace, run.model_copy(update={"thread_id": THREAD, "link": LINK}))
     assert client.get(f"/api/orders/{RECEIPT}").json()["custom"]["thread"] is None
 
-    save_thread(workspace, run.id, AgentThread(thread_id="mcp:new", link="https://t3/new"))
+    Owner.of(workspace, run.id).save_thread(AgentThread(thread_id="mcp:new", link="https://t3/new"))
     saved = client.get(f"/api/orders/{RECEIPT}").json()["custom"]["thread"]
     assert (saved["thread_id"], saved["link"]) == ("mcp:new", "https://t3/new")
 

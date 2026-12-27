@@ -9,6 +9,7 @@ design.md's internal states fold into the shorter list in interactions.md,
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Literal
 from urllib.parse import urlencode
@@ -32,78 +33,8 @@ STAGES: Final = ("Photo", "Proof", "Buyer approval", "Printing", "Shipped")
 
 _PHOTO, _PROOF, _APPROVAL, _PRINTING, _SHIPPED = range(len(STAGES))
 
-_STAGE: Final[dict[Status, int]] = {
-    **dict.fromkeys(("paid", "photo_check", "needs_photo", "cancelled"), _PHOTO),
-    **dict.fromkeys(("generating", "awaiting_review", "proof_ready", "changes_requested"), _PROOF),
-    **dict.fromkeys(
-        (
-            "proof_sent",
-            "silent",
-            "reminder_sent",
-            "question",
-            "awaiting_seller",
-            "extra_revision_requested",
-        ),
-        _APPROVAL,
-    ),
-    **dict.fromkeys(("approved", "finishing", "on_hold_in_printify", "in_production"), _PRINTING),
-    **dict.fromkeys(("shipped", "closed"), _SHIPPED),
-    "blocked": _PROOF,
-}
-"""A blocked order shows the stage of the step it stopped in instead."""
-
-_LABEL: Final[dict[Status, str]] = {
-    **dict.fromkeys(("paid", "photo_check", "generating", "changes_requested"), "Generating"),
-    **dict.fromkeys(("approved", "finishing"), "Preparing print"),
-    "needs_photo": "Needs a clearer photo",
-    **dict.fromkeys(("awaiting_review", "proof_ready"), "Pick a proof"),
-    **dict.fromkeys(("proof_sent", "silent", "reminder_sent"), "Proof sent"),
-    **dict.fromkeys(("question", "awaiting_seller"), "Buyer asked a question"),
-    "extra_revision_requested": "Extra revision requested",
-    "on_hold_in_printify": "Approve in Printify",
-    "in_production": "In production",
-    **dict.fromkeys(("shipped", "closed"), "Shipped"),
-    "cancelled": "Cancelled",
-    "blocked": "Blocked",
-}
-
-_NEEDS_YOU: Final[frozenset[Status]] = frozenset(
-    {
-        "needs_photo",
-        "awaiting_review",
-        "proof_ready",
-        "question",
-        "awaiting_seller",
-        "extra_revision_requested",
-        "on_hold_in_printify",
-        "blocked",
-    }
-)
-
 Tone = Literal["accent", "ok", "warn", "error", "neutral", "busy"]
 """The status tag's colour: the seller's turn, done, a warning, an error, waiting, working."""
-
-_TONE: Final[dict[Status, Tone]] = {
-    **dict.fromkeys(("paid", "photo_check", "generating", "changes_requested"), "busy"),
-    **dict.fromkeys(("approved", "finishing"), "busy"),
-    "needs_photo": "warn",
-    **dict.fromkeys(
-        (
-            "awaiting_review",
-            "proof_ready",
-            "question",
-            "awaiting_seller",
-            "extra_revision_requested",
-            "on_hold_in_printify",
-        ),
-        "accent",
-    ),
-    **dict.fromkeys(
-        ("proof_sent", "silent", "reminder_sent", "in_production", "cancelled"), "neutral"
-    ),
-    **dict.fromkeys(("shipped", "closed"), "ok"),
-    "blocked": "error",
-}
 
 
 class _Frozen(BaseModel, extra="forbid", frozen=True):
@@ -189,6 +120,15 @@ class Presentation(_Frozen):
     to."""
 
 
+@dataclass(frozen=True)
+class _Shown:
+    order: CustomPart
+    shared: ReceiptFields
+    name: str
+    settings: CustomDesignsSettings
+    shop_currency: str
+
+
 _GENERATING_NOW = NextAction(label="Generating…", does="wait")
 _ADJUST_MOCKUP = NextTool(label="Adjust mockup", tool="mockup")
 _EDIT_AGAIN = NextTool(label="Edit again", tool="design")
@@ -206,19 +146,21 @@ def present(
     """``shop_currency`` is what Etsy prices the seller's custom orders in; ``shared`` is the
     order's own fields, its buyer, Printify order and parcels (plan P2). ``asked`` is the
     message the status calls for once the buyer has it and hasn't answered."""
+    look = _LOOKS[order.status]
     blocked_at = order.blocked_reason.resume if order.blocked_reason else None
-    stage = _STAGE[blocked_at] if order.status == "blocked" and blocked_at else _STAGE[order.status]
+    stage = _LOOKS[blocked_at].stage if order.status == "blocked" and blocked_at else look.stage
     name = shared.buyer_first_name or "the buyer"
+    shown = _Shown(order, shared, name, settings, shop_currency)
     awaits_photo = asked == "photo-request"
     if awaits_photo:
         card = _photo_asked_card(name)
     elif asked == "extra-revision-price":
-        card = _priced_card(name, settings, shop_currency)
+        card = _priced_card(shown)
     else:
-        card = _card(order, shared, name, settings, shop_currency)
+        card = _card(shown)
     return Presentation(
         label=_label(order),
-        tone="neutral" if awaits_photo else _TONE[order.status],
+        tone="neutral" if awaits_photo else look.tone,
         group="waiting" if awaits_photo else _group(order),
         stage=stage,
         stage_warning=order.status in ("needs_photo", "blocked") and not awaits_photo,
@@ -329,26 +271,28 @@ def _review_labels(order: CustomPart) -> dict[str, str]:
 def _label(order: CustomPart) -> str:
     if order.status in ("awaiting_review", "proof_ready") and order.proofs_sent:
         return "Review revision"
-    return _LABEL[order.status]
+    return _LOOKS[order.status].label
 
 
 def _group(order: CustomPart) -> Group:
-    if order.status in _NEEDS_YOU:
+    if _LOOKS[order.status].tone in ("accent", "warn", "error"):
         return "needs_you"
     done = transitions.after_shipping(order) or transitions.was_cancelled(order)
     return "done" if done else "waiting"
 
 
-def _checking_card(_order: CustomPart, name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _checking_card(shown: _Shown) -> NextCard:
+    name = shown.name
     return NextCard(
         title="Checking the photo",
-        body=f"The design agent checks {_possessive(name)} photo and crops it to the subject, "
+        body=f"The design agent checks {possessive(name)} photo and crops it to the subject, "
         "then generates the designs.",
         primary=_GENERATING_NOW,
     )
 
 
-def _photo_card(order: CustomPart, name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _photo_card(shown: _Shown) -> NextCard:
+    order, name = shown.order, shown.name
     return NextCard(
         title=f"Ask {name} for a new photo",
         body=f"{order.photo_problem or 'The photo check failed.'} Nothing was generated. Send "
@@ -360,14 +304,15 @@ def _photo_card(order: CustomPart, name: str, _settings: CustomDesignsSettings) 
 
 def _photo_asked_card(name: str) -> NextCard:
     return NextCard(
-        title=f"Waiting for {_possessive(name)} new photo",
+        title=f"Waiting for {possessive(name)} new photo",
         body="You asked for one on Etsy. The app checks it when it arrives. You can also "
         "generate anyway if you think the photo you have is good enough.",
         secondary=[_GENERATE_ANYWAY],
     )
 
 
-def _generating_card(order: CustomPart, _name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _generating_card(shown: _Shown) -> NextCard:
+    order = shown.order
     then = "Review revision" if order.proofs_sent else "Pick a proof"
     return NextCard(
         title="The design agent is working",
@@ -377,11 +322,12 @@ def _generating_card(order: CustomPart, _name: str, _settings: CustomDesignsSett
     )
 
 
-def _pick_card(order: CustomPart, name: str, settings: CustomDesignsSettings) -> NextCard:
+def _pick_card(shown: _Shown) -> NextCard:
+    order, name, settings = shown.order, shown.name, shown.settings
     named = _send_labels(order, name).get(order.current_version or "")
     if not order.proofs_sent:
         return NextCard(
-            title=f"Pick the design for {_possessive(name)} proof",
+            title=f"Pick the design for {possessive(name)} proof",
             body="Pick a version and check the mockup, then review the message that goes with "
             "both images. Once you press Send, Chrome sends it on Etsy.",
             primary=NextAction(label=named or "Send proof for approval", does="etsy"),
@@ -390,7 +336,7 @@ def _pick_card(order: CustomPart, name: str, settings: CustomDesignsSettings) ->
     left = transitions.revisions(order, settings)
     free = left.free
     if left.next_is_free:
-        uses = f"Sending it uses {left.next} of {_possessive(name)} {free} free revisions."
+        uses = f"Sending it uses {left.next} of {possessive(name)} {free} free revisions."
     elif left.next_is_first_extra:
         uses = (
             f"{name} has used the {free} free revisions. The message says this one comes at no "
@@ -400,14 +346,15 @@ def _pick_card(order: CustomPart, name: str, settings: CustomDesignsSettings) ->
         uses = f"{name} has used the {free} free revisions, so this one is extra."
     return NextCard(
         title=f"Check the revision, then send it to {name}",
-        body=f"It answers {_possessive(name)} change request. {uses}",
+        body=f"It answers {possessive(name)} change request. {uses}",
         primary=NextAction(label=named or "Send the revision for approval", does="etsy"),
         secondary=[_EDIT_AGAIN, _ADJUST_MOCKUP],
     )
 
 
-def _waiting_card(order: CustomPart, name: str, settings: CustomDesignsSettings) -> NextCard:
+def _waiting_card(shown: _Shown) -> NextCard:
     """P5: the hours come from ``custom_designs``; the times are the order's own clock."""
+    order, name, settings = shown.order, shown.name, shown.settings
     within, anyway = settings.reply_within_hours, settings.print_anyway_after_hours
     prints = (
         f"After {anyway} hours the proof counts as approved and prints, and the app drafts a "
@@ -439,9 +386,10 @@ def _waiting_card(order: CustomPart, name: str, settings: CustomDesignsSettings)
     )
 
 
-def _question_card(_order: CustomPart, name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _question_card(shown: _Shown) -> NextCard:
+    name = shown.name
     return NextCard(
-        title=f"Answer {_possessive(name)} question",
+        title=f"Answer {possessive(name)} question",
         body=f"{name} asked a question about the proof. Answer on Etsy; the order waits on "
         f"{name} again once you reply.",
         primary=NextAction(label="Answer on Etsy", does="etsy"),
@@ -449,35 +397,35 @@ def _question_card(_order: CustomPart, name: str, _settings: CustomDesignsSettin
     )
 
 
-def _extra_revision_card(
-    order: CustomPart, name: str, settings: CustomDesignsSettings, shop_currency: str
-) -> NextCard:
+def _extra_revision_card(shown: _Shown) -> NextCard:
     """Payment is an Etsy custom order each time: the seller creates it in the conversation,
     waits for the buyer to pay, then makes the revision."""
+    order, name, settings = shown.order, shown.name, shown.settings
     return NextCard(
         title=f"{name} asked for an extra revision",
         body=f"{name} has had {order.revisions_used} revisions, past the "
         f"{settings.free_revisions} free ones and the extra one at no cost, and asked for "
         f"another change. Reply with the price, then create a custom order in the conversation "
-        f"{_custom_order_price(settings, shop_currency)}, with free shipping. Once {name} has "
+        f"{_custom_order_price(shown)}, with free shipping. Once {name} has "
         "paid, press Make it anyway.",
         primary=NextAction(label="Reply with price", does="etsy"),
         make_anyway=True,
     )
 
 
-def _priced_card(name: str, settings: CustomDesignsSettings, shop_currency: str) -> NextCard:
+def _priced_card(shown: _Shown) -> NextCard:
+    name = shown.name
     return NextCard(
-        title=f"Create {_possessive(name)} custom order",
+        title=f"Create {possessive(name)} custom order",
         body=f"{name} has the price. Create a custom order in the conversation "
-        f"{_custom_order_price(settings, shop_currency)}, with free shipping. Once {name} has "
+        f"{_custom_order_price(shown)}, with free shipping. Once {name} has "
         "paid, press Make it anyway.",
         make_anyway=True,
     )
 
 
-def _custom_order_price(settings: CustomDesignsSettings, shop_currency: str) -> str:
-    price = settings.extra_revision_price
+def _custom_order_price(shown: _Shown) -> str:
+    price, shop_currency = shown.settings.extra_revision_price, shown.shop_currency
     if price is None:
         return f"for your extra revision fee (Etsy prices it in {shop_currency})"
     quoted = quoted_extra_revision_price(price)
@@ -488,9 +436,8 @@ def _custom_order_price(settings: CustomDesignsSettings, shop_currency: str) -> 
     return f"for {quoted} (Etsy prices it in the shop's currency{about})"
 
 
-def _preparing_print_card(
-    order: CustomPart, name: str, _settings: CustomDesignsSettings
-) -> NextCard:
+def _preparing_print_card(shown: _Shown) -> NextCard:
+    order, name = shown.order, shown.name
     step = (
         "The app upscales the design, removes the background and checks the print area, then "
         "creates the Printify order on hold."
@@ -519,41 +466,22 @@ def printify_order_url(label: str | None) -> str:
     return f"https://printify.com/app/store/{store}/orders/1?{query}"
 
 
-def _card(
-    order: CustomPart,
-    shared: ReceiptFields,
-    name: str,
-    settings: CustomDesignsSettings,
-    shop_currency: str,
-) -> NextCard:
+def _card(shown: _Shown) -> NextCard:
     """The status's card; its Etsy button fills the message the status allows."""
-    card = _status_card(order, shared, name, settings, shop_currency)
+    card = _LOOKS[shown.order.status].card(shown)
     primary = card.primary
     if primary is None or primary.does != "etsy":
         return card
-    message = transitions.message_allowed(order, settings)
+    message = transitions.message_allowed(shown.order, shown.settings)
     return card.model_copy(update={"primary": primary.model_copy(update={"message": message})})
 
 
-def _status_card(
-    order: CustomPart,
-    shared: ReceiptFields,
-    name: str,
-    settings: CustomDesignsSettings,
-    shop_currency: str,
-) -> NextCard:
-    if order.status == "extra_revision_requested":
-        return _extra_revision_card(order, name, settings, shop_currency)
-    if (from_order := _ORDER_CARDS.get(order.status)) is not None:
-        return from_order(shared, name)
-    return _CARDS[order.status](order, name, settings)
-
-
-def _printify_card(order: ReceiptFields, name: str) -> NextCard:
+def _printify_card(shown: _Shown) -> NextCard:
+    order = shown.shared
     number = order.printify_order_label or order.printify_order_id
     return NextCard(
         title="Approve the order in Printify",
-        body=f"{name} approved the proof. Printify order {number} is on hold "
+        body=f"{shown.name} approved the proof. Printify order {number} is on hold "
         "until you approve it there, like every other order.",
         primary=NextAction(
             label="Approve in Printify",
@@ -563,15 +491,16 @@ def _printify_card(order: ReceiptFields, name: str) -> NextCard:
     )
 
 
-def _production_card(_order: CustomPart, _name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _production_card(_shown: _Shown) -> NextCard:
     return NextCard(
         title="In production",
         body="Printify is making the shirt. The tracking goes to Etsy when it ships.",
     )
 
 
-def _shipped_card(order: ReceiptFields, _name: str) -> NextCard:
-    pushed = [p for p in order.parcels if p.pushed_at is not None] or order.parcels
+def _shipped_card(shown: _Shown) -> NextCard:
+    parcels = shown.shared.parcels
+    pushed = [p for p in parcels if p.pushed_at is not None] or parcels
     carrier = pushed[-1].carrier if pushed else None
     known = carrier is not None and carrier != "other"
     return NextCard(
@@ -583,17 +512,18 @@ def _shipped_card(order: ReceiptFields, _name: str) -> NextCard:
     )
 
 
-def _delivered_card(_order: CustomPart, _name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _delivered_card(_shown: _Shown) -> NextCard:
     return NextCard(title="Delivered", body="Etsy completed the order.")
 
 
-def _cancelled_card(_order: CustomPart, _name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _cancelled_card(_shown: _Shown) -> NextCard:
     return NextCard(
         title="Cancelled", body="The order was cancelled on Etsy. Nothing more happens to it."
     )
 
 
-def _blocked_card(order: CustomPart, name: str, _settings: CustomDesignsSettings) -> NextCard:
+def _blocked_card(shown: _Shown) -> NextCard:
+    order, name = shown.order, shown.name
     retry = NextAction(label="Retry now", does="retry")
     reason = order.blocked_reason
     if reason is None or reason.cause == "t3_not_running":
@@ -628,33 +558,42 @@ def _blocked_card(order: CustomPart, name: str, _settings: CustomDesignsSettings
     )
 
 
-_CARDS: Final[dict[Status, Callable[[CustomPart, str, CustomDesignsSettings], NextCard]]] = {
-    "paid": _checking_card,
-    "photo_check": _checking_card,
-    "needs_photo": _photo_card,
-    "generating": _generating_card,
-    "changes_requested": _generating_card,
-    "awaiting_review": _pick_card,
-    "proof_ready": _pick_card,
-    "proof_sent": _waiting_card,
-    "silent": _waiting_card,
-    "reminder_sent": _waiting_card,
-    "question": _question_card,
-    "awaiting_seller": _question_card,
-    "approved": _preparing_print_card,
-    "finishing": _preparing_print_card,
-    "in_production": _production_card,
-    "closed": _delivered_card,
-    "cancelled": _cancelled_card,
-    "blocked": _blocked_card,
-}
-"""interactions, *Next card*: one card per status; Extra revision requested also needs the shop's
-currency, and Printify's and the shipped card read the order's own fields (:func:`present`)."""
-_ORDER_CARDS: Final[dict[Status, Callable[[ReceiptFields, str], NextCard]]] = {
-    "on_hold_in_printify": _printify_card,
-    "shipped": _shipped_card,
-}
+@dataclass(frozen=True)
+class _Look:
+    stage: int
+    label: str
+    tone: Tone
+    card: Callable[[_Shown], NextCard]
 
 
-def _possessive(name: str) -> str:
+_LOOKS: Final[dict[Status, _Look]] = {
+    "paid": _Look(_PHOTO, "Generating", "busy", _checking_card),
+    "photo_check": _Look(_PHOTO, "Generating", "busy", _checking_card),
+    "needs_photo": _Look(_PHOTO, "Needs a clearer photo", "warn", _photo_card),
+    "generating": _Look(_PROOF, "Generating", "busy", _generating_card),
+    "changes_requested": _Look(_PROOF, "Generating", "busy", _generating_card),
+    "awaiting_review": _Look(_PROOF, "Pick a proof", "accent", _pick_card),
+    "proof_ready": _Look(_PROOF, "Pick a proof", "accent", _pick_card),
+    "proof_sent": _Look(_APPROVAL, "Proof sent", "neutral", _waiting_card),
+    "silent": _Look(_APPROVAL, "Proof sent", "neutral", _waiting_card),
+    "reminder_sent": _Look(_APPROVAL, "Proof sent", "neutral", _waiting_card),
+    "question": _Look(_APPROVAL, "Buyer asked a question", "accent", _question_card),
+    "awaiting_seller": _Look(_APPROVAL, "Buyer asked a question", "accent", _question_card),
+    "extra_revision_requested": _Look(
+        _APPROVAL, "Extra revision requested", "accent", _extra_revision_card
+    ),
+    "approved": _Look(_PRINTING, "Preparing print", "busy", _preparing_print_card),
+    "finishing": _Look(_PRINTING, "Preparing print", "busy", _preparing_print_card),
+    "on_hold_in_printify": _Look(_PRINTING, "Approve in Printify", "accent", _printify_card),
+    "in_production": _Look(_PRINTING, "In production", "neutral", _production_card),
+    "shipped": _Look(_SHIPPED, "Shipped", "ok", _shipped_card),
+    "closed": _Look(_SHIPPED, "Shipped", "ok", _delivered_card),
+    "cancelled": _Look(_PHOTO, "Cancelled", "neutral", _cancelled_card),
+    "blocked": _Look(_PROOF, "Blocked", "error", _blocked_card),
+}
+"""A blocked order shows the stage of the step it stopped in instead. The seller's turn is any
+accent, warn or error tone."""
+
+
+def possessive(name: str) -> str:
     return f"{name}'" if name.endswith("s") else f"{name}'s"

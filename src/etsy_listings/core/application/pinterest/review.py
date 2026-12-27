@@ -14,22 +14,22 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict
-
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.weeks import (
     DESCRIPTION_MAX,
     HEX,
     TITLE_MAX,
     WEEK_LOCK,
-    PinMissingError,
     Renders,
     candidates,
     design_ref,
+    existing_pin,
     existing_week,
     gallery,
     next_pin_id,
     slot_refusal,
+    with_image,
+    wording_refusals,
 )
 from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.config.listing import Listing
@@ -39,7 +39,7 @@ from etsy_listings.core.pinterest.model import (
     Board,
     MockupSource,
     Pin,
-    PinMedia,
+    PinModel,
     PinSource,
     PinStatus,
     PinWeek,
@@ -66,11 +66,7 @@ _PRODUCT_WORDS: Final = frozenset({"shirt", "shirts", "tee", "tees", "t", "tshir
 """Words every board and listing of the shop share, so they never make a board match."""
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class PinChanges(_Model):
+class PinChanges(PinModel):
     """What the review changes on a pin; each field left out stays as it is."""
 
     status: Literal["approved", "skipped", "pending", "removed"] | None = None
@@ -84,7 +80,7 @@ class PinChanges(_Model):
     """``new_board`` follows: set while the board isn't one of the account's yet."""
 
 
-class ImageChange(_Model):
+class ImageChange(PinModel):
     pattern: Literal["mockup", "artwork"]
     mockup: str | None = None
     """One of the listing's gallery images, for a plain mockup."""
@@ -92,12 +88,12 @@ class ImageChange(_Model):
     """``#rrggbb``, for artwork alone."""
 
 
-class Fill(_Model):
+class Fill(PinModel):
     slot: int
     listing: str
 
 
-class FillListing(_Model):
+class FillListing(PinModel):
     name: str
     title: str
     section: str | None
@@ -106,12 +102,12 @@ class FillListing(_Model):
     """As the shortlist found them; none for a listing off it."""
 
 
-class Swatch(_Model):
+class Swatch(PinModel):
     name: str
     hex: str
 
 
-class PinOptions(_Model):
+class PinOptions(PinModel):
     """What Change image and the wording list offer for a pin's listing."""
 
     listing: str
@@ -148,7 +144,7 @@ def week_pins(workspace: Workspace, week: PinWeek) -> list[Pin]:
 
 def media_file(workspace: Workspace, pin_id: str, *, cover: bool = False) -> Path:
     """The pin's image or MP4, or with ``cover`` a slideshow's cover."""
-    pin = _pin(PinterestStore(workspace), pin_id)
+    pin = existing_pin(PinterestStore(workspace), pin_id)
     file = pin.media.cover if cover else pin.media.file
     if file is None:
         raise MissingError(f"pin {pin_id} has no {'cover' if cover else 'image'} yet")
@@ -172,7 +168,7 @@ def first_image(workspace: Workspace, listing: str) -> Path:
 
 def options(workspace: Workspace, pin_id: str) -> PinOptions:
     store = PinterestStore(workspace)
-    pin = _pin(store, pin_id)
+    pin = existing_pin(store, pin_id)
     name = pin.listing_name
     listing = workspace.load_listing(name)
     return PinOptions(
@@ -243,10 +239,10 @@ def _eligible(workspace: Workspace, week_id: date, now: datetime) -> list[Candid
 def edit_pin(workspace: Workspace, pin_id: str, changes: PinChanges, *, now: datetime) -> Pin:
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = _pin(store, pin_id)
+        pin = existing_pin(store, pin_id)
         wording = changes.model_dump(exclude_unset=True, exclude={"status"})
         if wording:
-            pin = _reworded(store, _editable(pin), changes)
+            pin = _reworded(store, editable(pin), changes)
         if changes.status is not None:
             pin = _moved(pin, changes.status, now)
         store.put_pin(pin)
@@ -256,7 +252,7 @@ def edit_pin(workspace: Workspace, pin_id: str, changes: PinChanges, *, now: dat
 def _reworded(store: PinterestStore, pin: Pin, changes: PinChanges) -> Pin:
     update: dict[str, object] = {}
     if changes.variant_id is not None:
-        variant = next((v for v in store.seo(pin.listing_name) if v.id == changes.variant_id), None)
+        variant = store.variant(pin.listing_name, changes.variant_id)
         if variant is None:
             raise PinRefusedError(f"{pin.listing_name} has no variant {changes.variant_id}")
         update |= {"title": variant.title, "description": variant.description}
@@ -273,16 +269,11 @@ def _reworded(store: PinterestStore, pin: Pin, changes: PinChanges) -> Pin:
 def _hand_wording(changes: PinChanges) -> dict[str, object]:
     """A hand edit's title and description; the pin then keeps no variant and shows its own
     words as "Edited" (interactions, *Pin details*)."""
-    update: dict[str, object] = {}
-    for name, longest in (("title", TITLE_MAX), ("description", DESCRIPTION_MAX)):
-        value = getattr(changes, name)
-        if value is None:
-            continue
-        text = value.strip()
-        if not 1 <= len(text) <= longest:
-            raise PinRefusedError(f"give a {name} of 1 to {longest} characters, not {len(text)}")
-        update |= {name: text, "variant_id": None}
-    return update
+    given = {"title": changes.title, "description": changes.description}
+    for refusal in wording_refusals(**given).values():
+        raise PinRefusedError(refusal)
+    text = {name: value.strip() for name, value in given.items() if value is not None}
+    return {**text, "variant_id": None} if text else {}
 
 
 def _moved(pin: Pin, status: PinStatus, now: datetime) -> Pin:
@@ -298,14 +289,14 @@ def move_pin(workspace: Workspace, pin_id: str, slot: int) -> PinWeek:
     """To an empty slot, or swapping with the slot's pin; neither may have gone to Pinterest."""
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = _editable(_pin(store, pin_id))
+        pin = editable(existing_pin(store, pin_id))
         week = existing_week(store, pin.week_id)
         if not 1 <= slot <= len(week.slots):
             raise PinRefusedError(f"the week has slots 1 to {len(week.slots)}")
         target = week.slots[slot - 1]
         held = next((p for p in store.pins(week.id) if p.slot_at == target), None)
         if held is not None and held.id != pin.id:
-            store.put_pin(_editable(held).model_copy(update={"slot_at": pin.slot_at}))
+            store.put_pin(editable(held).model_copy(update={"slot_at": pin.slot_at}))
         store.put_pin(pin.model_copy(update={"slot_at": target}))
     return week
 
@@ -315,16 +306,13 @@ def change_image(workspace: Workspace, renders: Renders, pin_id: str, change: Im
     so the seller approves what they see, as a remake does."""
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = _editable(_pin(store, pin_id))
+        pin = editable(existing_pin(store, pin_id))
         if pin.remaking is not None:
             raise PinRefusedError(f"pin {pin_id} is being remade: wait for its new scene")
         source = _app_made(workspace, pin.listing_name, change)
-        pending = pin if pin.status == "pending" else moved(pin, "pending")
-        history = (*pin.history, pin.source) if source != pin.source else pin.history
-        update = {"pattern": change.pattern, "source": source, "media": PinMedia()}
-        store.put_pin(pending.model_copy(update={**update, "history": history}))
+        store.put_pin(with_image(pin, change.pattern, source))
     renders.submit(pin_id)
-    return _pin(store, pin_id)
+    return existing_pin(store, pin_id)
 
 
 def _app_made(workspace: Workspace, name: str, change: ImageChange) -> PinSource:
@@ -391,7 +379,7 @@ def fill(
         )
         store.put_pin(pin)
     renders.submit(pin.id)
-    return _pin(store, pin.id)
+    return existing_pin(store, pin.id)
 
 
 def _next_variant(variants: Sequence[SeoVariant], pins: Iterable[Pin]) -> SeoVariant | None:
@@ -434,14 +422,7 @@ def approved(pin: Pin, now: datetime) -> Pin:
     return moved(pin, "approved").model_copy(update={"approved_at": now})
 
 
-def _pin(store: PinterestStore, pin_id: str) -> Pin:
-    pin = store.pin(pin_id)
-    if pin is None:
-        raise PinMissingError(pin_id)
-    return pin
-
-
-def _editable(pin: Pin) -> Pin:
+def editable(pin: Pin) -> Pin:
     if pin.status not in EDITABLE:
         raise PinRefusedError(f"pin {pin.id} is {pin.status}: it can't change now")
     return pin

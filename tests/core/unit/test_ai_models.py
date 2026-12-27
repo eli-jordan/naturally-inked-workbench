@@ -1,14 +1,5 @@
-"""``ai/models.py``: the request, proposal, rationale, warning, and readiness
-shapes the AI SEO feature passes between its own layers (AI SEO implementation
-plan, PR3, item 1).
-
-These are plain frozen dataclasses, not pydantic models: nothing here is
-loaded from YAML or a config file (that is what earns pydantic its keep
-elsewhere in this codebase, e.g. `config/listing.py`) -- a `SeoProposal` is
-built by `ai/validation.py` from an already-parsed JSON mapping, one field at
-a time, with its own multi-reason error reporting. A dataclass also makes
-`Deadline`'s clock-dependent behaviour easy to test without pydantic's
-validate-on-construct getting in the way.
+"""``ai/models.py``: the request, budget and readiness shapes the AI tasks pass between their own
+layers.
 """
 
 from __future__ import annotations
@@ -20,7 +11,6 @@ import pytest
 from etsy_listings.core.ai.models import (
     Deadline,
     GarmentContext,
-    ProposalWarning,
     ProviderReadiness,
     RawProviderResult,
     SeoRequest,
@@ -60,19 +50,6 @@ def test_seo_request_is_frozen() -> None:
         pass
     else:
         raise AssertionError("SeoRequest must be immutable")
-
-
-# --------------------------------------------------------------- ProposalWarning
-
-
-def test_proposal_warning_defaults_to_general_kind() -> None:
-    warning = ProposalWarning(message="uncertain about the intended recipient")
-    assert warning.kind == "general"
-
-
-def test_proposal_warning_can_be_a_trademark_kind() -> None:
-    warning = ProposalWarning(message="mentions a third-party character name", kind="trademark")
-    assert warning.kind == "trademark"
 
 
 # --------------------------------------------------------------- Deadline

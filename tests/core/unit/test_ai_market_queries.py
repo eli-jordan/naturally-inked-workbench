@@ -21,9 +21,7 @@ from etsy_listings.core.ai.errors import ProviderUnavailableError, SeoTryAgainEr
 from etsy_listings.core.ai.market_queries import (
     MarketQueries,
     MarketQueriesRequest,
-    MarketQueriesValidationError,
     build_market_queries_task,
-    validate_market_queries,
 )
 from etsy_listings.core.ai.models import Deadline, ProviderTask, RawProviderResult, RepairContext
 from etsy_listings.core.ai.orchestrator import generate_market_queries
@@ -54,31 +52,33 @@ def test_three_queries_come_back_in_the_order_the_model_gave_them() -> None:
         _answer("retro sunset hiking shirt", "take a hike tee", "mountain sunset shirt")
     )
 
-    assert queries == MarketQueries(
-        ("retro sunset hiking shirt", "take a hike tee", "mountain sunset shirt")
-    )
+    assert queries.queries == [
+        "retro sunset hiking shirt",
+        "take a hike tee",
+        "mountain sunset shirt",
+    ]
     assert codex.tasks == [build_market_queries_task(PROMPT, _request())]
 
 
 def test_surrounding_and_repeated_whitespace_is_not_worth_a_repair() -> None:
     queries, codex = _generate(_answer("  retro  sunset shirt ", "hiking\ttee", "mountain shirt"))
 
-    assert queries.queries == ("retro sunset shirt", "hiking tee", "mountain shirt")
+    assert queries.queries == ["retro sunset shirt", "hiking tee", "mountain shirt"]
     assert codex.repairs == [None]
 
 
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
-        (_answer("retro shirt", "hiking tee"), "expected exactly 3, got 2"),
-        (_answer("a shirt", "b shirt", "c shirt", "d shirt"), "expected exactly 3, got 4"),
-        (_answer("retro shirt", "   ", "hiking tee"), "every query must be non-empty"),
-        (_answer("Hiking Shirt", "hiking  shirt", "retro tee"), "must be unique, ignoring case"),
-        (_answer("retro shirt", 7, "hiking tee"), "expected an array of strings"),
-        (json.dumps({"queries": "retro shirt"}), "expected an array of strings"),
-        (json.dumps({"query": ["a", "b", "c"]}), "expected an array of strings"),
-        ('["a", "b", "c"]', "expected a JSON object"),
-        ("retro shirt, hiking tee", "not valid JSON"),
+        (_answer("retro shirt", "hiking tee"), "expected exactly 3 entries, got 2"),
+        (_answer("a shirt", "b shirt", "c shirt", "d shirt"), "expected exactly 3 entries, got 4"),
+        (_answer("retro shirt", "   ", "hiking tee"), "queries[1]: must not be empty"),
+        (_answer("Hiking Shirt", "hiking  shirt", "retro tee"), "must be unique ignoring case"),
+        (_answer("retro shirt", 7, "hiking tee"), "queries[1]: Input should be a valid string"),
+        (json.dumps({"queries": "retro shirt"}), "queries: Input should be a valid list"),
+        (json.dumps({"query": ["a", "b", "c"]}), "queries: Field required"),
+        ('["a", "b", "c"]', "Input should be an object"),
+        ("retro shirt, hiking tee", "Invalid JSON"),
     ],
 )
 def test_a_response_that_is_not_three_usable_queries_is_repaired_once(
@@ -88,7 +88,7 @@ def test_a_response_that_is_not_three_usable_queries_is_repaired_once(
 
     queries, codex = _generate(bad, good)
 
-    assert queries.queries == ("retro sunset shirt", "take a hike tee", "mountain shirt")
+    assert queries.queries == ["retro sunset shirt", "take a hike tee", "mountain shirt"]
     repair = codex.repairs[1]
     assert repair is not None
     assert repair.prior_raw_output == bad
@@ -123,12 +123,5 @@ def test_an_unavailable_first_provider_falls_through_to_the_second() -> None:
 
     queries = generate_market_queries(_request(), PROMPT, [_SignedOut(name="codex"), claude])
 
-    assert queries.queries == ("a shirt", "b tee", "c shirt")
+    assert queries.queries == ["a shirt", "b tee", "c shirt"]
     assert claude.tasks == [build_market_queries_task(PROMPT, _request())]
-
-
-def test_validation_refuses_anything_but_an_object_on_its_own() -> None:
-    """The orchestrator refuses a non-object before this runs; the AI run
-    (PR 5) is free to call the validator directly, so it holds the rule too."""
-    with pytest.raises(MarketQueriesValidationError, match="expected a JSON object"):
-        validate_market_queries(["a shirt", "b shirt", "c shirt"])

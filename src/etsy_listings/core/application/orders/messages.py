@@ -40,7 +40,7 @@ def draft(
 ) -> str | None:
     """The ``kind`` message for ``order`` from its listing's text, or ``None`` when that text
     can't be filled. The buyer's name is the order's own (plan P2), passed in."""
-    listing = _listing(workspace, order.listing)
+    listing = workspace.listing_if_readable(order.listing)
     try:
         return draft_buyer_message(
             workspace,
@@ -82,7 +82,7 @@ def message_values(
         revisions_left=left,
         photo_problem=order.photo_problem,
     )
-    return _values(workspace, _listing(workspace, order.listing), facts, settings)
+    return _values(workspace, workspace.listing_if_readable(order.listing), facts, settings)
 
 
 SAMPLE_BUYERS: Final = ("Sarah", "Dana", "Tom", "Maya", "Alex", "Priya")
@@ -139,13 +139,6 @@ def _values(
 _REVISED_PROOFS: Final[frozenset[BuyerMessageKind]] = frozenset(
     {"revised-proof", "extra-revised-proof"}
 )
-
-
-def _listing(workspace: Workspace, name: str) -> Listing | None:
-    try:
-        return workspace.load_listing(name)
-    except (OSError, ValueError):
-        return None
 
 
 def _colour_name(colour: str) -> str:
