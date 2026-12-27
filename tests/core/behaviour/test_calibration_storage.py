@@ -3,13 +3,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from threading import Event
-from typing import Any
 
 import pytest
 from PIL import Image
@@ -40,8 +40,9 @@ STROKE = MaskEdit(operations=[Stroke(type="stroke", mode="mask", diameter_px=8, 
 UNDO = MaskEdit(operations=[Undo(type="undo")])
 
 
-def make_store(root: Path) -> CalibrationStore:
-    workspace = Workspace.discover(root_override=root)
+@pytest.fixture
+def store(workspace_root: Path) -> CalibrationStore:
+    workspace = Workspace.discover(root_override=workspace_root)
     directory = workspace.template_dir("example")
     directory.mkdir(parents=True)
     Image.new("RGB", (32, 32), "white").save(directory / "scene.png")
@@ -52,11 +53,6 @@ def make_store(root: Path) -> CalibrationStore:
         ),
     )
     return CalibrationStore(workspace)
-
-
-@pytest.fixture
-def store(workspace_root: Path) -> CalibrationStore:
-    return make_store(workspace_root)
 
 
 def _png(value: int = 255) -> bytes:
@@ -131,26 +127,6 @@ def _interrupted(target: Path | None, message: str) -> Iterator[None]:
             yield
 
 
-def test_save_commits_config_and_returns_stable_revision(store: CalibrationStore) -> None:
-    saved = store.read("example")
-    assert _save(store, saved, "first").revision == saved.revision
-    assert store.read("example").config == saved.config
-
-
-def test_interrupted_save_rolls_forward_and_cli_refuses_mixed_state(
-    store: CalibrationStore,
-) -> None:
-    saved = store.read("example")
-    updated = _photo_warp(saved)
-    with _interrupted(store.workspace.template_config_file("example"), "power lost"):
-        _save(store, saved, "interrupted", updated)
-    with pytest.raises(CalibrationRepairRequiredError, match="transaction"):
-        template_state(store.workspace, "example").require()
-    restarted = CalibrationStore(store.workspace)
-    assert restarted.read("example").config == updated
-    assert _save(restarted, saved, "interrupted", updated).config == updated
-
-
 def test_mask_strokes_undo_restart_and_reset_after_cache_deletion(
     store: CalibrationStore,
 ) -> None:
@@ -174,6 +150,8 @@ def test_duplicate_save_returns_exact_response_and_conflicts_cannot_overwrite(
 ) -> None:
     before = store.read("example")
     result = _save(store, before, "same")
+    assert result.revision == before.revision
+    assert store.read("example").config == before.config
     assert _save(store, before, "same") == result
     after = _save(store, result, "new", _photo_warp(before))
     # An old revision is stale; the last request ID with other content is a reuse.
@@ -247,7 +225,7 @@ def test_multiple_masks_follow_stable_ids_through_reorder(store: CalibrationStor
             ],
         }
     )
-    CalibrationStore(store.workspace).write_config("example", config)
+    store.write_config("example", config)
     saved = store.read("example")
     for placement_id, value in [("left-shirt", 100), ("right-shirt", 200)]:
         saved = _install(store, saved, value=value, placement_id=placement_id)
@@ -269,7 +247,7 @@ def test_colour_matrix_main_photo_uses_ordinal_actual_filename(store: Calibratio
     config = load_template_config(
         {"kind": "colour-matrix", "bounding_box": BOX, "renderer": {"type": "marigold"}}
     )
-    CalibrationStore(store.workspace).write_config("example", config)
+    store.write_config("example", config)
     assert (
         store.workspace.template_main_photo("example", store.state("example").require()).name
         == "Pepper.png"
@@ -307,6 +285,9 @@ def test_every_save_checkpoint_recovers_coherent_calibration(
         if checkpoint == "cleanup":
             patch.setattr(os, "rmdir", rmdir)
         _save(store, before, "recovery", config, STROKE)
+    if checkpoint != "intent":
+        with pytest.raises(CalibrationRepairRequiredError, match="transaction"):
+            template_state(workspace, "example").require()
     restarted = CalibrationStore(workspace)
     restored = restarted.read("example")
     if checkpoint == "intent":
@@ -318,29 +299,36 @@ def test_every_save_checkpoint_recovers_coherent_calibration(
         assert _save(restarted, before, "recovery", config, STROKE) == restored
 
 
-@pytest.mark.parametrize("damage", ["payload", "last-payload", "manifest", "escaping-destination"])
+def _corrupt_payload(transaction: Path, index: int) -> None:
+    document = json.loads((transaction / "manifest.json").read_bytes())
+    (transaction / document["files"][index]["payload"]).write_bytes(b"corrupted")
+
+
+def _escape_the_template(transaction: Path) -> None:
+    document = json.loads((transaction / "manifest.json").read_bytes())
+    document["files"][-1]["destination"] = "../../escaped.json"
+    (transaction / "manifest.json").write_text(json.dumps(document), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        partial(_corrupt_payload, index=0),
+        partial(_corrupt_payload, index=-1),
+        lambda transaction: (transaction / "manifest.json").write_bytes(b"corrupted"),
+        _escape_the_template,
+    ],
+    ids=["payload", "last-payload", "manifest", "escaping-destination"],
+)
 def test_damaged_recovery_data_blocks_without_accepting_mixed_calibration(
-    store: CalibrationStore, damage: str
+    store: CalibrationStore, damage: Callable[[Path], object]
 ) -> None:
     before = store.read("example")
     config_file = store.workspace.template_config_file("example")
     saved_config = config_file.read_bytes()
     with _interrupted(store.workspace.template_renderer_settings_file("example"), "interrupted"):
         _save(store, before, "damage", _photo_warp(before))
-    transaction = store.workspace.template_calibration_transaction("example")
-    manifest = transaction / "manifest.json"
-    if damage == "payload":
-        payload = json.loads(manifest.read_bytes())["files"][0]["payload"]
-        (transaction / payload).write_bytes(b"corrupted")
-    elif damage == "last-payload":
-        payload = json.loads(manifest.read_bytes())["files"][-1]["payload"]
-        (transaction / payload).write_bytes(b"corrupted")
-    elif damage == "escaping-destination":
-        document = json.loads(manifest.read_bytes())
-        document["files"][-1]["destination"] = "../../escaped.json"
-        manifest.write_bytes(json.dumps(document).encode())
-    else:
-        manifest.write_bytes(b"corrupted")
+    damage(store.workspace.template_calibration_transaction("example"))
     with pytest.raises(CalibrationRepairRequiredError, match="repair"):
         CalibrationStore(store.workspace).read("example")
     assert not (store.workspace.root / "mockup-templates" / "escaped.json").exists()
@@ -434,7 +422,6 @@ def test_unavailable_mask_is_not_a_main_photo_mismatch(
     with pytest.raises(MaskUnavailableError) as refusal:
         store.mask("example", placement_id)
     assert type(refusal.value) is MaskUnavailableError
-    assert not isinstance(refusal.value, MaskPhotoMismatchError)
 
 
 def test_repeated_photo_identity_tracks_replaced_pixels(store: CalibrationStore) -> None:
@@ -464,26 +451,22 @@ renderer:
 """
 
 
-def _hand_calibrated(store: CalibrationStore) -> Path:
+@pytest.fixture
+def hand_calibrated(store: CalibrationStore) -> Path:
     path = store.workspace.template_config_file("example")
     path.write_bytes(crlf(HAND_CALIBRATED).encode("utf-8"))
     return path
 
 
-def _with_texture(store: CalibrationStore, texture: float) -> AnyTemplate:
-    dumped: dict[str, Any] = dump_template_config(store.read("example").config)
-    dumped["renderer"]["config"]["appearance"]["fabric_texture"] = texture
-    return load_template_config(dumped)
-
-
 @pytest.mark.parametrize("writer", ["save", "write_config"])
 def test_a_save_edits_only_the_changed_value_in_template_yaml(
-    store: CalibrationStore, writer: str
+    store: CalibrationStore, hand_calibrated: Path, writer: str
 ) -> None:
     """ADR-0055: a model dump carries every default and reads `0` as `0.0`,
     but the file changes only where the calibration did."""
-    path = _hand_calibrated(store)
-    updated = _with_texture(store, 0.5)
+    dumped = dump_template_config(store.read("example").config)
+    dumped["renderer"]["config"]["appearance"]["fabric_texture"] = 0.5
+    updated = load_template_config(dumped)
 
     if writer == "save":
         _save(store, store.read("example"), "texture", updated)
@@ -491,14 +474,15 @@ def test_a_save_edits_only_the_changed_value_in_template_yaml(
         CalibrationStore(store.workspace).write_config("example", updated)
 
     expected = HAND_CALIBRATED.replace("fabric_texture: 0.25", "fabric_texture: 0.5")
-    assert path.read_bytes() == crlf(expected).encode("utf-8")
+    assert hand_calibrated.read_bytes() == crlf(expected).encode("utf-8")
     assert store.read("example").config == updated
 
 
-def test_an_unchanged_save_leaves_template_yaml_alone(store: CalibrationStore) -> None:
-    path = _hand_calibrated(store)
-    before = identity(path)
+def test_an_unchanged_save_leaves_template_yaml_alone(
+    store: CalibrationStore, hand_calibrated: Path
+) -> None:
+    before = identity(hand_calibrated)
 
     _save(store, store.read("example"), "same")
 
-    assert identity(path) == before
+    assert identity(hand_calibrated) == before

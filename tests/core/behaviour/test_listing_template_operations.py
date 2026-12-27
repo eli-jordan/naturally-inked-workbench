@@ -1,6 +1,5 @@
 """Saving, reading, renaming and deleting listing templates, called directly
--- no ``TestClient`` (module-structure plan, PR 7; ADR-0047, template
-completeness).
+-- no ``TestClient`` (ADR-0047, template completeness).
 
 Each write takes the template's write lock and re-checks it is still there
 once held, so a create and a rename to one name cannot both win and an edit
@@ -15,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -44,7 +44,7 @@ from etsy_listings.core.workspace.workspace import InvalidNameError, Workspace
 
 from tests.support.batches import png, small_print_area, uploads
 from tests.support.builders import FIXTURE_LISTING, edit_listing, garment_profile_file
-from tests.support.gates import LockGate, workers
+from tests.support.gates import LockGate, contend
 from tests.support.source_files import crlf, identity
 
 NAME = "heavyweight-tee"
@@ -62,29 +62,38 @@ media:
 """
 
 
+NO_COLOURS = {"colors": [], "media": ["common-media/size-guide.png"]}
+
+
+@pytest.fixture
+def records(workspace: Workspace) -> BatchRecords:
+    return BatchRecords(StagingStore(workspace), BatchStore(workspace))
+
+
+@pytest.fixture
+def saved(workspace: Workspace) -> Path:
+    """The fixture listing saved as the listing template :data:`NAME`; its ``template.yaml``."""
+    assert _create(workspace).saved
+    return workspace.listing_template_file(NAME)
+
+
+FROM_LISTING = DraftOrigin(listing=FIXTURE_LISTING)
+
+
 def _create(
     workspace: Workspace,
     name: str = NAME,
-    *,
+    origin: DraftOrigin = FROM_LISTING,
     document: dict[str, Any] | None = None,
-    **source: str,
 ) -> TemplateSave:
-    return create_listing_template(
-        workspace,
-        name,
-        DraftOrigin(
-            listing=source.get("from_listing", None if source else FIXTURE_LISTING),
-            template=source.get("from_template"),
-        ),
-        document=document,
-    )
+    return create_listing_template(workspace, name, origin, document=document)
 
 
-def _local_picture(workspace: Workspace, ref: str = "./shots/back.png") -> None:
-    path = workspace.listing_dir(FIXTURE_LISTING) / ref.removeprefix("./")
+def _local_picture(workspace: Workspace) -> None:
+    path = workspace.listing_dir(FIXTURE_LISTING) / "shots" / "back.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (400, 300), (200, 180, 150)).save(path)
-    edit_listing(workspace.root, media=[BLACK, ref])
+    edit_listing(workspace.root, media=[BLACK, "./shots/back.png"])
 
 
 def _document(workspace: Workspace, name: str = NAME) -> dict[str, Any]:
@@ -105,26 +114,24 @@ class TestCreate:
         assert workspace.listing_template_names() == [NAME]
 
     def test_a_taken_name_is_refused_never_suffixed_and_nothing_is_written(
-        self, workspace: Workspace
+        self, workspace: Workspace, saved: Path
     ) -> None:
-        _create(workspace)
-        before = workspace.listing_template_file(NAME).read_bytes()
+        before = saved.read_bytes()
         edit_listing(workspace.root, colors=["black"], media=[BLACK])
 
         with pytest.raises(ListingTemplateExistsError, match=NAME):
             _create(workspace)
-        assert workspace.listing_template_file(NAME).read_bytes() == before
+        assert saved.read_bytes() == before
         assert workspace.listing_template_names() == [NAME]
 
     def test_an_incomplete_listing_answers_its_issues_and_writes_nothing(
         self, workspace: Workspace
     ) -> None:
-        edit_listing(workspace.root, colors=[], media=["common-media/size-guide.png"])
+        edit_listing(workspace.root, **NO_COLOURS)
 
         outcome = _create(workspace)
 
-        assert not outcome.saved
-        assert outcome.template is None
+        assert (outcome.saved, outcome.template) == (False, None)
         assert (outcome.issues[0].severity, outcome.issues[0].where) == (
             "block",
             "Variants › Colours",
@@ -138,31 +145,44 @@ class TestCreate:
             _create(workspace)
         assert not workspace.listing_templates_dir().exists()
 
-    def test_a_source_must_exist(self, workspace: Workspace) -> None:
-        with pytest.raises(ListingMissingError):
-            _create(workspace, from_listing="no-such-listing")
-        with pytest.raises(MissingError, match="no listing template 'no-such'"):
-            _create(workspace, from_template="no-such")
-
-    def test_exactly_one_source(self, workspace: Workspace) -> None:
-        with pytest.raises(RefusedError, match="exactly one"):
-            _create(workspace, from_listing=FIXTURE_LISTING, from_template=NAME)
-        with pytest.raises(RefusedError, match="exactly one"):
-            create_listing_template(workspace, NAME, DraftOrigin())
-
-    def test_an_unusable_or_reserved_name_is_refused_before_any_source_is_read(
-        self, workspace: Workspace
+    # An unusable or reserved name is refused before its source, here a missing one, is read.
+    @pytest.mark.parametrize(
+        ("name", "origin", "refusal", "message"),
+        [
+            (NAME, DraftOrigin(listing="none-such"), ListingMissingError, "none-such"),
+            (NAME, DraftOrigin(template="none"), MissingError, "no listing template 'none'"),
+            (
+                NAME,
+                DraftOrigin(listing=FIXTURE_LISTING, template=NAME),
+                RefusedError,
+                "exactly one",
+            ),
+            (NAME, DraftOrigin(), RefusedError, "exactly one"),
+            ("../escape", DraftOrigin(listing="none-such"), InvalidNameError, "escape"),
+            (
+                "draft",
+                DraftOrigin(listing="none-such"),
+                ReservedListingTemplateNameError,
+                "'draft' is reserved",
+            ),
+        ],
+    )
+    def test_a_bad_name_or_source_is_refused_with_nothing_written(
+        self,
+        workspace: Workspace,
+        name: str,
+        origin: DraftOrigin,
+        refusal: type[Exception],
+        message: str,
     ) -> None:
-        with pytest.raises(InvalidNameError):
-            _create(workspace, "../escape", from_listing="no-such-listing")
-        with pytest.raises(ReservedListingTemplateNameError, match="'draft' is reserved"):
-            _create(workspace, "draft", from_listing="no-such-listing")
+        with pytest.raises(refusal, match=message):
+            _create(workspace, name, origin)
         assert not workspace.listing_templates_dir().exists()
 
     def test_edits_made_before_naming_are_what_is_written(self, workspace: Workspace) -> None:
         """A file the edit dropped is not copied."""
         _local_picture(workspace)
-        draft = draft_listing_template(workspace, DraftOrigin(listing=FIXTURE_LISTING))
+        draft = draft_listing_template(workspace, FROM_LISTING)
         document = {**draft.template.model_dump(mode="json"), "colors": ["black"], "media": [BLACK]}
 
         assert _create(workspace, document=document).saved
@@ -170,12 +190,9 @@ class TestCreate:
         assert not workspace.listing_template_assets_dir(NAME).exists()
 
     def test_an_edited_document_is_checked_like_an_edit(self, workspace: Workspace) -> None:
-        draft = draft_listing_template(workspace, DraftOrigin(listing=FIXTURE_LISTING))
-        document = draft.template.model_dump(mode="json")
+        document = draft_listing_template(workspace, FROM_LISTING).template.model_dump(mode="json")
 
-        incomplete = _create(
-            workspace, document={**document, "colors": [], "media": ["common-media/size-guide.png"]}
-        )
+        incomplete = _create(workspace, document={**document, **NO_COLOURS})
         malformed = _create(workspace, document={**document, "brief": "no"})
         with pytest.raises(RefusedError, match=r"\./assets/elsewhere\.png"):
             _create(workspace, document={**document, "media": [BLACK, "./assets/elsewhere.png"]})
@@ -184,11 +201,6 @@ class TestCreate:
         assert not malformed.saved
         assert "brief" in malformed.field_errors
         assert not workspace.listing_templates_dir().exists()
-
-    def test_a_clone_is_created_from_another_template(self, workspace: Workspace) -> None:
-        _create(workspace)
-        assert _create(workspace, "everyday-tee", from_template=NAME).saved
-        assert workspace.listing_template_names() == ["everyday-tee", NAME]
 
 
 class TestDraftAndRead:
@@ -201,10 +213,9 @@ class TestDraftAndRead:
             etsy={"title": "Take A Hike", "description": {"lead": "Retro.", "text": "Cotton."}},
         )
 
-        draft = draft_listing_template(workspace, DraftOrigin(listing=FIXTURE_LISTING))
+        draft = draft_listing_template(workspace, FROM_LISTING)
 
-        assert draft.name == ""
-        assert draft.modified_at is None
+        assert (draft.name, draft.modified_at) == ("", None)
         assert draft.source is not None
         assert (draft.source.kind, draft.source.name) == ("listing", FIXTURE_LISTING)
         assert draft.template.media[1] == "./assets/shots/back.png"
@@ -215,11 +226,15 @@ class TestDraftAndRead:
         assert draft.description_composed == "Cotton."
         assert not workspace.listing_templates_dir().exists()
 
-    def test_a_clone_s_draft_names_its_source(self, workspace: Workspace) -> None:
-        _create(workspace)
-        clone = draft_listing_template(workspace, DraftOrigin(template=NAME))
+    @pytest.mark.usefixtures("saved")
+    def test_a_clone_names_its_source_and_is_created_from_it(self, workspace: Workspace) -> None:
+        origin = DraftOrigin(template=NAME)
+        clone = draft_listing_template(workspace, origin)
         assert clone.source is not None
         assert (clone.source.kind, clone.source.name) == ("listing-template", NAME)
+
+        assert _create(workspace, "everyday-tee", origin).saved
+        assert workspace.listing_template_names() == ["everyday-tee", NAME]
 
     def test_a_template_reads_back_with_what_the_listing_editor_s_tabs_show(
         self, workspace: Workspace
@@ -237,83 +252,45 @@ class TestDraftAndRead:
         assert view.garment_profile.materials == ["cotton"]
         assert view.description_composed == "Cotton."
         assert view.pricing_plan_name is None
-        with pytest.raises(MissingError, match="no listing template"):
-            read_listing_template(workspace, "nothing-here")
 
-    def test_a_saved_template_reads_back_with_the_issues_its_shared_refs_have_now(
-        self, workspace: Workspace
-    ) -> None:
-        assert _create(workspace).saved
         garment_profile_file(workspace.root, "comfort-colors-1717").unlink()
+        broken = read_listing_template(workspace, NAME)
+        assert any(issue.severity == "block" for issue in broken.issues)
 
-        view = read_listing_template(workspace, NAME)
-
-        assert any(issue.severity == "block" for issue in view.issues)
-
-    def test_the_index_has_what_a_card_shows_and_counts_batches_made_from_it(
-        self, workspace: Workspace
+    @pytest.mark.usefixtures("saved")
+    def test_the_index_has_what_a_card_shows_and_leaves_out_files_it_cannot_read(
+        self, workspace: Workspace, records: BatchRecords
     ) -> None:
-        _create(workspace)
-        batches = BatchStore(workspace)
-        batches.save(_batch(NAME))
-        (workspace.listing_templates_dir() / "broken").mkdir()
-        (workspace.listing_templates_dir() / "broken" / "template.yaml").write_text(
-            "colors: 7\n", "utf-8"
-        )
+        records.batches.save(_batch(NAME))
+        for name, text in (("invalid", "colors: 7\n"), ("not-yaml", "colors: [black\n")):
+            workspace.listing_template_dir(name).mkdir()
+            workspace.listing_template_file(name).write_text(text, encoding="utf-8")
 
-        [card] = list_listing_templates(workspace, batches=batches)
+        [card] = list_listing_templates(workspace, batches=records.batches)
 
         assert (card.name, card.garment, card.batch_count) == (NAME, "Comfort Colors 1717", 1)
         assert len(card.template.colors) == 4
         assert card.design_minimum is not None
 
-    def test_the_index_leaves_out_a_template_that_is_not_yaml(self, workspace: Workspace) -> None:
-        # A hand edit can leave a file YAML cannot parse at all, not just one
-        # that fails validation; the index used to answer that with a 500.
-        _create(workspace)
-        (workspace.listing_templates_dir() / "garbled").mkdir()
-        (workspace.listing_templates_dir() / "garbled" / "template.yaml").write_text(
-            "colors: [black\n", "utf-8"
-        )
-
-        cards = list_listing_templates(workspace, batches=BatchStore(workspace))
-
-        assert [card.name for card in cards] == [NAME]
-
 
 class TestEdit:
-    def test_an_incomplete_document_is_not_saved_and_the_file_is_untouched(
-        self, workspace: Workspace
+    def test_an_incomplete_or_malformed_document_is_not_saved_and_the_file_is_untouched(
+        self, workspace: Workspace, saved: Path
     ) -> None:
-        _create(workspace)
-        before = workspace.listing_template_file(NAME).read_bytes()
+        before = saved.read_bytes()
 
-        outcome = edit_listing_template(
-            workspace,
-            NAME,
-            {**_document(workspace), "colors": [], "media": ["common-media/size-guide.png"]},
-        )
+        incomplete = edit_listing_template(workspace, NAME, {**_document(workspace), **NO_COLOURS})
+        malformed = edit_listing_template(workspace, NAME, {**_document(workspace), "brief": "no"})
 
-        assert not outcome.saved
-        assert outcome.issues[0].where == "Variants › Colours"
-        assert workspace.listing_template_file(NAME).read_bytes() == before
+        assert (incomplete.saved, malformed.saved) == (False, False)
+        assert incomplete.issues[0].where == "Variants › Colours"
+        assert "brief" in malformed.field_errors
+        assert saved.read_bytes() == before
 
-    def test_a_malformed_document_is_not_saved(self, workspace: Workspace) -> None:
-        _create(workspace)
-        before = workspace.listing_template_file(NAME).read_bytes()
-
-        outcome = edit_listing_template(workspace, NAME, {**_document(workspace), "brief": "no"})
-
-        assert not outcome.saved
-        assert "brief" in outcome.field_errors
-        assert workspace.listing_template_file(NAME).read_bytes() == before
-
+    @pytest.mark.usefixtures("saved")
     def test_a_complete_document_is_written_and_answered(self, workspace: Workspace) -> None:
-        _create(workspace)
         outcome = edit_listing_template(
-            workspace,
-            NAME,
-            {**_document(workspace), "colors": ["black"], "media": [BLACK]},
+            workspace, NAME, {**_document(workspace), "colors": ["black"], "media": [BLACK]}
         )
         assert outcome.saved
         assert outcome.template is not None
@@ -321,41 +298,20 @@ class TestEdit:
         assert workspace.load_listing_template(NAME).colors == ["black"]
 
     def test_an_edit_changes_only_the_edited_value_in_the_seller_s_text(
-        self, workspace: Workspace
+        self, workspace: Workspace, saved: Path
     ) -> None:
         """ADR-0055: the document posted carries every default, but the file
         gains only what the seller changed."""
-        _create(workspace)
-        path = workspace.listing_template_file(NAME)
-        path.write_bytes(crlf(HAND_EDITED_TEMPLATE).encode("utf-8"))
+        saved.write_bytes(crlf(HAND_EDITED_TEMPLATE).encode("utf-8"))
+        before = identity(saved)
 
-        outcome = edit_listing_template(
-            workspace, NAME, {**_document(workspace), "colors": ["black", "moss"]}
-        )
+        assert edit_listing_template(workspace, NAME, _document(workspace)).saved
+        assert identity(saved) == before
 
-        assert outcome.saved
-        expected = HAND_EDITED_TEMPLATE.replace(
-            "[black]  # more soon", "[black, moss]  # more soon"
-        )
-        assert path.read_bytes() == crlf(expected).encode("utf-8")
-
-    def test_saving_the_document_unchanged_leaves_the_file_alone(
-        self, workspace: Workspace
-    ) -> None:
-        _create(workspace)
-        path = workspace.listing_template_file(NAME)
-        path.write_bytes(crlf(HAND_EDITED_TEMPLATE).encode("utf-8"))
-        before = identity(path)
-
-        outcome = edit_listing_template(workspace, NAME, _document(workspace))
-
-        assert outcome.saved
-        assert identity(path) == before
-
-    def test_a_missing_template_is_refused(self, workspace: Workspace) -> None:
-        with pytest.raises(MissingError, match="no listing template"):
-            edit_listing_template(workspace, "gone", {})
-        assert not workspace.listing_template_dir("gone").exists()
+        edited = {**_document(workspace), "colors": ["black", "moss"]}
+        assert edit_listing_template(workspace, NAME, edited).saved
+        expected = HAND_EDITED_TEMPLATE.replace("[black]  # more", "[black, moss]  # more")
+        assert saved.read_bytes() == crlf(expected).encode("utf-8")
 
 
 class TestRenameAndDelete:
@@ -363,72 +319,78 @@ class TestRenameAndDelete:
         _local_picture(workspace)
         _create(workspace)
 
-        rename_listing_template(
-            workspace,
-            NAME,
-            "everyday-tee",
-            records=BatchRecords(StagingStore(workspace), BatchStore(workspace)),
-        )
+        _rename(workspace, NAME, "everyday-tee")
 
         assert workspace.listing_template_names() == ["everyday-tee"]
-        assert workspace.listing_template_media_file(
-            "everyday-tee", "assets/shots/back.png"
-        ).is_file()
+        picture = workspace.listing_template_media_file("everyday-tee", "assets/shots/back.png")
+        assert picture.is_file()
 
+    @pytest.mark.usefixtures("saved")
     def test_batches_and_staging_made_from_it_follow_by_name_and_keep_their_frozen_copy(
-        self, workspace: Workspace
+        self, workspace: Workspace, records: BatchRecords
     ) -> None:
-        _create(workspace)
-        batches, staging = BatchStore(workspace), StagingStore(workspace)
-        batches.save(_batch(NAME))
+        records.batches.save(_batch(NAME))
         small_print_area(workspace.root)
-        session = stage_pngs(staging, NAME, uploads(("night-hike.png", png(1))))
+        session = stage_pngs(records.staging, NAME, uploads(("night-hike.png", png(1))))
 
-        rename_listing_template(
-            workspace, NAME, "everyday-tee", records=BatchRecords(staging, batches)
-        )
+        _rename(workspace, NAME, "everyday-tee")
 
-        record = batches.load("b1")
-        assert record is not None
-        assert record.listing_template == "everyday-tee"
-        assert record.template == {"frozen": True}
-        staged = staging.load(session.id)
-        assert staged is not None
-        assert staged.listing_template == "everyday-tee"
+        renamed = {"listing_template": "everyday-tee"}
+        assert records.batches.load("b1") == _batch(NAME).model_copy(update=renamed)
+        assert records.staging.load(session.id) == session.model_copy(update=renamed)
 
-    def test_a_taken_name_is_refused_and_nothing_moves(self, workspace: Workspace) -> None:
-        _create(workspace)
-        _create(workspace, "everyday-tee", from_template=NAME)
+    @pytest.mark.parametrize(
+        ("old", "new", "refusal"),
+        [
+            (NAME, "everyday-tee", ListingTemplateExistsError),
+            (NAME, "../escape", InvalidNameError),
+            (NAME, "draft", ReservedListingTemplateNameError),
+            ("gone", "x", MissingError),
+        ],
+        ids=["taken", "not-a-name", "reserved", "missing"],
+    )
+    @pytest.mark.usefixtures("saved")
+    def test_a_refused_rename_moves_nothing(
+        self, workspace: Workspace, old: str, new: str, refusal: type[Exception]
+    ) -> None:
+        _create(workspace, "everyday-tee")
 
-        with pytest.raises(ListingTemplateExistsError):
-            _rename(workspace, NAME, "everyday-tee")
+        with pytest.raises(refusal):
+            _rename(workspace, old, new)
         assert workspace.listing_template_names() == ["everyday-tee", NAME]
 
+    @pytest.mark.usefixtures("saved")
     def test_the_same_name_changes_nothing(self, workspace: Workspace) -> None:
-        _create(workspace)
         _rename(workspace, NAME, NAME)
         assert workspace.listing_template_names() == [NAME]
 
-    def test_bad_names_and_missing_templates_are_refused(self, workspace: Workspace) -> None:
-        _create(workspace)
-        with pytest.raises(InvalidNameError):
-            _rename(workspace, NAME, "../escape")
-        with pytest.raises(ReservedListingTemplateNameError):
-            _rename(workspace, NAME, "draft")
-        with pytest.raises(MissingError, match="no listing template"):
-            _rename(workspace, "gone", "x")
-
+    @pytest.mark.usefixtures("saved")
     def test_delete_removes_the_template_whatever_was_made_from_it(
-        self, workspace: Workspace
+        self, workspace: Workspace, records: BatchRecords
     ) -> None:
-        _create(workspace)
-        BatchStore(workspace).save(_batch(NAME))
+        records.batches.save(_batch(NAME))
 
         delete_listing_template(workspace, NAME)
 
         assert not workspace.listing_template_dir(NAME).exists()
+        assert records.batches.load("b1") == _batch(NAME)
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda workspace: read_listing_template(workspace, "gone"),
+            lambda workspace: edit_listing_template(workspace, "gone", {}),
+            lambda workspace: delete_listing_template(workspace, "gone"),
+            lambda workspace: _rename(workspace, "gone", "x"),
+        ],
+        ids=["read", "edit", "delete", "rename"],
+    )
+    def test_a_missing_template_is_refused(
+        self, workspace: Workspace, call: Callable[[Workspace], object]
+    ) -> None:
         with pytest.raises(MissingError, match="no listing template"):
-            delete_listing_template(workspace, NAME)
+            call(workspace)
+        assert not workspace.listing_templates_dir().exists()
 
 
 # ------------------------------------------------------- competing writes
@@ -458,32 +420,6 @@ def template_lock(monkeypatch: pytest.MonkeyPatch) -> _TemplateGate:
     return gate
 
 
-def _contend(
-    gate: _TemplateGate, holder: Callable[[], object], contender: Callable[[], object]
-) -> tuple[object, object]:
-    """Run ``holder`` until it holds the lock, then ``contender``; check the
-    contender waits outside, release, and return both outcomes (a refusal in
-    place of a result)."""
-
-    def refused(call: Callable[[], object]) -> Callable[[], object]:
-        def outcome() -> object:
-            try:
-                return call()
-            except (MissingError, ListingTemplateExistsError) as exc:
-                return exc
-
-        return outcome
-
-    gate.armed = True
-    with workers(gate) as start:
-        first = start("holder", refused(holder))
-        gate.held.wait_entered()
-        second = start("contender", refused(contender))
-        gate.assert_contender_kept_out()
-        gate.held.release()
-        return first.outcome(), second.outcome()
-
-
 class TestCompetingWrites:
     def test_an_edit_queued_behind_a_rename_finds_the_template_gone(
         self, workspace: Workspace, template_lock: _TemplateGate
@@ -491,8 +427,9 @@ class TestCompetingWrites:
         """It must not write a fresh ``template.yaml`` under the old name."""
         _create(workspace)
         document = {**_document(workspace), "colors": ["black"], "media": [BLACK]}
+        template_lock.armed = True
 
-        rename, edit = _contend(
+        rename, edit = contend(
             template_lock,
             lambda: _rename(workspace, NAME, "everyday-tee"),
             lambda: edit_listing_template(workspace, NAME, document),
@@ -507,11 +444,12 @@ class TestCompetingWrites:
         self, workspace: Workspace, template_lock: _TemplateGate
     ) -> None:
         _create(workspace)
+        template_lock.armed = True
 
-        rename, create = _contend(
+        rename, create = contend(
             template_lock,
             lambda: _rename(workspace, NAME, "everyday-tee"),
-            lambda: _create(workspace, "everyday-tee", from_template=NAME),
+            lambda: _create(workspace, "everyday-tee", DraftOrigin(template=NAME)),
         )
 
         assert rename is None
@@ -521,8 +459,9 @@ class TestCompetingWrites:
     def test_two_creates_of_one_name_write_it_once(
         self, workspace: Workspace, template_lock: _TemplateGate
     ) -> None:
+        template_lock.armed = True
 
-        first, second = _contend(
+        first, second = contend(
             template_lock,
             lambda: _create(workspace),
             lambda: _create(workspace),

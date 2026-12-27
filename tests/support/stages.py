@@ -1,21 +1,48 @@
 """A scripted engine stage and a hand-built plan, for tests of what ``execute``
-and ``apply_listings`` do around stages rather than what any real stage does."""
+and ``apply_listings`` do around stages rather than what any real stage does; and
+:class:`StageRun`, for tests of the real ones."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from etsy_listings.core.engine.apply import execute
 from etsy_listings.core.engine.change import Plan, StagePlan, StageWork, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.plan import PlannedRun, StageState
+from etsy_listings.core.engine.plan import PlannedRun, StageState, build_plan
 from etsy_listings.core.engine.stage import Stage, StageApplyResult
 from etsy_listings.core.errors import UserFacingError
 
-from tests.support.builders import FIXTURE_LISTING
+from tests.support.builders import FIXTURE_LISTING, a_lock, edit_listing
+
+
+@dataclass
+class StageRun:
+    """The fixture listing planned and applied through ``stages``, each apply's
+    lockfile carried into whatever comes next."""
+
+    ctx: RunContext
+    stages: Sequence[Stage[Any, Any, Any]]
+    lock: Lockfile = field(default_factory=a_lock)
+
+    def edit(self, **fields: Any) -> None:
+        edit_listing(self.ctx.workspace.root, **fields)
+
+    def planned(self) -> PlannedRun:
+        return build_plan(self.ctx, FIXTURE_LISTING, self.lock, self.stages)
+
+    def plan(self) -> StagePlan:
+        """What the last stage would do."""
+        return self.planned().plan.stage_plans[-1]
+
+    def apply(self, planned: PlannedRun | None = None) -> Lockfile:
+        self.lock = execute(self.ctx, planned or self.planned(), self.lock)
+        return self.lock
 
 
 class ScriptedApplied(BaseModel, extra="ignore"):

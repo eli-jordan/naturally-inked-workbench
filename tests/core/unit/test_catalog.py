@@ -26,7 +26,12 @@ from etsy_listings.core.clients.printify.resolve import (
     resolve_print_provider,
 )
 from etsy_listings.core.workspace import Workspace
-from etsy_listings.core.workspace.sqlite import cache_db, cache_db_at, close_workspace_dbs
+from etsy_listings.core.workspace.sqlite import (
+    WorkspaceDb,
+    cache_db,
+    cache_db_at,
+    close_workspace_dbs,
+)
 
 BLUEPRINTS = [
     # Titles as Printify really returns them: generic, and shared between
@@ -69,49 +74,29 @@ SHIPPING = {
 }
 
 
-def make_fake() -> FakeCatalogClient:
-    return FakeCatalogClient(BLUEPRINTS, PROVIDERS, VARIANTS, SHIPPING)
-
-
-def test_resolve_blueprint_by_brand_and_model() -> None:
-    assert resolve_blueprint("Comfort Colors", "1717", BLUEPRINTS).id == 6
-
-
 @pytest.mark.parametrize(
-    ("brand", "model"),
+    ("brand", "model", "catalog_brand"),
     [
-        ("Comfort Colors®", "1717"),  # the catalog's own spelling
-        ("comfort colors", "1717"),  # a hand-written profile
-        ("  Comfort   Colors  ", " 1717 "),  # sloppy YAML
+        ("Comfort Colors", "1717", "Comfort Colors"),
+        ("Comfort Colors®", "1717", "Comfort Colors"),  # the catalog's own spelling
+        ("comfort colors", "1717", "Comfort Colors"),  # a hand-written profile
+        ("  Comfort   Colors  ", " 1717 ", "Comfort Colors"),  # sloppy YAML
+        ("Comfort Colors®", "1717", "Comfort Colors® Print on Demand"),
+        ("Comfort Colors® Print on Demand", "1717", "Comfort Colors"),
     ],
 )
-def test_resolve_blueprint_normalises_case_whitespace_and_trademarks(
-    brand: str, model: str
+def test_a_blueprint_resolves_however_its_brand_is_spelled(
+    brand: str, model: str, catalog_brand: str
 ) -> None:
     """ADR-0005: nobody should have to type ® into a YAML file to make their
     profile resolve."""
-    assert resolve_blueprint(brand, model, BLUEPRINTS).id == 6
+    named = BLUEPRINTS[0].model_copy(update={"brand": catalog_brand})
+    assert resolve_blueprint(brand, model, [BLUEPRINTS[1], named]).id == 6
 
 
 def test_resolve_blueprint_ignores_the_title_entirely() -> None:
-    """The whole point of the change: a retitled garment still resolves."""
     retitled = [b.model_copy(update={"title": "Something Else Entirely"}) for b in BLUEPRINTS]
     assert resolve_blueprint("Comfort Colors", "1717", retitled).id == 6
-
-
-@pytest.mark.parametrize(
-    ("profile_brand", "catalog_brand"),
-    [
-        ("Comfort Colors®", "Comfort Colors® Print on Demand"),
-        ("Comfort Colors® Print on Demand", "Comfort Colors"),
-    ],
-)
-def test_resolve_blueprint_survives_the_comfort_colors_catalog_brand_rename(
-    profile_brand: str, catalog_brand: str
-) -> None:
-    renamed = BLUEPRINTS[0].model_copy(update={"brand": catalog_brand})
-
-    assert resolve_blueprint(profile_brand, "1717", [renamed]).id == 6
 
 
 def test_catalog_resolution_error_does_not_dump_the_entire_catalog() -> None:
@@ -130,15 +115,6 @@ def test_catalog_resolution_error_suggests_a_nearby_name_instead_of_the_first_en
 
     assert "Comfort Colors Print on Demand 1717" in message
     assert "16 more" in message
-
-
-def test_comfort_colors_brand_alias_still_refuses_ambiguous_blueprints() -> None:
-    renamed = BLUEPRINTS[0].model_copy(
-        update={"id": 999, "brand": "Comfort Colors® Print on Demand"}
-    )
-
-    with pytest.raises(AmbiguousBlueprintError):
-        resolve_blueprint("Comfort Colors", "1717", [BLUEPRINTS[0], renamed])
 
 
 @pytest.mark.parametrize(
@@ -162,9 +138,11 @@ def test_resolve_blueprint_unknown_lists_the_brand_model_pairs() -> None:
     assert "Gildan 5000" in message
 
 
-def test_two_blueprints_sharing_brand_and_model_is_an_error_not_a_guess() -> None:
-    """Picking one arbitrarily would bind a profile to a garment nobody chose."""
-    twin = BLUEPRINTS[0].model_copy(update={"id": 999, "title": "A Different Shirt"})
+@pytest.mark.parametrize("brand", ["Comfort Colors", "Comfort Colors® Print on Demand"])
+def test_two_blueprints_sharing_brand_and_model_is_an_error_not_a_guess(brand: str) -> None:
+    twin = BLUEPRINTS[0].model_copy(
+        update={"id": 999, "title": "A Different Shirt", "brand": brand}
+    )
     with pytest.raises(AmbiguousBlueprintError) as exc_info:
         resolve_blueprint("Comfort Colors", "1717", [*BLUEPRINTS, twin])
     assert "A Different Shirt" in str(exc_info.value)
@@ -229,154 +207,87 @@ def test_the_largest_print_area_wins_when_sizes_differ(*, small_first: bool) -> 
     ], "distinct sizes, largest first"
 
 
-def test_fake_catalog_client_satisfies_protocol() -> None:
-    fake = make_fake()
-    assert fake.blueprints() == BLUEPRINTS
-    assert fake.print_providers(6) == PROVIDERS[6]
-    assert fake.variants(6, 29) == VARIANTS[(6, 29)]
-    assert fake.shipping(6, 29) == SHIPPING[(6, 29)]
+@pytest.fixture
+def db(tmp_path: Path) -> WorkspaceDb:
+    return cache_db_at(tmp_path / "cache.db")
 
 
-def test_fake_catalog_client_shipping_raises_for_an_unfixtured_key() -> None:
-    with pytest.raises(KeyError):
-        make_fake().shipping(999, 999)
+class CountingCatalog(FakeCatalogClient):
+    """The fake catalog, noting each question that reached it."""
+
+    def __init__(self) -> None:
+        super().__init__(BLUEPRINTS, PROVIDERS, VARIANTS, SHIPPING)
+        self.asked: list[str] = []
+
+    def blueprints(self) -> list[Blueprint]:
+        self.asked.append("blueprints")
+        return super().blueprints()
+
+    def print_providers(self, blueprint_id: int) -> list[PrintProvider]:
+        self.asked.append(f"providers:{blueprint_id}")
+        return super().print_providers(blueprint_id)
+
+    def all_print_providers(self) -> list[PrintProvider]:
+        self.asked.append("all")
+        return super().all_print_providers()
+
+    def variants(self, blueprint_id: int, provider_id: int) -> VariantSet:
+        self.asked.append(f"variants:{blueprint_id}:{provider_id}")
+        return super().variants(blueprint_id, provider_id)
+
+    def shipping(self, blueprint_id: int, provider_id: int) -> ShippingRates:
+        self.asked.append(f"shipping:{blueprint_id}:{provider_id}")
+        return super().shipping(blueprint_id, provider_id)
 
 
-def test_cached_catalog_client_refetches_after_ttl_expiry(tmp_path: Path) -> None:
+def test_every_catalog_answer_is_kept_in_the_workspace_cache_db_until_it_is_stale(
+    workspace: Workspace,
+) -> None:
     clock = {"t": 1000.0}
-    db = cache_db_at(tmp_path / "cache.db")
-    cached = CachedCatalogClient(
-        make_fake(), db, ttl=timedelta(seconds=10), clock=lambda: clock["t"]
-    )
-    cached.blueprints()
+    inner = CountingCatalog()
+
+    def ask_everything() -> None:
+        ttl = timedelta(seconds=10)
+        cached = CachedCatalogClient(inner, cache_db(workspace), ttl=ttl, clock=lambda: clock["t"])
+        assert cached.blueprints() == BLUEPRINTS
+        assert cached.print_providers(6) == PROVIDERS[6]
+        assert cached.all_print_providers() == PROVIDERS[6]
+        assert cached.variants(6, 29) == VARIANTS[(6, 29)]
+        assert cached.shipping(6, 29) == SHIPPING[(6, 29)]
+
+    ask_everything()
+    ask_everything()
+    every_question = ["blueprints", "providers:6", "all", "variants:6:29", "shipping:6:29"]
+    assert inner.asked == every_question
+    assert workspace.cache_db_file().is_file()
+
     clock["t"] += 20
-    # Should not raise even though it refetches -- correctness check is that it
-    # still returns valid data after the cache entry is considered stale.
-    assert cached.blueprints() == BLUEPRINTS
+    ask_everything()
+    assert inner.asked == every_question * 2
 
 
-def test_an_entry_from_an_older_schema_is_ignored_not_decoded(tmp_path: Path) -> None:
-    """Schema 1 wrote a VariantSet whose print areas came from a top-level
-    key Printify does not send, so every entry recorded none. Re-validating
-    one under the fixed models still yields none -- the bug would look unfixed
-    until the TTL expired. The cache is derivable, so a stale generation of it
-    is discarded rather than trusted."""
-    db = cache_db_at(tmp_path / "cache.db")
+def test_an_entry_from_an_older_schema_is_ignored_not_decoded(db: WorkspaceDb) -> None:
+    """Schema 1 entries recorded no print areas, and still validate: only the generation in
+    their kind says they are stale."""
     with db.write() as conn:
         conn.execute(
             "INSERT INTO derived (kind, key, stamp, value) VALUES (?, ?, ?, ?)",
             ("printify-catalog-1", "variants:6:29", "1e12", '{"variants": [], "placeholders": []}'),
         )
 
-    variant_set = CachedCatalogClient(make_fake(), db).variants(6, 29)
-
-    assert variant_set == VARIANTS[(6, 29)]  # refetched, not served from cache
-    assert variant_set.placeholder("front") is not None
-
-
-def test_an_entry_this_build_wrote_is_served_back(tmp_path: Path) -> None:
-    db = cache_db_at(tmp_path / "cache.db")
-    cached = CachedCatalogClient(make_fake(), db)
-    assert cached.variants(6, 29) == cached.variants(6, 29) == VARIANTS[(6, 29)]
-    assert cached.variants(6, 29).placeholder("front") is not None
-
-
-def test_cached_shipping_refetches_after_ttl_expiry(tmp_path: Path) -> None:
-    clock = {"t": 1000.0}
-    db = cache_db_at(tmp_path / "cache.db")
-    cached = CachedCatalogClient(
-        make_fake(), db, ttl=timedelta(seconds=10), clock=lambda: clock["t"]
-    )
-    cached.shipping(6, 29)
-    clock["t"] += 20
-    assert cached.shipping(6, 29) == SHIPPING[(6, 29)]
-
-
-def test_the_fake_lists_every_provider_once_across_blueprints() -> None:
-    fake = FakeCatalogClient(
-        BLUEPRINTS,
-        {
-            6: [PrintProvider(id=29, title="Monster Digital")],
-            7: [
-                PrintProvider(id=29, title="Monster Digital"),
-                PrintProvider(id=3, title="SwiftPOD"),
-            ],
-        },
-        VARIANTS,
-    )
-    assert fake.all_print_providers() == [
-        PrintProvider(id=29, title="Monster Digital"),
-        PrintProvider(id=3, title="SwiftPOD"),
-    ]
-
-
-def test_the_fake_can_be_given_a_catalog_wide_list_of_its_own() -> None:
-    everyone = [PrintProvider(id=1, title="Dimona Tee")]
-    fake = FakeCatalogClient(BLUEPRINTS, PROVIDERS, VARIANTS, all_providers=everyone)
-    assert fake.all_print_providers() == everyone
-
-
-def test_every_catalog_answer_is_kept_in_the_workspace_cache_db(workspace: Workspace) -> None:
-    calls: list[str] = []
-
-    class CountingCatalog(FakeCatalogClient):
-        def blueprints(self) -> list[Blueprint]:
-            calls.append("blueprints")
-            return super().blueprints()
-
-        def print_providers(self, blueprint_id: int) -> list[PrintProvider]:
-            calls.append(f"providers:{blueprint_id}")
-            return super().print_providers(blueprint_id)
-
-        def all_print_providers(self) -> list[PrintProvider]:
-            calls.append("all")
-            return super().all_print_providers()
-
-        def variants(self, blueprint_id: int, provider_id: int) -> VariantSet:
-            calls.append(f"variants:{blueprint_id}:{provider_id}")
-            return super().variants(blueprint_id, provider_id)
-
-        def shipping(self, blueprint_id: int, provider_id: int) -> ShippingRates:
-            calls.append(f"shipping:{blueprint_id}:{provider_id}")
-            return super().shipping(blueprint_id, provider_id)
-
-    inner = CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS, SHIPPING)
-    first = CachedCatalogClient(inner, cache_db(workspace))
-    assert first.blueprints() == BLUEPRINTS
-    assert first.print_providers(6) == PROVIDERS[6]
-    assert first.all_print_providers() == PROVIDERS[6]
-    assert first.variants(6, 29) == VARIANTS[(6, 29)]
-    assert first.shipping(6, 29) == SHIPPING[(6, 29)]
-
-    second = CachedCatalogClient(inner, cache_db(workspace))
-    assert second.blueprints() == BLUEPRINTS
-    assert second.print_providers(6) == PROVIDERS[6]
-    assert second.all_print_providers() == PROVIDERS[6]
-    assert second.variants(6, 29) == VARIANTS[(6, 29)]
-    assert second.shipping(6, 29) == SHIPPING[(6, 29)]
-
-    assert calls == ["blueprints", "providers:6", "all", "variants:6:29", "shipping:6:29"]
-    assert workspace.cache_db_file().is_file()
+    assert CachedCatalogClient(CountingCatalog(), db).variants(6, 29) == VARIANTS[(6, 29)]
 
 
 def test_wiping_cache_db_falls_back_to_catalog_cache_miss(workspace: Workspace) -> None:
-    calls: list[str] = []
-
-    class CountingCatalog(FakeCatalogClient):
-        def blueprints(self) -> list[Blueprint]:
-            calls.append("blueprints")
-            return super().blueprints()
-
-    cached = CachedCatalogClient(
-        CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS), cache_db(workspace)
-    )
+    inner = CountingCatalog()
+    cached = CachedCatalogClient(inner, cache_db(workspace))
     assert cached.blueprints() == BLUEPRINTS
     close_workspace_dbs(workspace.root)
     workspace.cache_db_file().unlink()
 
     assert cached.blueprints() == BLUEPRINTS
     assert cached.blueprints() == BLUEPRINTS
-    assert calls == ["blueprints", "blueprints"]
+    assert inner.asked == ["blueprints", "blueprints"]
 
 
 @pytest.mark.parametrize(
@@ -384,23 +295,32 @@ def test_wiping_cache_db_falls_back_to_catalog_cache_miss(workspace: Workspace) 
     ["{not json", json.dumps([{"bad": "shape"}])],
     ids=["invalid-json", "wrong-shape"],
 )
-def test_corrupt_catalog_payload_is_a_miss_not_an_error(tmp_path: Path, payload: str) -> None:
-    calls: list[str] = []
-
-    class CountingCatalog(FakeCatalogClient):
-        def blueprints(self) -> list[Blueprint]:
-            calls.append("blueprints")
-            return super().blueprints()
-
-    db = cache_db_at(tmp_path / "cache.db")
-    cached = CachedCatalogClient(CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS), db)
+def test_corrupt_catalog_payload_is_a_miss_not_an_error(db: WorkspaceDb, payload: str) -> None:
+    inner = CountingCatalog()
+    cached = CachedCatalogClient(inner, db)
     cached.blueprints()
     with db.write() as conn:
-        conn.execute(
-            "UPDATE derived SET value = ? WHERE key = 'blueprints'",
-            (payload,),
-        )
+        conn.execute("UPDATE derived SET value = ? WHERE key = 'blueprints'", (payload,))
 
     assert cached.blueprints() == BLUEPRINTS
     assert cached.blueprints() == BLUEPRINTS
-    assert calls == ["blueprints", "blueprints"]
+    assert inner.asked == ["blueprints", "blueprints"]
+
+
+def test_the_fake_refuses_a_shipping_question_it_has_no_answer_for() -> None:
+    with pytest.raises(KeyError):
+        CountingCatalog().shipping(999, 999)
+
+
+def test_the_fake_lists_every_provider_once_or_the_list_it_was_given() -> None:
+    monster, swift = (
+        PrintProvider(id=29, title="Monster Digital"),
+        PrintProvider(id=3, title="SwiftPOD"),
+    )
+    by_blueprint = {6: [monster], 7: [monster, swift]}
+    fake = FakeCatalogClient(BLUEPRINTS, by_blueprint, VARIANTS)
+    assert fake.all_print_providers() == [monster, swift]
+
+    everyone = [PrintProvider(id=1, title="Dimona Tee")]
+    told = FakeCatalogClient(BLUEPRINTS, PROVIDERS, VARIANTS, all_providers=everyone)
+    assert told.all_print_providers() == everyone

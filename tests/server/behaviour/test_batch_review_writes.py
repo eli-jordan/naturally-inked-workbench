@@ -23,6 +23,7 @@ from tests.support.batch_review import (
     STANDARD_PLAN,
     seed_review_batch,
 )
+from tests.support.batch_reviewer import Reviewer
 from tests.support.builders import edit_listing, listing_file
 
 LISTING, APPROVED = "lake-days", "moth-and-moon"
@@ -38,44 +39,6 @@ def batch(workspace_root: Path) -> Batch:
 def workspace(workspace_root: Path, batch: Batch) -> Workspace:
     """Opened after ``batch`` has rewritten its settings, which a workspace reads once."""
     return Workspace.discover(root_override=workspace_root)
-
-
-class Reviewer:
-    """The review page: what it reads, and what it writes on one listing."""
-
-    def __init__(self, client: TestClient, batch: Batch) -> None:
-        self.client = client
-        self.url = f"/api/batches/{batch.id}"
-        self._rows = {row.name: row.id for row in batch.rows}
-
-    def put(self, name: str, what: str, body: dict[str, Any]) -> Any:
-        return self.client.put(f"{self.url}/rows/{self._rows[name]}/{what}", json=body)
-
-    def write(self, name: str, what: str, body: dict[str, Any]) -> dict[str, Any]:
-        response = self.put(name, what, body)
-        assert response.status_code == 200, response.text
-        answer: dict[str, Any] = response.json()
-        return answer
-
-    def flag(self, name: str, image: str, *, flagged: bool = True) -> dict[str, Any]:
-        return self.write(name, "flags", {"image": image, "flagged": flagged})
-
-    def listing(self, name: str) -> dict[str, Any]:
-        """As a new read of the whole batch has it."""
-        listings = self.client.get(f"{self.url}/review").json()["listings"]
-        found: dict[str, Any] = next(x for x in listings if x["row"] == self._rows[name])
-        return found
-
-    def on_batch_page(self, name: str) -> dict[str, Any]:
-        rows = self.client.get(self.url).json()["rows"]
-        found: dict[str, Any] = next(row for row in rows if row["id"] == self._rows[name])
-        return found
-
-    def edit(self, name: str, patch: dict[str, Any]) -> None:
-        """In the editor."""
-        response = self.client.patch(f"/api/listings/{name}", json=patch)
-        assert response.status_code == 200, response.text
-        assert not response.json()["field_errors"]
 
 
 @pytest.fixture
@@ -131,29 +94,31 @@ def _given_another_design(_review: Reviewer, root: Path) -> None:
     Image.new("RGBA", (90, 108), (1, 2, 3, 255)).save(root / "designs" / f"{LISTING}.png")
 
 
-@pytest.mark.parametrize("change", [_moved, _drawn_on, _given_another_design])
-def test_a_flagged_image_reads_changed_once_its_picture_is_another(
-    review: Reviewer, workspace_root: Path, change: Callable[[Reviewer, Path], None]
+def _given_another_clip(_review: Reviewer, root: Path) -> None:
+    clip = root / "listings" / LISTING / "clip.mp4"
+    clip.write_bytes(clip.read_bytes() + b"\0")
+
+
+@pytest.mark.parametrize(
+    ("image", "change"),
+    [
+        (FOLDED, _moved),
+        (FOLDED, _drawn_on),
+        (FOLDED, _given_another_design),
+        (CLIP, _given_another_clip),
+    ],
+)
+def test_a_flagged_image_or_video_reads_changed_once_it_is_another(
+    review: Reviewer, workspace_root: Path, image: str, change: Callable[[Reviewer, Path], None]
 ) -> None:
-    review.flag(LISTING, FOLDED)
+    review.flag(LISTING, image)
+    assert review.listing(LISTING)["flags"] == [{"image": image, "changed": False}]
 
     change(review, workspace_root)
 
-    assert review.listing(LISTING)["flags"] == [{"image": FOLDED, "changed": True}]
+    assert review.listing(LISTING)["flags"] == [{"image": image, "changed": True}]
     assert not review.on_batch_page(LISTING)["flagged"]
-    assert review.flag(LISTING, FOLDED)["flags"] == [{"image": FOLDED, "changed": False}]
-
-
-def test_a_flagged_video_reads_changed_once_its_file_is_another(
-    review: Reviewer, workspace_root: Path
-) -> None:
-    clip = workspace_root / "listings" / LISTING / "clip.mp4"
-    review.flag(LISTING, CLIP)
-    assert review.listing(LISTING)["flags"] == [{"image": CLIP, "changed": False}]
-
-    clip.write_bytes(clip.read_bytes() + b"\0")
-
-    assert review.listing(LISTING)["flags"] == [{"image": CLIP, "changed": True}]
+    assert review.flag(LISTING, image)["flags"] == [{"image": image, "changed": False}]
 
 
 def test_a_flag_stays_through_a_new_order_an_edit_elsewhere_and_a_new_name(
@@ -239,13 +204,10 @@ SOURDOUGH = "sourdough-era"
 """The listing whose prices aren't the batch's."""
 
 
-def _part(listing: dict[str, Any], part: str) -> dict[str, Any]:
-    found: dict[str, Any] = next(line for line in listing["setup"] if line["part"] == part)
-    return found
-
-
 def _answer(review: Reviewer, name: str, part: str, choice: str) -> dict[str, Any]:
-    return _part(review.write(name, "setup", {"part": part, "choice": choice}), part)
+    setup = review.write(name, "setup", {"part": part, "choice": choice})["setup"]
+    line: dict[str, Any] = next(line for line in setup if line["part"] == part)
+    return line
 
 
 def _document(root: Path, name: str) -> dict[str, Any]:
@@ -281,7 +243,7 @@ def test_using_the_batchs_writes_its_values_and_asking_again_puts_the_listings_b
     written = batchs if part == "pricing" else {"etsy": _etsy(batchs)}
     edit_listing(workspace_root, LISTING, **fields)
     before = _document(workspace_root, LISTING)
-    assert _part(review.listing(LISTING), part)["state"] == "open"
+    assert review.setup(LISTING, part)["state"] == "open"
 
     assert _answer(review, LISTING, part, "batch")["state"] == "same"
 
@@ -294,7 +256,7 @@ def test_using_the_batchs_writes_its_values_and_asking_again_puts_the_listings_b
     assert _document(workspace_root, LISTING) == before
 
 
-def test_keeping_a_part_leaves_the_file_alone_until_that_part_changes(
+def test_keeping_a_part_or_asking_again_leaves_the_file_alone_until_that_part_changes(
     review: Reviewer, workspace_root: Path
 ) -> None:
     file = listing_file(workspace_root, SOURDOUGH)
@@ -303,24 +265,15 @@ def test_keeping_a_part_leaves_the_file_alone_until_that_part_changes(
     kept = _answer(review, SOURDOUGH, "pricing", "listing")
 
     assert (kept["name"], kept["state"]) == ("Launch sale", "kept")
+    assert _answer(review, SOURDOUGH, "pricing", "ask")["state"] == "open"
+    assert _answer(review, SOURDOUGH, "pricing", "listing")["state"] == "kept"
     assert file.read_bytes() == before
 
     review.edit(SOURDOUGH, {"brief": "Another brief", "prices": {}})
-    assert _part(review.listing(SOURDOUGH), "pricing")["state"] == "kept"
+    assert review.setup(SOURDOUGH, "pricing")["state"] == "kept"
 
     review.edit(SOURDOUGH, {"prices": {"S": "18.99 USD"}})
-    assert _part(review.listing(SOURDOUGH), "pricing")["state"] == "open"
-
-
-def test_a_kept_part_is_asked_about_again_on_request(
-    review: Reviewer, workspace_root: Path
-) -> None:
-    file = listing_file(workspace_root, SOURDOUGH)
-    before = file.read_bytes()
-    _answer(review, SOURDOUGH, "pricing", "listing")
-
-    assert _answer(review, SOURDOUGH, "pricing", "ask")["state"] == "open"
-    assert file.read_bytes() == before
+    assert review.setup(SOURDOUGH, "pricing")["state"] == "open"
 
 
 def test_asking_again_leaves_prices_alone_that_changed_after_the_batchs_were_used(
@@ -478,13 +431,13 @@ def test_words_written_at_the_same_time_all_land_with_a_rename_between_them(
         for write in [pool.submit(write) for write in writes]:
             write.result(timeout=60)
 
-    lake, sourdough = review.listing(LISTING), review.listing(SOURDOUGH)
+    lake = review.listing(LISTING)
     assert (lake["name"], lake["title"], lake["lead"], lake["tags"]) == (
         "lake",
         "Title",
         "Lead",
         ["tag"],
     )
-    assert _part(sourdough, "pricing")["state"] == "same"
-    flag = [{"image": CAFE, "changed": False}]
-    assert (lake["flags"], sourdough["flags"]) == (flag, flag)
+    assert review.setup(SOURDOUGH, "pricing")["state"] == "same"
+    for listing in (lake, review.listing(SOURDOUGH)):
+        assert listing["flags"] == [{"image": CAFE, "changed": False}]

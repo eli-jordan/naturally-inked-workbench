@@ -34,15 +34,10 @@ def test_prune_previews_keeps_current_images_and_removes_folders_that_keep_none(
         path.write_bytes(b"preview")
 
     ws.prune_previews("take-a-hike", {current, layered})
-
-    assert current.read_bytes() == b"preview"
-    assert layered.read_bytes() == b"preview"
-    assert not stale.exists()
-    assert not stale_layered.exists()
-    assert not removed.parent.exists()
+    assert (current.read_bytes(), layered.read_bytes()) == (b"preview", b"preview")
+    assert not any(path.exists() for path in (stale, stale_layered, removed.parent))
 
     ws.prune_previews("take-a-hike", {current})
-
     assert current.is_file()
     assert not layered.exists()
 
@@ -58,17 +53,12 @@ def test_discover_finds_root_from_nested_cwd(
     assert ws.root == workspace_root.resolve()
 
 
-def test_discover_root_override_wins(workspace_root: Path, tmp_path: Path) -> None:
-    ws = Workspace.discover(start=tmp_path, root_override=workspace_root)
-    assert ws.root == workspace_root.resolve()
-
-
-def test_discover_env_var(
-    workspace_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_discover_prefers_an_override_then_the_environment_to_walking_up(
+    ws: Workspace, workspace_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    assert Workspace.discover(start=tmp_path, root_override=workspace_root).root == ws.root
     monkeypatch.setenv("ETSY_LISTINGS_ROOT", str(workspace_root))
-    ws = Workspace.discover(start=tmp_path)
-    assert ws.root == workspace_root.resolve()
+    assert Workspace.discover(start=tmp_path).root == ws.root
 
 
 def test_discover_raises_when_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,26 +122,20 @@ def test_resolve_rejects_symlink_escape(ws: Workspace, tmp_path: Path) -> None:
 class TestResolveRef:
     """ADR-0046: every path in `listing.yaml` is a ref with two roots."""
 
-    def test_a_ref_with_no_prefix_is_the_workspace_root(self, ws: Workspace) -> None:
+    @pytest.mark.parametrize(
+        ("ref", "path"),
+        [
+            ("designs/take-a-hike.png", "designs/take-a-hike.png"),
+            ("pricing-plans/tees/basic.yaml", "pricing-plans/tees/basic.yaml"),
+            ("./close-up.mp4", "listings/take-a-hike/close-up.mp4"),
+            ("./shots/back.png", "listings/take-a-hike/shots/back.png"),
+        ],
+    )
+    def test_a_ref_is_under_the_workspace_or_with_a_dot_under_the_listing(
+        self, ws: Workspace, ref: str, path: str
+    ) -> None:
         listing_dir = ws.listing_dir("take-a-hike")
-        resolved = ws.resolve_ref("designs/take-a-hike.png", listing_dir=listing_dir)
-        assert resolved == ws.root / "designs" / "take-a-hike.png"
-
-    def test_a_dot_slash_ref_is_the_listing_directory(self, ws: Workspace) -> None:
-        listing_dir = ws.listing_dir("take-a-hike")
-        resolved = ws.resolve_ref("./close-up.mp4", listing_dir=listing_dir)
-        assert resolved == ws.root / "listings" / "take-a-hike" / "close-up.mp4"
-
-    def test_subdirectories_are_allowed_under_either_root(self, ws: Workspace) -> None:
-        listing_dir = ws.listing_dir("take-a-hike")
-        assert (
-            ws.resolve_ref("./shots/back.png", listing_dir=listing_dir)
-            == ws.root / "listings" / "take-a-hike" / "shots" / "back.png"
-        )
-        assert (
-            ws.resolve_ref("pricing-plans/tees/basic.yaml", listing_dir=listing_dir)
-            == ws.root / "pricing-plans" / "tees" / "basic.yaml"
-        )
+        assert ws.resolve_ref(ref, listing_dir=listing_dir) == ws.root / path
 
     @pytest.mark.parametrize(
         ("ref", "said"),
@@ -179,14 +163,10 @@ class TestResolveRef:
     def test_a_ref_that_is_not_plainly_under_a_root_is_refused(
         self, ws: Workspace, ref: str, said: str
     ) -> None:
-        with pytest.raises(InvalidRefError, match=said):
+        with pytest.raises(InvalidRefError, match=said) as caught:
             ws.resolve_ref(ref, listing_dir=ws.listing_dir("x"))
-
-    def test_the_error_is_a_config_error_about_the_listing_file(self, ws: Workspace) -> None:
-        listing_dir = ws.listing_dir("take-a-hike")
-        with pytest.raises(ConfigLoadError) as caught:
-            ws.resolve_ref("../x.png", listing_dir=listing_dir)
-        assert caught.value.path == listing_dir / "listing.yaml"
+        assert isinstance(caught.value, ConfigLoadError)
+        assert caught.value.path == ws.listing_dir("x") / "listing.yaml"
 
     @pytest.mark.skipif(os.name == "nt", reason="symlinks need elevation on Windows")
     def test_it_still_refuses_a_symlink_out_of_the_root(
@@ -199,80 +179,58 @@ class TestResolveRef:
             ws.resolve_ref("designs/escape-link/secret.png", listing_dir=ws.listing_dir("x"))
 
 
-def test_cache_path_is_under_root(ws: Workspace) -> None:
-    assert (
-        ws.cache("catalog", "blueprints.json") == ws.root / ".cache" / "catalog" / "blueprints.json"
-    )
-
-
-# --- layout accessors: the single place that knows the tree's shape ---
-
-
 def test_layout_accessors_point_at_the_documented_locations(ws: Workspace) -> None:
-    root = ws.root
-    assert ws.listing_file("take-a-hike") == root / "listings" / "take-a-hike" / "listing.yaml"
-    assert ws.lock_file("take-a-hike") == root / "listings" / "take-a-hike" / "state.lock.json"
-    assert (
-        ws.garment_profile_file("comfort-colors-1717")
-        == root / "garment-profiles" / "comfort-colors-1717.yaml"
-    )
-    assert ws.exceptions_file() == root / "exceptions.yaml"
-    assert ws.seo_prompt_file() == root / "prompts" / "seo.md"
-    assert ws.template_dir("flat-lay-01") == root / "mockup-templates" / "flat-lay-01"
-    assert (
-        ws.template_config_file("flat-lay-01") == ws.template_dir("flat-lay-01") / "template.yaml"
-    )
-    assert (
-        ws.template_derived_dir("flat-lay-01")
-        == ws.template_dir("flat-lay-01") / "_renderer" / "derived"
-    )
-    assert (
-        ws.template_base_image("flat-lay-01", "black")
-        == ws.template_dir("flat-lay-01") / "black.png"
-    )
-    assert (
-        ws.template_scene_image("colour-chart-01")
-        == ws.template_dir("colour-chart-01") / "scene.png"
-    )
-    assert ws.render_file("take-a-hike", "flat-lay-01", "black") == (
-        root / ".cache" / "renders" / "take-a-hike" / "flat-lay-01" / "black.png"
-    )
-    assert ws.render_file("take-a-hike", "colour-chart-01") == (
-        root / ".cache" / "renders" / "take-a-hike" / "colour-chart-01" / "scene.png"
-    )
-    assert ws.common_media_file("size-guide.png") == root / "common-media" / "size-guide.png"
+    listing, tee = "take-a-hike", "heavyweight-tee"
+    located = {
+        "exceptions.yaml": ws.exceptions_file(),
+        "prompts/seo.md": ws.seo_prompt_file(),
+        "pricing-plans": ws.pricing_plans_dir(),
+        "listings/take-a-hike/listing.yaml": ws.listing_file(listing),
+        "listings/take-a-hike/state.lock.json": ws.lock_file(listing),
+        "garment-profiles/cc-1717.yaml": ws.garment_profile_file("cc-1717"),
+        # Named in full: a shared file may be a JPEG or a video, in a folder of its own.
+        "common-media/size-guide.png": ws.common_media_file("size-guide.png"),
+        "common-media/videos/intro.mp4": ws.common_media_file("videos/intro.mp4"),
+        "listing-templates/heavyweight-tee": ws.listing_template_dir(tee),
+        "listing-templates/heavyweight-tee/template.yaml": ws.listing_template_file(tee),
+        "listing-templates/heavyweight-tee/assets": ws.listing_template_assets_dir(tee),
+        "mockup-templates/flat-lay-01": ws.template_dir("flat-lay-01"),
+        "mockup-templates/flat-lay-01/template.yaml": ws.template_config_file("flat-lay-01"),
+        "mockup-templates/flat-lay-01/_renderer/derived": ws.template_derived_dir("flat-lay-01"),
+        "mockup-templates/flat-lay-01/black.png": ws.template_base_image("flat-lay-01", "black"),
+        "mockup-templates/chart/scene.png": ws.template_scene_image("chart"),
+        ".cache/catalog/blueprints.json": ws.cache("catalog", "blueprints.json"),
+        ".cache/market/snapshots/take-a-hike.json": ws.market_snapshot_file(listing),
+        ".cache/renders/take-a-hike": ws.renders_dir(listing),
+        ".cache/renders/take-a-hike/flat/black.png": ws.render_file(listing, "flat", "black"),
+        ".cache/renders/take-a-hike/chart/scene.png": ws.render_file(listing, "chart"),
+        ".cache/previews/take-a-hike": ws.preview_dir(listing),
+        ".cache/previews/take-a-hike/flat/black-beef.png": ws.preview_file(
+            listing, "flat", "black", "beef"
+        ),
+        ".cache/previews/take-a-hike/chart/scene-beef.png": ws.preview_file(
+            listing, "chart", None, "beef"
+        ),
+    }
+    assert located == {path: ws.root / path for path in located}
 
 
-def test_common_media_files_lists_every_image_and_video_recursively(
-    ws: Workspace,
-) -> None:
-    """The other half of `media:` -- a file ref to something shared across
-        listings, rather than a rendered mockup. Every type `media:` accepts
-    , in subdirectories too, sorted by path."""
+def _write_empty(folder: Path, *names: str) -> None:
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(b"")
+
+
+def _names_under(folder: Path, files: list[Path]) -> list[str]:
+    return [path.relative_to(folder).as_posix() for path in files]
+
+
+def test_common_media_files_lists_every_image_and_video_recursively(ws: Workspace) -> None:
     shared = ws.root / "common-media"
-    (shared / "videos").mkdir(parents=True)
-    for name in ("size-guide.png", "care.JPG", "photo.jpeg", "videos/intro.mp4", "clip.MOV"):
-        (shared / name).write_bytes(b"")
-    (shared / "notes.txt").write_text("not media", encoding="utf-8")
-    (shared / "videos" / "raw.webm").write_bytes(b"")
+    media = ["care.JPG", "clip.MOV", "photo.jpeg", "size-guide.png", "videos/intro.mp4"]
+    _write_empty(shared, *reversed(media), "notes.txt", "videos/raw.webm")
 
-    assert [p.relative_to(shared).as_posix() for p in ws.common_media_files()] == [
-        "care.JPG",
-        "clip.MOV",
-        "photo.jpeg",
-        "size-guide.png",
-        "videos/intro.mp4",
-    ]
-
-
-def test_common_media_file_takes_the_path_under_common_media_as_is(
-    ws: Workspace,
-) -> None:
-    """No `.png` appended: a shared file may be a JPEG or a video, and may
-    sit in a subdirectory, so the caller names it in full."""
-    assert ws.common_media_file("videos/intro.mp4") == (
-        ws.root / "common-media" / "videos" / "intro.mp4"
-    )
+    assert _names_under(shared, ws.common_media_files()) == media
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need elevation on Windows")
@@ -295,54 +253,24 @@ class TestListingMediaFiles:
     URLs, and the directory also holds `listing.yaml` and the lockfile, which
     are no business of a picture endpoint."""
 
-    def test_lists_every_image_and_video_recursively_by_path(self, ws: Workspace) -> None:
-        listing = ws.root / "listings" / "take-a-hike"
-        (listing / "shots").mkdir()
-        for name in ("close-up.MP4", "shots/back.png", "shots/detail.jpeg", "a.mov"):
-            (listing / name).write_bytes(b"")
-        (listing / "notes.txt").write_text("not media", encoding="utf-8")
+    def test_lists_and_resolves_every_image_and_video_and_nothing_else(self, ws: Workspace) -> None:
+        listing = ws.listing_dir("take-a-hike")
+        media = ["a.mov", "close-up.MP4", "shots/back.png", "shots/detail.jpeg"]
+        _write_empty(listing, *reversed(media), "notes.txt", "state.lock.json")
 
-        assert [
-            p.relative_to(listing).as_posix() for p in ws.listing_media_files("take-a-hike")
-        ] == [
-            "a.mov",
-            "close-up.MP4",
-            "shots/back.png",
-            "shots/detail.jpeg",
-        ]
-
-    def test_never_lists_the_listing_file_or_the_lockfile(self, ws: Workspace) -> None:
-        listing = ws.root / "listings" / "take-a-hike"
-        (listing / "state.lock.json").write_text("{}", encoding="utf-8")
-
-        assert ws.listing_media_files("take-a-hike") == []
+        assert _names_under(listing, ws.listing_media_files("take-a-hike")) == media
+        assert ws.listing_media_file("take-a-hike", "shots/back.png") == listing / "shots/back.png"
 
     @pytest.mark.skipif(os.name == "nt", reason="symlinks need elevation on Windows")
-    def test_leaves_out_a_symlink_that_points_out_of_the_listing(self, ws: Workspace) -> None:
+    def test_neither_lists_nor_resolves_a_symlink_out_of_the_listing(self, ws: Workspace) -> None:
         """Inside the root is not enough: a link to another listing's files, or
         to `shop.yaml` behind a `.png` name, is outside this listing."""
-        listing = ws.root / "listings" / "take-a-hike"
+        listing = ws.listing_dir("take-a-hike")
         (listing / "shop.png").symlink_to(ws.root / "shop.yaml")
         (listing / "design.png").symlink_to(ws.root / "designs" / "take-a-hike.png")
         (listing / "self.png").symlink_to(listing / "listing.yaml")
 
         assert ws.listing_media_files("take-a-hike") == []
-
-    def test_resolves_one_file_by_its_path_under_the_listing(self, ws: Workspace) -> None:
-        listing = ws.root / "listings" / "take-a-hike"
-        (listing / "shots").mkdir()
-        (listing / "shots" / "back.png").write_bytes(b"")
-
-        assert (
-            ws.listing_media_file("take-a-hike", "shots/back.png") == listing / "shots" / "back.png"
-        )
-
-    @pytest.mark.skipif(os.name == "nt", reason="symlinks need elevation on Windows")
-    def test_refuses_a_symlink_out_of_the_listing(self, ws: Workspace) -> None:
-        listing = ws.root / "listings" / "take-a-hike"
-        (listing / "shop.png").symlink_to(ws.root / "shop.yaml")
-        (listing / "design.png").symlink_to(ws.root / "designs" / "take-a-hike.png")
-
         for path in ("shop.png", "design.png"):
             with pytest.raises(InvalidNameError):
                 ws.listing_media_file("take-a-hike", path)
@@ -367,14 +295,7 @@ def test_a_mockup_design_is_an_image_among_an_orders_pictures_or_a_listings_file
 
 
 def test_common_copy_files_lists_the_shared_bodies(ws: Workspace) -> None:
-    """The common-copy picker's source list (AI SEO implementation plan, PR6):
-    every reusable description body, so the editor can offer one without a
-    seller having to know or type its filename."""
-    shared = ws.root / "common-copy"
-    shared.mkdir(exist_ok=True)
-    (shared / "comfort-colors.md").write_text("---\ntitle: x\n---\nbody", encoding="utf-8")
-    (shared / "care.md").write_text("---\ntitle: y\n---\nbody", encoding="utf-8")
-    (shared / "notes.txt").write_text("not markdown", encoding="utf-8")
+    _write_empty(ws.root / "common-copy", "comfort-colors.md", "care.md", "notes.txt")
 
     assert [p.name for p in ws.common_copy_files()] == ["care.md", "comfort-colors.md"]
 
@@ -388,108 +309,54 @@ def test_listing_names_are_directories_with_a_listing_file_or_a_lockfile(ws: Wor
     assert ws.listing_names() == ["orphan", "take-a-hike"]
 
 
-def test_template_names_can_include_uncalibrated_directories(ws: Workspace) -> None:
-    """The calibrator is what writes template.yaml, so its UI has to see past
-    the default filter -- otherwise a directory could never be selected in
-    order to calibrate it. A stray file stays out either way.
+def test_template_names_lists_only_calibrated_templates_unless_asked(ws: Workspace) -> None:
+    """A directory without a template.yaml has no kind and no geometry to pick; the calibrator,
+    which writes that file, has to see it."""
+    (ws.root / "mockup-templates" / "not-calibrated-yet").mkdir()
+    _write_empty(ws.root / "mockup-templates", "stray.png")
 
-    The default (calibrated-only) behaviour the `new` picker relies on is
-    covered by `test_template_names_lists_only_calibrated_templates` below.
-    """
-    templates = ws.root / "mockup-templates"
-    (templates / "not-calibrated-yet").mkdir()
-    (templates / "stray.png").write_bytes(b"")
-
-    assert ws.template_names() == ["colour-chart-01", "flat-lay-01"]
-    assert ws.template_names(include_uncalibrated=True) == [
-        "colour-chart-01",
-        "flat-lay-01",
-        "not-calibrated-yet",
-    ]
+    calibrated = ["colour-chart-01", "flat-lay-01"]
+    assert ws.template_names() == calibrated
+    assert ws.template_names(include_uncalibrated=True) == [*calibrated, "not-calibrated-yet"]
 
 
 def test_a_templates_photos_are_everything_but_the_scene(ws: Workspace) -> None:
-    """What a colour-matrix set offers, read off its filenames -- ADR-0004 makes
-    the filename *be* the slugified colour, which is why this is a directory
-    listing rather than a lookup table.
-
-    Here rather than in the calibrator, which used to glob for it: the shape
-    of a template directory is layout, and layout is this module's alone.
-    """
-
     assert ws.template_colours("flat-lay-01") == ["black", "blue-jean", "ivory", "moss"]
     assert ws.template_colours("colour-chart-01") == []  # one photo, and it is the scene
 
 
-def test_template_base_image_falls_back_to_a_trailing_segment_match(
-    ws: Workspace,
+@pytest.mark.parametrize(
+    ("photos", "colour", "found"),
+    [
+        # A vendor's pack shares one prefix across every file.
+        (["cc-flat-black.png", "cc-flat-blue-jean.png"], "black", "cc-flat-black.png"),
+        (["cc-flat-black.png", "cc-flat-blue-jean.png"], "blue-jean", "cc-flat-blue-jean.png"),
+        (["flat-lay-flo-blue.png"], "flo-blue", "flat-lay-flo-blue.png"),
+        (["flat-lay-flo-blue.png"], "o-blue", "o-blue.png"),
+        (["black.png", "vendor-black.png"], "black", "black.png"),
+        # No photo of it: the caller's own error names the exact path.
+        (["black.png"], "teal", "teal.png"),
+    ],
+)
+def test_a_colours_photo_is_its_own_name_or_its_whole_trailing_segments(
+    ws: Workspace, photos: list[str], colour: str, found: str
 ) -> None:
-    """A vendor photo pack sharing one uninformative prefix across every file
-    still resolves each colour, without renaming anything."""
-    pack = ws.root / "mockup-templates" / "vendor-pack"
-    pack.mkdir()
-    (pack / "comfort-colors-flat-lay-black.png").write_bytes(b"")
-    (pack / "comfort-colors-flat-lay-blue-jean.png").write_bytes(b"")
+    pack = ws.template_dir("vendor-pack")
+    _write_empty(pack, *photos)
 
-    assert ws.template_base_image("vendor-pack", "black") == (
-        pack / "comfort-colors-flat-lay-black.png"
-    )
-    assert ws.template_base_image("vendor-pack", "blue-jean") == (
-        pack / "comfort-colors-flat-lay-blue-jean.png"
-    )
+    assert ws.template_base_image("vendor-pack", colour) == pack / found
 
 
-def test_the_trailing_segment_fallback_matches_whole_hyphen_segments_only(
-    ws: Workspace,
-) -> None:
-    pack = ws.root / "mockup-templates" / "vendor-pack"
-    pack.mkdir()
-    (pack / "flat-lay-flo-blue.png").write_bytes(b"")
-
-    assert ws.template_base_image("vendor-pack", "o-blue") == pack / "o-blue.png"
-    assert ws.template_base_image("vendor-pack", "flo-blue") == pack / "flat-lay-flo-blue.png"
-
-
-def test_template_base_image_prefers_an_exact_match_over_the_fallback(
-    ws: Workspace,
-) -> None:
-    pack = ws.root / "mockup-templates" / "vendor-pack"
-    pack.mkdir()
-    (pack / "black.png").write_bytes(b"")
-    (pack / "vendor-black.png").write_bytes(b"")
-
-    assert ws.template_base_image("vendor-pack", "black") == pack / "black.png"
-
-
-def test_template_base_image_refuses_an_ambiguous_suffix_match(
-    ws: Workspace,
-) -> None:
-    pack = ws.root / "mockup-templates" / "vendor-pack"
-    pack.mkdir()
-    (pack / "front-black.png").write_bytes(b"")
-    (pack / "back-black.png").write_bytes(b"")
+def test_template_base_image_refuses_an_ambiguous_suffix_match(ws: Workspace) -> None:
+    _write_empty(ws.template_dir("vendor-pack"), "front-black.png", "back-black.png")
 
     with pytest.raises(AmbiguousColourSuffixError):
         ws.template_base_image("vendor-pack", "black")
 
 
-def test_template_base_image_with_no_match_at_all_answers_the_exact_path(
-    ws: Workspace,
-) -> None:
-    """Preserves the caller's own "no mockup base image" error (render.py's
-    ``TemplateAssetError``) for a colour that truly has no photo."""
-    assert ws.template_base_image("flat-lay-01", "teal") == (
-        ws.template_dir("flat-lay-01") / "teal.png"
-    )
-
-
 def test_a_template_directory_that_is_not_there_answers_empty_not_raises(
     ws: Workspace,
 ) -> None:
-    """``has_template`` is the question with a yes/no answer; the accessors
-    below it degrade, so a caller that skipped the check gets nothing rather
-    than an exception about a directory."""
-
     assert ws.has_template("flat-lay-01") is True
     assert ws.has_template("never-existed") is False
     assert ws.template_photos("never-existed") == []
@@ -522,68 +389,20 @@ def test_workspace_loads_garment_profile_and_exceptions(ws: Workspace) -> None:
     assert ws.load_exceptions().root == {}  # absent exceptions.yaml means "no exceptions"
 
 
-# --- pricing plans: discovery --------------------------------------
+def test_pricing_plans_are_found_at_any_depth_and_loaded_in_the_shops_currency(
+    ws: Workspace,
+) -> None:
+    plans = ws.pricing_plans_dir()
+    (plans / "comfort-colors-1717").mkdir(parents=True)
+    document = "garment_profile: comfort-colors-1717\nprices:\n  S: 100 NOK\n"
+    files = [plans / "comfort-colors-1717" / "premium.yaml", plans / "launch-low.yaml"]
+    for path in files:
+        path.write_text(document, encoding="utf-8")
 
-
-def test_pricing_plans_dir_is_a_workspace_top_level_directory(ws: Workspace) -> None:
-    assert ws.pricing_plans_dir() == ws.root / "pricing-plans"
-
-
-def test_pricing_plan_files_finds_flat_and_nested_files(ws: Workspace) -> None:
-    """Nested layouts are allowed here, unlike garment-profiles/mockup-templates --
-    a plan's directory has no enforced meaning."""
-    plans_dir = ws.root / "pricing-plans"
-    plans_dir.mkdir()
-    (plans_dir / "launch-low.yaml").write_text("garment_profile: p\nprices: {}\n", encoding="utf-8")
-    nested = plans_dir / "comfort-colors-1717"
-    nested.mkdir()
-    (nested / "premium.yaml").write_text("garment_profile: p\nprices: {}\n", encoding="utf-8")
-
-    found = ws.pricing_plan_files()
-
-    assert found == sorted(found)
-    assert plans_dir / "launch-low.yaml" in found
-    assert nested / "premium.yaml" in found
-    assert len(found) == 2
-
-
-def test_load_pricing_plan_attaches_the_workspace_currency(ws: Workspace) -> None:
-    plans_dir = ws.root / "pricing-plans"
-    plans_dir.mkdir()
-    path = plans_dir / "launch-low.yaml"
-    path.write_text(
-        "garment_profile: comfort-colors-1717\nprices:\n  S: 100 NOK\n", encoding="utf-8"
-    )
-
-    plan = ws.load_pricing_plan(path)
-
+    assert ws.pricing_plan_files() == files
+    plan = ws.load_pricing_plan(files[1])
     assert plan.garment_profile == "comfort-colors-1717"
     assert plan.prices["S"].currency == ws.defaults.etsy.currency
-
-
-def test_renders_dir_is_the_parent_of_every_render_for_that_listing(ws: Workspace) -> None:
-    """Renaming a listing has to move this, so it is an accessor rather than a
-    path the rename endpoint spells for itself."""
-    assert ws.renders_dir("take-a-hike") == ws.root / ".cache" / "renders" / "take-a-hike"
-    assert ws.render_file("take-a-hike", "flat-lay-01", "black").parent.parent == ws.renders_dir(
-        "take-a-hike"
-    )
-
-
-# --- preview accessors --------------------------------------------
-
-
-def test_preview_dir_sits_beside_the_render_cache(ws: Workspace) -> None:
-    assert ws.preview_dir("take-a-hike") == ws.root / ".cache" / "previews" / "take-a-hike"
-
-
-def test_preview_file_mirrors_render_files_colour_convention(ws: Workspace) -> None:
-    assert ws.preview_file("take-a-hike", "flat-lay-01", "black", "deadbeef") == (
-        ws.preview_dir("take-a-hike") / "flat-lay-01" / "black-deadbeef.png"
-    )
-    assert ws.preview_file("take-a-hike", "colour-chart-01", None, "deadbeef") == (
-        ws.preview_dir("take-a-hike") / "colour-chart-01" / "scene-deadbeef.png"
-    )
 
 
 def test_remove_tree_survives_a_read_only_directory(tmp_path: Path) -> None:
@@ -616,107 +435,69 @@ def test_remove_tree_still_raises_a_refusal_it_cannot_widen(tmp_path: Path) -> N
         remove_tree(tmp_path / "never-existed")
 
 
-def test_market_caches_live_under_the_cache_directory(ws: Workspace) -> None:
-    market = ws.root / ".cache" / "market"
-    assert ws.market_snapshot_file("take-a-hike") == market / "snapshots" / "take-a-hike.json"
-
-
 class TestListingTemplateLayout:
     """ADR-0047: listing templates live under `listing-templates/<name>/`, and only
     `Workspace` knows that -- names from URLs pass the single-segment rule."""
 
-    def _write(self, ws: Workspace, name: str) -> None:
-        path = ws.listing_template_file(name)
-        path.parent.mkdir(parents=True)
-        path.write_text("garment_profile: comfort-colors-1717\n", encoding="utf-8")
-
-    def test_the_accessors_point_at_the_documented_locations(self, ws: Workspace) -> None:
-        base = ws.root / "listing-templates" / "heavyweight-tee"
-        assert ws.listing_template_dir("heavyweight-tee") == base
-        assert ws.listing_template_file("heavyweight-tee") == base / "template.yaml"
-        assert ws.listing_template_assets_dir("heavyweight-tee") == base / "assets"
+    @pytest.fixture
+    def tee(self, ws: Workspace) -> Path:
+        """A listing template with one file of its own, ``assets/chart.png``."""
+        path = ws.listing_template_file("heavyweight-tee")
+        _write_empty(path.parent, "assets/chart.png")
+        path.write_text(
+            "garment_profile: comfort-colors-1717\ncolors: [black]\nmedia: []\n", encoding="utf-8"
+        )
+        return path.parent
 
     def test_names_are_the_directories_holding_a_template_file(self, ws: Workspace) -> None:
-        self._write(ws, "heavyweight-tee")
-        self._write(ws, "everyday-tee")
-        (ws.root / "listing-templates" / "half-written").mkdir()
-
-        assert ws.listing_template_names() == ["everyday-tee", "heavyweight-tee"]
-
-    def test_names_are_empty_without_the_directory(self, ws: Workspace) -> None:
         assert ws.listing_template_names() == []
 
-    def test_remove_takes_the_whole_directory(self, ws: Workspace) -> None:
-        self._write(ws, "heavyweight-tee")
-        asset = ws.listing_template_assets_dir("heavyweight-tee") / "chart.png"
-        asset.parent.mkdir()
-        asset.write_bytes(b"png")
+        _write_empty(
+            ws.root / "listing-templates", "tee/template.yaml", "crew/template.yaml", "half/a.png"
+        )
+        assert ws.listing_template_names() == ["crew", "tee"]
 
-        ws.remove_listing_template("heavyweight-tee")
+    def test_remove_takes_the_whole_directory(self, ws: Workspace, tee: Path) -> None:
+        ws.remove_listing_template(tee.name)
 
-        assert not ws.listing_template_dir("heavyweight-tee").exists()
+        assert not tee.exists()
 
-    def test_its_own_files_are_the_ones_under_assets_only(self, ws: Workspace) -> None:
-        self._write(ws, "heavyweight-tee")
-        asset = ws.listing_template_assets_dir("heavyweight-tee") / "chart.png"
-        asset.parent.mkdir()
-        asset.write_bytes(b"png")
-        (ws.listing_template_dir("heavyweight-tee") / "stray.png").write_bytes(b"png")
+    def test_its_own_files_are_the_ones_under_assets_only(self, ws: Workspace, tee: Path) -> None:
+        _write_empty(tee, "stray.png")
 
-        assert ws.listing_template_media_files("heavyweight-tee") == [asset]
-
-    def test_a_dot_slash_ref_resolves_against_the_template_directory(self, ws: Workspace) -> None:
-        resolved = ws.resolve_template_ref("./assets/chart.png", template="heavyweight-tee")
-        assert resolved == ws.listing_template_dir("heavyweight-tee") / "assets" / "chart.png"
-
-    def test_a_bare_ref_is_still_the_workspace_root(self, ws: Workspace) -> None:
-        resolved = ws.resolve_template_ref("common-media/chart.png", template="heavyweight-tee")
-        assert resolved == ws.root / "common-media" / "chart.png"
-
-    def test_a_refused_template_ref_names_the_template_file(self, ws: Workspace) -> None:
-        with pytest.raises(InvalidRefError) as caught:
-            ws.resolve_template_ref("./../x.png", template="heavyweight-tee")
-        assert caught.value.path == ws.listing_template_file("heavyweight-tee")
-
-    def test_a_media_file_is_served_only_from_inside_the_template(self, ws: Workspace) -> None:
-        path = ws.listing_template_media_file("heavyweight-tee", "assets/chart.png")
-        assert path == ws.listing_template_assets_dir("heavyweight-tee").resolve() / "chart.png"
+        assert ws.listing_template_media_files(tee.name) == [tee / "assets" / "chart.png"]
+        assert ws.listing_template_media_file(tee.name, "assets/chart.png") == (
+            tee / "assets" / "chart.png"
+        )
         with pytest.raises(InvalidNameError):
-            ws.listing_template_media_file("heavyweight-tee", "template.yaml")
+            ws.listing_template_media_file(tee.name, "template.yaml")
+
+    def test_a_ref_is_under_the_workspace_or_with_a_dot_under_the_template(
+        self, ws: Workspace, tee: Path
+    ) -> None:
+        own = ws.resolve_template_ref("./assets/chart.png", template=tee.name)
+        shared = ws.resolve_template_ref("common-media/chart.png", template=tee.name)
+        assert own == tee / "assets" / "chart.png"
+        assert shared == ws.root / "common-media" / "chart.png"
+
+        with pytest.raises(InvalidRefError) as caught:
+            ws.resolve_template_ref("./../x.png", template=tee.name)
+        assert caught.value.path == tee / "template.yaml"
+
+    def test_one_read_while_it_is_replaced_still_loads(
+        self, ws: Workspace, tee: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``template.yaml`` is written atomically, and Windows refuses to open it while the
+        editor's save is replacing it; the read waits that out."""
+        refuse_reads(monkeypatch, 3)
+
+        assert ws.load_listing_template(tee.name).colors == ["black"]
 
 
-def test_a_listing_template_read_while_it_is_replaced_still_loads(
-    ws: Workspace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``template.yaml`` is written atomically, and Windows refuses to
-    open it while the editor's save is replacing it; the read waits that out
-    rather than reporting the template missing or unreadable."""
-    path = ws.listing_template_file("heavyweight-tee")
-    path.parent.mkdir(parents=True)
-    path.write_text(
-        "garment_profile: comfort-colors-1717\ncolors: [black]\nmedia: []\n", encoding="utf-8"
-    )
-    refuse_reads(monkeypatch, 3)
+def test_design_files_lists_only_flat_pngs(ws: Workspace) -> None:
+    _write_empty(ws.root / "designs", "notes.txt", "archive/old.png")
 
-    assert ws.load_listing_template("heavyweight-tee").colors == ["black"]
-
-
-def test_template_names_lists_only_calibrated_templates(workspace_root: Path) -> None:
-    """A directory without a template.yaml has no kind and no geometry, so
-    offering it in the picker would only move the failure later."""
-    (workspace_root / "mockup-templates" / "half-built").mkdir()
-    workspace = Workspace.discover(root_override=workspace_root)
-    assert workspace.template_names() == ["colour-chart-01", "flat-lay-01"]
-
-
-def test_design_files_lists_only_flat_pngs(workspace_root: Path) -> None:
-    (workspace_root / "designs" / "notes.txt").write_text("not artwork", encoding="utf-8")
-    nested = workspace_root / "designs" / "archive"
-    nested.mkdir()
-    (nested / "old.png").write_bytes(b"")
-    workspace = Workspace.discover(root_override=workspace_root)
-
-    assert [p.name for p in workspace.design_files()] == ["take-a-hike.png"]
+    assert [p.name for p in ws.design_files()] == ["take-a-hike.png"]
 
 
 @pytest.mark.parametrize(

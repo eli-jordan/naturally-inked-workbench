@@ -10,7 +10,7 @@ from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.batches import Staging
+from tests.support.batches import Batching, Staging
 from tests.support.builders import edit_listing
 
 PROOF_MODEL = "nano-banana-2.1"
@@ -36,6 +36,11 @@ def ws(workspace_root: Path) -> Workspace:
 def staging(workspace_root: Path) -> Staging:
     """The fixture workspace with a listing template saved, ready to stage into."""
     return Staging.ready(workspace_root)
+
+
+@pytest.fixture
+def batching(workspace_root: Path) -> Batching:
+    return Batching.ready(workspace_root)
 
 
 @pytest.fixture

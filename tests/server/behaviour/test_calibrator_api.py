@@ -216,20 +216,18 @@ class TestDesignLibrary:
         assert client.post("/api/designs", files={"file": file}).status_code == 422
 
 
-class TestAssigningAKind:
+def test_assigning_colour_matrix_writes_a_config_with_a_starting_box(
+    client: TestClient, workspace_root: Path
+) -> None:
     """Wireframe 2a asks what kind a template is first, with its photos on
     screen."""
+    template_folder(workspace_root, "fresh", "black.png", "ivory.png")
+    response = client.post("/api/templates/fresh/kind", json={"kind": "colour-matrix"})
+    assert response.status_code == 200
 
-    def test_assigning_colour_matrix_writes_a_config_with_a_starting_box(
-        self, client: TestClient, workspace_root: Path
-    ) -> None:
-        template_folder(workspace_root, "fresh", "black.png", "ivory.png")
-        response = client.post("/api/templates/fresh/kind", json={"kind": "colour-matrix"})
-        assert response.status_code == 200
-
-        config = client.get("/api/templates/fresh/config").json()
-        assert config["kind"] == "colour-matrix"
-        assert len(config["bounding_box"]) == 4
+    config = client.get("/api/templates/fresh/config").json()
+    assert config["kind"] == "colour-matrix"
+    assert len(config["bounding_box"]) == 4
 
 
 def test_reports_the_colour_each_filename_yields(client: TestClient) -> None:
@@ -271,18 +269,17 @@ def test_preview_renders_a_real_png_through_the_renderer(client: TestClient) -> 
     assert size(chart.content) == TestPreviewScale.CHART_SIZE
 
 
-def test_a_swatch_is_sampled_off_the_colour_s_own_photo(client: TestClient) -> None:
-    hex_value = client.get(f"{FLAT}/swatch", params={"colour": "black"}).json()["hex"]
-    assert hex_value.startswith("#")
-    assert len(hex_value) == 7
-
-
-def test_swatches_returns_every_requested_colour_in_one_call_and_skips_missing(
+def test_swatches_are_sampled_for_every_requested_colour_and_missing_ones_skipped(
     client: TestClient,
 ) -> None:
+    one = client.get(f"{FLAT}/swatch", params={"colour": "black"}).json()["hex"]
     found = client.get(f"{FLAT}/swatches", params={"colours": "black,ivory,no-such-colour"}).json()
+
     assert set(found) == {"black", "ivory"}
+    assert found["black"] == one
+    assert found["ivory"] != one
     assert all(value.startswith("#") and len(value) == 7 for value in found.values())
+    assert client.get(f"{CHART}/swatches").json() == {}, "not a colour matrix"
 
 
 def test_swatches_read_the_template_and_list_its_photos_once_for_every_colour(
@@ -306,10 +303,6 @@ def test_swatches_read_the_template_and_list_its_photos_once_for_every_colour(
 
     assert len(found) > 1
     assert calls == {"state": 1, "photos": 1}
-
-
-def test_swatches_of_a_template_that_is_not_a_colour_matrix_are_empty(client: TestClient) -> None:
-    assert client.get(f"{CHART}/swatches").json() == {}
 
 
 class TestPreviewScale:

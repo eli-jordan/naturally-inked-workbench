@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from etsy_listings.core.clients.etsy.listings import DraftListing
 from etsy_listings.core.clients.etsy.models import Listing, ProductionPartner
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
+from etsy_listings.core.engine.change import Plan, StagePlan
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.run import ListingOutcome, apply_listings, plan_listings
@@ -72,230 +74,199 @@ NAME = {
 }
 
 
-def _custom(questions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+RED, BLUE = (200, 40, 40), (40, 40, 200)
+ATTRIBUTES = {
+    148789511893: "Material multi",
+    325502675244: "Sleeve length",
+    325502675262: "Neckline",
+}
+
+
+def _custom(*questions: dict[str, Any]) -> dict[str, Any]:
     return {
         "brief": "A woodcut badge of the {subject} with {name} below.",
-        "questions": questions if questions is not None else [PHOTO, NAME],
+        "questions": list(questions) or [PHOTO, NAME],
     }
 
 
-def _custom_context(
-    root: Path,
-    etsy: type[FakeEtsyListingClient] = FakeEtsyListingClient,
-    partners: tuple[ProductionPartner, ...] = (PARTNER, PRINTIFY),
-) -> RunContext:
-    """The deployable fixture as a custom listing made by Monster Digital,
-    with no Printify client, and ``etsy`` knowing the shop's ``partners``."""
-    ctx = a_deployable_context(root)
-    set_etsy_listing_defaults(root, who_made="someone_else", production_partner="Printify")
-    write_sample(root, "s1", proofs={"v1": ("2026-12-01T10:00:00Z", (200, 40, 40))})
-    edit_listing(
-        root,
-        kind="custom",
-        custom=_custom(),
-        media=[
-            {"template": "flat-lay-01", "colour": colour, "sample": {"id": "s1", "proof": "v1"}}
-            for colour in ("black", "blue-jean", "ivory", "moss")
-        ],
-    )
-    base = ctx.require_etsy()
-    fake = etsy(
-        shipping_profiles=list(base.shipping_profiles(0)),
-        policies=list(base.return_policies(0)),
-        production_partners=list(partners),
-    )
-    workspace = Workspace.discover(root_override=root)
-    return replace(ctx, workspace=workspace, printify=None, etsy=fake)
+def _mockups(*samples: str) -> list[dict[str, Any]]:
+    """A mockup of each colour, showing the first proof of the sample named for it."""
+    return [
+        {"template": "flat-lay-01", "colour": colour, "sample": {"id": sample, "proof": "v1"}}
+        for colour, sample in zip(("black", "blue-jean", "ivory", "moss"), samples, strict=False)
+    ]
 
 
-def _fake(ctx: RunContext) -> FakeEtsyListingClient:
-    etsy = ctx.require_etsy()
-    assert isinstance(etsy, FakeEtsyListingClient)
-    return etsy
+class Shop:
+    """The deployable fixture as a custom listing made by Monster Digital, with no Printify
+    client, and an Etsy that knows the shop's ``partners``."""
+
+    def __init__(
+        self,
+        root: Path,
+        etsy: type[FakeEtsyListingClient] = FakeEtsyListingClient,
+        partners: tuple[ProductionPartner, ...] = (PARTNER, PRINTIFY),
+    ) -> None:
+        ctx = a_deployable_context(root)
+        set_etsy_listing_defaults(root, who_made="someone_else", production_partner="Printify")
+        for sample, ink in (("s1", RED), ("s2", BLUE)):
+            write_sample(root, sample, proofs={"v1": ("2026-12-01T10:00:00Z", ink)})
+        self.root = root
+        self.edit(kind="custom", custom=_custom(), media=_mockups("s1", "s1", "s1", "s1"))
+        base = ctx.require_etsy()
+        self.etsy = etsy(
+            shipping_profiles=list(base.shipping_profiles(0)),
+            policies=list(base.return_policies(0)),
+            production_partners=list(partners),
+        )
+        self.workspace = Workspace.discover(root_override=root)
+        self.ctx = replace(ctx, workspace=self.workspace, printify=None, etsy=self.etsy)
+
+    def edit(self, **fields: Any) -> None:
+        edit_listing(self.root, **fields)
+
+    def edit_profile(self, **fields: Any) -> None:
+        edit_garment_profile(self.root, "comfort-colors-1717", **fields)
+
+    def apply(self) -> ListingOutcome:
+        return apply_listings(self.ctx, [LISTING], real_stages()).outcomes[0]
+
+    def deploy(self) -> Plan:
+        """Applies the listing, which must work, and answers the plan it ran."""
+        outcome = self.apply()
+        assert outcome.ok, outcome.error
+        assert outcome.planned is not None
+        return outcome.planned.plan
+
+    def plan(self) -> dict[str, StagePlan]:
+        return _planned(self.ctx)
+
+    def working(self) -> list[str]:
+        """The stages with work to do, none of them blocked."""
+        plans = self.plan()
+        assert {name: plan.blocked for name, plan in plans.items() if plan.blocked} == {}
+        return [name for name, plan in plans.items() if plan.will_run]
+
+    @property
+    def lock(self) -> Lockfile:
+        lock = Lockfile.read(self.root / "listings" / LISTING / "state.lock.json")
+        assert lock is not None
+        return lock
+
+    @property
+    def listing_id(self) -> int:
+        listing_id = etsy_listing_id(self.lock)
+        assert listing_id is not None
+        return listing_id
+
+    def live(self) -> Listing:
+        listing = self.etsy.get_listing(self.listing_id, include_images=True)
+        assert listing is not None
+        return listing
+
+    def attributes(self) -> dict[str, tuple[str, ...]]:
+        found = self.etsy.get_listing_properties(0, self.listing_id)
+        return {ATTRIBUTES[attribute.property_id]: attribute.values for attribute in found}
+
+    def recorded_questions(self) -> dict[int, dict[str, str]]:
+        path = self.workspace.generated_file(LISTING)
+        recorded: dict[int, dict[str, str]] = yaml.safe_load(path.read_bytes())["personalization"]
+        return recorded
 
 
-def _deployed(ctx: RunContext) -> ListingOutcome:
-    outcome = apply_listings(ctx, [LISTING], real_stages()).outcomes[0]
-    assert outcome.ok, outcome.error
-    return outcome
-
-
-def _lock(root: Path) -> Lockfile:
-    lock = Lockfile.read(root / "listings" / LISTING / "state.lock.json")
-    assert lock is not None
-    return lock
-
-
-def _working(ctx: RunContext) -> list[str]:
+def _planned(ctx: RunContext) -> dict[str, StagePlan]:
     planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
     assert planned is not None
-    for stage_plan in planned.plan.stage_plans:
-        assert stage_plan.blocked is None, (stage_plan.stage, stage_plan.blocked)
-    return [stage_plan.stage for stage_plan in planned.plan.stage_plans if stage_plan.will_run]
+    return {plan.stage: plan for plan in planned.plan.stage_plans}
+
+
+@pytest.fixture
+def shop(workspace_root: Path) -> Shop:
+    return Shop(workspace_root)
+
+
+@pytest.fixture
+def deployed(shop: Shop) -> Shop:
+    shop.deploy()
+    return shop
+
+
+# ------------------------------------------------------------ a first deploy
 
 
 def test_a_first_deploy_runs_the_custom_stages_in_order_and_records_the_listing_id(
-    workspace_root: Path,
+    shop: Shop,
 ) -> None:
-    ctx = _custom_context(workspace_root)
+    plan = shop.deploy()
 
-    outcome = _deployed(ctx)
-
-    assert outcome.planned is not None
-    assert [sp.stage for sp in outcome.planned.plan.stage_plans] == CUSTOM_STAGES
-    lock = _lock(workspace_root)
-    ran = [sp.stage for sp in outcome.planned.plan.stage_plans if sp.will_run]
+    assert [sp.stage for sp in plan.stage_plans] == CUSTOM_STAGES
+    ran = [sp.stage for sp in plan.stage_plans if sp.will_run]
     assert ran == CUSTOM_STAGES[:-1], "a listing with no video has no etsy_videos work"
-    assert lock.stages_completed == ran
-    [draft] = _fake(ctx).created_drafts
-    listing_id = etsy_listing_id(lock)
-    assert listing_id is not None
-    listing = _fake(ctx).get_listing(listing_id)
-    assert listing is not None
-    assert (listing.state, listing.title) == ("draft", draft.title)
+    assert shop.lock.stages_completed == ran
+    assert "printify_product_id" not in shop.lock.remote
+    [draft] = shop.etsy.created_drafts
+    assert (shop.live().state, shop.live().title) == ("draft", draft.title)
     assert draft.production_partner_id == PARTNER.production_partner_id
-    [partners] = [p["production_partner_ids"] for p in _fake(ctx).updated if "title" in p]
+    [partners] = [p["production_partner_ids"] for p in shop.etsy.updated if "title" in p]
     assert partners == [PARTNER.production_partner_id], "the provider, not the shop's default"
-    assert "printify_product_id" not in lock.remote
-
-
-def test_the_draft_carries_the_3_to_7_day_processing_profile(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-
-    _deployed(ctx)
-
-    [profile] = _fake(ctx).processing_profiles(0)
+    [profile] = shop.etsy.processing_profiles(0)
     assert (profile.min_processing_days, profile.max_processing_days) == (3, 7)
-    assert _fake(ctx).created_drafts[0].readiness_state_id == profile.readiness_state_id
+    assert draft.readiness_state_id == profile.readiness_state_id
 
 
-def test_the_inventory_offers_every_size_and_colour_at_the_listing_price(
-    workspace_root: Path,
-) -> None:
-    ctx = _custom_context(workspace_root)
-
-    _deployed(ctx)
-
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    products = _fake(ctx).get_listing_inventory(listing_id).products
-    offers = {
-        tuple(value.values[0] for value in product.property_values): product.offerings[0]
-        for product in products
-    }
-    assert len(offers) == 4 * 6
-    assert {colour for _, colour in offers} == {"Black", "Blue Jean", "Ivory", "Moss"}
-    price = offers[("M", "Ivory")].price
-    assert price is not None
-    assert str(price.to_money()) == "349 NOK"
-
-
-def test_each_size_and_colour_has_its_own_stock_price_and_sku(workspace_root: Path) -> None:
+def test_the_inventory_offers_every_size_and_colour_at_the_listing_price(deployed: Shop) -> None:
     """As on the listings Printify creates: price, quantity and SKU vary by both properties,
     so one sold-out cell doesn't empty the listing's shared stock."""
-    ctx = _custom_context(workspace_root)
+    inventory = deployed.etsy.get_listing_inventory(deployed.listing_id)
 
-    _deployed(ctx)
-
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    inventory = _fake(ctx).get_listing_inventory(listing_id)
+    offers = {
+        tuple(value.values[0] for value in product.property_values): product.offerings[0].price
+        for product in inventory.products
+    }
+    assert set(offers) == {
+        (size, colour)
+        for size in ("S", "M", "L", "XL", "XXL", "XXXL")
+        for colour in ("Black", "Blue Jean", "Ivory", "Moss")
+    }
+    assert {str(price.to_money()) for price in offers.values() if price} == {"349 NOK"}
+    assert None not in offers.values()
     both = {SIZE_PROPERTY, COLOUR_PROPERTY}
     assert set(inventory.price_on_property) == both
     assert set(inventory.quantity_on_property) == both
     assert set(inventory.sku_on_property) == both
 
 
-def test_sizes_read_as_printifys_clothing_sizes_with_no_scale(workspace_root: Path) -> None:
+def test_sizes_read_as_printifys_clothing_sizes_with_no_scale(deployed: Shop) -> None:
     """As on the shop's Printify listings: buyers see "S", not the standard property's
     "S US letter"."""
-    ctx = _custom_context(workspace_root)
+    product = deployed.etsy.get_listing_inventory(deployed.listing_id).products[0]
 
-    _deployed(ctx)
-
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    product = _fake(ctx).get_listing_inventory(listing_id).products[0]
-    by_id = {value.property_id: value for value in product.property_values}
-    assert set(by_id) == {SIZE_PROPERTY, COLOUR_PROPERTY} == {513, 514}
-    assert by_id[SIZE_PROPERTY].property_name == "Clothing sizes"
-    assert by_id[SIZE_PROPERTY].values[0] in {"S", "M", "L", "XL", "XXL", "XXXL"}
+    names = {value.property_id: value.property_name for value in product.property_values}
+    assert set(names) == {SIZE_PROPERTY, COLOUR_PROPERTY} == {513, 514}
+    assert names[SIZE_PROPERTY] == "Clothing sizes"
 
 
-def _attributes(ctx: RunContext, root: Path) -> dict[str, tuple[str, ...]]:
-    listing_id = etsy_listing_id(_lock(root))
-    assert listing_id is not None
-    names = {148789511893: "Material multi", 325502675244: "Sleeve length"}
-    names[325502675262] = "Neckline"
-    return {
-        names.get(p.property_id, str(p.property_id)): p.values
-        for p in _fake(ctx).get_listing_properties(0, listing_id)
-    }
-
-
-def test_the_garments_attributes_are_set_as_printify_sets_them(workspace_root: Path) -> None:
+def test_the_garments_attributes_are_set_as_printify_sets_them(deployed: Shop) -> None:
     """The fixture profile names none, so it gets Comfort Colors 1717's known ones."""
-    ctx = _custom_context(workspace_root)
-
-    _deployed(ctx)
-
-    assert _attributes(ctx, workspace_root) == {
+    assert deployed.attributes() == {
         "Material multi": ("Cotton",),
         "Sleeve length": ("Short sleeve",),
         "Neckline": ("Crew",),
     }
-    assert {a.value_ids for _, a in _fake(ctx).property_writes} == {(102,), (2668,), (2678,)}
+    assert {a.value_ids for _, a in deployed.etsy.property_writes} == {(102,), (2668,), (2678,)}
 
 
-def test_a_profile_with_no_attributes_sets_none(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    edit_garment_profile(workspace_root, "comfort-colors-1717", etsy_attributes=[])
+def test_a_profile_with_no_attributes_sets_none(shop: Shop) -> None:
+    shop.edit_profile(etsy_attributes=[])
 
-    _deployed(ctx)
+    shop.deploy()
 
-    assert _fake(ctx).property_writes == []
-
-
-def test_editing_the_profiles_attributes_plans_attributes_only(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-    neck = {"property_id": 325502675262, "name": "Neckline", "value_ids": [2679], "values": ["V"]}
-
-    edit_garment_profile(workspace_root, "comfort-colors-1717", etsy_attributes=[neck])
-
-    assert _working(ctx) == ["etsy_properties"]
-    _deployed(ctx)
-    assert _attributes(ctx, workspace_root)["Neckline"] == ("V",)
+    assert shop.etsy.property_writes == []
 
 
-class _AttributeForgettingEtsy(FakeEtsyListingClient):
-    def forget_attributes(self, listing_id: int) -> None:
-        self._properties.pop(listing_id, None)
+def test_the_questions_are_written_and_their_text_recorded_per_etsy_id(deployed: Shop) -> None:
+    photo, name = deployed.etsy.get_personalization(deployed.listing_id)
 
-
-def test_an_attribute_gone_from_etsy_is_written_again(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root, _AttributeForgettingEtsy)
-    _deployed(ctx)
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    etsy = _fake(ctx)
-    assert isinstance(etsy, _AttributeForgettingEtsy)
-
-    etsy.forget_attributes(listing_id)
-
-    assert _working(ctx) == ["etsy_properties"]
-
-
-def test_the_questions_are_written_and_their_text_recorded_per_etsy_id(
-    workspace_root: Path,
-) -> None:
-    ctx = _custom_context(workspace_root)
-
-    _deployed(ctx)
-
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    photo, name = _fake(ctx).get_personalization(listing_id)
     assert (photo.question_type, photo.question_text, photo.required) == (
         "unlabeled_upload",
         PHOTO["label"],
@@ -303,92 +274,82 @@ def test_the_questions_are_written_and_their_text_recorded_per_etsy_id(
     )
     assert photo.max_allowed_files == 1, "Etsy refuses an upload question with no file limit"
     assert (name.question_type, name.max_allowed_characters) == ("text_input", 12)
-    generated = yaml.safe_load(
-        (workspace_root / "listings" / LISTING / "generated.yaml").read_text(encoding="utf-8")
-    )
-    assert generated["personalization"] == {
+    assert deployed.recorded_questions() == {
         photo.question_id: {"question": "photo", "text": PHOTO["label"]},
         name.question_id: {"question": "name", "text": NAME["label"]},
     }
 
 
-def test_a_reworded_question_keeps_the_old_text_on_record(workspace_root: Path) -> None:
+# ------------------------------------------------------------ the next deploy
+
+V_NECK = {"property_id": 325502675262, "name": "Neckline", "value_ids": [2679], "values": ["V"]}
+
+
+@pytest.mark.parametrize(
+    ("change", "works"),
+    [
+        (lambda _: None, []),
+        (
+            lambda shop: shop.edit(custom=_custom(PHOTO, {**NAME, "max_length": 20})),
+            ["etsy_personalization"],
+        ),
+        (
+            lambda shop: shop.edit(price_overrides={"black": {"S": "399 NOK"}}),
+            ["etsy_inventory"],
+        ),
+        (lambda shop: shop.edit_profile(etsy_attributes=[V_NECK]), ["etsy_properties"]),
+        # An attribute gone from Etsy is written again.
+        (lambda shop: shop.etsy._properties.pop(shop.listing_id), ["etsy_properties"]),
+        (
+            lambda shop: shop.edit(media=_mockups("s2", "s1", "s1", "s1")),
+            ["render", "etsy_media"],
+        ),
+    ],
+    ids=["nothing", "question", "price", "attributes", "attributes-gone", "sample"],
+)
+def test_a_change_plans_only_its_own_stages(
+    deployed: Shop, change: Callable[[Shop], object], works: list[str]
+) -> None:
+    change(deployed)
+
+    assert deployed.working() == works
+
+
+def test_a_second_deploy_updates_the_same_draft_and_keeps_a_reworded_question_on_record(
+    deployed: Shop,
+) -> None:
     """Etsy gives every question a new id on each write; an order placed
     before the rewording still names the old text (intake matches by it)."""
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-    edit_listing(workspace_root, custom=_custom([{**PHOTO, "label": "Your pet's photo"}, NAME]))
+    deployed.edit(custom=_custom({**PHOTO, "label": "Your pet's photo"}, NAME))
+    deployed.edit_profile(etsy_attributes=[V_NECK])
 
-    _deployed(ctx)
+    deployed.deploy()
 
-    generated = yaml.safe_load(
-        (workspace_root / "listings" / LISTING / "generated.yaml").read_text(encoding="utf-8")
-    )
-    texts = sorted(entry["text"] for entry in generated["personalization"].values())
+    assert len(deployed.etsy.created_drafts) == 1
+    assert deployed.attributes()["Neckline"] == ("V",)
+    texts = sorted(entry["text"] for entry in deployed.recorded_questions().values())
     assert texts == sorted([PHOTO["label"], NAME["label"], NAME["label"], "Your pet's photo"])
 
 
-def test_a_second_deploy_with_nothing_changed_plans_nothing(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-
-    assert _working(ctx) == []
-
-
-def test_editing_a_question_plans_personalization_only(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-
-    edit_listing(workspace_root, custom=_custom([PHOTO, {**NAME, "max_length": 20}]))
-
-    assert _working(ctx) == ["etsy_personalization"]
-
-
-def test_editing_prices_plans_inventory_only(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-
-    edit_listing(workspace_root, price_overrides={"black": {"S": "399 NOK"}})
-
-    assert _working(ctx) == ["etsy_inventory"]
-
-
-def test_a_second_deploy_creates_no_second_draft(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-    edit_listing(workspace_root, custom=_custom([PHOTO]))
-
-    _deployed(ctx)
-
-    assert len(_fake(ctx).created_drafts) == 1
+# ------------------------------------------------------------ refusals
 
 
 def test_a_provider_with_no_production_partner_blocks_the_draft(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root, partners=())
+    draft = Shop(workspace_root, partners=()).plan()["etsy_draft"]
 
-    planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
-
-    assert planned is not None
-    draft = next(sp for sp in planned.plan.stage_plans if sp.stage == "etsy_draft")
-    assert draft.blocked is not None
-    assert "Shop Manager" in draft.blocked
+    assert "Shop Manager" in (draft.blocked or "")
 
 
-def test_a_custom_listing_on_a_hoodie_is_refused_at_plan(workspace_root: Path) -> None:
-    """Etsy would take it into the T-shirts category with T-shirt sizes (issue #303)."""
-    ctx = _custom_context(workspace_root)
-    path = workspace_root / "garment-profiles" / "comfort-colors-1717.yaml"
-    profile = yaml.safe_load(path.read_text(encoding="utf-8"))
-    profile["blueprint"]["title"] = "Unisex Heavy Blend Hooded Sweatshirt"
-    path.write_bytes(yaml.safe_dump(profile).encode())
+def test_a_custom_listing_on_a_hoodie_is_refused_at_plan(shop: Shop) -> None:
+    """Etsy would take it into the T-shirts category with T-shirt sizes."""
+    blueprint = shop.workspace.load_garment_profile("comfort-colors-1717").blueprint
+    hoodie = {**blueprint.model_dump(), "title": "Unisex Heavy Blend Hooded Sweatshirt"}
+    shop.edit_profile(blueprint=hoodie)
 
-    planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
+    blocked = shop.plan()["etsy_draft"].blocked
 
-    assert planned is not None
-    draft = next(sp for sp in planned.plan.stage_plans if sp.stage == "etsy_draft")
-    assert draft.blocked is not None
-    assert draft.blocked.startswith("Custom designs work on T-shirts only for now")
-    assert _fake(ctx).created_drafts == []
+    assert (blocked or "").startswith("Custom designs work on T-shirts only for now")
+    assert shop.etsy.created_drafts == []
 
 
 class _PartnerDroppingEtsy(FakeEtsyListingClient):
@@ -401,23 +362,6 @@ class _PartnerDroppingEtsy(FakeEtsyListingClient):
         return dropped
 
 
-def test_a_draft_etsy_left_without_its_partner_fails_and_leaves_no_draft(
-    workspace_root: Path,
-) -> None:
-    ctx = _custom_context(workspace_root, _PartnerDroppingEtsy)
-    etsy = _fake(ctx)
-
-    outcome = apply_listings(ctx, [LISTING], real_stages()).outcomes[0]
-
-    assert outcome.error is not None
-    assert "Monster Digital" in str(outcome.error)
-    assert "production partner" in str(outcome.error)
-    assert len(etsy.created_drafts) == 1
-    [deleted] = etsy.deleted_listings
-    assert etsy.get_listing(deleted) is None
-    assert etsy_listing_id(_lock(workspace_root)) is None
-
-
 class _NoDeleteScopeEtsy(_PartnerDroppingEtsy):
     """A token granted before listings_d: Etsy answers the cleanup delete with 403."""
 
@@ -425,72 +369,50 @@ class _NoDeleteScopeEtsy(_PartnerDroppingEtsy):
         raise EtsyAuthError("Etsy refused: the token lacks listings_d")
 
 
+def test_a_draft_etsy_left_without_its_partner_fails_and_leaves_no_draft(
+    workspace_root: Path,
+) -> None:
+    shop = Shop(workspace_root, _PartnerDroppingEtsy)
+
+    error = str(shop.apply().error)
+
+    assert "Monster Digital" in error
+    assert "production partner" in error
+    assert len(shop.etsy.created_drafts) == 1
+    [deleted] = shop.etsy.deleted_listings
+    assert shop.etsy.get_listing(deleted) is None
+    assert etsy_listing_id(shop.lock) is None
+
+
 def test_a_draft_without_its_partner_that_can_t_be_deleted_names_the_draft(
     workspace_root: Path,
 ) -> None:
-    ctx = _custom_context(workspace_root, _NoDeleteScopeEtsy)
+    shop = Shop(workspace_root, _NoDeleteScopeEtsy)
 
-    outcome = apply_listings(ctx, [LISTING], real_stages()).outcomes[0]
+    error = str(shop.apply().error)
 
-    assert outcome.error is not None
-    assert "production partner" in str(outcome.error)
-    assert len(_fake(ctx).created_drafts) == 1
-    assert "Delete draft" in str(outcome.error)
-
-
-def test_retiring_a_live_custom_listing_deactivates_it_on_etsy(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    _fake(ctx).update_listing(0, listing_id, {"state": "active"})
-    edit_listing(workspace_root, lifecycle="retired")
-
-    _deployed(ctx)
-
-    listing = _fake(ctx).get_listing(listing_id)
-    assert listing is not None
-    assert listing.state == "inactive"
-
-
-def test_deleting_a_draft_custom_listing_deletes_it_on_etsy(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    edit_listing(workspace_root, lifecycle="deleted")
-
-    outcome = _deployed(ctx)
-
-    assert outcome.planned is not None
-    [retract] = outcome.planned.plan.stage_plans
-    assert retract.actions[0].description == f"DELETE Etsy listing {listing_id}"
-    assert _fake(ctx).get_listing(listing_id) is None
-    assert not (workspace_root / "listings" / LISTING).exists()
+    assert "production partner" in error
+    assert "Delete draft" in error
+    assert len(shop.etsy.created_drafts) == 1
 
 
 @pytest.mark.parametrize("kind", ["stock", "custom"])
 def test_a_listing_deployed_as_one_kind_cannot_switch_to_the_other(
     workspace_root: Path, kind: str
 ) -> None:
-    other = "custom" if kind == "stock" else "stock"
-    ctx = (
-        _custom_context(workspace_root)
-        if kind == "custom"
-        else a_deployable_context(workspace_root)
-    )
-    if kind == "stock":
-        _deployed(ctx)
-        edit_listing(workspace_root, kind=other, custom=_custom())
+    if kind == "custom":
+        ctx = Shop(workspace_root).ctx
+        other: dict[str, Any] = {"kind": "stock", "custom": None}
     else:
-        _deployed(ctx)
-        edit_listing(workspace_root, kind=other, custom=None)
+        ctx = a_deployable_context(workspace_root)
+        other = {"kind": "custom", "custom": _custom()}
+    assert apply_listings(ctx, [LISTING], real_stages()).outcomes[0].ok
+    edit_listing(workspace_root, **other)
 
-    planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
+    blocked = [plan.blocked for plan in _planned(ctx).values()]
 
-    assert planned is not None
-    assert all(sp.blocked is not None for sp in planned.plan.stage_plans)
-    assert f"deployed as a {kind} listing" in (planned.plan.stage_plans[0].blocked or "")
+    assert None not in blocked
+    assert f"deployed as a {kind} listing" in (blocked[0] or "")
 
 
 @pytest.mark.parametrize(
@@ -528,6 +450,29 @@ def test_a_question_record_that_doesn_t_read_is_skipped_not_raised(workspace_roo
     assert recorded_questions(workspace, LISTING) == {}
 
 
+# ------------------------------------------------------------ retiring, deleting, relinking
+
+
+def test_retiring_a_live_custom_listing_deactivates_it_on_etsy(deployed: Shop) -> None:
+    deployed.etsy.update_listing(0, deployed.listing_id, {"state": "active"})
+    deployed.edit(lifecycle="retired")
+
+    deployed.deploy()
+
+    assert deployed.live().state == "inactive"
+
+
+def test_deleting_a_draft_custom_listing_deletes_it_on_etsy(deployed: Shop) -> None:
+    listing_id = deployed.listing_id
+    deployed.edit(lifecycle="deleted")
+
+    [retract] = deployed.deploy().stage_plans
+
+    assert retract.actions[0].description == f"DELETE Etsy listing {listing_id}"
+    assert deployed.etsy.get_listing(listing_id) is None
+    assert not (deployed.root / "listings" / LISTING).exists()
+
+
 class _DeletedListingEtsy(FakeEtsyListingClient):
     """Etsy after the seller deleted the draft there: every read of it is a 404."""
 
@@ -537,70 +482,53 @@ class _DeletedListingEtsy(FakeEtsyListingClient):
         return super().get_listing_inventory(listing_id)
 
 
-def _deleted_on_etsy(workspace_root: Path) -> tuple[RunContext, int]:
-    ctx = _custom_context(workspace_root, etsy=_DeletedListingEtsy)
-    _deployed(ctx)
-    listing_id = etsy_listing_id(_lock(workspace_root))
-    assert listing_id is not None
-    _fake(ctx).delete_listing(listing_id)
-    return ctx, listing_id
+@pytest.fixture
+def deleted_on_etsy(workspace_root: Path) -> Shop:
+    shop = Shop(workspace_root, _DeletedListingEtsy)
+    shop.deploy()
+    shop.etsy.delete_listing(shop.listing_id)
+    return shop
 
 
-def test_a_draft_deleted_on_etsy_is_named_at_plan_instead_of_a_404(workspace_root: Path) -> None:
-    ctx, _ = _deleted_on_etsy(workspace_root)
+def test_a_draft_deleted_on_etsy_is_named_at_plan_instead_of_a_404(deleted_on_etsy: Shop) -> None:
+    plans = deleted_on_etsy.plan().values()
 
-    planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
-
-    assert planned is not None
-    blocked = {sp.blocked for sp in planned.plan.stage_plans}
-    assert len(blocked) == 1
-    [message] = blocked
-    assert message is not None
-    assert message.startswith("This listing was deleted on Etsy.")
-    assert not any(sp.will_run for sp in planned.plan.stage_plans)
+    [message] = {plan.blocked for plan in plans}
+    assert (message or "").startswith("This listing was deleted on Etsy.")
+    assert not any(plan.will_run for plan in plans)
 
 
-def test_create_it_again_makes_a_new_draft_on_the_next_deploy(workspace_root: Path) -> None:
-    ctx, gone = _deleted_on_etsy(workspace_root)
+def test_create_it_again_makes_a_new_draft_on_the_next_deploy(deleted_on_etsy: Shop) -> None:
+    shop, gone = deleted_on_etsy, deleted_on_etsy.listing_id
 
-    relink_deleted(ctx.workspace, LISTING, _fake(ctx), "recreate")
-    assert "etsy_listing_id" not in _lock(workspace_root).remote
-    _deployed(ctx)
+    relink_deleted(shop.workspace, LISTING, shop.etsy, "recreate")
+    assert "etsy_listing_id" not in shop.lock.remote
+    shop.deploy()
 
-    again = etsy_listing_id(_lock(workspace_root))
-    assert again is not None
-    assert again != gone
-    assert len(_fake(ctx).created_drafts) == 2
+    assert shop.listing_id != gone
+    assert len(shop.etsy.created_drafts) == 2
 
 
-def test_unlink_leaves_the_listing_undeployed_with_no_etsy_ids(workspace_root: Path) -> None:
-    ctx, _ = _deleted_on_etsy(workspace_root)
+def test_unlink_leaves_the_listing_undeployed_with_no_etsy_ids(deleted_on_etsy: Shop) -> None:
+    shop = deleted_on_etsy
 
-    relink_deleted(ctx.workspace, LISTING, _fake(ctx), "unlink")
+    relink_deleted(shop.workspace, LISTING, shop.etsy, "unlink")
 
-    assert not ctx.workspace.lock_file(LISTING).exists()
-    assert ctx.workspace.load_listing(LISTING).kind == "custom"
-    assert len(_fake(ctx).created_drafts) == 1, "nothing happens until the next deploy"
+    assert not shop.workspace.lock_file(LISTING).exists()
+    assert shop.workspace.load_listing(LISTING).kind == "custom"
+    assert len(shop.etsy.created_drafts) == 1, "nothing happens until the next deploy"
 
 
-def test_a_listing_etsy_still_has_cannot_be_recreated_or_unlinked(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    _deployed(ctx)
+def test_a_listing_etsy_still_has_cannot_be_recreated_or_unlinked(deployed: Shop) -> None:
+    listing_id = deployed.listing_id
 
     with pytest.raises(ConflictError, match="has no Etsy listing that was deleted on"):
-        relink_deleted(ctx.workspace, LISTING, _fake(ctx), "recreate")
+        relink_deleted(deployed.workspace, LISTING, deployed.etsy, "recreate")
 
-    assert etsy_listing_id(_lock(workspace_root)) is not None
-
-
-BLUE = (40, 40, 200)
+    assert deployed.listing_id == listing_id
 
 
-def _mockups(*samples: str) -> list[dict[str, Any]]:
-    return [
-        {"template": "flat-lay-01", "colour": colour, "sample": {"id": sample, "proof": "v1"}}
-        for colour, sample in zip(("black", "blue-jean", "ivory", "moss"), samples, strict=True)
-    ]
+# ------------------------------------------------------------ mockups and their samples
 
 
 def _ink(png: bytes) -> str:
@@ -611,113 +539,62 @@ def _ink(png: bytes) -> str:
     return {(True, False): "red", (False, True): "blue"}.get((red, blue), "both or neither")
 
 
-def test_each_mockup_uploads_the_proof_of_the_sample_it_chose(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    write_sample(workspace_root, "s2", proofs={"v1": ("2026-12-02T10:00:00Z", BLUE)})
-    edit_listing(workspace_root, media=_mockups("s1", "s2", "s1", "s2"))
-
-    _deployed(ctx)
-
-    assert [_ink(upload) for upload in _fake(ctx).uploads] == ["red", "blue", "red", "blue"]
-
-
-def test_switching_a_mockups_sample_renders_and_uploads_that_image_again(
-    workspace_root: Path,
-) -> None:
-    ctx = _custom_context(workspace_root)
-    write_sample(workspace_root, "s2", proofs={"v1": ("2026-12-02T10:00:00Z", BLUE)})
-    _deployed(ctx)
-    uploaded = len(_fake(ctx).uploads)
-
-    edit_listing(workspace_root, media=_mockups("s2", "s1", "s1", "s1"))
-
-    assert _working(ctx) == ["render", "etsy_media"]
-    _deployed(ctx)
-    [again] = _fake(ctx).uploads[uploaded:]
-    assert _ink(again) == "blue"
-
-
-def test_a_mockup_whose_sample_was_removed_blocks_the_render(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    write_sample(workspace_root, "s2", proofs={"v1": ("2026-12-02T10:00:00Z", BLUE)})
-    shutil.rmtree(workspace_root / "listings" / LISTING / "samples" / "s1")
-
-    planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
-    assert planned is not None
-    [render] = [plan for plan in planned.plan.stage_plans if plan.stage == "render"]
-    assert render.blocked is not None
-    assert "Image 1: sample s1 was removed" in render.blocked
-
-
 def _black(sample: str) -> dict[str, Any]:
-    return {"template": "flat-lay-01", "colour": "black", "sample": {"id": sample, "proof": "v1"}}
+    [mockup] = _mockups(sample)
+    return mockup
 
 
-def _rendered_scenes(root: Path) -> list[str]:
-    return list(_lock(root).applied["render"]["scenes"])
+def test_each_mockup_uploads_the_proof_of_the_sample_it_chose(shop: Shop) -> None:
+    shop.edit(media=_mockups("s1", "s2", "s1", "s2"))
+
+    shop.deploy()
+
+    assert [_ink(upload) for upload in shop.etsy.uploads] == ["red", "blue", "red", "blue"]
 
 
-def _live_image_ids(ctx: RunContext) -> list[int]:
-    lock = _lock(ctx.workspace.root)
-    listing_id = etsy_listing_id(lock)
-    assert listing_id is not None
-    live = _fake(ctx).get_listing(listing_id, include_images=True)
-    assert live is not None
-    return [image.listing_image_id for image in sorted(live.images, key=lambda i: i.rank or 0)]
+def test_a_mockup_whose_sample_was_removed_blocks_the_render(shop: Shop) -> None:
+    shutil.rmtree(shop.root / "listings" / LISTING / "samples" / "s1")
+
+    assert "Image 1: sample s1 was removed" in (shop.plan()["render"].blocked or "")
 
 
 def test_two_mockups_of_one_scene_with_different_samples_render_and_upload_apart(
-    workspace_root: Path,
+    shop: Shop,
 ) -> None:
-    ctx = _custom_context(workspace_root)
-    write_sample(workspace_root, "s2", proofs={"v1": ("2026-12-02T10:00:00Z", BLUE)})
-    edit_listing(workspace_root, media=[_black("s1"), _black("s2")])
+    shop.edit(media=[_black("s1"), _black("s2")])
 
-    _deployed(ctx)
+    snapshot = shop.plan()["render"].snapshot
+    shop.deploy()
 
-    assert _rendered_scenes(workspace_root) == [
-        "flat-lay-01/black/s1-v1",
-        "flat-lay-01/black/s2-v1",
+    scenes = ["flat-lay-01/black/s1-v1", "flat-lay-01/black/s2-v1"]
+    assert snapshot is not None
+    assert [(scene.scene, scene.entries) for scene in snapshot.scenes] == [
+        (scenes[0], ("flat-lay-01-black",)),
+        (scenes[1], ("flat-lay-01-black-2",)),
     ]
-    assert [_ink(upload) for upload in _fake(ctx).uploads] == ["red", "blue"]
+    assert list(shop.lock.applied["render"]["scenes"]) == scenes
+    assert [_ink(upload) for upload in shop.etsy.uploads] == ["red", "blue"]
 
 
-def test_the_review_snapshot_names_the_entry_each_scene_shows(workspace_root: Path) -> None:
-    ctx = _custom_context(workspace_root)
-    write_sample(workspace_root, "s2", proofs={"v1": ("2026-12-02T10:00:00Z", BLUE)})
-    edit_listing(workspace_root, media=[_black("s1"), _black("s2")])
+def test_changing_one_mockups_sample_replaces_only_its_etsy_image_in_place(shop: Shop) -> None:
+    def images() -> list[int]:
+        ranked = sorted(shop.live().images, key=lambda image: image.rank or 0)
+        return [image.listing_image_id for image in ranked]
 
-    planned = plan_listings(ctx, [LISTING], real_stages()).outcomes[0].planned
-    assert planned is not None
-    [render] = [plan for plan in planned.plan.stage_plans if plan.stage == "render"]
-    assert render.snapshot is not None
-    assert [(scene.scene, scene.entries) for scene in render.snapshot.scenes] == [
-        ("flat-lay-01/black/s1-v1", ("flat-lay-01-black",)),
-        ("flat-lay-01/black/s2-v1", ("flat-lay-01-black-2",)),
-    ]
+    shop.edit(media=[_black("s1"), _black("s1")])
+    shop.deploy()
+    first, second = images()
+    uploaded = len(shop.etsy.uploads)
 
-
-def test_changing_one_mockups_sample_replaces_only_its_etsy_image_in_place(
-    workspace_root: Path,
-) -> None:
-    ctx = _custom_context(workspace_root)
-    write_sample(workspace_root, "s2", proofs={"v1": ("2026-12-02T10:00:00Z", BLUE)})
-    edit_listing(workspace_root, media=[_black("s1"), _black("s1")])
-    _deployed(ctx)
-    first, second = _live_image_ids(ctx)
-    uploaded = len(_fake(ctx).uploads)
-
-    media = yaml.safe_load((workspace_root / "listings" / LISTING / "listing.yaml").read_bytes())[
-        "media"
-    ]
+    media = yaml.safe_load(shop.workspace.listing_file(LISTING).read_bytes())["media"]
     media[1]["sample"] = {"id": "s2", "proof": "v1"}
-    edit_listing(workspace_root, media=media)
-    _deployed(ctx)
+    shop.edit(media=media)
+    shop.deploy()
 
-    [again] = _fake(ctx).uploads[uploaded:]
+    [again] = shop.etsy.uploads[uploaded:]
     assert _ink(again) == "blue"
-    kept, replaced = _live_image_ids(ctx)
+    kept, replaced = images()
     assert kept == first
     assert replaced != second
-    manifest = _lock(workspace_root).applied["etsy_media"]["manifest"]
+    manifest = shop.lock.applied["etsy_media"]["manifest"]
     assert [entry["ref"] for entry in manifest] == ["flat-lay-01-black", "flat-lay-01-black-2"]
