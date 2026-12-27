@@ -44,7 +44,7 @@ from etsy_listings.core.pinterest.model import (
 )
 from etsy_listings.core.pinterest.render import PORTRAIT_SIZE, plain_mockup
 from etsy_listings.core.pinterest.signals import has_signals, refresh_signals
-from etsy_listings.core.pinterest.slots import week_slots
+from etsy_listings.core.pinterest.slots import EASTERN, week_slots
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.pinterest.video import MIN_SLIDES, pick_slides
 from etsy_listings.core.workspace.workspace import Workspace
@@ -206,7 +206,8 @@ def _done_readback(week: PinWeek) -> Readback:
 
 def _posted(pin: Pin, past: PinWeek, n: int, shift: timedelta, week: PinWeek) -> Pin:
     assert pin.slot_at is not None
-    slot = pin.slot_at - shift
+    # The same hour in Eastern time, as `past.slots`, also across a clock change.
+    slot = pin.slot_at.astimezone(EASTERN) - shift
     # The seeded week's own image, once its render is done.
     folder = f".state/pinterest/{week.id.isoformat()}/media/{pin.id}"
     video = pin.pattern == "video"

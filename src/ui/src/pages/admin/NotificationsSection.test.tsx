@@ -250,6 +250,8 @@ describe("what to be notified about", () => {
 
 describe("the devices", () => {
   it("lists them newest first; this one has no Remove", async () => {
+    // A date from an earlier year is shown with its year.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-10T10:00:00Z") });
     install({ permission: "granted", subscribed: true });
     pushServer().getPush.mockResolvedValue({
       public_key: "BKey",

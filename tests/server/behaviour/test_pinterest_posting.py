@@ -56,7 +56,7 @@ def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
     return world
 
 
-def _week(world: PinWorld, *slots: datetime) -> None:
+def _week(world: PinWorld, *slots: datetime, reminded: datetime | None = None) -> None:
     world.store.put_week(
         PinWeek(
             id=WEEK,
@@ -65,6 +65,7 @@ def _week(world: PinWorld, *slots: datetime) -> None:
             created_at=T0 - DAY,
             ready_at=T0 - DAY,
             slots=slots,
+            reminder_sent_at=reminded,
         )
     )
 
@@ -243,7 +244,8 @@ def test_the_first_verify_turn_follows_the_upload_shortly(world: PinWorld) -> No
 
 def test_verified_schedules_a_found_pin_and_records_its_new_board(world: PinWorld) -> None:
     proposed = {"board": "Trail Shirts", "new_board": True}
-    _week(world, T0 + DAY, T0 + 2 * DAY)
+    # On the Sunday before the week, the pending pin would bring the reminder.
+    _week(world, T0 + DAY, T0 + 2 * DAY, reminded=T0)
     _pin(world, 1, T0 + DAY, **proposed)
     _pin(world, 2, T0 + 2 * DAY, "pending", **proposed)
     _posted(world, 1)
