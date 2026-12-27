@@ -28,6 +28,16 @@ number is a guess. The drawer sits in `#wt-portals`, which Etsy marks `aria-hidd
 drawer shows: the dialog was seen there, the drawer is assumed to be. Nobody has yet pressed the real dialog's confirm button with the extension
 watching.
 
+The dialog first shows an empty date list, which leaves the page within 50 ms while Etsy asks for
+the order's dates; about half a second after opening, a new form takes its place with all of them
+(seen 2026-12-27, in a tab on the screen). The list ran from the day of the visit to 21 days after
+the original date, one option a day at 22:59 UTC, with the original date disabled.
+In a background tab the empty list stayed for about a second. Filled in on a freshly loaded page,
+the dialog kept the date and the note and only its delivery estimate changed. Opened a second time
+on the same page, it showed the earlier values at once, then drew itself afresh about half a second
+after the fill, back on its first date with the button enabled.
+`openShipByDialog` in `../fake-etsy.ts` opens the fixture's dialog the same way.
+
 The drawer's *Message buyer* follows a structure-only look at a real open order on 2026-12-21:
 with no conversation yet the drawer says "No messages about this order yet" beside a *Message
 buyer* button, which opens a reply box in the drawer (`textarea[name="message"]`, placeholder

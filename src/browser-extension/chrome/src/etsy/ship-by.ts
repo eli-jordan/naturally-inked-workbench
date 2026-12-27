@@ -45,7 +45,11 @@ export interface ShipByDialog {
   confirm: HTMLElement;
 }
 
-export function shipByDialog(doc: Document): ShipByDialog | null {
+/** Etsy opens the dialog with no dates in it, then draws it afresh with them about half a second
+ * later (seen 2026-12-27), so a dialog without dates is not one to fill. */
+const hasDates = ({ date }: ShipByDialog) => [...date.options].some((option) => option.value);
+
+function shipByDialog(doc: Document): ShipByDialog | null {
   const date = doc.querySelector<HTMLSelectElement>(SEL.shipByDate);
   const dialog = date?.closest<HTMLElement>('[role="dialog"]');
   const note = dialog?.querySelector<HTMLTextAreaElement>(SEL.shipByNote);
@@ -72,6 +76,8 @@ export type ShipByFilled = { ok: true; dialog: ShipByDialog } | { ok: false; err
 const NO_MENU = "The order's menu wasn't found on Etsy's page.";
 const NO_ITEM = "The order's menu didn't offer Update ship by date.";
 const NO_DIALOG = "Etsy's Update ship by date dialog didn't open.";
+const NO_DATES = "Etsy's Update ship by date dialog didn't show its dates.";
+const NOT_OFFERED = "Etsy doesn't offer that date for this order.";
 const LEFT = "The page moved on to another order before the date was filled in.";
 
 /** Opens the order's dialog, or takes the one already open, and fills it in. A null `note`
@@ -90,11 +96,16 @@ export async function fillShipBy(
     if (!item) return { ok: false, error: NO_ITEM };
     press(item);
   }
-  const dialog = await waitFor(() => shipByDialog(doc), { timeoutMs: 10_000, ...timing });
+  let opened = false;
+  const dialog = await waitFor(() => {
+    const open = shipByDialog(doc);
+    opened ||= open !== null;
+    return open && hasDates(open) ? open : null;
+  }, { timeoutMs: 10_000, ...timing });
   if (!stillHere()) return { ok: false, error: LEFT };
-  if (!dialog) return { ok: false, error: NO_DIALOG };
+  if (!dialog) return { ok: false, error: opened ? NO_DATES : NO_DIALOG };
   const value = optionFor(dialog.date, to);
-  if (!value) return { ok: false, error: "Etsy doesn't offer that date for this order." };
+  if (!value) return { ok: false, error: NOT_OFFERED };
   choose(dialog.date, value);
   if (note !== null) fill(dialog.note, note);
   return { ok: true, dialog };
