@@ -1,162 +1,89 @@
-import { type ReactNode, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { EditedDocument } from "../../hooks/useDocument";
 import type { WorkspaceSettings } from "../../api/workspaceSettings";
-import { Card, Columns, Row, STRONG, UnitInput } from "./customDesignsParts";
-import { usd, wholeOf, wholeProblem } from "./customDesignsPolicy";
+import { Card, Columns, Row, STRONG, TypedRow } from "./customDesignsParts";
+import { COUNT, PRICE, usd, WHOLE } from "./customDesignsPolicy";
+import { useTyped } from "./useTyped";
 
 // Custom designs → Orders: the order policy beside the order's timeline and the revisions,
 // which follow the fields as they are typed. A field saves on leaving it, with any other
 // field that is now valid and changed (a reply time that waited on a later print-anyway time).
 
-type CustomDesigns = WorkspaceSettings["custom_designs"];
-type Changes = Record<string, unknown>;
-
-const AMOUNT = /^\d+(\.\d{1,2})?$/;
 /** Revision cards shown before "Then": past this the row would wrap. */
 const MOST_FREE_SHOWN = 6;
 
-function priceOf(text: string): { value: number | null } | null {
-  const amount = text.trim();
-  if (amount === "") return { value: null };
-  return AMOUNT.test(amount) && Number(amount) > 0 ? { value: Number(amount) } : null;
-}
-
-type Texts = { reply: string; printAfter: string; free: string; price: string };
-type Values = { reply: number; printAfter: number; free: number; price: number | null };
-
-function printProblem(r: number | null, pa: number | null): string | null {
-  if (pa === null) return wholeProblem(1);
-  if (r !== null && pa < r)
-    return `At least the reply time (${r} hours), so nothing prints before the buyer could reply.`;
-  return null;
-}
-
-/** Each field's value when it is valid, and each field's problem. */
-function policyOf(texts: Texts) {
-  const r = wholeOf(texts.reply, 1);
-  const pa = wholeOf(texts.printAfter, 1);
-  const f = wholeOf(texts.free, 0);
-  const p = priceOf(texts.price);
-  const errors = {
-    reply: r === null ? wholeProblem(1) : null,
-    printAfter: printProblem(r, pa),
-    free: f === null ? wholeProblem(0) : null,
-    price: p === null ? "An amount more than 0, with at most two decimals." : null,
-  };
-  const valid: Partial<Values> = {};
-  if (r !== null && !errors.printAfter) valid.reply = r;
-  if (pa !== null && !errors.printAfter) valid.printAfter = pa;
-  if (f !== null) valid.free = f;
-  if (p !== null) valid.price = p.value;
-  return { r, pa, f, p, errors, valid };
-}
-
-const SETTING: Record<keyof Values, string> = {
-  reply: "reply_within_hours",
-  printAfter: "print_anyway_after_hours",
-  free: "free_revisions",
-  price: "extra_revision_price",
-};
-
-/** The valid values that differ from `held`, as settings changes; `held` takes them. */
-function changed(valid: Partial<Values>, held: Values): Changes {
-  const changes: Changes = {};
-  for (const key of Object.keys(valid) as (keyof Values)[]) {
-    const value = valid[key];
-    if (value === undefined || value === held[key]) continue;
-    changes[SETTING[key]] = value;
-    (held as Record<keyof Values, number | null>)[key] = value;
-  }
-  return changes;
-}
-
-function priceTextOf(p: { value: number | null } | null): string {
-  if (p === null) return "…";
-  return p.value === null ? "a small fee" : usd(p.value);
+function priceTextOf(price: unknown): string {
+  if (price === undefined) return "…";
+  return price === null ? "a small fee" : usd(Number(price));
 }
 
 export function OrdersTab({
-  settings,
+  doc,
   processing,
-  onSave,
 }: {
-  settings: CustomDesigns;
+  doc: EditedDocument;
   processing: WorkspaceSettings["custom_processing"];
-  onSave: (changes: Changes) => void;
 }) {
-  const savedPrice =
-    settings.extra_revision_price == null ? null : Number(settings.extra_revision_price);
-  const [reply, setReply] = useState(String(settings.reply_within_hours));
-  const [printAfter, setPrintAfter] = useState(String(settings.print_anyway_after_hours));
-  const [free, setFree] = useState(String(settings.free_revisions));
-  const [price, setPrice] = useState(savedPrice == null ? "" : savedPrice.toFixed(2));
-  const committed = useRef<Values>({
-    reply: settings.reply_within_hours,
-    printAfter: settings.print_anyway_after_hours,
-    free: settings.free_revisions,
-    price: savedPrice,
-  });
-
-  const { r, pa, f, p, errors, valid } = policyOf({ reply, printAfter, free, price });
-  const commit = () => {
-    const changes = changed(valid, committed.current);
-    if (Object.keys(changes).length > 0) onSave(changes);
-  };
-  const priceText = priceTextOf(p);
-  const freeCount = Math.min(f ?? 0, MOST_FREE_SHOWN);
+  const reply = useTyped(doc, "custom_designs.reply_within_hours", COUNT);
+  const print = useTyped(doc, "custom_designs.print_anyway_after_hours", COUNT);
+  const free = useTyped(doc, "custom_designs.free_revisions", WHOLE);
+  const price = useTyped(doc, "custom_designs.extra_revision_price", PRICE);
+  const r = reply.value as number | undefined;
+  const pa = print.value as number | undefined;
+  const early = r !== undefined && pa !== undefined && pa < r;
+  let printProblem = print.valid ? null : COUNT.problem;
+  if (early)
+    printProblem = `At least the reply time (${r} hours), so nothing prints before the buyer could reply.`;
+  // Every field that now reads: a reply time waits on a later print-anyway time.
+  const save = () =>
+    doc.commit(
+      ...[reply, print, free, price]
+        .filter((it) => it.valid && !(early && (it === reply || it === print)))
+        .map((it) => it.path),
+    );
+  const freeCount = Math.min(Number(free.value ?? 0), MOST_FREE_SHOWN);
   return (
     <Columns>
       <Card label="Order settings">
         <div>
-          <Row name="Reply within" hint="Stated in every proof." error={errors.reply}>
-            <UnitInput
-              label="Reply within, hours"
-              text={reply}
-              onText={setReply}
-              onBlur={commit}
-              unit="hours"
-              invalid={errors.reply !== null}
-            />
-          </Row>
-          <Row name="Print anyway after" hint="Never shown to the buyer." error={errors.printAfter}>
-            <UnitInput
-              label="Print anyway after, hours"
-              text={printAfter}
-              onText={setPrintAfter}
-              onBlur={commit}
-              unit="hours"
-              invalid={errors.printAfter !== null}
-            />
-          </Row>
-          <Row
+          <TypedRow
+            field={reply}
+            name="Reply within"
+            hint="Stated in every proof."
+            error={reply.valid ? null : COUNT.problem}
+            onLeave={save}
+            label="Reply within, hours"
+            unit="hours"
+          />
+          <TypedRow
+            field={print}
+            name="Print anyway after"
+            hint="Never shown to the buyer."
+            error={printProblem}
+            onLeave={save}
+            label="Print anyway after, hours"
+            unit="hours"
+          />
+          <TypedRow
+            field={free}
             name="Free revisions"
             hint="The first change after them is still made, free; later ones wait for you."
-            error={errors.free}
-          >
-            <UnitInput
-              label="Free revisions"
-              text={free}
-              onText={setFree}
-              onBlur={commit}
-              unit={f === 1 ? "revision" : "revisions"}
-              width={2}
-              invalid={errors.free !== null}
-            />
-          </Row>
-          <Row
+            error={free.valid ? null : WHOLE.problem}
+            onLeave={save}
+            label="Free revisions"
+            unit={free.value === 1 ? "revision" : "revisions"}
+            width={2}
+          />
+          <TypedRow
+            field={price}
             name="Extra revision price"
             hint="US dollars, by Etsy custom order. Empty says “a small fee”."
-            error={errors.price}
-          >
-            <UnitInput
-              label="Extra revision price, US dollars"
-              text={price}
-              onText={setPrice}
-              onBlur={commit}
-              prefix="$"
-              width={5}
-              invalid={errors.price !== null}
-            />
-          </Row>
+            error={price.valid ? null : PRICE.problem}
+            onLeave={save}
+            label="Extra revision price, US dollars"
+            prefix="$"
+            width={5}
+          />
           <Row name="Processing time" hint="The Etsy profile every custom listing deploys with.">
             <span className={STRONG}>
               {processing.min_days} to {processing.max_days} business days
@@ -188,7 +115,11 @@ export function OrdersTab({
             name={<>Revision {freeCount + 1}</>}
             price="Free, with a note that more cost extra"
           />
-          <RevisionStep paid name="Then" price={<>{priceText} each, by Etsy custom order</>} />
+          <RevisionStep
+            paid
+            name="Then"
+            price={<>{priceTextOf(price.value)} each, by Etsy custom order</>}
+          />
         </div>
       </Card>
     </Columns>

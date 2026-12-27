@@ -1,19 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { CustomListing } from "../../../api/customListings";
-import {
-  getListingMessages,
-  type ListingBuyerMessages,
-  type MessageKind,
-} from "../../../api/listingMessages";
+import { getListingMessages, type MessageKind } from "../../../api/listingMessages";
 import type { MessageFile } from "../../../api/messageFiles";
 import type { ListingDetail } from "../../../types";
 import { EMPTY_CUSTOM } from "../perOrder";
 import { type Named, type Source, sourceOf, usedBy, withSource } from "./model";
 import { useMessageFiles } from "./useMessageFiles";
-
-function failure(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * The Buyer messages tab's state: the files read from the server and their edits
@@ -38,22 +30,9 @@ export function useBuyerMessages({
     latest.current = custom;
   }, [custom]);
 
-  const [data, setData] = useState<ListingBuyerMessages | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [reads, setReads] = useState(0);
-  const reread = useCallback(() => setReads((n) => n + 1), []);
-  const files = useMessageFiles("buyer-messages", reread, listing);
-  const { replace } = files;
-
-  useEffect(() => {
-    getListingMessages(listing).then(
-      (read) => {
-        setData(read);
-        replace(read.files);
-      },
-      (error: unknown) => setLoadError(failure(error)),
-    );
-  }, [listing, reads, replace]);
+  const load = useCallback(() => getListingMessages(listing), [listing]);
+  const files = useMessageFiles("buyer-messages", load, listing);
+  const { data } = files;
 
   const defaults = Object.fromEntries(
     (data?.kinds ?? []).map((k) => [k.kind, k.default_ref]),
@@ -109,7 +88,7 @@ export function useBuyerMessages({
 
   return {
     data,
-    loadError,
+    loadError: files.loadError,
     files: files.files,
     save: files.status,
     clearSave: () => files.setStatus({ kind: "idle" }),

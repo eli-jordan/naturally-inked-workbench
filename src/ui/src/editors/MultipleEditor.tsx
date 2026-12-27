@@ -1,12 +1,13 @@
 import { PreparationNotice } from "./PreparationNotice";
 import type { ReactNode } from "react";
 import type { PhotoSpace, PhotoWarpTemplate } from "../types";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { PreviewJob } from "../components/PreviewPanel";
 import { QuadEditor } from "../components/QuadEditor";
 import { usePreview } from "../hooks/usePreview";
 import type { BoundingBox, MultipleTemplate, Placement } from "../types";
 import { previewJobs } from "./marigoldEditorModel";
+import { usePlacements } from "./usePlacements";
 import { WARN } from "../components/calibratorUi";
 import { EditorShell } from "./EditorShell";
 
@@ -21,12 +22,10 @@ interface Props {
   knownColours: string[];
 }
 
-const CENTRED_BOX: BoundingBox = [
-  { x: 200, y: 150 },
-  { x: 400, y: 150 },
-  { x: 400, y: 350 },
-  { x: 200, y: 350 },
-];
+function widthOf(box: BoundingBox): number {
+  const across = box.map((p) => p.x);
+  return Math.max(...across) - Math.min(...across);
+}
 
 /** Mirrors the server's `TemplateSummary.status_reason`, so canvas and rail agree. */
 function uncolouredWarning(placements: Placement[]): string | null {
@@ -38,7 +37,12 @@ function uncolouredWarning(placements: Placement[]): string | null {
 
 function PhotoWarpMultipleEditor(props: Props) {
   const { templateName, config, onChange, design, knownColours } = props;
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const { index, select, onChangeBox, editing } = usePlacements({
+    placements: config.placements,
+    onChange: (placements) => onChange({ ...config, placements }),
+    knownColours,
+    offset: (box) => ({ x: widthOf(box), y: 0 }),
+  });
 
   const previewUrl = usePreview(
     templateName,
@@ -57,99 +61,7 @@ function PhotoWarpMultipleEditor(props: Props) {
     [config, templateName],
   );
 
-  const handleBoxChange = useCallback(
-    (index: number, box: BoundingBox) =>
-      onChange({
-        ...config,
-        placements: config.placements.map((p, i) =>
-          i === index ? { ...p, bounding_box: box } : p,
-        ),
-      }),
-    [config, onChange],
-  );
-
-  const handleColourChange = useCallback(
-    (index: number, colour: string) =>
-      onChange({
-        ...config,
-        placements: config.placements.map((p, i) => (i === index ? { ...p, colour } : p)),
-      }),
-    [config, onChange],
-  );
-
-  const clampedIndex = Math.min(selectedIndex, Math.max(config.placements.length - 1, 0));
   const warning = uncolouredWarning(config.placements);
-
-  const mutate = useCallback(
-    (fn: (placements: Placement[]) => { placements: Placement[]; select: number }) => {
-      const result = fn(config.placements);
-      onChange({ ...config, placements: result.placements });
-      setSelectedIndex(result.select);
-    },
-    [config, onChange],
-  );
-
-  const addBox = useCallback(
-    () =>
-      mutate((placements) => {
-        const source = placements[clampedIndex] ?? placements[placements.length - 1];
-        const bounding_box = source
-          ? (source.bounding_box.map((p) => ({
-              x:
-                p.x +
-                (Math.max(...source.bounding_box.map((q) => q.x)) -
-                  Math.min(...source.bounding_box.map((q) => q.x))),
-              y: p.y,
-            })) as BoundingBox)
-          : CENTRED_BOX;
-        return {
-          placements: [...placements, { id: crypto.randomUUID(), colour: "", bounding_box }],
-          select: placements.length,
-        };
-      }),
-    [mutate, clampedIndex],
-  );
-
-  const deleteSelected = useCallback(
-    () =>
-      mutate((placements) => ({
-        placements: placements.filter((_, i) => i !== clampedIndex),
-        select: Math.max(0, clampedIndex - 1),
-      })),
-    [mutate, clampedIndex],
-  );
-
-  const duplicateSelected = useCallback(
-    () =>
-      mutate((placements) => {
-        const source = placements[clampedIndex];
-        if (!source) return { placements, select: clampedIndex };
-        const width =
-          Math.max(...source.bounding_box.map((p) => p.x)) -
-          Math.min(...source.bounding_box.map((p) => p.x));
-        const copy: Placement = {
-          ...source,
-          id: crypto.randomUUID(),
-          bounding_box: source.bounding_box.map((p) => ({ x: p.x + width, y: p.y })) as BoundingBox,
-        };
-        const next = [...placements];
-        next.splice(clampedIndex + 1, 0, copy);
-        return { placements: next, select: clampedIndex + 1 };
-      }),
-    [mutate, clampedIndex],
-  );
-
-  const bringToFront = useCallback(
-    () =>
-      mutate((placements) => {
-        const source = placements[clampedIndex];
-        if (!source) return { placements, select: clampedIndex };
-        const next = placements.filter((_, i) => i !== clampedIndex);
-        next.push(source);
-        return { placements: next, select: next.length - 1 };
-      }),
-    [mutate, clampedIndex],
-  );
 
   return (
     <EditorShell
@@ -162,7 +74,7 @@ function PhotoWarpMultipleEditor(props: Props) {
         config.placements.length === 0 ? (
           <div className="quad-editor__empty m-3 flex min-h-[280px] flex-col items-center justify-center gap-2 rounded-lg border-[1.5px] border-dashed border-neutral-400 text-ink-soft">
             <p>No bounding boxes on this photo</p>
-            <button type="button" className="btn btn-primary" onClick={addBox}>
+            <button type="button" className="btn btn-primary" onClick={editing.onAddBox}>
               + Add box
             </button>
             <p className="m-0 text-xs">first box lands ready to drag</p>
@@ -172,18 +84,12 @@ function PhotoWarpMultipleEditor(props: Props) {
             imageUrl={imageUrl}
             space={box_space}
             boxes={config.placements.map((p) => p.bounding_box)}
-            selectedIndex={clampedIndex}
-            onSelect={setSelectedIndex}
-            onChangeBox={handleBoxChange}
-            onAddBox={addBox}
-            onDeleteSelected={deleteSelected}
-            onDuplicateSelected={duplicateSelected}
-            onBringSelectedToFront={bringToFront}
+            selectedIndex={index}
+            onSelect={select}
+            onChangeBox={onChangeBox}
             outlines={showOutlines ? "all" : "selected"}
-            labels={config.placements.map((p) => p.colour)}
-            onLabelChange={handleColourChange}
+            {...editing}
             labelPlaceholder="assign colour…"
-            labelSuggestions={knownColours}
           />
         )
       }

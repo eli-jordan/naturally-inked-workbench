@@ -1,12 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { PlanDTO } from "../../types";
+import type { ListingRunView, PlanDTO } from "../../types";
 import { stagePlan as stage } from "../../test/helpers";
 import { plan as planOf, stage as planStage } from "../../test/plans";
 import { batchListing } from "../../test/runViews";
+import { drag, onPhone } from "../../test/touch";
 import { BatchListingDrawer } from "./BatchListingDrawer";
-import type { BatchListingState } from "./batchDeployState";
 
 const etsySnapshot = {
   live: {
@@ -54,11 +54,12 @@ const plan: PlanDTO = {
   ],
 };
 
-const listing = batchListing("mountain-shirt", plan);
+const listing = batchListing(plan);
+const shown = { name: "mountain-shirt", listing };
 
 describe("BatchListingDrawer", () => {
   it("composes the individual step strip, comparison, and price table", () => {
-    render(<BatchListingDrawer open listing={listing} name="mountain-shirt" onClose={vi.fn()} />);
+    render(<BatchListingDrawer open {...shown} onClose={vi.fn()} />);
 
     expect(screen.getByRole("dialog", { name: "mountain-shirt" })).toBeInTheDocument();
     expect(screen.getByText("Change on Etsy")).toBeInTheDocument();
@@ -75,7 +76,7 @@ describe("BatchListingDrawer", () => {
     const { rerender } = render(
       <>
         <button type="button">Open mountain shirt</button>
-        <BatchListingDrawer open={false} listing={listing} onClose={onClose} />
+        <BatchListingDrawer open={false} {...shown} onClose={onClose} />
       </>,
     );
     const opener = screen.getByRole("button", { name: "Open mountain shirt" });
@@ -83,7 +84,7 @@ describe("BatchListingDrawer", () => {
     rerender(
       <>
         <button type="button">Open mountain shirt</button>
-        <BatchListingDrawer open listing={listing} onClose={onClose} />
+        <BatchListingDrawer open {...shown} onClose={onClose} />
       </>,
     );
     const dialog = screen.getByRole("dialog", { name: "mountain-shirt" });
@@ -95,7 +96,7 @@ describe("BatchListingDrawer", () => {
     rerender(
       <>
         <button type="button">Open mountain shirt</button>
-        <BatchListingDrawer open={false} listing={listing} onClose={onClose} />
+        <BatchListingDrawer open={false} {...shown} onClose={onClose} />
       </>,
     );
     expect(opener).toHaveFocus();
@@ -104,7 +105,7 @@ describe("BatchListingDrawer", () => {
     rerender(
       <>
         <button type="button">Open mountain shirt</button>
-        <BatchListingDrawer open listing={listing} onClose={onClose} />
+        <BatchListingDrawer open {...shown} onClose={onClose} />
       </>,
     );
     fireEvent.click(screen.getByRole("dialog", { name: "mountain-shirt" }));
@@ -112,7 +113,7 @@ describe("BatchListingDrawer", () => {
   });
 
   it("keeps keyboard focus inside the native dialog", () => {
-    render(<BatchListingDrawer open listing={listing} onClose={vi.fn()} />);
+    render(<BatchListingDrawer open {...shown} onClose={vi.fn()} />);
 
     const dialog = screen.getByRole("dialog", { name: "mountain-shirt" });
     const close = screen.getByRole("button", { name: "Close" });
@@ -124,7 +125,7 @@ describe("BatchListingDrawer", () => {
   });
 
   it("resizes from the handle in both directions", () => {
-    render(<BatchListingDrawer open listing={listing} onClose={vi.fn()} />);
+    render(<BatchListingDrawer open {...shown} onClose={vi.fn()} />);
 
     const dialog = screen.getByRole("dialog", { name: "mountain-shirt" });
     const panel = dialog.querySelector<HTMLElement>(".batch-drawer-panel");
@@ -153,14 +154,28 @@ describe("BatchListingDrawer", () => {
     expect(handle).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("grows with a finger dragging it up on a phone, no taller than its expanded height", () => {
+    onPhone();
+    render(<BatchListingDrawer open {...shown} onClose={vi.fn()} />);
+    const panel = document.querySelector<HTMLElement>(".batch-drawer-panel");
+    if (panel === null) throw new Error("drawer panel is missing");
+    vi.spyOn(panel, "getBoundingClientRect").mockReturnValue({ height: 600 } as DOMRect);
+
+    act(() => drag(panel, [200, 400], [200, 350], { lift: false }));
+    expect(panel).toHaveStyle({ height: "650px" });
+    act(() => drag(panel, [200, 400], [200, 100], { lift: false }));
+    expect(Number.parseFloat(panel.style.height)).toBeCloseTo(window.innerHeight * 0.92);
+  });
+
   it("keeps a removed listing inspectable with a name-only fallback", () => {
-    const removed: BatchListingState = {
-      ...listing,
-      listing: "removed-shirt",
-      plan: null,
-      reviewedPlan: null,
-    };
-    render(<BatchListingDrawer open listing={removed} onClose={vi.fn()} />);
+    render(
+      <BatchListingDrawer
+        open
+        name="removed-shirt"
+        listing={batchListing(null)}
+        onClose={vi.fn()}
+      />,
+    );
 
     expect(screen.getByRole("heading", { name: "removed-shirt", level: 2 })).toBeInTheDocument();
     expect(
@@ -206,15 +221,16 @@ describe("BatchListingDrawer: the listing's callouts", () => {
   ]);
 
   function open(
-    shown: PlanDTO,
+    plan: PlanDTO,
     props: Partial<ComponentProps<typeof BatchListingDrawer>> = {},
-    state: Partial<BatchListingState> = {},
+    state: Partial<ListingRunView> = {},
   ) {
     const handlers = { onRelink: vi.fn(), onUsePrintifyPlacement: vi.fn() };
     render(
       <BatchListingDrawer
         open
-        listing={{ ...listing, plan: shown, reviewedPlan: shown, ...state }}
+        name="mountain-shirt"
+        listing={batchListing(plan, state)}
         onClose={vi.fn()}
         {...handlers}
         {...props}
@@ -263,7 +279,7 @@ describe("BatchListingDrawer: the listing's callouts", () => {
   });
 
   it("does not say Deployed for a listing its apply failed on", () => {
-    open(drifted, { mode: "applied" }, { failureMessage: "Etsy said no" });
+    open(drifted, { mode: "applied" }, { failure_message: "Etsy said no" });
     expect(screen.queryByText("Deployed.")).toBeNull();
     expect(screen.getByText("Etsy said no")).toBeInTheDocument();
   });

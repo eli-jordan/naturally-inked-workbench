@@ -34,14 +34,12 @@ export type SingleTemplate = components["schemas"]["SingleTemplate"];
 export type TemplateConfigState = ColourMatrixTemplate | MultipleTemplate | SingleTemplate;
 
 export type TemplateSummary = components["schemas"]["TemplateSummary"];
-export type TemplatePhoto = components["schemas"]["TemplatePhoto"];
 
 export type SeoReadinessResponse = components["schemas"]["SeoReadinessResponse"];
 export type ListingProposal = components["schemas"]["ListingProposal"];
 export type ProposalChoices = components["schemas"]["ProposalChoices"];
 export type ProposalResolution = components["schemas"]["ProposalResolution"];
 export type ProposalResolutionPatch = components["schemas"]["ProposalResolutionPatch"];
-export type SeoProposalSnapshot = components["schemas"]["SeoProposalSnapshot"];
 export type SeoRationaleEntry = components["schemas"]["SeoRationaleEntry"];
 export type SeoWarningEntry = components["schemas"]["SeoWarningEntry"];
 
@@ -157,24 +155,17 @@ export const STAGE_LABELS: Record<string, string> = {
   etsy_activate: "Go live on Etsy",
 };
 
-export type RenderSceneSnapshot = components["schemas"]["RenderSceneSnapshot"];
 export type RenderSnapshot = components["schemas"]["RenderSnapshot"];
 
-export type ProductVariantSnapshot = components["schemas"]["ProductVariantSnapshot"];
 export type ProductSnapshot = components["schemas"]["ProductSnapshot"];
 
 export type BelowCostRow = components["schemas"]["BelowCostRow"];
 export type PublishSnapshot = components["schemas"]["PublishSnapshot"];
 
-export type EtsyListingFacts = components["schemas"]["EtsyListingFacts"];
 export type EtsyListingSnapshot = components["schemas"]["EtsyListingSnapshot"];
 
-export type DesiredImageSnapshot = components["schemas"]["DesiredImageSnapshot"];
-export type LiveImageSnapshot = components["schemas"]["LiveImageSnapshot"];
 export type EtsyMediaSnapshot = components["schemas"]["EtsyMediaSnapshot"];
 
-export type DesiredVideoSnapshot = components["schemas"]["DesiredVideoSnapshot"];
-export type LiveVideoSnapshot = components["schemas"]["LiveVideoSnapshot"];
 export type EtsyVideosSnapshot = components["schemas"]["EtsyVideosSnapshot"];
 
 export type PhotoWarpRenderer = components["schemas"]["PhotoWarpRenderer"];

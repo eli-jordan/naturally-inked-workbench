@@ -132,20 +132,8 @@ const DIDNT_POST: [string, string, ReactNode] = [
 /** The pin's status chip; with its slot, its day too: "To review · Mon Dec 28". An approved
  * pin that the check didn't find says "Didn't post" (interactions, *States and failures*). */
 export function PinStatusTag({ pin, dated = false }: { pin: Pin; dated?: boolean }) {
-  return <StatusTag status={pin.status} at={dated ? pin.slot_at : null} failed={didntPost(pin)} />;
-}
-
-/** The status chip; with the pin's slot, its day too: "To review · Mon Dec 28". */
-export function StatusTag({
-  status,
-  at,
-  failed = false,
-}: {
-  status: PinStatus;
-  at?: string | null;
-  failed?: boolean;
-}) {
-  const [text, cls, icon] = failed ? DIDNT_POST : STATUS[status];
+  const [text, cls, icon] = didntPost(pin) ? DIDNT_POST : STATUS[pin.status];
+  const at = dated ? pin.slot_at : null;
   return (
     <span className={`${cls} pp-status`}>
       {icon}

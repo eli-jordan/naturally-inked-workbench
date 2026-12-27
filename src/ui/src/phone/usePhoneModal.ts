@@ -2,11 +2,6 @@ import { type RefObject, useEffect, useEffectEvent } from "react";
 import { pushSheetEntry } from "./sheetHistory";
 import { useIsPhone } from "./usePhone";
 
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
-
-const openSheetsNewestLast: HTMLElement[] = [];
-
 let locks = 0;
 let unlockTo: { overflow: string; x: number; y: number } | null = null;
 
@@ -26,12 +21,8 @@ function lockPageScroll(): () => void {
   };
 }
 
-function focusables(box: HTMLElement): HTMLElement[] {
-  return [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (element) => element.closest("[hidden], [inert]") === null,
-  );
-}
-
+/** What an open modal adds on a phone: the page behind stays put, focus moves in and back out,
+ * and the phone's Back closes it. `useModal`, which every caller has too, keeps Tab inside. */
 export function usePhoneModal(
   box: RefObject<HTMLElement | null>,
   { onClose }: { onClose: (() => void) | null },
@@ -45,40 +36,13 @@ export function usePhoneModal(
     if (!isPhone || element === null) return;
     const unlock = lockPageScroll();
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    openSheetsNewestLast.push(element);
     element.setAttribute("data-phone-sheet", "");
     if (!element.contains(document.activeElement)) {
       if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
       element.focus({ preventScroll: true });
     }
 
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || event.defaultPrevented) return;
-      if (openSheetsNewestLast[openSheetsNewestLast.length - 1] !== element) return;
-      const inside = focusables(element);
-      const first = inside[0];
-      const last = inside[inside.length - 1];
-      const active = document.activeElement;
-      if (first === undefined || last === undefined) {
-        event.preventDefault();
-        element.focus({ preventScroll: true });
-      } else if (!element.contains(active) || active === element) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      } else if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", onKey);
-
     return () => {
-      document.removeEventListener("keydown", onKey);
-      const at = openSheetsNewestLast.indexOf(element);
-      if (at >= 0) openSheetsNewestLast.splice(at, 1);
       element.removeAttribute("data-phone-sheet");
       unlock();
       const active = document.activeElement;

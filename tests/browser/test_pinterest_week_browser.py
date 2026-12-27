@@ -46,6 +46,8 @@ def test_the_week_lists_its_slots_swaps_two_by_drag_and_shows_a_pin_s_details(
     expect(panel.get_by_text("To review · Tue Dec 29")).to_be_visible()
     panel.get_by_role("tab", name="Details").click()
     expect(panel.get_by_text("Why this pin")).to_be_visible()
+    panel.get_by_role("radio").first.focus()
+    expect(panel.locator(".pp-variant").first).to_have_css("outline-style", "solid")
     expect(panel.get_by_role("button", name="Change image")).to_be_visible()
     expect(panel.get_by_role("combobox", name="Board")).to_be_visible()
     expect(panel.get_by_text("Tue Dec 29, 8:00 pm ET")).to_be_visible()

@@ -4,6 +4,8 @@ import { StepStrip } from "./StepStrip";
 import type { StageRuntimeStatus } from "./deployState";
 import { plan, stage } from "../../test/plans";
 
+const at = (ms: number) => new Date(ms).toISOString();
+
 describe("StepStrip", () => {
   it("draws exactly the stages the plan returned, in order -- one for a retract-only plan", () => {
     render(
@@ -37,13 +39,13 @@ describe("StepStrip", () => {
 
   it("overlays applying/applied/failed from stageRuntime over the static plan", () => {
     const runtime: Record<string, StageRuntimeStatus> = {
-      render: { kind: "applied", startedAt: 1_000, finishedAt: 3_500 },
-      printify_product: { kind: "applying", log: "PUT product 123", startedAt: Date.now() },
+      render: { kind: "applied", started_at: at(1_000), finished_at: at(3_500) },
+      printify_product: { kind: "applying", log: "PUT product 123", started_at: at(Date.now()) },
       publish: {
         kind: "failed",
         message: "Etsy rejected the request",
-        startedAt: 10_000,
-        finishedAt: 22_900,
+        started_at: at(10_000),
+        finished_at: at(22_900),
       },
     };
     render(
@@ -71,14 +73,27 @@ describe("StepStrip", () => {
     expect(document.querySelector(".dv-step--running .spinner")).toBeInTheDocument();
   });
 
+  it("counts from 0 for a time it can't read", () => {
+    const publish = { kind: "applied" as const, started_at: "not a time", finished_at: at(3_000) };
+    render(
+      <StepStrip
+        plan={plan([stage({ stage: "publish" })])}
+        stageRuntime={{ publish }}
+        heading=""
+      />,
+    );
+    expect(screen.getByLabelText("Elapsed 3s")).toBeInTheDocument();
+  });
+
   it("updates a running stage's elapsed time and stops at the recorded finish time", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-17T10:00:00Z"));
-    const startedAt = Date.now();
+    const started_at = at(Date.now());
+    const finished_at = at(Date.now() + 1_250);
     const { rerender } = render(
       <StepStrip
         plan={plan([stage({ stage: "publish", will_run: true, reason: "x" })])}
-        stageRuntime={{ publish: { kind: "applying", log: null, startedAt } }}
+        stageRuntime={{ publish: { kind: "applying", log: null, started_at } }}
         heading="What apply will do"
       />,
     );
@@ -90,7 +105,7 @@ describe("StepStrip", () => {
     rerender(
       <StepStrip
         plan={plan([stage({ stage: "publish", will_run: true, reason: "x" })])}
-        stageRuntime={{ publish: { kind: "applied", startedAt, finishedAt: startedAt + 1_250 } }}
+        stageRuntime={{ publish: { kind: "applied", started_at, finished_at } }}
         heading="What apply did"
       />,
     );
@@ -148,7 +163,7 @@ describe("StepStrip's grouped stages", () => {
           stage({ stage: "etsy_videos", group: "etsy_media", will_run: true }),
         ])}
         stageRuntime={{
-          etsy_media: { kind: "failed", startedAt: 0, finishedAt: 1, message: "boom" },
+          etsy_media: { kind: "failed", started_at: at(0), finished_at: at(1), message: "boom" },
         }}
         heading="What apply did"
       />,

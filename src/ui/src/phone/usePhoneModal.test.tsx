@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useModal } from "../hooks/useModal";
 import { onPhone } from "../test/touch";
 import { onPageEntry } from "./sheetHistory";
 import { PhoneLayout } from "./usePhone";
@@ -9,6 +10,7 @@ import { usePhoneModal } from "./usePhoneModal";
 function Sheet({ onClose }: { onClose: (() => void) | null }) {
   const box = useRef<HTMLDivElement>(null);
   usePhoneModal(box, { onClose });
+  useModal(box, onClose);
   return (
     <div ref={box} data-testid="sheet">
       <button type="button">First</button>

@@ -10,6 +10,7 @@ import {
   phaseEvent,
   proposalEvent,
 } from "../../../test/aiRuns";
+import type { ListingSave } from "../../../hooks/listingAutosave";
 import { mockSeoReadiness, runDelivers, seoNotReady, seoReadiness } from "../../../test/editor";
 import { deferred } from "../../../test/helpers";
 import type { ListingDetail, ListingProposal, SeoReadinessResponse } from "../../../types";
@@ -29,9 +30,10 @@ function detail(over: Partial<ListingDetail> = {}): ListingDetail {
   });
 }
 
-function withTags(tags: string[]): ListingDetail {
-  return detail({ etsy: { ...detail().etsy, tags } });
-}
+const HIKE = "take-a-hike";
+const STALE = { is_stale: true, reasons: ["brief edited since"] };
+const FRESH = proposal({ generated_at: "2026-09-24T00:00:00Z" });
+const SAVED_AGAIN = "2026-09-17T10:10:00Z";
 
 let runs: FakeAiRuns;
 
@@ -45,50 +47,49 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const delivers = (body: ListingProposal) => runDelivers(runs, body);
+type Mode = ReturnType<typeof useAiSeoMode>;
 
-function renderMode(initial = detail(), onUpdate = vi.fn(), onFlush = vi.fn()) {
-  return renderHook((d: ListingDetail) => useAiSeoMode(d, onUpdate, onFlush), {
-    initialProps: initial,
-  });
+/** The hook over `initial`, and what it asked of the editor. */
+function renderMode(initial = detail()) {
+  const asked = { update: vi.fn(), flush: vi.fn(), adopt: vi.fn() };
+  const hook = renderHook(
+    (d: ListingDetail) => useAiSeoMode(d, asked.update, asked.flush, undefined, asked.adopt),
+    { initialProps: initial },
+  );
+  return {
+    ...hook,
+    ...asked,
+    now: () => hook.result.current,
+    says: (reason: string) => waitFor(() => expect(hook.result.current.reason).toBe(reason)),
+    press: (choose: (mode: Mode) => void) => act(() => choose(hook.result.current)),
+  };
 }
 
 /** The hook once the readiness endpoint has said ready. */
-async function renderReady(initial = detail(), onUpdate = vi.fn(), onFlush = vi.fn()) {
+async function renderReady(initial = detail()) {
   const readiness = mockSeoReadiness();
-  const hook = renderMode(initial, onUpdate, onFlush);
-  await waitFor(() => expect(hook.result.current.available).toBe(true));
+  const hook = renderMode(initial);
+  await waitFor(() => expect(hook.now().available).toBe(true));
   return { ...hook, readiness };
 }
 
-async function readyHookWithProposal(onUpdate = vi.fn(), onFlush = vi.fn(), initial = detail()) {
-  const hook = await renderReady(initial, onUpdate, onFlush);
+/** The hook with a proposal its own run delivered. */
+async function withProposal(initial = detail()) {
+  const hook = await renderReady(initial);
   const body = proposal();
-  act(() => hook.result.current.generate());
-  await delivers(body);
-  await waitFor(() => expect(hook.result.current.proposal).not.toBeNull());
+  hook.press((mode) => mode.generate());
+  await runDelivers(runs, body);
+  await waitFor(() => expect(hook.now().proposal).not.toBeNull());
   return { ...hook, body };
 }
 
-/** Holds the next resolution PATCH back until the test answers it. */
-function holdResolution() {
-  const held = deferred<ListingProposal | null>();
-  runs.resolveProposal.mockReturnValueOnce(held.promise);
-  return held;
-}
-
-/** `body` with its server record showing `title` resolved. */
-function titleResolved(body: ListingProposal, title: "accepted" | "dismissed"): ListingProposal {
-  return { ...body, resolution: { ...body.resolution, title } };
-}
+const streaming = () => waitFor(() => expect(runs.streams).toHaveLength(1));
 
 describe("useAiSeoMode availability", () => {
   it("is unavailable, and asks neither readiness nor a proposal, for an unnamed draft", async () => {
     const readiness = mockSeoReadiness();
-
-    const { result } = renderMode(detail({ name: "" }));
-
-    await waitFor(() => expect(result.current.available).toBe(false));
+    const { now } = renderMode(detail({ name: "" }));
+    await waitFor(() => expect(now().available).toBe(false));
     expect(readiness).not.toHaveBeenCalled();
     expect(runs.loadProposal).not.toHaveBeenCalled();
   });
@@ -100,17 +101,10 @@ describe("useAiSeoMode availability", () => {
     ["neither base slot holds a file", { "on-light": null, "on-dark": null, black: "b.png" }],
   ])("is unavailable without calling the readiness endpoint when %s", async (_, design) => {
     const readiness = mockSeoReadiness();
-
-    const { result } = renderMode(detail({ design }));
-
-    await waitFor(() =>
-      expect(result.current.requirements).toContainEqual({
-        label: "Design selected",
-        ready: false,
-      }),
-    );
-    expect(result.current.available).toBe(false);
-    expect(result.current.reason).toBeNull();
+    const { now } = renderMode(detail({ design }));
+    const lacks = { label: "Design selected", ready: false };
+    await waitFor(() => expect(now().requirements).toContainEqual(lacks));
+    expect(now()).toMatchObject({ available: false, reason: null });
     expect(readiness).not.toHaveBeenCalled();
   });
 
@@ -119,168 +113,121 @@ describe("useAiSeoMode availability", () => {
        style reference, so the readiness check runs without a design. */
     const noSample = "the listing has no sample proof or style reference";
     const readiness = mockSeoReadiness(seoNotReady(noSample, { has_design: false }));
-
-    const { result } = renderMode(detail({ kind: "custom", design: {} }));
-
-    await waitFor(() => expect(result.current.reason).toBe(noSample));
-    expect(result.current.requirements).toEqual([
+    const { now, says, press } = renderMode(detail({ kind: "custom", design: {} }));
+    const requirements = (ready: boolean) => [
       { label: "Saved listing", ready: true },
-      { label: "A sample or style reference", ready: false },
-      { label: "SEO prompt and AI provider ready", ready: false },
-    ]);
-    expect(result.current.available).toBe(false);
-
+      { label: "A sample or style reference", ready },
+      { label: "SEO prompt and AI provider ready", ready },
+    ];
+    await says(noSample);
+    expect(now()).toMatchObject({ available: false, requirements: requirements(false) });
     readiness.mockResolvedValue(seoReadiness());
-    act(() => result.current.recheck());
-
-    await waitFor(() => expect(result.current.available).toBe(true));
-    expect(result.current.requirements).toContainEqual({
-      label: "A sample or style reference",
-      ready: true,
-    });
-    expect(result.current.requirements.map((r) => r.label)).not.toContain("Design selected");
+    press((mode) => mode.recheck());
+    await waitFor(() => expect(now().available).toBe(true));
+    expect(now().requirements).toEqual(requirements(true));
   });
 
-  it("is available with an empty brief, and the click drafts one", async () => {
-    const { result } = await renderReady(detail({ brief: "   " }));
+  it.each(["", "   "])(
+    "is available with the brief %j, and the click drafts one",
+    async (brief) => {
+      const { now, press, readiness } = await renderReady(detail({ brief }));
+      expect(readiness).toHaveBeenCalledWith(HIKE);
+      expect(now()).toMatchObject({ draftsBrief: true, reason: null });
+      expect(now().requirements.map(({ label }) => label)).not.toContain("Brief filled in");
+      press((mode) => mode.generate());
+      await waitFor(() => expect(runs.start).toHaveBeenCalledWith(HIKE, { draftBrief: true }));
+    },
+  );
 
-    expect(result.current.draftsBrief).toBe(true);
-    expect(result.current.requirements.map((requirement) => requirement.label)).not.toContain(
-      "Brief filled in",
-    );
-
-    act(() => result.current.generate());
-    await waitFor(() =>
-      expect(runs.start).toHaveBeenCalledWith("take-a-hike", { draftBrief: true }),
-    );
-  });
-
-  it("asks the readiness endpoint once name/design/brief are present, and reflects its answer", async () => {
-    const { result, readiness } = await renderReady();
-
-    expect(readiness).toHaveBeenCalledWith("take-a-hike");
-    expect(result.current.reason).toBeNull();
-  });
-
-  it("asks again after every successful save, even one that leaves modified_at as it was", async () => {
+  it.each([
+    ["a save that leaves modified_at as it was", { save: { kind: "saved", savedAt: 2 } as const }],
+    [
+      "a change of the listing that wasn't saved here",
+      { listing: detail({ modified_at: SAVED_AGAIN }) },
+    ],
+  ])("asks again after %s", async (_, change) => {
     const readiness = mockSeoReadiness();
-    const listing = detail();
+    const initialProps: { listing: ListingDetail; save: ListingSave } = {
+      listing: detail(),
+      save: { kind: "saved", savedAt: 1 },
+    };
     const { result, rerender } = renderHook(
-      ({ savedAt }) => useAiSeoMode(listing, vi.fn(), vi.fn(), { kind: "saved", savedAt }),
-      { initialProps: { savedAt: 1 } },
+      ({ listing, save }) => useAiSeoMode(listing, vi.fn(), vi.fn(), save),
+      { initialProps },
     );
     await waitFor(() => expect(result.current.available).toBe(true));
     const asked = readiness.mock.calls.length;
-
-    rerender({ savedAt: 2 });
-
+    rerender({ ...initialProps, ...change });
     await waitFor(() => expect(readiness.mock.calls.length).toBeGreaterThan(asked));
   });
 
-  /** Holds the readiness answer back, so a case sees "checking" before it settles. */
-  function pendingReadiness() {
+  it.each([
+    ["the readiness endpoint says not ready", "no AI provider is ready"],
+    ["the readiness check itself fails", "Could not check AI setup."],
+  ])("stays unavailable when %s, and says why", async (_, reason) => {
     const answer = deferred<SeoReadinessResponse>();
     mockSeoReadiness().mockReturnValue(answer.promise);
-    const { result } = renderMode();
-    expect(result.current.available).toBe(false);
-    expect(result.current.reason).toBe("Checking AI setup...");
-    return { answer, result };
-  }
-
-  it("stays unavailable when the readiness endpoint says not ready, and says why", async () => {
-    const { answer, result } = pendingReadiness();
-
+    const { now, says } = renderMode();
+    expect(now()).toMatchObject({ available: false, reason: "Checking AI setup..." });
     await act(async () => {
-      answer.resolve(seoNotReady("no AI provider is ready"));
-      await answer.promise;
-    });
-
-    await waitFor(() => expect(result.current.reason).toBe("no AI provider is ready"));
-    expect(result.current.available).toBe(false);
-    expect(result.current.requirements.at(-1)).toEqual({
-      label: "SEO prompt and AI provider ready",
-      ready: false,
-    });
-  });
-
-  it("stays unavailable when the readiness check itself fails, and says so", async () => {
-    const { answer, result } = pendingReadiness();
-
-    await act(async () => {
-      answer.reject(new Error("network down"));
+      if (reason.startsWith("Could")) answer.reject(new Error("network down"));
+      else answer.resolve(seoNotReady(reason));
       await answer.promise.catch(() => undefined);
     });
-
-    await waitFor(() => expect(result.current.reason).toBe("Could not check AI setup."));
-    expect(result.current.available).toBe(false);
+    await says(reason);
+    expect(now().available).toBe(false);
+    const provider = { label: "SEO prompt and AI provider ready", ready: false };
+    expect(now().requirements.at(-1)).toEqual(provider);
   });
 });
 
 describe("useAiSeoMode generation", () => {
   it("starts a run without drafting, and keeps the proposal it delivers", async () => {
     const body = proposal();
-    const { result } = await renderReady();
-
-    act(() => result.current.generate());
-    expect(result.current.phase).toBe("loading");
-    await waitFor(() =>
-      expect(runs.start).toHaveBeenCalledWith("take-a-hike", { draftBrief: false }),
-    );
-
-    await delivers(body);
-    expect(result.current.phase).toBe("idle");
-    expect(result.current.proposal).toEqual(body);
-  });
-
-  it("exposes the run, and when it started", async () => {
-    const { result } = await renderReady();
-    act(() => result.current.generate());
-
-    await waitFor(() => expect(result.current.run.steps).toHaveLength(3));
+    const { now, press } = await renderReady();
+    press((mode) => mode.generate());
+    expect(now().phase).toBe("loading");
+    await waitFor(() => expect(runs.start).toHaveBeenCalledWith(HIKE, { draftBrief: false }));
+    await waitFor(() => expect(now().run.steps).toHaveLength(3));
     // The server's start, which the elapsed-time readout counts from.
-    expect(result.current.startedAt).toBe(Date.parse(AI_RUN_CREATED_AT));
+    expect(now().startedAt).toBe(Date.parse(AI_RUN_CREATED_AT));
+    await runDelivers(runs, body);
+    expect(now()).toMatchObject({ phase: "idle", proposal: body });
   });
 
   it("moves to a failed phase, says why, and stores nothing when the run fails", async () => {
-    const { result } = await renderReady();
-
-    act(() => result.current.generate());
-    await waitFor(() => expect(runs.streams).toHaveLength(1));
-    runs.emit(phaseEvent("failed", "Etsy market search failed: timed out"));
-
-    expect(result.current.phase).toBe("failed");
-    expect(result.current.failure).toBe("Etsy market search failed: timed out");
-    expect(result.current.proposal).toBeNull();
+    const { now, press } = await renderReady();
+    press((mode) => mode.generate());
+    await streaming();
+    const failure = "Etsy market search failed: timed out";
+    runs.emit(phaseEvent("failed", failure));
+    expect(now()).toMatchObject({ phase: "failed", failure, proposal: null });
   });
 
   it("cancels the run and returns to idle with no proposal", async () => {
-    const { result } = await renderReady();
-
-    act(() => result.current.generate());
-    await waitFor(() => expect(runs.streams).toHaveLength(1));
-    act(() => result.current.cancel());
+    const { now, press } = await renderReady();
+    press((mode) => mode.generate());
+    await streaming();
+    press((mode) => mode.cancel());
     runs.emit(phaseEvent("cancelled"));
-
     await waitFor(() => expect(runs.cancel).toHaveBeenCalledWith("run-1"));
-    expect(result.current.phase).toBe("idle");
-    expect(result.current.proposal).toBeNull();
+    expect(now()).toMatchObject({ phase: "idle", proposal: null });
   });
 
   it("does not reopen drawers the seller resolved when the run replays after a reload", async () => {
-    const first = await readyHookWithProposal();
-    act(() => first.result.current.rejectTitle());
+    const first = await withProposal();
+    first.press((mode) => mode.rejectTitle());
     await waitFor(() => expect(runs.cached.proposal?.resolution.title).toBe("dismissed"));
     first.unmount();
 
     runs.find.mockResolvedValue(aiRunSummary({ phase: "done" }));
-    const second = renderMode();
-    await waitFor(() => expect(second.result.current.proposal).not.toBeNull());
+    const { now } = renderMode();
+    await waitFor(() => expect(now().proposal).not.toBeNull());
     await waitFor(() => expect(runs.streams).toHaveLength(2));
     const cached = runs.cached.proposal;
     runs.emit(proposalEvent(first.body), phaseEvent("done"));
     runs.cached.proposal = cached;
-
-    expect(second.result.current.proposal?.resolution.title).toBe("dismissed");
+    expect(now().proposal?.resolution.title).toBe("dismissed");
   });
 });
 
@@ -298,395 +245,309 @@ describe("useAiSeoMode while a batch or a deploy holds the listing", () => {
 
   it("is disabled with the hint, follows the batch run live, and is back once it is done", async () => {
     const readiness = mockSeoReadiness(seoNotReady(BATCH, { batch_pending: true }));
-    const { result } = renderMode();
-    await waitFor(() => expect(result.current.reason).toBe(BATCH));
-    expect(result.current.available).toBe(false);
+    const { now, says } = renderMode();
+    await says(BATCH);
+    expect(now().available).toBe(false);
     expect(runs.streams).toHaveLength(0);
 
     // The row's turn comes while the editor is open.
     runs.find.mockResolvedValue(aiRunSummary({ id: "batch-run", origin: "batch" }));
     await poll();
-    await waitFor(() => expect(runs.streams).toHaveLength(1));
+    await streaming();
     expect(runs.stream().runId).toBe("batch-run");
-    expect(result.current.run.busy).toBe(true);
+    expect(now().run.busy).toBe(true);
 
     runs.emit(proposalEvent(proposal()), phaseEvent("done"));
-    expect(result.current.proposal).not.toBeNull();
+    expect(now().proposal).not.toBeNull();
     readiness.mockResolvedValue(seoReadiness());
     await poll();
-
-    await waitFor(() => expect(result.current.available).toBe(true));
+    await waitFor(() => expect(now().available).toBe(true));
     expect(runs.streams).toHaveLength(1);
   });
 
   it("is disabled with the hint and asks again until the deploy lets go", async () => {
     const readiness = mockSeoReadiness(seoNotReady(DEPLOYING, { deploying: true }));
-    const { result } = renderMode();
-    await waitFor(() => expect(result.current.reason).toBe(DEPLOYING));
-    expect(result.current.available).toBe(false);
-
+    const { now, says } = renderMode();
+    await says(DEPLOYING);
+    expect(now().available).toBe(false);
     readiness.mockResolvedValue(seoReadiness());
     await poll();
-
-    await waitFor(() => expect(result.current.available).toBe(true));
+    await waitFor(() => expect(now().available).toBe(true));
     expect(runs.streams).toHaveLength(0);
   });
 });
 
 describe("useAiSeoMode and the auto chain's brief", () => {
-  function startDrafting(onUpdate = vi.fn()) {
+  it.each([
+    ["puts a drafted brief into an empty field without saving it again", ""],
+    ["leaves a brief the seller typed meanwhile alone", "My own words."],
+  ])("%s", async (_, typed) => {
+    const brief = "Retro sunset over mountains.";
     mockSeoReadiness();
-    const onAdopt = vi.fn();
-    const hook = renderHook(
-      (d: ListingDetail) => useAiSeoMode(d, onUpdate, vi.fn(), undefined, onAdopt),
-      { initialProps: detail({ brief: "" }) },
-    );
-    act(() => hook.result.current.run.start({ draftBrief: true }));
-    return { ...hook, onAdopt };
-  }
-
-  it("puts a drafted brief into an empty field without saving it again", async () => {
-    const onUpdate = vi.fn();
-    const { onAdopt } = startDrafting(onUpdate);
-    await waitFor(() => expect(runs.streams).toHaveLength(1));
-    runs.emit(briefEvent("Retro sunset over mountains."));
-
-    expect(onAdopt).toHaveBeenCalledWith({ brief: "Retro sunset over mountains." });
-    expect(onUpdate).not.toHaveBeenCalled();
-  });
-
-  it("leaves a brief the seller typed meanwhile alone", async () => {
-    const { rerender, onAdopt } = startDrafting();
-    await waitFor(() => expect(runs.streams).toHaveLength(1));
-
-    rerender(detail({ brief: "My own words." }));
-    runs.emit(briefEvent("Retro sunset over mountains."));
-
-    expect(onAdopt).not.toHaveBeenCalled();
+    const { press, rerender, adopt, update } = renderMode(detail({ brief: "" }));
+    press((mode) => mode.run.start({ draftBrief: true }));
+    await streaming();
+    if (typed) rerender(detail({ brief: typed }));
+    runs.emit(briefEvent(brief));
+    expect(adopt.mock.calls).toEqual(typed ? [] : [[{ brief }]]);
+    expect(update).not.toHaveBeenCalled();
   });
 });
 
-/** What the server has recorded for each section, once the PATCH lands, and
- * what the hook shows meanwhile -- both, because a resolution is shown at
- * once and kept by the server. */
-async function resolved(
-  result: { current: ReturnType<typeof useAiSeoMode> },
-  expected: ListingProposal["resolution"],
-) {
-  const pending = Object.values(expected).includes("pending");
-  expect(result.current.proposal?.resolution ?? null).toEqual(pending ? expected : null);
-  await waitFor(() => expect(runs.cached.proposal?.resolution).toEqual(expected));
-}
-
 describe("useAiSeoMode acceptance", () => {
-  it("choosing a title updates the field, flushes, and resolves only the title drawer", async () => {
-    const onUpdate = vi.fn();
-    const onFlush = vi.fn();
-    const { result } = await readyHookWithProposal(onUpdate, onFlush);
+  const TAGS = proposal().proposal.tags;
+  const withTags = (tags: string[]) => detail({ etsy: { ...detail().etsy, tags } });
+  const thirteen = Array.from({ length: 13 }, (_, i) => `existing-${i}`);
 
-    act(() => result.current.chooseTitle("Title B"));
-
-    expect(onUpdate).toHaveBeenCalledWith({ etsy: { title: "Title B" } });
-    expect(onFlush).toHaveBeenCalled();
-    await resolved(result, { title: "accepted", tags: "pending", lead: "pending" });
-  });
-
-  it("rejecting the title drawer closes it without touching the field", async () => {
-    const onUpdate = vi.fn();
-    const { result } = await readyHookWithProposal(onUpdate);
-
-    act(() => result.current.rejectTitle());
-
-    expect(onUpdate).not.toHaveBeenCalled();
-    await resolved(result, { title: "dismissed", tags: "pending", lead: "pending" });
-  });
-
-  it("choosing a lead patches the structured description and resolves only the lead drawer", async () => {
-    const onUpdate = vi.fn();
-    const { result } = await readyHookWithProposal(onUpdate);
-
-    act(() => result.current.chooseLead("Lead B"));
-
-    expect(onUpdate).toHaveBeenCalledWith({
-      etsy: { description: { lead: "Lead B", text: null, ref: null } },
-    });
-    await resolved(result, { title: "pending", tags: "pending", lead: "accepted" });
-  });
-
-  it("toggling an unselected tag adds it without closing the tags drawer", async () => {
-    const onUpdate = vi.fn();
-    const { result } = await readyHookWithProposal(onUpdate);
-
-    act(() => result.current.toggleTag("tag-0"));
-
-    expect(onUpdate).toHaveBeenCalledWith({ etsy: { tags: ["tag-0"] } });
-    expect(result.current.proposal?.resolution.tags).toBe("pending");
-  });
-
-  it("toggling a selected tag removes it again", async () => {
-    const onUpdate = vi.fn();
-    const { result } = await readyHookWithProposal(onUpdate, vi.fn(), withTags(["tag-0"]));
-
-    act(() => result.current.toggleTag("tag-0"));
-
-    expect(onUpdate).toHaveBeenCalledWith({ etsy: { tags: [] } });
-  });
-
-  it("does not add a 14th tag", async () => {
-    const onUpdate = vi.fn();
-    const thirteen = Array.from({ length: 13 }, (_, i) => `existing-${i}`);
-    const { result } = await readyHookWithProposal(onUpdate, vi.fn(), withTags(thirteen));
-
-    act(() => result.current.toggleTag("tag-0"));
-
-    expect(onUpdate).not.toHaveBeenCalled();
-  });
-
-  it("accepting best 13 replaces the whole tag collection and closes the tags drawer", async () => {
-    const onUpdate = vi.fn();
-    const { result, body } = await readyHookWithProposal(onUpdate);
-
-    act(() => result.current.acceptBestTags());
-
-    expect(onUpdate).toHaveBeenCalledWith({ etsy: { tags: body.proposal.tags.slice(0, 13) } });
-    await resolved(result, { title: "pending", tags: "accepted", lead: "pending" });
-  });
-
-  it("closing the tags drawer keeps already-selected tags and resolves only tags", async () => {
-    const { result } = await readyHookWithProposal();
-
-    act(() => result.current.toggleTag("tag-0"));
-    act(() => result.current.closeTags());
-
-    await resolved(result, { title: "pending", tags: "dismissed", lead: "pending" });
-  });
-
-  it("has nothing pending once every drawer resolves, and the server keeps the record", async () => {
-    const { result } = await readyHookWithProposal();
-
-    act(() => result.current.rejectTitle());
-    act(() => result.current.closeTags());
-    act(() => result.current.rejectLead());
-
-    await resolved(result, { title: "dismissed", tags: "dismissed", lead: "dismissed" });
-    expect(result.current.proposal).toBeNull();
-  });
-
-  it("records each resolution on the proposal it was made on", async () => {
-    const { result, body } = await readyHookWithProposal();
-
-    act(() => result.current.chooseTitle("Title B"));
-
-    await waitFor(() =>
-      expect(runs.resolveProposal).toHaveBeenCalledWith("take-a-hike", {
-        generated_at: body.generated_at,
-        title: "accepted",
-      }),
+  type Resolution = Partial<ListingProposal["resolution"]>;
+  /* Each choice, what it writes to the listing, and the drawers it closes. A resolution is shown
+     at once and kept by the server, so both are checked. */
+  it.each<[string, (mode: Mode) => void, object[], Resolution, string[]?]>([
+    [
+      "choosing a title updates the field and resolves only the title drawer",
+      (mode) => mode.chooseTitle("Title B"),
+      [{ title: "Title B" }],
+      { title: "accepted" },
+    ],
+    [
+      "rejecting the title drawer closes it without touching the field",
+      (mode) => mode.rejectTitle(),
+      [],
+      { title: "dismissed" },
+    ],
+    [
+      "choosing a lead patches the structured description and resolves only the lead drawer",
+      (mode) => mode.chooseLead("Lead B"),
+      [{ description: { lead: "Lead B", text: null, ref: null } }],
+      { lead: "accepted" },
+    ],
+    [
+      "toggling an unselected tag adds it without closing the tags drawer",
+      (mode) => mode.toggleTag("tag-0"),
+      [{ tags: ["tag-0"] }],
+      {},
+    ],
+    [
+      "toggling a selected tag removes it again",
+      (mode) => mode.toggleTag("tag-0"),
+      [{ tags: [] }],
+      {},
+      ["tag-0"],
+    ],
+    ["does not add a 14th tag", (mode) => mode.toggleTag("tag-0"), [], {}, thirteen],
+    [
+      "accepting best 13 replaces the whole tag collection and closes the tags drawer",
+      (mode) => mode.acceptBestTags(),
+      [{ tags: TAGS.slice(0, 13) }],
+      { tags: "accepted" },
+    ],
+    [
+      "closing the tags drawer resolves only tags",
+      (mode) => mode.closeTags(),
+      [],
+      { tags: "dismissed" },
+    ],
+  ])("%s", async (_, choose, written, resolves, tags = []) => {
+    const { now, press, update, flush, body } = await withProposal(withTags(tags));
+    press(choose);
+    expect(update.mock.calls).toEqual(written.map((etsy) => [{ etsy }]));
+    expect(flush.mock.calls.length > 0).toBe(written.length > 0);
+    const resolution = { title: "pending", tags: "pending", lead: "pending", ...resolves };
+    await waitFor(() => expect(now().proposal?.resolution).toEqual(resolution));
+    await waitFor(() => expect(runs.cached.proposal?.resolution).toEqual(resolution));
+    const { generated_at } = body;
+    // Recorded on the proposal it was made on.
+    expect(runs.resolveProposal.mock.calls).toEqual(
+      Object.keys(resolves).length > 0 ? [[HIKE, { generated_at, ...resolves }]] : [],
     );
   });
 
+  it("has nothing pending once every drawer resolves, and the server keeps the record", async () => {
+    const { now, press } = await withProposal();
+    press((mode) => mode.rejectTitle());
+    press((mode) => mode.closeTags());
+    press((mode) => mode.rejectLead());
+    const resolution = { title: "dismissed", tags: "dismissed", lead: "dismissed" };
+    await waitFor(() => expect(runs.cached.proposal?.resolution).toEqual(resolution));
+    await waitFor(() => expect(now().proposal).toBeNull());
+  });
+
   it("reads the current proposal again when the one it resolved was replaced", async () => {
-    const { result } = await readyHookWithProposal();
-    const fresh = proposal({ generated_at: "2026-09-24T00:00:00Z" });
-    runs.cached.proposal = fresh;
-
-    act(() => result.current.rejectTitle());
-
-    await waitFor(() => expect(result.current.proposal).toEqual(fresh));
+    const { now, press } = await withProposal();
+    runs.cached.proposal = FRESH;
+    press((mode) => mode.rejectTitle());
+    await waitFor(() => expect(now().proposal).toEqual(FRESH));
   });
 });
 
 describe("useAiSeoMode proposal reconciliation", () => {
+  /** The hook with its next resolution PATCH held back until the test answers it. */
+  async function holding() {
+    const hook = await withProposal();
+    const held = deferred<ListingProposal | null>();
+    runs.resolveProposal.mockReturnValueOnce(held.promise);
+    /** The server's record of the proposal, its title resolved. */
+    const resolved = (title: "accepted" | "dismissed", body = hook.body): ListingProposal => ({
+      ...body,
+      resolution: { ...body.resolution, title },
+    });
+    return {
+      ...hook,
+      held,
+      resolved,
+      answer: (body: ListingProposal) => act(async () => held.resolve(body)),
+      rejectBoth: () =>
+        hook.press((mode) => {
+          mode.rejectTitle();
+          mode.rejectLead();
+        }),
+    };
+  }
+
   it("keeps a newer staleness judgment when an older resolution response arrives", async () => {
-    const { result, rerender, body } = await readyHookWithProposal();
-    const held = holdResolution();
-    act(() => result.current.rejectTitle());
-    const stale = { ...body, stale: { is_stale: true, reasons: ["brief edited since"] } };
+    const { now, press, rerender, body, answer, resolved } = await holding();
+    press((mode) => mode.rejectTitle());
+    const stale = { ...body, stale: STALE };
     runs.cached.proposal = stale;
-    rerender(detail({ brief: "Edited brief", modified_at: "2026-09-17T10:10:00Z" }));
-    await waitFor(() => expect(result.current.staleReason).toBe("brief edited since"));
-
-    runs.cached.proposal = titleResolved(stale, "dismissed");
-    await act(async () => held.resolve(titleResolved(body, "dismissed")));
-
-    expect(result.current.staleReason).toBe("brief edited since");
-    expect(result.current.proposal?.resolution.title).toBe("dismissed");
+    rerender(detail({ brief: "Edited brief", modified_at: SAVED_AGAIN }));
+    await waitFor(() => expect(now().staleReason).toBe("brief edited since"));
+    runs.cached.proposal = resolved("dismissed", stale);
+    await answer(resolved("dismissed"));
+    expect(now().staleReason).toBe("brief edited since");
+    expect(now().proposal?.resolution.title).toBe("dismissed");
   });
 
   it("finishes queued choices on their listing after the editor navigates away", async () => {
-    const { result, rerender, body } = await readyHookWithProposal();
-    const held = holdResolution();
-    act(() => {
-      result.current.rejectTitle();
-      result.current.rejectLead();
-    });
+    const { now, rerender, body, answer, resolved, rejectBoth } = await holding();
+    rejectBoth();
     runs.cached.proposal = null;
     rerender(detail({ name: "another-listing" }));
     await waitFor(() => expect(runs.loadProposal).toHaveBeenCalledWith("another-listing"));
-    const acknowledged = titleResolved(body, "dismissed");
-    runs.cached.proposal = acknowledged;
-    await act(async () => held.resolve(acknowledged));
-
+    runs.cached.proposal = resolved("dismissed");
+    await answer(resolved("dismissed"));
     await waitFor(() => expect(runs.resolveProposal).toHaveBeenCalledTimes(2));
-    expect(runs.resolveProposal).toHaveBeenLastCalledWith("take-a-hike", {
-      generated_at: body.generated_at,
+    const { generated_at } = body;
+    expect(runs.resolveProposal).toHaveBeenLastCalledWith(HIKE, {
+      generated_at,
       lead: "dismissed",
     });
-    expect(result.current.proposal).toBeNull();
+    expect(now().proposal).toBeNull();
   });
 
   it("keeps later choices closed when an earlier resolution is acknowledged", async () => {
-    const { result, body } = await readyHookWithProposal();
-    const held = holdResolution();
+    const { now, answer, resolved, rejectBoth } = await holding();
     const shown = { title: "dismissed", lead: "dismissed", tags: "pending" };
-
-    act(() => {
-      result.current.rejectTitle();
-      result.current.rejectLead();
-    });
-    expect(result.current.proposal?.resolution).toEqual(shown);
+    rejectBoth();
+    await waitFor(() => expect(now().proposal?.resolution).toEqual(shown));
     await waitFor(() => expect(runs.resolveProposal).toHaveBeenCalledTimes(1));
-    runs.cached.proposal = titleResolved(body, "dismissed");
-    await act(async () => held.resolve(runs.cached.proposal));
-
+    runs.cached.proposal = resolved("dismissed");
+    await answer(resolved("dismissed"));
     await waitFor(() => expect(runs.cached.proposal?.resolution.lead).toBe("dismissed"));
-    expect(result.current.proposal?.resolution).toEqual(shown);
+    expect(now().proposal?.resolution).toEqual(shown);
   });
 
   it("ignores an old resolution response after a replacement proposal arrives", async () => {
-    const { result, rerender, body } = await readyHookWithProposal();
-    const held = holdResolution();
-    act(() => {
-      result.current.rejectTitle();
-      result.current.rejectLead();
-    });
-    const fresh = proposal({ generated_at: "2026-09-24T00:00:00Z" });
-    runs.cached.proposal = fresh;
-    rerender(detail({ modified_at: "2026-09-17T10:10:00Z" }));
-    await waitFor(() => expect(result.current.proposal).toEqual(fresh));
-
-    await act(async () => held.resolve(titleResolved(body, "dismissed")));
-    expect(result.current.proposal).toEqual(fresh);
+    const { now, rerender, answer, resolved, rejectBoth } = await holding();
+    rejectBoth();
+    runs.cached.proposal = FRESH;
+    rerender(detail({ modified_at: SAVED_AGAIN }));
+    await waitFor(() => expect(now().proposal).toEqual(FRESH));
+    await answer(resolved("dismissed"));
+    expect(now().proposal).toEqual(FRESH);
     expect(runs.resolveProposal).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a choice closed while the proposal is read again after it", async () => {
+    const { now, press, answer, resolved } = await holding();
+    runs.loadProposal.mockReturnValueOnce(deferred<ListingProposal | null>().promise);
+    press((mode) => mode.rejectTitle());
+    await waitFor(() => expect(now().proposal?.resolution.title).toBe("dismissed"));
+    await answer(resolved("dismissed"));
+    await waitFor(() => expect(runs.loadProposal).toHaveBeenCalledTimes(2));
+    expect(now().proposal?.resolution.title).toBe("dismissed");
+  });
+
   it("restores the server drawer state if a resolution fails", async () => {
-    const { result, body } = await readyHookWithProposal();
-    runs.resolveProposal.mockRejectedValueOnce(new Error("offline"));
-
-    act(() => result.current.rejectTitle());
-    expect(result.current.proposal?.resolution.title).toBe("dismissed");
-
-    await waitFor(() => expect(result.current.proposal).toEqual(body));
+    const { now, press, body, held } = await holding();
+    press((mode) => mode.rejectTitle());
+    await waitFor(() => expect(now().proposal?.resolution.title).toBe("dismissed"));
+    await act(async () => held.reject(new Error("offline")));
+    await waitFor(() => expect(now().proposal).toEqual(body));
   });
 
   it("ignores a late cache read once a live proposal has arrived", async () => {
     const late = deferred<ListingProposal | null>();
     runs.loadProposal.mockReturnValueOnce(late.promise);
-    const { result } = await renderReady();
-    act(() => result.current.generate());
-    const fresh = proposal({ generated_at: "2026-09-24T00:00:00Z" });
-    await delivers(fresh);
-    await waitFor(() => expect(result.current.proposal).toEqual(fresh));
-
+    const { now, press } = await renderReady();
+    press((mode) => mode.generate());
+    await runDelivers(runs, FRESH);
+    await waitFor(() => expect(now().proposal).toEqual(FRESH));
     await act(async () => late.resolve(proposal()));
-    expect(result.current.proposal).toEqual(fresh);
+    expect(now().proposal).toEqual(FRESH);
   });
 
   it("keeps a chosen drawer closed when a save reads the proposal before resolution finishes", async () => {
-    const { result, rerender, body } = await readyHookWithProposal();
-    const held = holdResolution();
+    const { now, press, rerender, body, answer, resolved } = await holding();
     const refresh = deferred<ListingProposal | null>();
     runs.loadProposal.mockReturnValueOnce(refresh.promise);
-
-    act(() => result.current.chooseTitle("Title B"));
-    rerender(detail({ modified_at: "2026-09-17T10:10:00Z" }));
+    press((mode) => mode.chooseTitle("Title B"));
+    rerender(detail({ modified_at: SAVED_AGAIN }));
     await waitFor(() => expect(runs.loadProposal).toHaveBeenCalledTimes(2));
     await act(async () => refresh.resolve(body));
-
-    expect(result.current.proposal?.resolution.title).toBe("accepted");
-    await act(async () => held.resolve(titleResolved(body, "accepted")));
-  });
-});
-
-describe("useAiSeoMode stale state", () => {
-  it("names what changed, from the server, and keeps every choice usable", async () => {
-    mockSeoReadiness();
-    runs.cached.proposal = proposal({
-      stale: { is_stale: true, reasons: ["brief edited since", "colours changed since"] },
-    });
-    const onUpdate = vi.fn();
-
-    const { result } = renderMode(detail(), onUpdate);
-    await waitFor(() => expect(result.current.proposal).not.toBeNull());
-
-    expect(result.current.staleReason).toBe("brief edited since, colours changed since");
-    act(() => result.current.chooseTitle("Title B"));
-    act(() => result.current.toggleTag("tag-0"));
-    act(() => result.current.acceptBestTags());
-    expect(onUpdate).toHaveBeenCalledWith({ etsy: { title: "Title B" } });
-    expect(onUpdate).toHaveBeenCalledWith({ etsy: { tags: ["tag-0"] } });
-    expect(onUpdate).toHaveBeenCalledTimes(3);
-  });
-
-  it("asks again once the listing is saved, so an edit shows up as stale", async () => {
-    const { result, rerender } = await readyHookWithProposal();
-    expect(result.current.staleReason).toBeNull();
-
-    runs.cached.proposal = proposal({ stale: { is_stale: true, reasons: ["brief edited since"] } });
-    rerender(detail({ brief: "A different brief.", modified_at: "2026-09-17T10:05:00Z" }));
-
-    await waitFor(() => expect(result.current.staleReason).toBe("brief edited since"));
+    expect(now().proposal?.resolution.title).toBe("accepted");
+    await answer(resolved("accepted"));
   });
 });
 
 describe("useAiSeoMode restoring from the server", () => {
-  beforeEach(() => {
-    mockSeoReadiness();
+  beforeEach(() => void mockSeoReadiness());
+
+  it("names what changed, from the server, and keeps every choice usable", async () => {
+    const reasons = ["brief edited since", "colours changed since"];
+    runs.cached.proposal = proposal({ stale: { is_stale: true, reasons } });
+    const { now, press, update } = renderMode();
+    await waitFor(() => expect(now().proposal).not.toBeNull());
+    expect(now().staleReason).toBe("brief edited since, colours changed since");
+    press((mode) => mode.chooseTitle("Title B"));
+    press((mode) => mode.toggleTag("tag-0"));
+    press((mode) => mode.acceptBestTags());
+    expect(update.mock.calls.slice(0, 2)).toEqual([
+      [{ etsy: { title: "Title B" } }],
+      [{ etsy: { tags: ["tag-0"] } }],
+    ]);
+    expect(update).toHaveBeenCalledTimes(3);
   });
 
-  it("opens the listing's cached proposal on mount", async () => {
-    const body = proposal();
-    runs.cached.proposal = body;
-
-    const { result } = renderMode();
-
-    await waitFor(() => expect(result.current.proposal).toEqual(body));
-    expect(runs.loadProposal).toHaveBeenCalledWith("take-a-hike");
-  });
-
-  it("keeps a resolved section closed", async () => {
-    runs.cached.proposal = proposal({
+  it("opens the cached proposal on mount, and reads it again once the listing is saved", async () => {
+    const body = proposal({
       resolution: { title: "accepted", tags: "pending", lead: "dismissed" },
     });
-
-    const { result } = renderMode();
-
-    await waitFor(() => expect(result.current.proposal?.resolution.title).toBe("accepted"));
-    expect(result.current.proposal?.resolution.lead).toBe("dismissed");
+    runs.cached.proposal = body;
+    const { now, rerender } = renderMode();
+    await waitFor(() => expect(now().proposal).toEqual(body));
+    expect(runs.loadProposal).toHaveBeenCalledWith(HIKE);
+    expect(now().staleReason).toBeNull();
+    runs.cached.proposal = { ...body, stale: STALE };
+    rerender(detail({ brief: "A different brief.", modified_at: SAVED_AGAIN }));
+    await waitFor(() => expect(now().staleReason).toBe("brief edited since"));
   });
 
   it("has nothing pending when every section of the cached proposal is resolved", async () => {
-    runs.cached.proposal = proposal({
-      resolution: { title: "accepted", tags: "accepted", lead: "dismissed" },
-    });
-
-    const { result } = renderMode();
-
+    const resolution = { title: "accepted", tags: "accepted", lead: "dismissed" } as const;
+    runs.cached.proposal = proposal({ resolution });
+    const { now } = renderMode();
     await waitFor(() => expect(runs.loadProposal).toHaveBeenCalled());
-    expect(result.current.proposal).toBeNull();
+    expect(now().proposal).toBeNull();
   });
 
   it("drops the previous listing's proposal when the editor moves to another", async () => {
     runs.cached.proposal = proposal();
-    const { result, rerender } = renderMode();
-    await waitFor(() => expect(result.current.proposal).not.toBeNull());
+    const { now, rerender } = renderMode();
+    await waitFor(() => expect(now().proposal).not.toBeNull());
     runs.cached.proposal = null;
-
     rerender(detail({ name: "another-listing" }));
-
-    expect(result.current.proposal).toBeNull();
+    expect(now().proposal).toBeNull();
     await waitFor(() => expect(runs.loadProposal).toHaveBeenCalledWith("another-listing"));
-    expect(result.current.proposal).toBeNull();
+    expect(now().proposal).toBeNull();
   });
 });

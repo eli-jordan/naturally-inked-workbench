@@ -1,16 +1,19 @@
 import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
-import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { CustomQuestion } from "../../../api/customListings";
 import type { SampleDraft } from "../../../api/samples";
 import { QuestionTypeIcon, TEXT_LIMIT } from "./QuestionsEditor";
 import { errorMessage } from "../../../errors";
+import { PhoneScreen } from "../../../phone/PhoneScreen";
+import { useIsPhone } from "../../../phone/usePhone";
 import { DROP, FIELD, OVER } from "./ui";
 import { ErrorText } from "../../../components/ui/ErrorText";
 
 /**
  * **Add sample** and **Edit inputs** (interactions, *Samples*): one field per current buyer
  * question, as a buyer would answer it. Save sample stays disabled until every required
- * question has its answer. `photoUrl` is the sample's saved photo, kept unless replaced.
+ * question has its answer. `photoUrl` is the sample's saved photo, kept unless replaced. A phone
+ * opens the form as a full-screen sheet over the panel (interactions, *Phone*).
  */
 export function SampleForm({
   questions,
@@ -18,32 +21,37 @@ export function SampleForm({
   photoUrl,
   onSave,
   onCancel,
-  inSheet = false,
 }: {
   questions: CustomQuestion[];
   initial: SampleDraft;
   photoUrl: string | null;
   onSave: (draft: SampleDraft) => Promise<void>;
   onCancel: () => void;
-  /** In a phone's sheet, which is the dialog itself. */
-  inSheet?: boolean;
 }) {
+  const phone = useIsPhone();
+  const title = initial.id === null ? "Add sample" : "Edit sample";
   const [draft, setDraft] = useState(initial);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const preview = usePreview(draft.photo) ?? photoUrl;
   const answered = (q: CustomQuestion) =>
     q.type === "photo" ? preview !== null : Boolean(draft.answers[q.id]?.trim());
   const missing = questions.filter((q) => q.required && !answered(q)).length;
-  const answer = (id: string, value: string) =>
-    setDraft({ ...draft, answers: { ...draft.answers, [id]: value } });
+
+  const answerField = ({ id }: CustomQuestion) => ({
+    id: `ls-a-${id}`,
+    className: "input",
+    value: draft.answers[id] ?? "",
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+      setDraft({ ...draft, answers: { ...draft.answers, [id]: e.target.value } }),
+  });
 
   const save = async () => {
     setSaving(true);
-    setError(null);
-    const asked = new Set(questions.filter((q) => q.type !== "photo").map((q) => q.id));
+    setError("");
+    const asked = (id: string) => questions.some((q) => q.id === id && q.type !== "photo");
     const answers = Object.fromEntries(
-      Object.entries(draft.answers).filter(([id, value]) => asked.has(id) && value.trim()),
+      Object.entries(draft.answers).filter(([id, value]) => asked(id) && value.trim()),
     );
     try {
       await onSave({ ...draft, answers });
@@ -53,12 +61,8 @@ export function SampleForm({
     }
   };
 
-  return (
-    <div
-      className="flex flex-col gap-3"
-      role={inSheet ? undefined : "dialog"}
-      aria-label={inSheet ? undefined : formTitle(initial)}
-    >
+  const form = (
+    <div className="flex flex-col gap-3" {...(!phone && { role: "dialog", "aria-label": title })}>
       <div className="[&_h3]:[margin:0_0_2px] [&_h3]:text-lg">
         <h3>{questions.length ? "Answer the buyer questions" : "Add sample"}</h3>
         <span className="hint block">
@@ -86,13 +90,29 @@ export function SampleForm({
             {i + 1}. {q.label}
             {!q.required && <span className="hint ml-[4px] inline font-normal">Optional</span>}
           </label>
-          <AnswerField
-            question={q}
-            draft={draft}
-            preview={preview}
-            onAnswer={answer}
-            onPhoto={(photo) => setDraft({ ...draft, photo })}
-          />
+          {q.type === "photo" && (
+            <PhotoField
+              id={`ls-a-${q.id}`}
+              question={q.label}
+              preview={preview}
+              onPick={(photo) => setDraft({ ...draft, photo })}
+            />
+          )}
+          {q.type === "text" && (
+            <input
+              {...answerField(q)}
+              maxLength={q.max_length ?? TEXT_LIMIT}
+              placeholder={q.required ? "" : "Leave blank to test no answer"}
+            />
+          )}
+          {q.type === "choice" && (
+            <select {...answerField(q)}>
+              <option value="">Choose…</option>
+              {q.options.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+          )}
         </div>
       ))}
       <div className="flex items-center gap-3 [&_.btn]:whitespace-nowrap">
@@ -116,53 +136,16 @@ export function SampleForm({
       {error && <ErrorText className="mt-[6px]">{error}</ErrorText>}
     </div>
   );
-}
-
-function AnswerField({
-  question: q,
-  draft,
-  preview,
-  onAnswer,
-  onPhoto,
-}: {
-  question: CustomQuestion;
-  draft: SampleDraft;
-  preview: string | null;
-  onAnswer: (id: string, value: string) => void;
-  onPhoto: (photo: File) => void;
-}) {
-  const id = `ls-a-${q.id}`;
-  if (q.type === "photo")
-    return <PhotoField id={id} question={q.label} preview={preview} onPick={onPhoto} />;
-  if (q.type === "text")
-    return (
-      <input
-        id={id}
-        className="input"
-        maxLength={q.max_length ?? TEXT_LIMIT}
-        value={draft.answers[q.id] ?? ""}
-        placeholder={q.required ? "" : "Leave blank to test no answer"}
-        onChange={(e) => onAnswer(q.id, e.target.value)}
-      />
-    );
+  if (!phone) return form;
   return (
-    <select
-      id={id}
-      className="input"
-      value={draft.answers[q.id] ?? ""}
-      onChange={(e) => onAnswer(q.id, e.target.value)}
-    >
-      <option value="">Choose…</option>
-      {q.options.map((o) => (
-        <option key={o}>{o}</option>
-      ))}
-    </select>
+    <PhoneScreen title={title} onClose={onCancel} className="ls-form-sheet" done={false} scroll>
+      {form}
+    </PhoneScreen>
   );
 }
 
 const PHOTO =
   "flex items-center gap-2 [&_img]:h-[64px] [&_img]:w-[64px] [&_img]:rounded-sm [&_img]:object-cover";
-const FORM_DROP = `${DROP} p-3`;
 
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
@@ -180,7 +163,8 @@ function PhotoField({
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   // A photo dropped on the empty field or on the chosen one, as a click-to-upload would pick.
-  const dropTarget = {
+  const dropTarget = (look: string) => ({
+    className: over ? `${look} ${OVER}` : look,
     onDragOver: (e: DragEvent) => {
       e.preventDefault();
       setOver(true);
@@ -192,7 +176,8 @@ function PhotoField({
       const file = e.dataTransfer.files[0];
       if (file && PHOTO_TYPES.includes(file.type)) onPick(file);
     },
-  };
+  });
+  const browse = () => input.current?.click();
   return (
     <>
       <input
@@ -209,23 +194,14 @@ function PhotoField({
         }}
       />
       {preview ? (
-        <span className={over ? `${PHOTO} ${OVER}` : PHOTO} {...dropTarget}>
+        <span {...dropTarget(PHOTO)}>
           <img src={preview} alt="Sample photo" />
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => input.current?.click()}
-          >
+          <button type="button" className="btn btn-secondary btn-sm" onClick={browse}>
             Replace
           </button>
         </span>
       ) : (
-        <button
-          type="button"
-          className={over ? `${FORM_DROP} ${OVER}` : FORM_DROP}
-          onClick={() => input.current?.click()}
-          {...dropTarget}
-        >
+        <button type="button" onClick={browse} {...dropTarget(`${DROP} p-3`)}>
           <UploadSimpleIcon aria-hidden="true" />
           <strong>Drop a photo here or click to upload</strong>
           <span>JPG or PNG, like a buyer&apos;s phone photo</span>
@@ -245,8 +221,4 @@ function usePreview(file: File | null): string | null {
     [url],
   );
   return url;
-}
-
-function formTitle(draft: SampleDraft): string {
-  return draft.id === null ? "Add sample" : "Edit sample";
 }

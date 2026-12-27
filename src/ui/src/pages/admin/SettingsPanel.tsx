@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
+import type { EditedDocument } from "../../hooks/useDocument";
 import { useWorkspaceSettings } from "./useWorkspaceSettings";
 import { SaveState } from "../../components/ui/SaveState";
 import { MarketWeights } from "./MarketWeights";
@@ -84,26 +85,15 @@ export function SettingsPanel({
         )}
       </div>
       <fieldset disabled={state.locked} className={FIELDS} hidden={section !== "ai"}>
-        <AiSettingsSections
-          key={`ai-${state.loadedVersion}`}
-          providers={settings.providers}
-          limits={{ step: settings.step_limit_minutes, run: settings.run_limit_minutes }}
-          locked={state.locked}
-          fieldErrors={state.fieldErrors}
-          onSave={state.save}
-        />
-        <Batch
-          key={state.loadedVersion}
-          initial={settings.concurrency}
-          onSave={(concurrency) => state.save({ concurrency })}
-        />
+        <AiSettingsSections key={`ai-${state.loadedVersion}`} doc={state} />
+        <Batch doc={state} />
         {state.fieldErrors.concurrency && <p role="alert">{state.fieldErrors.concurrency}</p>}
         <MarketWeights
           key={`market-${state.loadedVersion}`}
           weights={settings.weights}
           defaults={settings.default_weights}
           locked={state.locked}
-          onSave={(weights) => state.save({ weights })}
+          onSave={(weights) => state.set({ weights })}
         />
         {Object.entries(state.fieldErrors)
           .filter(([key]) => key.startsWith("weights"))
@@ -118,7 +108,7 @@ export function SettingsPanel({
           key={`positions-${state.loadedVersion}`}
           limits={settings.template_positions}
           shown={section === "rendering"}
-          onConfirm={state.confirmSave}
+          onConfirm={state.submit}
         />
       </fieldset>
       {section === "notifications" && (
@@ -126,17 +116,21 @@ export function SettingsPanel({
           key={`notifications-${state.loadedVersion}`}
           settings={settings.notifications}
           locked={state.locked}
-          onSave={(notifications) => state.save({ notifications })}
+          onSave={(changes) =>
+            state.set(
+              Object.fromEntries(
+                Object.entries(changes).map(([key, value]) => [`notifications.${key}`, value]),
+              ),
+            )
+          }
         />
       )}
       {section === "custom" && (
         <fieldset disabled={state.locked} className={FIELDS}>
           <CustomDesignsSettings
             key={`custom-${state.loadedVersion}`}
-            settings={settings.custom_designs}
+            doc={state}
             processing={settings.custom_processing}
-            fieldErrors={state.fieldErrors}
-            onSave={(custom_designs) => state.save({ custom_designs })}
           />
         </fieldset>
       )}
@@ -155,7 +149,7 @@ export function SettingsPanel({
             connected={connected}
             onConnectedSeen={() => setConnected(null)}
             replaceRepository={state.replaceRepository}
-            save={state.confirmSave}
+            save={state.submit}
           />
         </fieldset>
       )}
@@ -163,14 +157,8 @@ export function SettingsPanel({
   );
 }
 
-function Batch({ initial, onSave }: { initial: number; onSave: (value: number) => void }) {
-  const [value, setValue] = useState(initial);
-  const completed = useRef(initial);
-  const commit = () => {
-    if (value === completed.current) return;
-    completed.current = value;
-    onSave(value);
-  };
+function Batch({ doc }: { doc: EditedDocument }) {
+  const value = Number(doc.value("concurrency"));
   return (
     <Panel
       id="settings-batch"
@@ -189,11 +177,8 @@ function Batch({ initial, onSave }: { initial: number; onSave: (value: number) =
           value={value}
           aria-label="Listings drafted at once"
           aria-valuetext={`${value} at once`}
-          fill={((value - 1) / 7) * 100}
-          onChange={(event) => setValue(Number(event.target.value))}
-          onPointerUp={commit}
-          onKeyUp={commit}
-          onBlur={commit}
+          onChange={(next) => doc.edit({ concurrency: next })}
+          onCommit={() => doc.commit("concurrency")}
         />
         <div className={SLIDER_TICKS} aria-hidden="true">
           {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (

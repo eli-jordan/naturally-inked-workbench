@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { client, dataOf } from "../../api/client";
 import type { components } from "../../api/schema";
 import { queryClient, showAnswer } from "../../shell/query";
-import { refusedText } from "./occasions";
+import { refusedText, WEEKDAYS } from "./occasions";
 
 export type PinterestSettings = components["schemas"]["PinterestSettingsResponse"];
 export type Schedule = components["schemas"]["ScheduleSettings"];
@@ -68,15 +68,8 @@ export function useSettingsSave() {
   return { failure, save };
 }
 
-export const WEEK: { id: Weekday; short: string }[] = [
-  { id: "mon", short: "Mon" },
-  { id: "tue", short: "Tue" },
-  { id: "wed", short: "Wed" },
-  { id: "thu", short: "Thu" },
-  { id: "fri", short: "Fri" },
-  { id: "sat", short: "Sat" },
-  { id: "sun", short: "Sun" },
-];
+/** Each weekday, by its short name. */
+export const WEEK = WEEKDAYS.map(({ id, name }) => ({ id, short: name.slice(0, 3) }));
 
 /** `count` of `days`, evenly apart from the first, as `core/pinterest/slots.py`'s `_spread`
  * picks them: 3 of 7 is Monday, Wednesday, Friday. */

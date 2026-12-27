@@ -4,16 +4,11 @@ import { useMemo, useState } from "react";
 import { templateThumbnailUrl } from "../api/calibrator";
 import { LabelSearch } from "./LabelSearch";
 import { holdsLabels } from "./labelRules";
-import { HEADING } from "./calibratorUi";
+import { HEADING, KIND_LABELS } from "./calibratorUi";
+import { plural } from "../plural";
 import type { TemplateKind, TemplateSummary } from "../types";
 import { Chip } from "./ui/Chip";
 import { EmptyState, EmptyThumb } from "./ui/EmptyState";
-
-const KIND_LABELS: Record<TemplateKind, string> = {
-  "colour-matrix": "Colour Matrix",
-  multiple: "Multiple",
-  single: "Single",
-};
 
 const THUMB = `h-[30px] w-[26px] flex-none rounded-sm bg-neutral-200 object-cover [.mg-frame_&]:h-[58px] [.mg-frame_&]:w-[48px] [.tsheet_&]:size-[52px] phone-landscape:[.tsheet_&]:size-[44px]`;
 
@@ -34,10 +29,6 @@ function needsCalibration(t: TemplateSummary): boolean {
     : t.status === "needs-calibration";
 }
 
-function countLabel(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? "" : "s"}`;
-}
-
 function describe(t: TemplateSummary): string {
   const kind = t.kind ? KIND_LABELS[t.kind] : null;
   if (t.renderer === "marigold") return kind ?? "Unknown";
@@ -45,7 +36,7 @@ function describe(t: TemplateSummary): string {
     const reason = t.status_reason ?? "not calibrated";
     return kind ? `${kind} · ${reason}` : reason;
   }
-  return `${kind ?? "Unknown"} · ${countLabel(t.colours.length, "colour")}`;
+  return `${kind ?? "Unknown"} · ${plural(t.colours.length, "colour")}`;
 }
 
 function mapsLabel(maps: TemplateSummary["maps"]): string {
@@ -281,7 +272,7 @@ export function TemplateRail({
       {nextToCalibrate && (
         <div className="template-rail__banner flex flex-col items-start gap-2 rounded-md border border-accent bg-[color-mix(in_srgb,var(--color-accent)_9%,transparent)] p-3">
           <p className="m-0 text-sm font-semibold text-accent-700">
-            {`${countLabel(outstanding.length, "template")} need${
+            {`${plural(outstanding.length, "template")} need${
               outstanding.length === 1 ? "s" : ""
             } calibration`}
           </p>

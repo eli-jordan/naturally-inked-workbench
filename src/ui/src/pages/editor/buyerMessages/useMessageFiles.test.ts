@@ -22,9 +22,9 @@ function file(body: string, revision: string): MessageFile {
   };
 }
 
-function opened(onStale = vi.fn()) {
-  const hook = renderHook(() => useMessageFiles("buyer-messages", onStale, "tee"));
-  act(() => hook.result.current.replace([file("Hi", "r1")]));
+async function opened(load = vi.fn(async () => ({ files: [file("Hi", "r1")] }))) {
+  const hook = renderHook(() => useMessageFiles("buyer-messages", load, "tee"));
+  await waitFor(() => expect(hook.result.current.data).not.toBeNull());
   return hook;
 }
 
@@ -35,7 +35,7 @@ describe("useMessageFiles", () => {
     const save = vi
       .spyOn(api, "saveMessageFile")
       .mockImplementation(async (_family, _file, body) => file(body, "r2"));
-    const { result } = opened();
+    const { result } = await opened();
 
     act(() => result.current.edit(REF, "Hello"));
     expect(result.current.textOf(REF)).toBe("Hello");
@@ -55,9 +55,9 @@ describe("useMessageFiles", () => {
     expect(result.current.files[REF]?.revision).toBe("r2");
   });
 
-  it("sends nothing for a text that already reads that", () => {
+  it("sends nothing for a text that already reads that", async () => {
     const save = vi.spyOn(api, "saveMessageFile");
-    const { result } = opened();
+    const { result } = await opened();
     act(() => result.current.commit(REF, "Hi"));
     expect(save).not.toHaveBeenCalled();
   });
@@ -67,7 +67,7 @@ describe("useMessageFiles", () => {
       .spyOn(api, "saveMessageFile")
       .mockRejectedValueOnce(new Error("no order fills {oops}"))
       .mockImplementation(async (_family, _file, body) => file(body, "r2"));
-    const { result } = opened();
+    const { result } = await opened();
 
     act(() => result.current.commit(REF, "Hi {oops}"));
     await waitFor(() =>
@@ -84,12 +84,12 @@ describe("useMessageFiles", () => {
     vi.spyOn(api, "saveMessageFile").mockRejectedValue(
       new ApiError(412, "proof.md changed on disk, nothing overwritten"),
     );
-    const onStale = vi.fn();
-    const { result } = opened(onStale);
+    const load = vi.fn(async () => ({ files: [file("Theirs", "r2")] }));
+    const { result } = await opened(load);
 
     act(() => result.current.commit(REF, "Mine"));
 
-    await waitFor(() => expect(onStale).toHaveBeenCalledOnce());
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     expect(result.current.status).toMatchObject({ kind: "error" });
   });
 
@@ -103,7 +103,7 @@ describe("useMessageFiles", () => {
     const create = vi
       .spyOn(api, "createMessageFile")
       .mockResolvedValue({ ...file("New", "n1"), ref: "common-copy/buyer_messages/proof-2.md" });
-    const { result } = opened();
+    const { result } = await opened();
 
     act(() => result.current.commit(REF, "Edited"));
     let made: Promise<MessageFile | null> = Promise.resolve(null);

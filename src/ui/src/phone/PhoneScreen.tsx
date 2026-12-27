@@ -10,7 +10,8 @@ import { usePhoneModal } from "./usePhoneModal";
  * `done={false}` drops Done for a form that closes with its own Save and Cancel. `back` goes
  * before the title and `actions` after it. A `routed` screen has an address of its own, so Back
  * leaves it through the router rather than a history entry of the screen's. `barClassName` and
- * `titleClassName` restyle the bar and its title (`PinnedScreen`).
+ * `titleClassName` restyle the bar and its title (`PinnedScreen`). `scroll` pads the body and
+ * scrolls it as one, for content that brings no layout of its own.
  */
 export function PhoneScreen({
   title,
@@ -22,6 +23,7 @@ export function PhoneScreen({
   back,
   actions,
   routed = false,
+  scroll = false,
   children,
 }: {
   title: string;
@@ -33,6 +35,7 @@ export function PhoneScreen({
   back?: ReactNode;
   actions?: ReactNode;
   routed?: boolean;
+  scroll?: boolean;
   children: ReactNode;
 }) {
   const screen = useRef<HTMLDivElement>(null);
@@ -44,7 +47,9 @@ export function PhoneScreen({
   return createPortal(
     <div
       ref={screen}
-      className={["phone-screen", className].filter(Boolean).join(" ")}
+      className={["phone-screen", scroll && "phone-screen--scroll", className]
+        .filter(Boolean)
+        .join(" ")}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

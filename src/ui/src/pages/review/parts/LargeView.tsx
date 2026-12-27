@@ -1,7 +1,7 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/csr/ArrowRight";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { type CSSProperties, useRef, useState } from "react";
+import { type CSSProperties, useState } from "react";
 import type { ReviewImage, ReviewListing } from "../../../api/batches";
 import { arranged, describe, type LargeProps } from "../images";
 import { canFlag, hasChanged } from "../reviewRules";
@@ -61,8 +61,7 @@ export function LargeView({
   onFlag,
   onClose,
 }: LargeProps) {
-  const panel = useRef<HTMLDivElement>(null);
-  useCover(panel, onClose);
+  const panel = useCover(onClose);
   const images = arranged(listing);
   const { shown } = images;
   const at = shown.findIndex(({ id }) => id === image.id);

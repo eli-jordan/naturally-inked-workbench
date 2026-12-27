@@ -6,6 +6,7 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Alert } from "../../components/ui/Alert";
 import { LoadingLine } from "../../components/ui/EmptyState";
 import { ErrorText } from "../../components/ui/ErrorText";
+import { SplitBar } from "../../components/ui/SplitBar";
 import { Switch } from "../../components/ui/Switch";
 import { loadFailure, useData } from "../../shell/query";
 import { TypeChip } from "./pieces";
@@ -18,7 +19,6 @@ import {
   useSettingsSave,
   WEEK,
 } from "./pinSettings";
-import { SplitBar } from "./SplitBar";
 import { MONTHS } from "./occasions";
 
 type Save = ReturnType<typeof useSettingsSave>["save"];
@@ -247,18 +247,58 @@ function WhatToPin({ settings, save }: { settings: PinterestSettings; save: Save
         />
       </div>
       <SplitBar
-        name="What to pin"
         labels={REASONS.map((r) => r.label)}
         colors={REASONS.map((r) => r.color)}
         shares={REASONS.map((r) => shares[r.key])}
         locked={auto}
+        lockedDividers={false}
+        caption={(share, label) => <SegLabel label={label} share={share} />}
+        classes={{ bar: auto ? "mb-2 opacity-90" : "mb-2", segment: "last:rounded-r-sm" }}
         onChange={([seasonal = 0, fresh = 0, best = 0]) => {
           const next = { seasonal, new: fresh, best };
           void save("balance", () => ({ shares: next }));
         }}
-      />
+      >
+        {(shown) => <Legend shares={shown} />}
+      </SplitBar>
       <p className="pp-note">{balanceNote(auto, automatic)}</p>
     </div>
+  );
+}
+
+/** A segment's words: its label and share when it is wide enough, the share alone when
+ * narrower. A phone is too narrow for labels at all, so it shows the shares and the legend
+ * under the bar names them. */
+function SegLabel({ label, share }: { label: string; share: number }) {
+  if (share < 6) return null;
+  if (share < 12) return <>{`${share}%`}</>;
+  return (
+    <>
+      {/* A flex segment trims a plain trailing space. */}
+      <span className="phone:hidden">{`${label}\u00a0`}</span>
+      {`${share}%`}
+    </>
+  );
+}
+
+/** A phone's bar is too narrow for labels, so this names its shares. */
+function Legend({ shares }: { shares: number[] }) {
+  return (
+    <ul
+      className="m-0 hidden list-none flex-wrap gap-x-4 gap-y-1 p-0 text-sm font-semibold phone:flex"
+      aria-label="What to pin shares"
+    >
+      {REASONS.map(({ key, label, color }, i) => (
+        <li key={key} className="flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-full"
+            style={{ background: color }}
+            aria-hidden="true"
+          />
+          {`${label} ${shares[i]}%`}
+        </li>
+      ))}
+    </ul>
   );
 }
 

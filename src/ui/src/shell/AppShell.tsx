@@ -1,10 +1,4 @@
-import { GearIcon } from "@phosphor-icons/react/dist/csr/Gear";
-import { PackageIcon } from "@phosphor-icons/react/dist/csr/Package";
-import { PinterestLogoIcon } from "@phosphor-icons/react/dist/csr/PinterestLogo";
-import { ReceiptIcon } from "@phosphor-icons/react/dist/csr/Receipt";
-import { ShapesIcon } from "@phosphor-icons/react/dist/csr/Shapes";
-import { StackIcon } from "@phosphor-icons/react/dist/csr/Stack";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches } from "react-router-dom";
 import { workspaceQuery } from "../api/queries";
 import { JumpButton } from "../jump/JumpButton";
@@ -19,7 +13,9 @@ import { useOpenFromPush } from "../push/useOpenFromPush";
 import { useBackupStatus } from "./backupStatus";
 import { pageTitle } from "./pageTitle";
 import { refreshNow, useData, useRefreshable } from "./query";
-import { MoreTab, MockupsIcon } from "./MoreTab";
+import { WarningDot } from "./icons";
+import { MoreTab } from "./MoreTab";
+import { MORE, PAGES } from "./pages";
 import { ShellSidebar } from "./ShellSidebar";
 import { SimulatorBanner } from "./SimulatorBanner";
 import { Alert } from "../components/ui/Alert";
@@ -29,9 +25,20 @@ function navClass({ isActive }: { isActive: boolean }): string {
   return isActive ? "nav-item nav-item--active" : "nav-item";
 }
 
-/** A page a phone keeps behind the tab bar's More. */
-function rareClass(state: { isActive: boolean }): string {
-  return `${navClass(state)} phone:hidden`;
+/** A page's link, with `badge` after its name; a phone hides one that sits under More. */
+function PageLink({ to, badge }: { to: keyof typeof PAGES; badge?: ReactNode }) {
+  const rare = MORE.some((page) => page.to === to);
+  return (
+    <NavLink
+      to={to}
+      end={to === "/"}
+      className={(state) => (rare ? `${navClass(state)} phone:hidden` : navClass(state))}
+    >
+      {PAGES[to].icon}
+      {PAGES[to].label}
+      {badge}
+    </NavLink>
+  );
 }
 
 /** Pages whose second segment is a tab of the first, not a page below it. */
@@ -71,86 +78,28 @@ export function AppShell() {
     <div className={shellClass(pathname, isPhone)}>
       <ShellSidebar
         shopName={shopName}
-        footer={
-          <NavLink to="/admin" className={rareClass}>
-            <GearIcon size={18} />
-            Admin
-            {warning && (
-              <span
-                className="bk-nav-dot ml-auto h-[8px] w-[8px] rounded-[50%] bg-warning [box-shadow:0_0_0_2px_var(--color-surface)]"
-                role="img"
-                aria-label="Backups need attention"
-              />
-            )}
-          </NavLink>
-        }
+        footer={<PageLink to="/admin" badge={warning && <WarningDot className="ml-auto" />} />}
       >
         {!isPhone && !WHOLE.test(pathname) && <JumpButton />}
         <nav className="sidebar__nav">
-          <NavLink to="/" end className={navClass}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
-              <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
-              <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
-              <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
-            </svg>
-            Dashboard
-          </NavLink>
-          <NavLink to="/listings" className={navClass}>
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="4.5" cy="6" r="1.1" fill="currentColor" stroke="none" />
-              <line x1="8.5" y1="6" x2="20" y2="6" />
-              <circle cx="4.5" cy="12" r="1.1" fill="currentColor" stroke="none" />
-              <line x1="8.5" y1="12" x2="20" y2="12" />
-              <circle cx="4.5" cy="18" r="1.1" fill="currentColor" stroke="none" />
-              <line x1="8.5" y1="18" x2="20" y2="18" />
-            </svg>
-            Listings
-          </NavLink>
-          <NavLink to="/orders" className={navClass}>
-            <ReceiptIcon />
-            Orders
-            {needsYou > 0 && !isPhone && (
-              <span className={`ml-auto ${NAV_COUNT}`} aria-label={`${needsYou} orders need you`}>
-                {needsYou}
-              </span>
-            )}
-          </NavLink>
-          {/* On a phone Pinterest sits under More (interactions, *Where it sits*). */}
-          <NavLink to="/pinterest" className={rareClass}>
-            <PinterestLogoIcon />
-            Pinterest
-          </NavLink>
-          <NavLink to="/batches" className={navClass}>
-            <PackageIcon />
-            Batches
-          </NavLink>
-          <NavLink to="/listing-templates" className={rareClass}>
-            <StackIcon />
-            Listing Templates
-          </NavLink>
-          <NavLink to="/templates" className={rareClass}>
-            <MockupsIcon />
-            Mockup Templates
-          </NavLink>
-          <NavLink to="/graphic-components" className={rareClass}>
-            <ShapesIcon />
-            Graphic components
-          </NavLink>
+          <PageLink to="/" />
+          <PageLink to="/listings" />
+          <PageLink
+            to="/orders"
+            badge={
+              needsYou > 0 &&
+              !isPhone && (
+                <span className={`ml-auto ${NAV_COUNT}`} aria-label={`${needsYou} orders need you`}>
+                  {needsYou}
+                </span>
+              )
+            }
+          />
+          <PageLink to="/pinterest" />
+          <PageLink to="/batches" />
+          <PageLink to="/listing-templates" />
+          <PageLink to="/templates" />
+          <PageLink to="/graphic-components" />
           {isPhone && <MoreTab warning={Boolean(warning)} />}
         </nav>
       </ShellSidebar>

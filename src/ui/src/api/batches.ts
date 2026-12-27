@@ -16,7 +16,6 @@ export type StagingRow = components["schemas"]["RowReview"];
 export type StagingPatch = components["schemas"]["StagingPatch"];
 export type BatchDetail = components["schemas"]["BatchDetail"];
 export type BatchRow = components["schemas"]["BatchRowDetail"];
-export type AiReadinessBlock = components["schemas"]["AiReadinessBlock"];
 export type BatchIndexEntry = components["schemas"]["BatchIndexEntry"];
 export type BatchStatus = BatchIndexEntry["status"];
 export type ListingBatch = components["schemas"]["ListingBatch"];

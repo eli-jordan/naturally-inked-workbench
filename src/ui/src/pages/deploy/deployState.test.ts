@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { stage as stagePlan } from "../../test/plans";
-import { listingDelta, phaseDelta, plannedDelta, viewOf } from "../../test/runViews";
+import { phaseDelta, plannedDelta, viewOf } from "../../test/runViews";
 import type { PlanDTO, StagePlanDTO } from "../../types";
-import { initialRunView, listingRunState, mergeDelta } from "./deployState";
+import { initialRunView, mergeDelta } from "./deployState";
 
 /**
  * The server folds a run's events into its view (`run_view.py`, tested there); this side
- * merges the streamed deltas and reads each listing's view as the review page's state.
+ * merges the streamed deltas.
  */
 
 const LISTING = "mushroom-club-tee";
@@ -50,57 +50,5 @@ describe("mergeDelta", () => {
 
     expect(merged.listings.other).toMatchObject({ plan: null, stale: false, stage_runtime: {} });
     expect(merged.listings.other?.failure_message).toBe("invalid");
-  });
-});
-
-describe("listingRunState", () => {
-  it("reads a listing's view as the page's state, with times in epoch milliseconds", () => {
-    const view = viewOf([
-      phaseDelta("applying"),
-      plannedDelta(plan([RENDER_RUN]), "fp-1"),
-      listingDelta(LISTING, {
-        previews_rendered: ["lifestyle-02|moss"],
-        stage_runtime: {
-          render: {
-            kind: "applied",
-            started_at: "2026-09-17T10:00:00Z",
-            finished_at: "2026-09-17T10:00:12.500Z",
-          },
-          publish: { kind: "applying", log: "uploading", started_at: "not a time" },
-          etsy_listing: {
-            kind: "failed",
-            message: "Etsy said no",
-            started_at: "2026-09-17T10:00:13Z",
-            finished_at: "2026-09-17T10:00:14Z",
-          },
-        },
-      }),
-    ]);
-
-    const state = listingRunState(view.listings[LISTING]);
-
-    expect(state.plan).toEqual(plan([RENDER_RUN]));
-    expect(state.fingerprint).toBe("fp-1");
-    expect(state.stageRuntime).toEqual({
-      render: {
-        kind: "applied",
-        startedAt: Date.parse("2026-09-17T10:00:00Z"),
-        finishedAt: Date.parse("2026-09-17T10:00:12.500Z"),
-      },
-      publish: { kind: "applying", log: "uploading", startedAt: 0 },
-      etsy_listing: {
-        kind: "failed",
-        message: "Etsy said no",
-        startedAt: Date.parse("2026-09-17T10:00:13Z"),
-        finishedAt: Date.parse("2026-09-17T10:00:14Z"),
-      },
-    });
-  });
-
-  it("knows nothing of a listing its run has not mentioned yet", () => {
-    const state = listingRunState();
-
-    expect(state.plan).toBeNull();
-    expect(state.stageRuntime).toEqual({});
   });
 });

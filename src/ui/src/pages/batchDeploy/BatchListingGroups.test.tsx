@@ -31,16 +31,16 @@ describe("BatchListingGroups", () => {
     const onOpenListing = vi.fn();
     render(
       <BatchListingGroups
-        listings={[
-          batchListing("new-shirt", add, { group: "add" }),
-          batchListing("changed-shirt", change, { status: "Running" }),
-          batchListing("removed-shirt", remove, { group: "remove", status: "Stale" }),
-          batchListing("invalid-shirt", null, {
-            planFailure: "missing title",
+        listings={{
+          "new-shirt": batchListing(add, { group: "add" }),
+          "changed-shirt": batchListing(change, { status: "Running" }),
+          "removed-shirt": batchListing(remove, { group: "remove", status: "Stale" }),
+          "invalid-shirt": batchListing(null, {
+            plan_failure: "missing title",
             group: "attention",
             status: "missing title",
           }),
-        ]}
+        }}
         onOpenListing={onOpenListing}
       />,
     );

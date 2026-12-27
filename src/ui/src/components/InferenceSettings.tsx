@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Runtime } from "../api/preparation";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowCounterClockwise";
 import "./marigold.css";
@@ -23,15 +24,18 @@ export function InferenceSettings({
   value,
   onSave,
   templateName,
-  limits = { num_inference_steps: 10, ensemble_size: 3 },
-  capabilityKnown = false,
+  runtime = null,
 }: {
   value: typeof defaults;
   onSave: (value: typeof defaults) => void;
   templateName: string;
-  limits?: typeof defaults;
-  capabilityKnown?: boolean;
+  /** Null until the server has said what it can run: the defaults are the limits till then. */
+  runtime?: Runtime | null;
 }) {
+  const limits = {
+    num_inference_steps: runtime?.max_num_inference_steps ?? defaults.num_inference_steps,
+    ensemble_size: runtime?.max_ensemble_size ?? defaults.ensemble_size,
+  };
   const [open, setOpen] = useState(false);
 
   const [draft, setDraft] = useState(defaults);
@@ -97,7 +101,7 @@ export function InferenceSettings({
               <div>
                 <p className="mx-0 mt-[12px] mb-[18px] text-xs leading-[1.55] text-neutral-700">
                   Changes take effect the next time you prepare this template.
-                  {!capabilityKnown &&
+                  {!runtime &&
                     " Checking runtime capability; supported defaults are the current limits."}
                 </p>
                 <div className="flex flex-col gap-[24px]">

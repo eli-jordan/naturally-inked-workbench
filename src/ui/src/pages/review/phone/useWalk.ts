@@ -106,6 +106,7 @@ export function useWalk({
       (place) => board.of(place) === "failed" && visit.current.passed.has(place),
     );
 
+  const isHere = (image: ReviewImage) => placesOf(image).some(isShown);
   const isLeft = (image: ReviewImage) => !seen.has(listing, image) && !isFailed(image);
   const note = (image: ReviewImage, place: string) => {
     visit.current.passed.add(place);
@@ -115,9 +116,8 @@ export function useWalk({
    * says once more where it is, and only that counts. */
   const ask = (image: ReviewImage) => {
     for (const place of placesOf(image).filter(isShown)) {
-      const isNoted = visit.current.passed.has(place) && !board.has(place);
       const element = page.current?.querySelector(`[${PLACE}="${CSS.escape(place)}"]`);
-      if (isNoted || !element) continue;
+      if (!element || (visit.current.passed.has(place) && !board.has(place))) continue;
       watch.current?.unobserve(element);
       watch.current?.observe(element);
     }
@@ -133,9 +133,7 @@ export function useWalk({
     if (wordsEnd(root) <= root.scrollTop + MOVED) visit.current.isRead = true;
     // What is typed here is read while it is typed.
     if (visit.current.isRead) seen.addWords(listing);
-    const unseen = wanted
-      .filter(isLeft)
-      .map((image) => ({ isHere: placesOf(image).some(isShown) }));
+    const unseen = wanted.filter(isLeft).map((image) => ({ isHere: isHere(image) }));
     const next = stepOf(caseOf(listing, board.state()), unseen, {
       isRead: seen.hasWords(listing),
       hasLooked: wanted.some((image) => image !== first && seen.has(listing, image)),
@@ -174,25 +172,25 @@ export function useWalk({
     return () => watching.disconnect();
   }, [row, places, page]);
 
-  useEffect(() => board.subscribe(() => look()), [board]);
   useEffect(() => {
-    const root = page.current;
-    if (!root) return;
-    const onScroll = () => look();
-    root.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    const again = () => look();
+    const watched = new AbortController();
+    const { signal } = watched;
+    page.current?.addEventListener("scroll", again, { passive: true, signal });
+    window.addEventListener("resize", again, { signal });
+    const leaveBoard = board.subscribe(again);
     return () => {
-      root.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      watched.abort();
+      leaveBoard();
     };
-  }, [page]);
+  }, [page, board]);
 
   const down = () => {
     const root = page.current;
     if (!root) return;
     const unseen = wanted.filter(isLeft).flatMap((image): Unseen[] => {
       const tile = tileIn(root, image.id);
-      return tile ? [{ isHere: placesOf(image).some(isShown), top: topIn(root, tile) }] : [];
+      return tile ? [{ isHere: isHere(image), top: topIn(root, tile) }] : [];
     });
     const wall = root.querySelector(`[${WALL}]`);
     const top =

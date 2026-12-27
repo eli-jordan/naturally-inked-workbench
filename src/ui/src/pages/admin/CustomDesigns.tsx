@@ -2,11 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { client, dataOf } from "../../api/client";
 import type { T3ProjectStatus } from "../../types";
 import type { WorkspaceSettings } from "../../api/workspaceSettings";
+import type { EditedDocument } from "../../hooks/useDocument";
 import { useData } from "../../shell/query";
 import { AgentTab, type T3State } from "./CustomDesignsAgent";
 import { OrdersTab } from "./CustomDesignsOrders";
 import { type Tone, ToneIcon } from "./customDesignsParts";
-import { kittlUnderReserve, type ProviderChoice, providerChoiceOf } from "./customDesignsPolicy";
+import { kittlUnderReserve, providerChoiceOf } from "./customDesignsPolicy";
 import { errorMessage } from "../../errors";
 import { ErrorText } from "../../components/ui/ErrorText";
 import { Tabs } from "../../components/ui/Tabs";
@@ -16,8 +17,6 @@ import { Tabs } from "../../components/ui/Tabs";
 // limits. Each field saves on leaving it, only what changed. Buyer messages live on each
 // custom listing.
 
-type CustomDesigns = WorkspaceSettings["custom_designs"];
-type Changes = Record<string, unknown>;
 type Tab = "orders" | "agent";
 
 /** The providers' balances, or `null` when they can't be read. */
@@ -45,25 +44,22 @@ function useT3Project() {
 }
 
 export function CustomDesignsSettings({
-  settings,
+  doc,
   processing,
-  fieldErrors,
-  onSave,
 }: {
-  settings: CustomDesigns;
+  doc: EditedDocument;
   processing: WorkspaceSettings["custom_processing"];
-  fieldErrors: Record<string, string>;
-  onSave: (changes: Changes) => void;
 }) {
   const [tab, setTab] = useState<Tab>("orders");
   const t3 = useT3Project();
   const balances = useData({ queryKey: ["provider-balances"], queryFn: loadBalances }).data ?? null;
-  const [choice, setChoice] = useState<ProviderChoice>(() => providerChoiceOf(settings));
   const [now] = useState(() => Date.now());
 
-  const agentTone = agentToneOf(t3.state, kittlUnderReserve(choice, balances, now));
+  const agentTone = agentToneOf(t3.state, kittlUnderReserve(providerChoiceOf(doc), balances, now));
 
-  const errors = Object.entries(fieldErrors).filter(([key]) => key.startsWith("custom_designs"));
+  const errors = Object.entries(doc.fieldErrors).filter(([key]) =>
+    key.startsWith("custom_designs"),
+  );
   return (
     <section className="max-w-[1240px] min-w-0" aria-labelledby="settings-custom-designs">
       <div className="mb-4">
@@ -106,7 +102,7 @@ export function CustomDesignsSettings({
         aria-labelledby="cds-tab-orders"
         hidden={tab !== "orders"}
       >
-        <OrdersTab settings={settings} processing={processing} onSave={onSave} />
+        <OrdersTab doc={doc} processing={processing} />
       </div>
       <div
         role="tabpanel"
@@ -114,16 +110,7 @@ export function CustomDesignsSettings({
         aria-labelledby="cds-tab-agent"
         hidden={tab !== "agent"}
       >
-        <AgentTab
-          settings={settings}
-          t3={t3.state}
-          onSetUp={t3.setUp}
-          balances={balances}
-          now={now}
-          choice={choice}
-          onChoice={setChoice}
-          onSave={onSave}
-        />
+        <AgentTab doc={doc} t3={t3.state} onSetUp={t3.setUp} balances={balances} now={now} />
       </div>
       {errors.map(([key, message]) => (
         <ErrorText key={key}>{message}</ErrorText>

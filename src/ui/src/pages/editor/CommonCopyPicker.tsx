@@ -48,7 +48,6 @@ export function CommonCopyPicker({
   showSummaries = false,
   detailedTrigger = false,
   create,
-  startOpen = false,
 }: {
   id?: string;
   value: string | null;
@@ -63,9 +62,8 @@ export function CommonCopyPicker({
   detailedTrigger?: boolean;
   /** A last action under the list, such as making a new file from the current text. */
   create?: { label: string; onCreate: () => void };
-  startOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(startOpen);
+  const [open, setOpen] = useState(false);
   const phone = useIsPhone();
   const [query, setQuery] = useState("");
   const root = useRef<HTMLDivElement>(null);

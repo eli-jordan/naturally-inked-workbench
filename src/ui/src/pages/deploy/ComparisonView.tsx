@@ -4,16 +4,14 @@ import { galleryPicture, pictureFor } from "../../media";
 import type { RenderSnapshot } from "../../types";
 import {
   formatPriceRange,
-  type AfterImageTile,
-  type AfterVideoTile,
-  type BeforeImageTile,
-  type BeforeVideoTile,
-  type ColoursBlock,
   type Comparison as ComparisonData,
   type DriftedField,
-  type PriceBlock,
+  type FieldBlock,
+  type ImageBadge,
+  type ImagesBlock,
   type StringListBlock,
   type TextBlock,
+  type VideosBlock,
 } from "./comparison";
 import { DriftTextRow, DriftValueRow } from "./DriftRows";
 import { BLOCK_LABEL, DIFF } from "./ui";
@@ -22,7 +20,6 @@ import { Spinner } from "../../components/ui/Spinner";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyThumb } from "../../components/ui/EmptyState";
 
-const THUMB_WRAP = "m-0";
 /** A square tile its picture or clip fills; a mark (`--new`, `--gone`) outlines it. */
 const THUMB =
   "dv-thumb relative flex max-w-full items-center justify-center overflow-hidden rounded-sm bg-neutral-200 [aspect-ratio:1] [&_img]:block [&_img]:h-full [&_img]:w-full [&_img]:object-cover [&_video]:block [&_video]:h-full [&_video]:w-full [&_video]:object-cover";
@@ -60,107 +57,57 @@ function layersOf(renderSnapshot: RenderSnapshot | null, ref: string) {
   return renderSnapshot?.layers.find((l) => l.entry === ref) ?? null;
 }
 
+type Side = "before" | "after";
+
 interface TileImage {
   src: string | null;
   pending: boolean;
 }
 
-/** A file, which has no scene, or a canvas image, which has layers and no scene. */
-function unsceneTileImage(
-  ref: string,
-  listing: ListingMediaContext,
-  renderSnapshot: RenderSnapshot | null,
-  previewsWaiting: ReadonlySet<string>,
-): TileImage {
-  const canvas = layersOf(renderSnapshot, ref);
-  if (canvas !== null) return canvasTileImage(ref, listing, canvas, previewsWaiting);
-  // An entry id has no slash or dot; a file ref always has one.
-  const file = ref.includes("/") || ref.includes(".");
-  const src = file ? pictureFor(ref, null, "tile", listing.name || null) : null;
-  return { src, pending: false };
-}
-
-/** A canvas image has layers and no scene: they are drawn over the blank canvas. */
-function canvasTileImage(
-  ref: string,
-  listing: ListingMediaContext,
-  layers: RenderSnapshot["layers"][number],
-  previewsWaiting: ReadonlySet<string>,
-): TileImage {
-  if (previewsWaiting.has(`${ref}+layers`)) return { src: null, pending: true };
-  if (layers.state !== "cached")
-    return { src: layerPreviewUrl(listing.name, ref, layers.layers_hash), pending: false };
-  const reviewed = {
-    name: listing.name,
-    picture_versions: { [ref]: { scene: "", layered: layers.layers_hash } },
-  };
-  const picture = { id: ref, canvas: "square" as const };
-  return { src: galleryPicture(reviewed, picture, { size: "tile" }), pending: false };
-}
-
-function afterTileImage(
-  ref: string,
-  listing: ListingMediaContext,
-  renderSnapshot: RenderSnapshot | null,
-  previewsWaiting: ReadonlySet<string>,
-  imageUrlForRef: ((ref: string) => string | null) | undefined,
-): TileImage {
-  if (imageUrlForRef !== undefined) return { src: imageUrlForRef(ref), pending: false };
-  const scene = sceneOf(renderSnapshot, ref);
-  if (scene === null) return unsceneTileImage(ref, listing, renderSnapshot, previewsWaiting);
-  const layers = layersOf(renderSnapshot, ref);
-  // previews_waiting's keys (run_overview.previews_waiting): the entry, or its layer render.
-  if (previewsWaiting.has(layers === null ? ref : `${ref}+layers`)) {
-    return { src: null, pending: true };
-  }
-  if (layers !== null && layers.state !== "cached") {
-    return { src: layerPreviewUrl(listing.name, ref, layers.layers_hash), pending: false };
-  }
-  if (layers === null && scene.state !== "cached") {
-    return {
-      src: previewUrl(listing.name, scene.template, scene.colour, scene.scene_hash),
-      pending: false,
-    };
-  }
-  const versions = { scene: scene.scene_hash, layered: layers?.layers_hash ?? null };
-  const picture = { id: ref, template: scene.template, colour: scene.colour };
-  const reviewed = { name: listing.name, picture_versions: { [ref]: versions } };
-  return { src: galleryPicture(reviewed, picture, { size: "tile" }), pending: false };
-}
-
-function AfterTile({
-  tile,
-  listing,
-  renderSnapshot,
-  previewsWaiting,
-  imageUrlForRef,
-}: {
-  tile: AfterImageTile;
+interface MediaContext {
   listing: ListingMediaContext;
   renderSnapshot: RenderSnapshot | null;
   previewsWaiting: ReadonlySet<string>;
   imageUrlForRef: ((ref: string) => string | null) | undefined;
-}) {
-  const { src, pending } = afterTileImage(
-    tile.ref,
-    listing,
-    renderSnapshot,
-    previewsWaiting,
-    imageUrlForRef,
-  );
+}
 
-  return (
-    <figure className={THUMB_WRAP}>
-      <div
-        className={thumb(tile.badge === "new" && NEW, tile.reRendered && REPLACED)}
-        title={tile.reRendered ? "Changed" : undefined}
-      >
-        {pending ? <Spinner /> : <img alt={tile.ref} src={src ?? undefined} />}
-        {tile.badge === "new" && <span className={BADGES.new}>New</span>}
-        {tile.badge === "moved" && <span className={BADGES.moved}>was {tile.movedFrom}</span>}
-      </div>
-    </figure>
-  );
+/** What `ref` looks like after apply: a file, a scene, or layers drawn over a scene or over
+ * the blank canvas. */
+function afterTileImage(ref: string, media: MediaContext): TileImage {
+  if (media.imageUrlForRef !== undefined) return { src: media.imageUrlForRef(ref), pending: false };
+  const scene = sceneOf(media.renderSnapshot, ref);
+  const layers = layersOf(media.renderSnapshot, ref);
+  if (scene === null && layers === null) return fileTileImage(ref, media.listing);
+  // previews_waiting's keys (run_overview.previews_waiting): the entry, or its layer render.
+  if (media.previewsWaiting.has(layers === null ? ref : `${ref}+layers`)) {
+    return { src: null, pending: true };
+  }
+  return { src: drawnImage(ref, media.listing.name, scene, layers), pending: false };
+}
+
+function fileTileImage(ref: string, listing: ListingMediaContext): TileImage {
+  // An entry id has no slash or dot; a file ref always has one.
+  const file = ref.includes("/") || ref.includes(".");
+  return { src: file ? pictureFor(ref, null, "tile", listing.name || null) : null, pending: false };
+}
+
+function drawnImage(
+  ref: string,
+  name: string,
+  scene: RenderSnapshot["scenes"][number] | null,
+  layers: RenderSnapshot["layers"][number] | null,
+): string | null {
+  if (layers !== null && layers.state !== "cached") {
+    return layerPreviewUrl(name, ref, layers.layers_hash);
+  }
+  if (layers === null && scene !== null && scene.state !== "cached") {
+    return previewUrl(name, scene.template, scene.colour, scene.scene_hash);
+  }
+  const versions = { scene: scene?.scene_hash ?? "", layered: layers?.layers_hash ?? null };
+  const picture = scene
+    ? { id: ref, template: scene.template, colour: scene.colour }
+    : { id: ref, canvas: "square" as const };
+  return galleryPicture({ name, picture_versions: { [ref]: versions } }, picture, { size: "tile" });
 }
 
 function layerPreviewUrl(listing: string, entry: string, layersHash: string): string {
@@ -179,57 +126,87 @@ function previewUrl(
   return `${path}?hash=${encodeURIComponent(sceneHash)}&scale=tile`;
 }
 
-function BeforeTile({ tile }: { tile: BeforeImageTile }) {
+function Tile({
+  tile: { badge, reRendered = false, movedFrom },
+  caption,
+  children,
+}: {
+  tile: { badge: ImageBadge; reRendered?: boolean; movedFrom?: number };
+  caption?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
-    <figure className={THUMB_WRAP}>
+    <figure className="m-0">
       <div
-        className={thumb(tile.badge === "removed" && GONE, tile.reRendered && REPLACED)}
-        title={tile.reRendered ? "Changed" : undefined}
+        className={thumb(
+          badge === "new" && NEW,
+          badge === "removed" && GONE,
+          reRendered && REPLACED,
+        )}
+        title={reRendered ? "Changed" : undefined}
       >
-        {tile.url !== null ? (
-          <img alt={tile.ref ?? "listing image"} src={tile.url} />
-        ) : (
-          <EmptyThumb className="size-full" />
-        )}
-        {tile.badge === "removed" && <span className={BADGES.gone}>Removed</span>}
+        {children}
+        {badge === "new" && <span className={BADGES.new}>New</span>}
+        {badge === "moved" && <span className={BADGES.moved}>was {movedFrom}</span>}
+        {badge === "removed" && <span className={BADGES.gone}>Removed</span>}
       </div>
+      {caption !== undefined && <figcaption className={CAPTION}>{caption}</figcaption>}
     </figure>
   );
 }
 
-function AfterVideo({ tile, listing }: { tile: AfterVideoTile; listing: string }) {
-  const isNew = tile.badge === "new";
-  return (
-    <figure className={THUMB_WRAP}>
-      <div className={thumb(isNew && NEW)}>
-        <MutedClip src={pictureFor(tile.ref, null, "full", listing || null)} label={tile.ref} />
-        {isNew && <span className={BADGES.new}>New</span>}
-      </div>
-      <figcaption className={CAPTION}>
-        {tile.slot === "featured" ? "Featured · 2nd" : `After ${tile.afterImages ?? 0} images`}
-      </figcaption>
-    </figure>
-  );
+function AfterImage({ entry, media }: { entry: string; media: MediaContext }) {
+  const { src, pending } = afterTileImage(entry, media);
+  return pending ? <Spinner /> : <img alt={entry} src={src ?? undefined} />;
 }
 
-function BeforeVideo({ tile }: { tile: BeforeVideoTile }) {
-  const gone = tile.badge === "removed";
-  return (
-    <figure className={THUMB_WRAP}>
-      <div className={thumb(gone && GONE)}>
-        {tile.url !== null ? (
-          <img alt={tile.ref ?? "listing video"} src={tile.url} />
-        ) : (
-          <EmptyThumb className="size-full" />
-        )}
-        {gone && <span className={BADGES.gone}>Removed</span>}
-      </div>
-      <figcaption className={CAPTION}>
-        {tile.ref === null ? "Not uploaded by this tool" : tile.ref.split("/").pop()}
-        {tile.inactive && " · Not playing on Etsy"}
-      </figcaption>
-    </figure>
-  );
+function EtsyImage({ url, alt }: { url: string | null; alt: string }) {
+  return url !== null ? <img alt={alt} src={url} /> : <EmptyThumb className="size-full" />;
+}
+
+function imageTiles({ before, after }: ImagesBlock, side: Side, media: MediaContext) {
+  if (side === "before") {
+    return before.map((tile) => (
+      <Tile key={tile.rank} tile={tile}>
+        <EtsyImage url={tile.url} alt={tile.ref ?? "listing image"} />
+      </Tile>
+    ));
+  }
+  return after.map((tile) => (
+    <Tile key={tile.rank} tile={tile}>
+      <AfterImage entry={tile.ref} media={media} />
+    </Tile>
+  ));
+}
+
+function videoTiles({ before, after }: VideosBlock, side: Side, listing: string) {
+  if (side === "before") {
+    return before.map((tile) => (
+      <Tile
+        key={tile.videoId}
+        tile={tile}
+        caption={
+          <>
+            {tile.ref === null ? "Not uploaded by this tool" : tile.ref.split("/").pop()}
+            {tile.inactive && " · Not playing on Etsy"}
+          </>
+        }
+      >
+        <EtsyImage url={tile.url} alt={tile.ref ?? "listing video"} />
+      </Tile>
+    ));
+  }
+  return after.map((tile) => (
+    <Tile
+      key={tile.ref}
+      tile={tile}
+      caption={
+        tile.slot === "featured" ? "Featured · 2nd" : `After ${tile.afterImages ?? 0} images`
+      }
+    >
+      <MutedClip src={pictureFor(tile.ref, null, "full", listing || null)} label={tile.ref} />
+    </Tile>
+  ));
 }
 
 /** A field this plan changes: red under what goes, green with an edge on what comes. */
@@ -247,7 +224,7 @@ function Block({
 }: {
   label: string;
   changed: boolean;
-  side: "before" | "after";
+  side: Side;
   children: React.ReactNode;
 }) {
   const tint = changed ? ` ${BLOCK_TINT[side]}` : "";
@@ -268,41 +245,41 @@ function Block({
   );
 }
 
-function StringList({
-  label,
-  block,
-  side,
-}: {
-  label: string;
-  block: StringListBlock;
-  side: "before" | "after";
-}) {
-  const isAfter = side === "after";
+function StringList({ block, side }: { block: StringListBlock; side: Side }) {
+  const marked = side === "after" ? block.added : block.removed;
+  const mark = side === "after" ? "dv-chip--add" : "dv-chip--rm";
   return (
-    <Block label={label} changed={block.changed} side={side}>
-      <div className="flex flex-wrap gap-[5px]">
-        {(isAfter ? block.after : block.before).map((value) => {
-          const added = isAfter && block.added.includes(value);
-          const removed = !isAfter && block.removed.includes(value);
-          return (
-            <Chip key={value} className={diffMark(added, removed)}>
-              {value}
-            </Chip>
-          );
-        })}
-      </div>
-    </Block>
+    <div className="flex flex-wrap gap-[5px]">
+      {block[side].map((value) => (
+        <Chip key={value} className={marked.includes(value) ? mark : ""}>
+          {value}
+        </Chip>
+      ))}
+    </div>
   );
 }
 
-function TextDiff({
-  field,
-  isAfter,
-}: {
-  field: { before: string | null; after: string; changed: boolean };
-  isAfter: boolean;
-}) {
-  if (!isAfter) return field.before ?? "—";
+function Colours({ block, side }: { block: StringListBlock; side: Side }) {
+  return (
+    <div className="flex flex-wrap gap-y-[8px] gap-x-[12px]">
+      {block[side].map((colour) => {
+        const isNew = side === "after" && block.added.includes(colour);
+        return (
+          <span
+            key={colour}
+            className={`flex items-center gap-[6px] text-sm${isNew ? " font-bold text-accent-2-800" : ""}`}
+          >
+            {colour}
+            {isNew && " · new"}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function TextDiff({ field, side }: { field: TextBlock; side: Side }) {
+  if (side === "before") return field.before ?? "—";
   if (!field.changed) return field.after;
   return wordDiff(field.before ?? "", field.after).map((token, index) => (
     <span key={index} className={token.type === "same" ? undefined : DIFF[token.type]}>
@@ -311,134 +288,62 @@ function TextDiff({
   ));
 }
 
-type Side = "before" | "after";
-
 interface FieldRow {
   key: string;
   cell: (side: Side) => React.ReactNode;
-  drift?: DriftedField | null;
+  drift: DriftedField | undefined;
 }
 
-interface MediaContext {
-  listing: ListingMediaContext;
-  renderSnapshot: RenderSnapshot | null;
-  previewsWaiting: ReadonlySet<string>;
-  imageUrlForRef: ((ref: string) => string | null) | undefined;
-}
-
-function mediaRows({ images, videos }: ComparisonData, media: MediaContext): FieldRow[] {
-  const rows: FieldRow[] = [];
-  if (images) {
-    rows.push({
-      key: "images",
-      cell: (side) => (
-        <Block label="Images" changed={images.changed} side={side}>
-          <div
-            className={`${GALLERY} [&>:first-child]:[grid-column:span_2] [&>:first-child]:[grid-row:span_2]`}
-          >
-            {side === "after"
-              ? images.after.map((tile) => <AfterTile key={tile.rank} tile={tile} {...media} />)
-              : images.before.map((tile) => <BeforeTile key={tile.rank} tile={tile} />)}
-          </div>
-        </Block>
-      ),
-    });
-  }
-  if (videos) {
-    rows.push({
-      key: "videos",
-      cell: (side) => (
-        <Block label="Videos" changed={videos.changed} side={side}>
-          <div className={GALLERY}>
-            {side === "after"
-              ? videos.after.map((tile) => (
-                  <AfterVideo key={tile.ref} tile={tile} listing={media.listing.name} />
-                ))
-              : videos.before.map((tile) => <BeforeVideo key={tile.videoId} tile={tile} />)}
-          </div>
-        </Block>
-      ),
-    });
-  }
-  return rows;
-}
-
-function copyRow(
-  key: "title" | "description",
+/** The row of a field the plan reads, or none; `body` fills either side. */
+function fieldRow<Field extends FieldBlock<unknown>>(
   label: string,
-  block: TextBlock,
-  drifted: DriftedField[],
-): FieldRow {
-  return {
-    key,
-    drift: drifted.find((field) => field.key === `etsy:${key}`) ?? null,
-    cell: (side) => (
-      <Block label={label} changed={block.changed} side={side}>
-        <div className={`dv-${key}`}>
-          <TextDiff field={block} isAfter={side === "after"} />
-        </div>
-      </Block>
-    ),
-  };
-}
-
-function coloursRow(colours: ColoursBlock): FieldRow {
-  return {
-    key: "colours",
-    cell: (side) => (
-      <Block label="Colours" changed={colours.changed} side={side}>
-        <div className="flex flex-wrap gap-y-[8px] gap-x-[12px]">
-          {(side === "after" ? colours.after : colours.before).map((colour) => {
-            const isNew = side === "after" && colours.added.includes(colour);
-            return (
-              <span
-                key={colour}
-                className={`flex items-center gap-[6px] text-sm${isNew ? " font-bold text-accent-2-800" : ""}`}
-              >
-                {colour}
-                {isNew && " · new"}
-              </span>
-            );
-          })}
-        </div>
-      </Block>
-    ),
-  };
-}
-
-function priceRow(price: PriceBlock): FieldRow {
-  return {
-    key: "price",
-    cell: (side) => (
-      <Block label="Price" changed={price.changed} side={side}>
-        <div className="text-lg font-bold tabular-nums">
-          {formatPriceRange(side === "after" ? price.after : price.before)}
-        </div>
-      </Block>
-    ),
-  };
-}
-
-function listRow(label: string, block: StringListBlock): FieldRow {
-  return {
-    key: label,
-    cell: (side) => <StringList label={label} block={block} side={side} />,
-  };
+  block: Field | null,
+  body: (block: Field, side: Side) => React.ReactNode,
+  drift?: DriftedField,
+): FieldRow[] {
+  if (block === null) return [];
+  const cell = (side: Side) => (
+    <Block label={label} changed={block.changed} side={side}>
+      {body(block, side)}
+    </Block>
+  );
+  return [{ key: label, cell, drift }];
 }
 
 function fieldRows(comparison: ComparisonData, media: MediaContext): FieldRow[] {
-  const { title, description, price, colours, tags, materials, drifted } = comparison;
-  const present = (row: FieldRow | null): row is FieldRow => row !== null;
+  const drift = (key: string) => comparison.drifted.find((field) => field.key === key);
+  const list = (block: StringListBlock, side: Side) => <StringList block={block} side={side} />;
+  const copy = (name: string) => (field: TextBlock, side: Side) => (
+    <div className={`dv-${name}`}>
+      <TextDiff field={field} side={side} />
+    </div>
+  );
   return [
-    ...mediaRows(comparison, media),
-    ...[
-      title && copyRow("title", "Title", title, drifted),
-      description && copyRow("description", "Description", description, drifted),
-      price && priceRow(price),
-      colours && coloursRow(colours),
-      tags && listRow("Tags", tags),
-      materials && listRow("Materials", materials),
-    ].filter(present),
+    ...fieldRow("Images", comparison.images, (images, side) => (
+      <div
+        className={`${GALLERY} [&>:first-child]:[grid-column:span_2] [&>:first-child]:[grid-row:span_2]`}
+      >
+        {imageTiles(images, side, media)}
+      </div>
+    )),
+    ...fieldRow("Videos", comparison.videos, (videos, side) => (
+      <div className={GALLERY}>{videoTiles(videos, side, media.listing.name)}</div>
+    )),
+    ...fieldRow("Title", comparison.title, copy("title"), drift("etsy:title")),
+    ...fieldRow(
+      "Description",
+      comparison.description,
+      copy("description"),
+      drift("etsy:description"),
+    ),
+    ...fieldRow("Price", comparison.price, (price, side) => (
+      <div className="text-lg font-bold tabular-nums">{formatPriceRange(price[side])}</div>
+    )),
+    ...fieldRow("Colours", comparison.colours, (colours, side) => (
+      <Colours block={colours} side={side} />
+    )),
+    ...fieldRow("Tags", comparison.tags, list),
+    ...fieldRow("Materials", comparison.materials, list),
   ];
 }
 
@@ -477,7 +382,6 @@ export function ComparisonView({
   listing,
   renderSnapshot,
   previewsWaiting,
-  collapsed,
   etsyListingId,
   imageUrlForRef,
   openDrift,
@@ -487,7 +391,6 @@ export function ComparisonView({
   listing: ListingMediaContext;
   renderSnapshot: RenderSnapshot | null;
   previewsWaiting: ReadonlySet<string>;
-  collapsed: boolean;
   etsyListingId: number | null;
   /** Optional fixture resolver for canvases and component galleries. The app
    * normally derives these URLs from the listing's media refs. */
@@ -499,9 +402,8 @@ export function ComparisonView({
   const open = onOpenDriftChange ? (openDrift ?? null) : ownOpenDrift;
   const setOpen = onOpenDriftChange ?? setOwnOpenDrift;
 
-  const single = !comparison.hasEtsyListing || collapsed;
-  const singleSide: Side = comparison.hasEtsyListing ? "before" : "after";
-  const sides: Side[] = single ? [singleSide] : ["before", "after"];
+  const single = !comparison.hasEtsyListing;
+  const sides: Side[] = single ? ["after"] : ["before", "after"];
   const rows = fieldRows(comparison, {
     listing,
     renderSnapshot,
@@ -536,14 +438,7 @@ export function ComparisonView({
         ),
       )}
       {extraDrift.map(driftRow)}
-      {!comparison.hasEtsyListing && (
-        <p className="m-0 text-sm italic text-ink-soft">Not on Etsy yet.</p>
-      )}
+      {single && <p className="m-0 text-sm italic text-ink-soft">Not on Etsy yet.</p>}
     </div>
   );
-}
-
-function diffMark(added: boolean, removed: boolean): string {
-  if (added) return "dv-chip--add";
-  return removed ? "dv-chip--rm" : "";
 }

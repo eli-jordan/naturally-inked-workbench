@@ -15,21 +15,19 @@ export function sampleFace(detail: ListingDetail, sample: Sample): SampleFace {
   const label = sample.label.trim();
   const open = label.lastIndexOf(" (");
   const bracketed = label.endsWith(")") && open > 0;
-  const answer = detail.custom ? photoOf(sample, detail.custom) : undefined;
   return {
     id: sample.id,
     name: bracketed ? label.slice(0, open) : label,
     subtitle: bracketed ? label.slice(open + 2, -1) : null,
-    photo: answer
-      ? sampleFileUrl(detail.name, sample.id, answer, sample.saved_at, "thumbnail")
-      : null,
+    photo: detail.custom ? photoUrlOf(detail.name, sample, detail.custom) : null,
   };
 }
 
-/** The sample's answer to the custom listing's photo question, if it has one. */
-export function photoOf(sample: Sample, custom: CustomListing): string | undefined {
+/** A thumbnail of the sample's answer to the custom listing's photo question, if it has one. */
+export function photoUrlOf(listing: string, sample: Sample, custom: CustomListing): string | null {
   const question = custom.questions.find((q) => q.type === "photo");
-  return question ? sample.answers[question.id] : undefined;
+  const file = question && sample.answers[question.id];
+  return file ? sampleFileUrl(listing, sample.id, file, sample.saved_at, "thumbnail") : null;
 }
 
 /** The sample a custom listing's image prints, as its row shows it. */

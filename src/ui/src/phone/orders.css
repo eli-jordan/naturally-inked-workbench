@@ -34,17 +34,6 @@
     inset: -8px -6px;
   }
 
-  /* The sheets lay the shared phone screen and mockup picker out in one column. */
-  .ox-sheet .phone-screen__body {
-    display: block;
-    overflow: auto;
-    padding: var(--space-3) var(--space-3) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
-  }
-  .ox-sheet .mockup-picker {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
-  }
-
   /* The arrows beside ⋯ go while a sheet is open. They take the simulator's place, as the
      list's tools do. */
   body:has([role="dialog"]) .ox-pill {

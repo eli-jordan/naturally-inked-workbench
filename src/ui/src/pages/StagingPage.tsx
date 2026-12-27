@@ -5,7 +5,7 @@ import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { ProhibitIcon } from "@phosphor-icons/react/dist/csr/Prohibit";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   batchQuery,
@@ -18,7 +18,7 @@ import {
 } from "../api/batches";
 import { client, dataOf } from "../api/client";
 import { clock, dayMonth } from "../dates";
-import { useData } from "../shell/query";
+import { loadFailure, showAnswer, useData, useEditorDoc } from "../shell/query";
 import { useIsPhone } from "../phone/usePhone";
 import { Alert } from "../components/ui/Alert";
 import { CARD_HEAD, CARDS, card, NAME } from "./phoneLists/styles";
@@ -38,6 +38,7 @@ import {
 } from "./batches/ui";
 import { newBatchPath } from "./batches/batchIndex";
 import { usePageUsable } from "../telemetry/usable";
+import { plural } from "../plural";
 
 function time(iso: string): string {
   return clock(new Date(iso));
@@ -162,10 +163,6 @@ function PhoneStagingCard({
   );
 }
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 function newRows(batch: BatchDetail, count: number): string {
   const first = batch.rows.length + 1;
   return count === 1
@@ -224,7 +221,7 @@ function StagingHead({
   return (
     <PageHead
       crumbs={crumbs}
-      title={batch ? "Add designs" : `Review ${plural(count, "design", "designs")}`}
+      title={batch ? "Add designs" : `Review ${plural(count, "design")}`}
       actions={actions}
     />
   );
@@ -240,7 +237,7 @@ function countState(rows: StagingRow[], state: StagingRow["state"]): number {
 }
 
 function fixNamesText(count: number): string {
-  return `Fix ${plural(count, "name", "names")}`;
+  return `Fix ${plural(count, "name")}`;
 }
 
 /** Create, or for an add Add to batch; held while anything would refuse the confirm. */
@@ -257,7 +254,7 @@ function ConfirmButton({
   const ready = countState(rows, "ready");
   const nameProblems = countState(rows, "name");
   const alreadyIn = rows.filter((row) => row.in_batch).length;
-  const listings = plural(ready + nameProblems, "listing", "listings");
+  const listings = plural(ready + nameProblems, "listing");
   const held =
     !session ||
     nameProblems > 0 ||
@@ -282,33 +279,23 @@ function ConfirmButton({
 export function StagingPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const [session, setSession] = useState<StagingDetail | null>(null);
-  usePageUsable(session?.id === id);
-  const [label, setLabel] = useState("");
+  const stagingKey = ["staging", id];
+  const read = useEditorDoc(stagingKey, () =>
+    dataOf(client.GET("/api/staging/{session_id}", stagingPath(id))),
+  );
+  const session = read.data ?? null;
+  usePageUsable(session !== null);
+  const [typedLabel, setTypedLabel] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
   const isPhone = useIsPhone();
-
-  useEffect(() => {
-    let current = true;
-    dataOf(client.GET("/api/staging/{session_id}", stagingPath(id)))
-      .then((loaded) => {
-        if (!current) return;
-        setSession(loaded);
-        setLabel(loaded.label);
-      })
-      .catch((exc: Error) => current && setError(exc.message));
-    return () => {
-      current = false;
-    };
-  }, [id]);
 
   function edit(body: Parameters<typeof patchStaging>[1]) {
     patchStaging(id, body)
       .then((next) => {
         setError("");
-        setSession(next);
-        setLabel(next.label);
+        showAnswer(stagingKey, next);
+        setTypedLabel(null);
       })
       .catch((exc: Error) => setError(exc.message));
   }
@@ -342,6 +329,8 @@ export function StagingPage() {
   const ignored = session?.ignored ?? [];
   const fixNames = fixNamesText(nameProblems);
   const aiBlocked = session?.ai_blocked ?? null;
+  const label = typedLabel ?? session?.label ?? "";
+  const problem = error || loadFailure(read);
 
   return (
     <>
@@ -363,9 +352,9 @@ export function StagingPage() {
         }
       />
 
-      {error && (
+      {problem && (
         <p className="app__status" role="alert">
-          {error}
+          {problem}
         </p>
       )}
 
@@ -419,7 +408,7 @@ export function StagingPage() {
           <div className={`${ROW} mb-3`}>
             {adding ? (
               <>
-                <strong>{plural(rows.length, "design", "designs")} staged</strong>
+                <strong>{plural(rows.length, "design")} staged</strong>
                 <span className="text-sm text-ink-soft">
                   of 25 per upload · kept for 7 days if you leave
                 </span>
@@ -432,7 +421,7 @@ export function StagingPage() {
                   type="text"
                   value={label}
                   style={{ width: 300 }}
-                  onChange={(event) => setLabel(event.target.value)}
+                  onChange={(event) => setTypedLabel(event.target.value)}
                   onBlur={() => label !== session.label && edit({ label })}
                   onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
                 />

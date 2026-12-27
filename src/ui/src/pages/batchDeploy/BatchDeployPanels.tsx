@@ -10,23 +10,20 @@ import {
 import { Alert } from "../../components/ui/Alert";
 import { Spinner } from "../../components/ui/Spinner";
 import { PLANNING } from "../deploy/ui";
+import { plural } from "../../plural";
 
 /** A footer action, a size up from a plain button. */
 const BIG = "px-[20px] py-[11px] text-base";
-
-function countLabel(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`;
-}
 
 export function BatchResultCallout({ result }: { result: RunResult }) {
   return (
     <Alert tone={resultTone(result)} role={resultNeedsAttention(result) ? "alert" : "status"}>
       <strong>{resultHeadline(result)}</strong>
       <p>
-        {countLabel(result.succeeded, "listing")} succeeded
-        {result.failed > 0 && ` · ${countLabel(result.failed, "listing")} failed`}
-        {result.stale > 0 && ` · ${countLabel(result.stale, "listing")} stale`}
-        {result.blocked > 0 && ` · ${countLabel(result.blocked, "listing")} blocked`}
+        {plural(result.succeeded, "listing")} succeeded
+        {result.failed > 0 && ` · ${plural(result.failed, "listing")} failed`}
+        {result.stale > 0 && ` · ${plural(result.stale, "listing")} stale`}
+        {result.blocked > 0 && ` · ${plural(result.blocked, "listing")} blocked`}
       </p>
     </Alert>
   );
@@ -98,19 +95,19 @@ export function FooterAction({
       </button>
     );
   }
-  const plural = runnableCount === 1 ? "" : "s";
+  const label = `Apply ${plural(runnableCount, "listing")}`;
   return (
     <button
       type="button"
       className={`btn btn-primary ${BIG}`}
       disabled={applyDisabled}
       onClick={onApply}
-      aria-label={`Apply ${runnableCount} listing${plural}`}
+      aria-label={label}
       title={
         previewsReady ? "Applying these plans is the next step" : "Preview images before applying"
       }
     >
-      Apply {runnableCount} listing{plural}
+      {label}
     </button>
   );
 }

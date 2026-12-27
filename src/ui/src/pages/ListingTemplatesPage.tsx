@@ -29,6 +29,7 @@ import { CARD_NAME } from "./listings/ListingCard";
 import { ListCard, ListCards } from "../phone/ListCard";
 import { useIsPhone } from "../phone/usePhone";
 import { usePageUsable } from "../telemetry/usable";
+import { plural } from "../plural";
 
 /** The gallery as a fanned stack of prints: the first whole in front (and first in the DOM, so
  * a screen reader meets them in order), the next two fanned behind it. */
@@ -42,10 +43,6 @@ const CARD =
   "bc-card relative flex flex-col border-solid rounded-sm bg-neutral-100 overflow-hidden [transition:border-color_0.12s_ease,box-shadow_0.12s_ease] hover:border-ink-40 hover:[box-shadow:var(--shadow-sm)]";
 
 const FOOT_SVG = "flex-none w-[14px] h-[14px] phone:w-[18px] phone:h-[18px]";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
 
 const ZIP_TYPES = new Set(["application/zip", "application/x-zip-compressed"]);
 
@@ -61,8 +58,8 @@ function dragged(transfer: DataTransfer): { count: number; allPngs: boolean; zip
 
 function carryingLabel(carrying: ReturnType<typeof dragged>): string {
   if (carrying.zip) return "a ZIP";
-  if (carrying.allPngs) return plural(carrying.count, "PNG", "PNGs");
-  return plural(carrying.count, "file", "files");
+  if (carrying.allPngs) return plural(carrying.count, "PNG");
+  return plural(carrying.count, "file");
 }
 
 /** The template's gallery as a fanned deck of its first three prints, counting what is in it. */
@@ -107,7 +104,7 @@ function TemplateGallery({
       )}
       {template.media.length > 1 && (
         <span className="absolute right-[8px] bottom-[8px] py-[2px] px-[8px] text-xs font-semibold text-text bg-[color-mix(in_srgb,var(--color-neutral-100)_88%,transparent)] border border-solid border-divider rounded-pill">
-          {plural(template.media.length, "item", "items")}
+          {plural(template.media.length, "item")}
         </span>
       )}
     </div>
@@ -121,10 +118,10 @@ function TemplateFacts({ template }: { template: ListingTemplateSummary }) {
   return (
     <>
       <span className="text-sm text-ink-soft">
-        {template.garment} · {plural(template.colour_count, "colour", "colours")} · {pricing}
+        {template.garment} · {plural(template.colour_count, "colour")} · {pricing}
       </span>
       <span className="text-sm text-ink-soft">
-        {plural(template.media.length, "gallery image", "gallery images")} ·{" "}
+        {plural(template.media.length, "gallery image")} ·{" "}
         {template.batch_count === 0 ? (
           "No batches yet"
         ) : (
@@ -343,7 +340,7 @@ export function ListingTemplatesPage() {
     <>
       <PageHead
         title="Listing templates"
-        {...(templates === null ? {} : { meta: plural(rows.length, "template", "templates") })}
+        {...(templates === null ? {} : { meta: plural(rows.length, "template") })}
       />
 
       {error && (

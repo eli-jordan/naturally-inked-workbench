@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { getShopLookups, type ShopLookups } from "../../api/shop";
-import { onRefresh } from "../../shell/query";
+import { useData } from "../../shell/query";
 import { policyKey, type Creatable } from "./shopFields";
 import { errorMessage } from "../../errors";
 
@@ -33,45 +33,20 @@ const FIELDS: Creatable[] = [
 ];
 
 export function useShopLookups() {
-  const [lookups, setLookups] = useState<ShopLookups | null>(null);
-  const [pending, setPending] = useState(true);
-  const [failure, setFailure] = useState<string | null>(null);
+  const read = useData({
+    queryKey: ["shop-lookups"],
+    queryFn: getShopLookups,
+    meta: { refresh: "page" },
+    gcTime: 0,
+  });
+  const lookups = read.data ?? null;
+  const failure = read.error && errorMessage(read.error, "could not look up the shop's lists");
+  const [previous, setPrevious] = useState(lookups);
   const [found, setFound] = useState<Partial<Record<Creatable, Found>>>({});
-  const inFlight = useRef(false);
-  const previous = useRef<ShopLookups | null>(null);
-
-  // What an answer does. Every state update lands after the request
-  // returns, so mounting can start one from an effect.
-  const answered = useCallback((next: ShopLookups) => {
-    const before = previous.current;
-    if (before) {
-      const discovered = discoveredChoices(before, next);
-      setFound((current) => ({ ...current, ...discovered }));
-    }
-    previous.current = next;
-    setLookups(next);
-    setFailure(null);
-  }, []);
-  const failed = useCallback((error: unknown) => {
-    setFailure(errorMessage(error, "could not look up the shop's lists"));
-  }, []);
-  const settled = useCallback(() => {
-    inFlight.current = false;
-    setPending(false);
-  }, []);
-
-  const refresh = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setPending(true);
-    await getShopLookups().then(answered, failed).finally(settled);
-  }, [answered, failed, settled]);
-
-  useEffect(() => {
-    inFlight.current = true;
-    void getShopLookups().then(answered, failed).finally(settled);
-    return onRefresh(refresh);
-  }, [answered, failed, settled, refresh]);
+  if (lookups !== previous) {
+    setPrevious(lookups);
+    if (previous && lookups) setFound({ ...found, ...discoveredChoices(previous, lookups) });
+  }
 
   const dismiss = useCallback(
     (field: Creatable) =>
@@ -88,7 +63,7 @@ export function useShopLookups() {
   const printifyAvailable = failure === null && lookups?.printify.available === true;
   return {
     lookups,
-    pending,
+    pending: read.isFetching,
     etsyAvailable,
     printifyAvailable,
     failed: (lookups !== null && (!etsyAvailable || !printifyAvailable)) || failure !== null,
@@ -97,7 +72,8 @@ export function useShopLookups() {
     ),
     found,
     dismiss,
-    refresh,
+    /** Waits for the look-up already out, if there is one. */
+    refresh: () => read.refetch({ cancelRefetch: false }),
     choices: (field: Creatable) => (lookups ? choices(lookups, field) : []),
   };
 }

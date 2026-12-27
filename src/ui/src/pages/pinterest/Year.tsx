@@ -22,7 +22,7 @@ import {
   matchCount,
   MONTHS,
   newId,
-  NTH,
+  nth,
   type Occasion,
   type OccasionActions,
   occasionListingsQuery,
@@ -309,7 +309,7 @@ function RuleFields({ rule, onChange }: { rule: Rule; onChange: (r: Rule) => voi
       >
         {[1, 2, 3, 4, 5, -1].map((n) => (
           <option key={n} value={n}>
-            {NTH[n]}
+            {nth(n)}
           </option>
         ))}
       </select>

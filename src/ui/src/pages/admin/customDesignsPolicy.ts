@@ -1,20 +1,36 @@
 import type { ProviderBalances } from "../../types";
-import type { WorkspaceSettings } from "../../api/workspaceSettings";
+import type { EditedDocument } from "../../hooks/useDocument";
+import type { Reading } from "./useTyped";
 
 // The Custom designs section's arithmetic: whole numbers, dollars, and Kittl's credits a
 // day against the reserve as the custom-order-design skill counts them.
 
-type CustomDesigns = WorkspaceSettings["custom_designs"];
-
 export const usd = (value: number) => `$${value.toFixed(2)}`;
 
-/** A whole number of at least `min`, or null. */
-export function wholeOf(text: string, min = 0): number | null {
-  const trimmed = text.trim();
-  return /^\d+$/.test(trimmed) && Number(trimmed) >= min ? Number(trimmed) : null;
-}
+const whole = (min: number): Reading => ({
+  read: (text) => (/^\d+$/.test(text.trim()) && Number(text) >= min ? Number(text) : undefined),
+  problem: `A whole number, ${min} or more.`,
+});
+export const WHOLE = whole(0);
+export const COUNT = whole(1);
 
-export const wholeProblem = (min: number) => `A whole number, ${min} or more.`;
+const AMOUNT = /^\d+(\.\d{1,2})?$/;
+/** A price over 0 in dollars, or none. */
+export const PRICE: Reading = {
+  read: (text) => {
+    const amount = text.trim();
+    if (amount === "") return null;
+    return AMOUNT.test(amount) && Number(amount) > 0 ? Number(amount) : undefined;
+  },
+  show: (value) => (value === null ? "" : Number(value).toFixed(2)),
+  problem: "An amount more than 0, with at most two decimals.",
+};
+export const SPEND: Reading = {
+  read: (text) => (AMOUNT.test(text.trim()) ? Number(text).toFixed(2) : undefined),
+  show: (value) => Number(value).toFixed(2),
+  problem: "An amount of 0 or more, with at most two decimals.",
+  tidy: true,
+};
 
 export type ProviderOrder = "kittl,kie" | "kie,kittl" | "kittl" | "kie";
 
@@ -41,11 +57,13 @@ export function kittlPerDay(balances: ProviderBalances | null, now: number): num
  * warning follows while they are edited. */
 export type ProviderChoice = { order: ProviderOrder; reserve: number };
 
-export function providerChoiceOf(settings: CustomDesigns): ProviderChoice {
-  const joined = (settings.providers ?? ["kittl", "kie"]).join(",");
+export function providerChoiceOf(doc: EditedDocument): ProviderChoice {
+  const joined = ((doc.value(PROVIDERS) as string[] | undefined) ?? ["kittl", "kie"]).join(",");
   const order = PROVIDER_ORDERS.find((o) => o.value === joined)?.value ?? "kittl,kie";
-  return { order, reserve: settings.kittl_reserve_per_day ?? 10 };
+  return { order, reserve: Number(doc.value(RESERVE) ?? 10) };
 }
+export const PROVIDERS = "custom_designs.providers";
+export const RESERVE = "custom_designs.kittl_reserve_per_day";
 
 /** Whether Kie goes first today because Kittl's credits a day are under the reserve. */
 export function kittlUnderReserve(

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import type { BatchDetail } from "../../api/batches";
+import { waitsForReview } from "../batches/rowKinds";
 import { NOT_STARTED, startBatchDeploy } from "./startBatchDeploy";
 import { useBatchRun } from "./useBatchRun";
 
@@ -25,47 +27,41 @@ export function BatchRunStatus({
   );
 }
 
-/** **Deploy approved (N)**: plans a deploy of the batch's approved listings. `compact` reads
- * Deploy (N), the phone's round button beside the batch's name. */
+/** **Deploy approved (N)**: plans a deploy of the batch's approved listings, and is the filled
+ * button once none waits for review. `compact` reads Deploy (N), the phone's round button beside
+ * the batch's name. */
 export function BatchDeployButton({
-  batchId,
-  deployable,
+  batch: { id, rows },
   onError,
   compact = false,
-  isNext = true,
 }: {
-  batchId: string;
-  deployable: number;
+  batch: Pick<BatchDetail, "id" | "rows">;
   onError: (message: string) => void;
   compact?: boolean;
-  /** It is what comes next on its page, and so the filled one. */
-  isNext?: boolean;
 }) {
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
 
+  const deployable = rows.filter((row) => row.deployable).length;
+  const words = `Deploy approved (${deployable})`;
+
   async function start() {
     setStarting(true);
     onError("");
-    try {
-      navigate(await startBatchDeploy(batchId));
-    } catch {
-      onError(NOT_STARTED);
-    } finally {
-      setStarting(false);
-    }
+    await startBatchDeploy(id).then(navigate, () => onError(NOT_STARTED));
+    setStarting(false);
   }
 
   return (
     <button
       type="button"
-      className={`btn ${isNext ? "btn-primary" : "btn-secondary"} ${compact ? "min-h-[44px] rounded-pill whitespace-nowrap" : ""}`}
+      className={`btn ${rows.some(waitsForReview) ? "btn-secondary" : "btn-primary"} ${compact ? "min-h-[44px] rounded-pill whitespace-nowrap" : ""}`}
       disabled={deployable === 0 || starting}
       title={deployable === 0 ? "No approved listings have changes to deploy" : undefined}
-      aria-label={`Deploy approved (${deployable})`}
+      aria-label={words}
       onClick={() => void start()}
     >
-      {compact ? `Deploy (${deployable})` : `Deploy approved (${deployable})`}
+      {compact ? `Deploy (${deployable})` : words}
     </button>
   );
 }

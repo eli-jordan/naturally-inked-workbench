@@ -1,17 +1,11 @@
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { useEffect, useRef } from "react";
+import { prefersReducedMotion } from "../../phone/motion";
 import { useBackupStatus } from "../../shell/backupStatus";
 import type { BackupPage } from "./backup/BackupSection";
 import { address, BACKUP_PAGES, type Section, SECTION_LABELS, SECTIONS } from "./adminSections";
 
 type Pick = (section: Section, page?: BackupPage) => void;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 /** A new section starts at its top, under the chips. */
 function toTop() {

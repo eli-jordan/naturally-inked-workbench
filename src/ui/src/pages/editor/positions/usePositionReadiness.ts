@@ -1,103 +1,56 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { templatePath } from "../../../api/calibrator";
 import { client, dataOf } from "../../../api/client";
+import { queryClient, useData } from "../../../shell/query";
 
 export const READINESS_POLL_MS = 3000;
-
 const PREPARING = "This template is being prepared. Adjusting will be available soon.";
 const UNAVAILABLE = "Preparation could not start. Check the Marigold setup in the calibrator.";
+/** A status that can't be read never holds the switch back. */
+const UNREADABLE = { ready: true, preparing: false };
 
-export interface PositionReadiness {
-  waiting: boolean;
-  note: string | null;
-  attempt: number;
-  refuse: () => void;
-  recheck: () => void;
-}
+export type PositionReadiness = ReturnType<typeof usePositionReadiness>;
 
-interface State {
-  template: string | null;
-  waiting: boolean;
-  running: boolean;
-  note: string | null;
-  attempt: number;
-}
-
-const IDLE: State = { template: null, waiting: false, running: false, note: null, attempt: 0 };
-
-async function readStatus(template: string): Promise<{ waiting: boolean; running: boolean }> {
-  try {
-    const status = await dataOf(
-      client.GET("/api/templates/{name}/coverage", {
-        cache: "no-store",
-        ...templatePath(template),
-      }),
-    );
-    return { waiting: !status.ready, running: status.preparing };
-  } catch {
-    return { waiting: false, running: false };
-  }
-}
-
-function advanced(
-  previous: State,
-  template: string,
-  read: Omit<State, "template" | "note" | "attempt">,
-): State {
-  const same = previous.template === template ? previous : { ...IDLE, template };
-  return {
-    ...same,
-    ...read,
-    note: read.waiting ? same.note : null,
-    attempt: same.attempt + (same.waiting && !read.waiting ? 1 : 0),
-  };
-}
-
-export function usePositionReadiness(template: string | null): PositionReadiness {
-  const [state, setState] = useState<State>(IDLE);
-  const shown = useRef<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const read = useCallback(
-    async function poll() {
-      if (template === null) return;
-      if (timer.current !== null) clearTimeout(timer.current);
-      const status = await readStatus(template);
-      if (shown.current !== template) return;
-      setState((previous) => advanced(previous, template, status));
-      if (status.waiting) timer.current = setTimeout(() => void poll(), READINESS_POLL_MS);
+export function usePositionReadiness(template: string | null) {
+  const queryKey = ["template-coverage", template];
+  const { data, refetch } = useData({
+    queryKey,
+    queryFn: async () => {
+      const status = await dataOf(
+        client.GET("/api/templates/{name}/coverage", {
+          cache: "no-store",
+          ...templatePath(template ?? ""),
+        }),
+      ).catch(() => UNREADABLE);
+      const was = queryClient.getQueryData<{ ready: boolean; attempt: number }>(queryKey);
+      const attempt = (was?.attempt ?? 0) + (was?.ready === false && status.ready ? 1 : 0);
+      return { ...status, attempt };
     },
-    [template],
+    enabled: template !== null,
+    gcTime: 0,
+    refetchInterval: ({ state }) => (state.data && !state.data.ready ? READINESS_POLL_MS : false),
+  });
+  const waiting = data !== undefined && !data.ready;
+  const prepare = useMutation(
+    {
+      mutationFn: async (name: string) => {
+        if (data?.preparing) return;
+        const job = await dataOf(client.POST("/api/templates/{name}/coverage", templatePath(name)));
+        if (job === null) throw new Error(UNAVAILABLE);
+      },
+      onSettled: () => queryClient.invalidateQueries({ queryKey }),
+    },
+    queryClient,
   );
-
-  useEffect(() => {
-    shown.current = template;
-    void read();
-    return () => {
-      shown.current = null;
-      if (timer.current !== null) clearTimeout(timer.current);
-    };
-  }, [template, read]);
-
-  const current = state.template === template ? state : IDLE;
-
-  function refuse() {
-    if (template === null) return;
-    setState((previous) => ({ ...previous, note: PREPARING }));
-    if (current.running) return;
-    dataOf(client.POST("/api/templates/{name}/coverage", templatePath(template)))
-      .then((job) => {
-        if (job === null) setState((previous) => ({ ...previous, note: UNAVAILABLE }));
-        return read();
-      })
-      .catch(() => setState((previous) => ({ ...previous, note: UNAVAILABLE })));
-  }
-
+  const { reset } = prepare;
+  useEffect(() => reset, [template, reset]);
+  const note = prepare.isError ? UNAVAILABLE : PREPARING;
   return {
-    waiting: current.waiting,
-    note: current.note,
-    attempt: current.attempt,
-    refuse,
-    recheck: () => void read(),
+    waiting,
+    note: waiting && !prepare.isIdle ? note : null,
+    attempt: data?.attempt ?? 0,
+    refuse: () => template !== null && prepare.mutate(template),
+    recheck: () => void refetch(),
   };
 }

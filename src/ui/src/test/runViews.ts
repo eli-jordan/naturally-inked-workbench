@@ -1,5 +1,4 @@
 import { initialOverview, initialRunView, mergeDelta } from "../pages/deploy/deployState";
-import type { BatchListingState } from "../pages/batchDeploy/batchDeployState";
 import type { ListingRunView, PlanDTO, RunDelta, RunOverview, RunPhase, RunView } from "../types";
 
 /** A run's delta before it has its place in the run's sequence. */
@@ -40,26 +39,25 @@ export function plannedDelta(plan: PlanDTO, fingerprint = `fp-${plan.listing}`):
   return listingDelta(plan.listing, { plan, fingerprint });
 }
 
-/** `listing`'s state on the review page, planned and reviewed as `plan`; the server's group
+/** A listing's view on the review page, planned and reviewed as `plan`; the server's group
  * and status say it changes on Etsy in one stage unless `overrides` say otherwise. */
 export function batchListing(
-  listing: string,
   plan: PlanDTO | null,
-  overrides: Partial<BatchListingState> = {},
-): BatchListingState {
+  overrides: Partial<ListingRunView> = {},
+): ListingRunView {
   return {
-    listing,
-    reviewedPlan: plan,
+    reviewed_plan: plan,
     plan,
     fingerprint: plan === null ? null : "fingerprint",
-    planFailure: null,
-    failureMessage: null,
+    plan_failure: null,
+    failure_message: null,
     stale: false,
-    checkingStage: null,
-    stageRuntime: {},
+    checking_stage: null,
+    stage_runtime: {},
     group: "change",
     status: "1 stage",
-    previewsWaiting: new Set(),
+    previews_rendered: [],
+    previews_waiting: [],
     ...overrides,
   };
 }

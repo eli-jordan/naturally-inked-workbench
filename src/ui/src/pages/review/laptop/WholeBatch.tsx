@@ -1,5 +1,4 @@
-import { useRef } from "react";
-import type { ReviewListing } from "../../../api/batches";
+import type { ComponentProps } from "react";
 import { Key } from "../parts/Key";
 import { ListingList } from "../parts/ListingList";
 import { useCover } from "../useCover";
@@ -23,19 +22,11 @@ const FEW = 15;
 /** Every listing of the batch by name, to go anywhere in it, and what the keys do. Lies over the
  * page, under the header. */
 export function WholeBatch({
-  listings,
-  at,
-  onGo,
   onClose,
-}: {
-  listings: readonly ReviewListing[];
-  at: number;
-  onGo: (row: string) => void;
-  onClose: () => void;
-}) {
-  const panel = useRef<HTMLDivElement>(null);
-  useCover(panel, onClose);
-  const few = listings.length <= FEW;
+  ...list
+}: Omit<ComponentProps<typeof ListingList>, "className"> & { onClose: () => void }) {
+  const panel = useCover(onClose);
+  const few = list.listings.length <= FEW;
   return (
     <div
       ref={panel}
@@ -46,9 +37,7 @@ export function WholeBatch({
       className={`absolute top-[64px] right-(--edge) z-3 max-h-[calc(100vh-90px)] overflow-auto rounded-[16px] p-[18px] [background:var(--color-neutral-100)] [box-shadow:var(--shadow-md)] [outline:none] ${few ? "w-[620px]" : "w-[780px]"}`}
     >
       <ListingList
-        listings={listings}
-        at={at}
-        onGo={onGo}
+        {...list}
         className={`gap-x-[14px] gap-y-[16px] ${few ? "grid-cols-[repeat(5,1fr)]" : "grid-cols-[repeat(7,1fr)]"}`}
       />
       <ul

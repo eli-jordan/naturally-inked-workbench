@@ -37,8 +37,10 @@ function listingRuntime(
   listing: BatchChangeFixture,
   phase: Phase,
   completed: number,
-  startedAt: number,
+  startedMs: number,
 ): Record<string, StageRuntimeStatus> {
+  const started_at = new Date(startedMs).toISOString();
+  const finished_at = new Date(startedMs + 700).toISOString();
   if (phase === "review" || phase === "planning") return {};
   return Object.fromEntries(
     listing.plan.stage_plans.flatMap((stage) => {
@@ -46,13 +48,13 @@ function listingRuntime(
       const position = stagePosition(listing.id, stage.stage);
       if (phase === "applied" || position < completed)
         return [
-          [stage.stage, { kind: "applied" as const, startedAt, finishedAt: startedAt + 700 }],
+          [stage.stage, { kind: "applied" as const, started_at, finished_at }],
         ];
       if (position === completed)
         return [
           [
             stage.stage,
-            { kind: "applying" as const, startedAt, log: `Working on ${listing.title}` },
+            { kind: "applying" as const, started_at, log: `Working on ${listing.title}` },
           ],
         ];
       return [];

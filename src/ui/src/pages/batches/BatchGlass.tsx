@@ -33,7 +33,6 @@ import {
   isRetryable,
   type Kind,
   rowThumbnail,
-  waitsForReview,
 } from "./rowKinds";
 import { Count } from "./ui";
 
@@ -405,13 +404,7 @@ export function BatchGlass(props: BatchGlassProps) {
           {props.title}
         </div>
         <div className="flex-none pt-[18px]">
-          <BatchDeployButton
-            batchId={batch.id}
-            deployable={batch.rows.filter((row) => row.deployable).length}
-            onError={props.onError}
-            compact
-            isNext={!batch.rows.some(waitsForReview)}
-          />
+          <BatchDeployButton batch={batch} onError={props.onError} compact />
         </div>
       </div>
       <ReviewLink batch={batch.id} rows={batch.rows} />

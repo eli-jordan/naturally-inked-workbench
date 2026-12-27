@@ -11,7 +11,7 @@ import type { ListingDetail } from "../../types";
 import { ProofsPerOrder } from "./customisation/ProofsPerOrder";
 import { QuestionsEditor } from "./customisation/QuestionsEditor";
 import { BriefField, StyleReference } from "./customisation/StyleFields";
-import { EMPTY_CUSTOM, proofFile } from "./perOrder";
+import { EMPTY_CUSTOM, proofDesign } from "./perOrder";
 
 /**
  * A custom listing's Customisation tab (interactions, *Customisation tab*): one page in two
@@ -55,10 +55,7 @@ export function CustomisationTab({
   const preview: Preview | null =
     shown !== null && detail.name !== ""
       ? {
-          design: listingDesign(
-            detail.name,
-            `samples/${shown.sample.id}/${proofFile(shown.proof)}`,
-          ),
+          design: proofDesign(detail.name, shown),
           on: `${shown.sample.label}'s proof`,
           version: shown.proof.made_at,
         }
@@ -126,6 +123,7 @@ export function CustomisationTab({
             title="Proof mockup"
             onClose={() => setPicking(false)}
             className="lse-sheet-screen"
+            scroll
           >
             {picker(design)}
           </PhoneScreen>

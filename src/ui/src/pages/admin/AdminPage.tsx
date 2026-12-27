@@ -12,7 +12,7 @@ import {
   type ShopChanges,
   type ShopSettings,
 } from "../../api/shop";
-import { type SettingsFile, useSettingsFile } from "../../hooks/useSettingsFile";
+import { type DocumentSpec, useDocument } from "../../hooks/useDocument";
 import { errorMessage } from "../../errors";
 import { useBackupStatus } from "../../shell/backupStatus";
 import { useData } from "../../shell/query";
@@ -39,18 +39,22 @@ import { type SaveStatus, SaveState } from "../../components/ui/SaveState";
 import { Alert } from "../../components/ui/Alert";
 import { usePageUsable } from "../../telemetry/usable";
 
-const SHOP_FILE = {
+const SHOP_FILE: DocumentSpec<ShopSettings, ShopChanges> = {
   key: ["admin-shop"],
   // Resolved at call time, so a reload reads whatever `getShop` is then.
   load: () => getShop(),
-  send: (revision: string, changes: ShopChanges) =>
+  send: (revision, changes) =>
     saveShop(revision, changes).then((outcome) =>
-      outcome.kind === "saved" ? { kind: "saved" as const, file: outcome.shop } : outcome,
+      outcome.kind === "saved" ? { kind: "saved", file: outcome.shop } : outcome,
     ),
+  values: ({ currency, preferred_print_provider, listing_defaults }) => ({
+    ...listing_defaults,
+    currency,
+    preferred_print_provider,
+  }),
   readFailed: "could not read shop.yaml",
   saveFailed: "could not save shop.yaml",
-  adoptSaved: true,
-} satisfies SettingsFile<ShopSettings, ShopChanges>;
+};
 
 export function AdminPage() {
   const [params, setParams] = useSearchParams();
@@ -67,7 +71,7 @@ export function AdminPage() {
     ? errorMessage(shops.error, "could not read the shops")
     : null;
   const currencyButton = useRef<HTMLButtonElement>(null);
-  const settings = useSettingsFile(SHOP_FILE);
+  const settings = useDocument(SHOP_FILE);
   const lookups = useShopLookups();
   const isPhone = useIsPhone();
   const content = useRef<HTMLDivElement>(null);
@@ -105,12 +109,12 @@ export function AdminPage() {
     currencyWasOpen.current = currencyOpen;
   }, [currencyOpen]);
 
-  const { file: shop, save } = settings;
+  const { file: shop, submit } = settings;
   usePageUsable(
     !isSettings(section) && shop !== null && (section !== "connected" || connections !== null),
   );
   const changeCurrency = async (code: string) => {
-    const outcome = await save({ currency: code }, { retain: false });
+    const outcome = await submit({ currency: code });
     if (outcome?.kind === "refused") return outcome.fieldErrors.currency ?? outcome.message;
     if (outcome?.kind === "saved" || outcome?.kind === "stale") closeCurrency();
     return null;
@@ -123,7 +127,7 @@ export function AdminPage() {
         meta="Changes save when you leave a field"
         actions={
           !isSettings(section) &&
-          !isPhone && <SaveState status={settings.status} onRetry={() => void settings.retry()} />
+          !isPhone && <SaveState status={settings.status} onRetry={settings.retry} />
         }
       />
       {!isSettings(section) && settings.status.kind === "conflict" && (
@@ -180,13 +184,7 @@ export function AdminPage() {
             {shop && (
               <ListingDefaults
                 key={settings.loadedVersion}
-                shop={shop}
-                pending={settings.pending}
-                save={save}
-                discard={settings.discard}
-                refusal={settings.refusal}
-                fieldErrors={settings.fieldErrors}
-                locked={settings.locked}
+                doc={settings}
                 lookups={lookups}
                 info={info}
               />
@@ -205,7 +203,7 @@ export function AdminPage() {
       {isPhone && !isSettings(section) && (
         <PhoneSaveToast
           status={settings.status}
-          onRetry={() => void settings.retry()}
+          onRetry={settings.retry}
           onReload={() => void settings.reload()}
         />
       )}

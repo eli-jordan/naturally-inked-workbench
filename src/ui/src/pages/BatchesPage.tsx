@@ -12,15 +12,10 @@ import { LIST, ROW, ROW_MAIN, ROW_NAME, ROW_SUB, ROW_TEXT } from "./phoneLists/s
 import { queryClient, useData } from "../shell/query";
 import { EmptyState } from "../components/ui/EmptyState";
 import { usePageUsable } from "../telemetry/usable";
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
+import { plural } from "../plural";
 
 function size(entry: BatchIndexEntry): string {
-  return entry.kind === "staging"
-    ? `${entry.designs} staged`
-    : plural(entry.listings, "listing", "listings");
+  return entry.kind === "staging" ? `${entry.designs} staged` : plural(entry.listings, "listing");
 }
 
 function matches(entry: BatchIndexEntry, query: string): boolean {

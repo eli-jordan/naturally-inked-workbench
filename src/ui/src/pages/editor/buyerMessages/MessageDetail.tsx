@@ -49,7 +49,6 @@ export function MessageDetail({
   return (
     <MessagePane
       title={info.title}
-      label={info.title}
       edited={isEdited(file, text)}
       subtitle={`Drafted when ${lowerFirst(WHEN[kind])}`}
       onBack={onBack}

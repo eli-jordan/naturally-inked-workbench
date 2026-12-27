@@ -45,8 +45,6 @@ export interface HandOff {
   before: string | null;
   /** What the seller reads once pressed, until the Next step moves on. */
   after: (copied: boolean) => string;
-  /** The compact button's label once pressed, in the Orders list. */
-  done: string;
 }
 
 const ON_COMPUTER =
@@ -69,7 +67,6 @@ function customHandOff(
       before: ON_COMPUTER,
       after: () =>
         `Ready on your computer: open this order there and press ${sending.label}. The extension fills in the Etsy message.`,
-      done: "Ready on your computer",
     };
   return {
     how: "open",
@@ -78,7 +75,6 @@ function customHandOff(
     copies: null,
     before: null,
     after: () => CUSTOM_OPENED,
-    done: "Opened",
   };
 }
 
@@ -105,7 +101,6 @@ function followUpHandOff(
       before,
       after: (copied) =>
         copied ? `Copied. ${paste} This moves on once the app reads the conversation.` : before,
-      done: "Copied",
     };
   }
   return {
@@ -120,7 +115,6 @@ function followUpHandOff(
       linked
         ? `Opened the conversation with ${name}. Use the Listings extension to insert the message, then press Send.`
         : `Opened the order on Etsy. Open the conversation with ${name} and use the Listings extension to insert the message.`,
-    done: "Opened on Etsy",
   };
 }
 
@@ -139,7 +133,6 @@ function shipByHandOff(
       before: null,
       after: (copied) =>
         copied ? `Copied your message. ${pick}, then paste it over Etsy's note.` : `${pick}.`,
-      done: "Copied",
     };
   return {
     how: "open",
@@ -151,7 +144,6 @@ function shipByHandOff(
       phone
         ? `${pick}.`
         : "The Listings extension fills in the date and your message. Check them, then press Update and message buyer.",
-    done: "Opened",
   };
 }
 

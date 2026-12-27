@@ -30,7 +30,7 @@ export function ToolDialog({
     tool === "design" ? <DesignEditor page={page} sheet={phone} /> : <MockupTool page={page} />;
   if (phone)
     return (
-      <PhoneScreen title={TITLE[tool]} onClose={onClose} className="ox-sheet">
+      <PhoneScreen title={TITLE[tool]} onClose={onClose} className="ox-sheet" scroll>
         <p className="mx-0 mt-0 mb-3 text-sm text-ink-soft">{facts(page.custom)}</p>
         {body}
       </PhoneScreen>

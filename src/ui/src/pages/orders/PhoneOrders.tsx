@@ -7,7 +7,7 @@ import { PictureCards } from "../../phone/PictureCard";
 import { type CardLook, lookOf } from "./cardText";
 import { OrderCard } from "./OrderCard";
 import type { OpenOrderMenu } from "./OrderMenu";
-import type { Run } from "./orderSwipe";
+import type { Run } from "./stepActions";
 import { DONE } from "./ui";
 import { GROUPS, type OrderFilters } from "./useOrderFilters";
 

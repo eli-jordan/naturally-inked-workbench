@@ -1,4 +1,4 @@
-/* Market SEO: a divider's grip follows its parent's hover, drag and focus. */
+/* A divider's grip follows its parent's hover, drag and focus. */
 .sp-weights__divider:hover .sp-weights__grip,
 .sp-weights__divider.is-active .sp-weights__grip {
   transform: scaleX(1.4);

@@ -119,7 +119,6 @@ export interface MessageText {
  * about that source, and the text, previewed or edited beside its preview. */
 export function MessagePane({
   title,
-  label,
   edited,
   subtitle,
   onBack,
@@ -133,7 +132,6 @@ export function MessagePane({
   preview,
 }: {
   title: string;
-  label: string;
   edited: boolean;
   subtitle: string;
   onBack: (() => void) | undefined;
@@ -178,7 +176,7 @@ export function MessagePane({
         preview("As the buyer would read it")
       ) : (
         <div className={EDITOR_SPLIT}>
-          <TextEditor label={label} message={message} />
+          <TextEditor label={title} message={message} />
           {preview("Preview")}
         </div>
       )}

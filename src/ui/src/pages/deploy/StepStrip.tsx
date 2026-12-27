@@ -5,8 +5,7 @@ import { STAGE_LABELS, stageActions, stageBlocked, stageReason, stageWillRun } f
 import { StateIcon, type StepState } from "../../components/ui/StateIcon";
 import { MONO, STEP, STEP_TOP, STEPS, stepName, stepWhy } from "./ui";
 
-type CellState =
-  "run" | "skip" | "blocked" | "running" | "applying-log" | "done" | "failed" | "not-reached";
+type CellState = "run" | "skip" | "blocked" | "running" | "done" | "failed" | "not-reached";
 
 function cellState(
   stagePlan: StagePlanDTO,
@@ -26,7 +25,6 @@ const ICON: Record<CellState, StepState> = {
   skip: "idle",
   blocked: "failed",
   running: "running",
-  "applying-log": "idle",
   done: "done",
   failed: "failed",
   "not-reached": "idle",
@@ -34,7 +32,6 @@ const ICON: Record<CellState, StepState> = {
 /** Each state's tint; the `dv-step--<state>` class stays as the cell's hook. */
 const CELL_TONE: Record<CellState, string> = {
   run: "",
-  "applying-log": "",
   skip: "bg-neutral-200",
   blocked: "bg-[var(--dv-danger-bg)]",
   failed: "bg-[var(--dv-danger-bg)]",
@@ -73,6 +70,11 @@ function formatElapsed(milliseconds: number): string {
   return minutes > 0 ? `${minutes}:${seconds.toString().padStart(2, "0")}` : `${seconds}s`;
 }
 
+function epochMs(at: string): number {
+  const parsed = Date.parse(at);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
 function StageTimer({ runtime }: { runtime: StageRuntimeStatus }) {
   const [now, setNow] = useState(Date.now);
 
@@ -80,15 +82,16 @@ function StageTimer({ runtime }: { runtime: StageRuntimeStatus }) {
     if (runtime.kind !== "applying") return;
     const timer = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(timer);
-  }, [runtime.kind, runtime.startedAt]);
+  }, [runtime.kind, runtime.started_at]);
 
-  const end = runtime.kind === "applying" ? now : runtime.finishedAt;
+  const end = runtime.kind === "applying" ? now : epochMs(runtime.finished_at);
+  const elapsed = formatElapsed(end - epochMs(runtime.started_at));
   return (
     <span
       className={`ml-auto ${MONO} text-xs text-ink-soft tabular-nums`}
-      aria-label={`Elapsed ${formatElapsed(end - runtime.startedAt)}`}
+      aria-label={`Elapsed ${elapsed}`}
     >
-      {formatElapsed(end - runtime.startedAt)}
+      {elapsed}
     </span>
   );
 }

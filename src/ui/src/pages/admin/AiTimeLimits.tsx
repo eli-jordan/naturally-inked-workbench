@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import type { ProviderPreference, SettingsChanges } from "../../api/workspaceSettings";
+import { useState } from "react";
+import type { EditedDocument } from "../../hooks/useDocument";
+import type { ProviderPreference } from "../../api/workspaceSettings";
 import { AiProviders } from "./AiProviders";
 import { Panel } from "./Panel";
 import { Range, SLIDER_STRONG, SLIDER_TICKS, SLIDER_VALUE } from "./Range";
@@ -16,73 +17,49 @@ const runFloor = (enabled: number, step: number) => Math.max(RUN_MIN, enabled * 
 const LIMIT_VALUE = `${SLIDER_VALUE} flex items-baseline justify-between gap-2 font-semibold`;
 const LIMIT_TICKS = `${SLIDER_TICKS} *:text-center *:whitespace-nowrap`;
 
-type Limits = { step: number; run: number };
+const STEP = "step_limit_minutes";
+const RUN = "run_limit_minutes";
+
 const enabledCount = (providers: ProviderPreference[]) =>
   providers.filter((p) => p.enabled ?? true).length;
 
-export function AiSettingsSections({
-  providers,
-  limits,
-  locked,
-  fieldErrors,
-  onSave,
-}: {
-  providers: ProviderPreference[];
-  limits: Limits;
-  locked: boolean;
-  fieldErrors: Record<string, string>;
-  onSave: (changes: SettingsChanges) => void;
-}) {
-  const [enabled, setEnabled] = useState(() => enabledCount(providers));
-  const [live, setLive] = useState(limits);
-  const committed = useRef(limits);
+export function AiSettingsSections({ doc }: { doc: EditedDocument }) {
   const [notice, setNotice] = useState("");
+  const providers = doc.value("providers") as ProviderPreference[];
+  const enabled = enabledCount(providers);
+  const step = Number(doc.value(STEP));
+  const run = Number(doc.value(RUN));
 
   const saveProviders = (next: ProviderPreference[]) => {
-    const count = enabledCount(next);
-    setEnabled(count);
-    const floor = runFloor(count, committed.current.step);
-    if (floor <= committed.current.run) {
-      onSave({ providers: next });
-      return;
-    }
-    setNotice(
-      `Run limit increased from ${committed.current.run} to ${floor} minutes because another provider is on.`,
-    );
-    committed.current = { ...committed.current, run: floor };
-    setLive((current) => ({ ...current, run: Math.max(current.run, floor) }));
-    onSave({ providers: next, run_limit_minutes: floor });
+    const floor = runFloor(enabledCount(next), Number(doc.saved(STEP)));
+    const raised = floor > Number(doc.saved(RUN));
+    if (raised)
+      setNotice(
+        `Run limit increased from ${doc.saved(RUN)} to ${floor} minutes because another provider is on.`,
+      );
+    doc.set({ providers: next, ...(raised && { [RUN]: floor }) });
   };
 
-  const change = (step: number, run: number) => {
-    const floor = runFloor(enabled, step);
-    const saved = committed.current.run;
-    if (step !== live.step)
-      setNotice(floor > saved ? raisedNotice(saved, floor, enabled, step) : "");
-    setLive({ step, run: Math.max(run, floor) });
-  };
-
-  const commit = () => {
-    const changes: SettingsChanges = {};
-    if (live.step !== committed.current.step) changes.step_limit_minutes = live.step;
-    if (live.run !== committed.current.run) changes.run_limit_minutes = live.run;
-    if (!Object.keys(changes).length || locked) return;
-    committed.current = live;
-    onSave(changes);
+  const change = (next: number) => {
+    const floor = runFloor(enabled, next);
+    const saved = Number(doc.saved(RUN));
+    setNotice(floor > saved ? raisedNotice(saved, floor, enabled, next) : "");
+    doc.edit({ [STEP]: next, ...(floor > run && { [RUN]: floor }) });
   };
 
   return (
     <>
-      <AiProviders initial={providers} locked={locked} onSave={saveProviders} />
-      <Errors errors={fieldErrors} prefix="providers" />
+      <AiProviders initial={providers} locked={doc.locked} onSave={saveProviders} />
+      <Errors errors={doc.fieldErrors} prefix="providers" />
       <TimeLimits
-        step={live.step}
-        run={live.run}
+        step={step}
+        run={run}
         enabled={enabled}
         notice={notice}
-        onChange={change}
-        onCommit={commit}
-        errors={fieldErrors}
+        onStep={change}
+        onRun={(next) => doc.edit({ [RUN]: next })}
+        onCommit={() => doc.commit(STEP, RUN)}
+        errors={doc.fieldErrors}
       />
     </>
   );
@@ -107,7 +84,8 @@ function TimeLimits({
   run,
   enabled,
   notice,
-  onChange,
+  onStep,
+  onRun,
   onCommit,
   errors,
 }: {
@@ -115,7 +93,8 @@ function TimeLimits({
   run: number;
   enabled: number;
   notice: string;
-  onChange: (step: number, run: number) => void;
+  onStep: (step: number) => void;
+  onRun: (run: number) => void;
   onCommit: () => void;
   errors: Record<string, string>;
 }) {
@@ -142,11 +121,8 @@ function TimeLimits({
             step={1}
             value={step}
             aria-valuetext={`${step} minutes per step`}
-            fill={((step - STEP_MIN) / (STEP_MAX - STEP_MIN)) * 100}
-            onChange={(event) => onChange(Number(event.target.value), run)}
-            onPointerUp={onCommit}
-            onKeyUp={onCommit}
-            onBlur={onCommit}
+            onChange={onStep}
+            onCommit={onCommit}
           />
           <div className={LIMIT_TICKS} aria-hidden="true">
             <span>{STEP_MIN} min</span>
@@ -168,11 +144,8 @@ function TimeLimits({
             step={1}
             value={run}
             aria-valuetext={`${run} minutes for the whole run; minimum ${floor}`}
-            fill={floor === RUN_MAX ? 100 : ((run - floor) / (RUN_MAX - floor)) * 100}
-            onChange={(event) => onChange(step, Number(event.target.value))}
-            onPointerUp={onCommit}
-            onKeyUp={onCommit}
-            onBlur={onCommit}
+            onChange={onRun}
+            onCommit={onCommit}
           />
           <div className={LIMIT_TICKS} aria-hidden="true">
             <span>{floor} min</span>

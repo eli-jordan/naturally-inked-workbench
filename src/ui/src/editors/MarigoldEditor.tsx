@@ -21,7 +21,7 @@ import { maskDraft } from "../components/maskDraft";
 import { QuadEditor } from "../components/QuadEditor";
 import { TestDesignPicker } from "../components/TestDesignPicker";
 import { ViewTabs, type View } from "../components/ViewTabs";
-import type { BoundingBox, PhotoSpace, Renderer, TemplateConfigState, Placement } from "../types";
+import type { PhotoSpace, Renderer, TemplateConfigState, Placement } from "../types";
 import "../components/marigold.css";
 import {
   canUndoMask,
@@ -34,6 +34,7 @@ import {
   IMPLICIT_PLACEMENT_ID,
   undoBases,
 } from "./marigoldEditorModel";
+import { usePlacements } from "./usePlacements";
 import { EmptyState } from "../components/ui/EmptyState";
 
 interface Props {
@@ -179,7 +180,6 @@ export function MarigoldEditor({
   onPreviewPending,
 }: Props) {
   const [tab, setTab] = useState<View>("calibrate");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedColour, setSelectedColour] = useState<string | null>(null);
   const colour = pickOrFirst(selectedColour, colours);
 
@@ -196,11 +196,29 @@ export function MarigoldEditor({
   const [mode, setMode] = useState<"mask" | "unmask">("mask");
   const [diameter, setDiameter] = useState(24);
   const placements = editorPlacements(config, colours);
-  const index = Math.max(
-    0,
-    placements.findIndex((p) => p.id === selectedId),
-  );
-  const selected = placements[index];
+  const {
+    index,
+    selected,
+    select,
+    onChangeBox,
+    editing: boxEditing,
+  } = usePlacements({
+    placements,
+    onChange: (next) =>
+      onChange(
+        config.kind === "multiple"
+          ? { ...config, placements: next }
+          : { ...config, bounding_box: next[0]?.bounding_box ?? config.bounding_box },
+      ),
+    knownColours,
+    offset: () => ({ x: 40, y: 20 }),
+  });
+  function deleteSelected() {
+    if (!selected) return;
+    boxEditing.onDeleteSelected();
+    select(0);
+    onMaskEdits(maskEdits.filter((e) => e.placement_id !== selected.id));
+  }
   const placementId = config.kind === "multiple" ? (selected?.id ?? null) : null;
   const edit = maskEdits.find((e) => e.placement_id === placementId);
   const operations = edit?.operations ?? [];
@@ -225,71 +243,6 @@ export function MarigoldEditor({
     undo: () => append({ type: "undo" }),
     reset: () => append({ type: "reset" }),
   };
-  function changeBox(i: number, bounding_box: BoundingBox) {
-    if (config.kind === "multiple")
-      onChange({
-        ...config,
-        placements: config.placements.map((p, n) => (n === i ? { ...p, bounding_box } : p)),
-      });
-    else onChange({ ...config, bounding_box });
-  }
-  function mutate(next: Placement[], select: string | null) {
-    if (config.kind !== "multiple") return;
-    onChange({ ...config, placements: next });
-    setSelectedId(select);
-    setEditing(false);
-  }
-  function add() {
-    const bounding_box: BoundingBox = selected
-      ? (selected.bounding_box.map((p) => ({ x: p.x + 40, y: p.y + 20 })) as BoundingBox)
-      : [
-          { x: 200, y: 150 },
-          { x: 400, y: 150 },
-          { x: 400, y: 350 },
-          { x: 200, y: 350 },
-        ];
-    const p: Placement = { id: crypto.randomUUID(), colour: "", bounding_box };
-    mutate([...placements, p], p.id);
-  }
-  function duplicate() {
-    if (!selected) return;
-    const copy = {
-      ...selected,
-      id: crypto.randomUUID(),
-      bounding_box: selected.bounding_box.map((p) => ({ x: p.x + 40, y: p.y + 20 })) as BoundingBox,
-    };
-    const next = [...placements];
-    next.splice(index + 1, 0, copy);
-    mutate(next, copy.id);
-  }
-  /** QuadEditor's placement controls, which only a multiple template has. */
-  function placementEditing() {
-    if (config.kind !== "multiple") return {};
-    return {
-      labels: placements.map((p) => p.colour),
-      labelSuggestions: knownColours,
-      labelPlaceholder: "assign colour",
-      onLabelChange: (i: number, c: string) =>
-        mutate(
-          placements.map((p, n) => (n === i ? { ...p, colour: c } : p)),
-          placements[i]?.id ?? null,
-        ),
-      onAddBox: add,
-      onDuplicateSelected: duplicate,
-      onDeleteSelected: () => {
-        if (!selected) return;
-        mutate(
-          placements.filter((p) => p.id !== selected.id),
-          null,
-        );
-        onMaskEdits(maskEdits.filter((e) => e.placement_id !== selected.id));
-      },
-      onBringSelectedToFront: () => {
-        if (selected)
-          mutate([...placements.filter((p) => p.id !== selected.id), selected], selected.id);
-      },
-    };
-  }
   function calibrationCanvas(space: PhotoSpace) {
     return (
       <QuadEditor
@@ -301,13 +254,17 @@ export function MarigoldEditor({
         boxes={placements.map((p) => p.bounding_box)}
         selectedIndex={index}
         onSelect={(i) => {
-          setSelectedId(placements[i]?.id ?? null);
+          select(i);
           setEditing(false);
         }}
-        onChangeBox={changeBox}
+        onChangeBox={onChangeBox}
         outlines={showBox ? "all" : "none"}
         interactive={!editing}
-        {...placementEditing()}
+        {...(config.kind === "multiple" && {
+          ...boxEditing,
+          labelPlaceholder: "assign colour",
+          onDeleteSelected: deleteSelected,
+        })}
         overlay={
           <PlacementOverlays
             placements={placements}

@@ -20,10 +20,6 @@ export async function latestRun(query: RunQuery): Promise<RunSummary | null> {
   return runs[0] ?? null;
 }
 
-export function isReviewedScope(run: Pick<RunSummary, "scope">): boolean {
-  return run.scope === "workspace" || run.scope === "batch";
-}
-
 export async function getRun(id: string): Promise<RunDetail> {
   return withTuples<RunDetail>(
     await dataOf(client.GET("/api/runs/{run_id}", { params: { path: { run_id: id } } })),

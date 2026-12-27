@@ -1,4 +1,12 @@
+import type { TemplateKind } from "../types";
+
 /** The Mockup Templates page's shared looks, for the calibrator and its Marigold renderer. */
+
+export const KIND_LABELS: Record<TemplateKind, string> = {
+  "colour-matrix": "Colour Matrix",
+  multiple: "Multiple",
+  single: "Single",
+};
 
 /** The rail's group headings. */
 export const HEADING = "eyebrow mx-0 mt-0 mb-1";

@@ -332,7 +332,7 @@ function PinPanel({ pin }: { pin: Pin }) {
   const [tab, setTab] = useState<PanelTab>("pin");
   return (
     <aside
-      className={tab === "pin" ? "pp-panel pp-panel--fit" : "pp-panel pp-panel--grow"}
+      className={tab === "pin" ? "pp-panel" : "pp-panel pp-panel--grow"}
       aria-label={pin.slot_at ? `${longWeekday(pin.slot_at)} pin` : "Pin"}
     >
       <div className="pp-panel__tabrow">

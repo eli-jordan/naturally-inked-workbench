@@ -1,6 +1,7 @@
+import { plural } from "../../plural";
 import type { CustomListing } from "../../api/customListings";
 import { listingDesign, mockupPreviewUrl } from "../../api/mockupPreviews";
-import { preferredProof, type Sample, type SampleProof } from "../../api/samples";
+import { preferredProof, proofFile, type Sample, type SampleProof } from "../../api/samples";
 import type { ListingDetail } from "../../types";
 
 /** The `custom:` block a listing starts designing per order with: the default proofs. */
@@ -20,13 +21,11 @@ export interface SetupCounts {
 }
 
 export function questionCount(count: number): string {
-  if (count === 0) return "No buyer questions";
-  return `${count} buyer ${count === 1 ? "question" : "questions"}`;
+  return count === 0 ? "No buyer questions" : plural(count, "buyer question");
 }
 
 export function sampleCount(count: number): string {
-  if (count === 0) return "No samples yet";
-  return `${count} ${count === 1 ? "sample" : "samples"}`;
+  return count === 0 ? "No samples yet" : plural(count, "sample");
 }
 
 /** What turning designed per order off keeps with the listing, for its dialog: "the style",
@@ -59,7 +58,9 @@ export function newestProof(samples: readonly Sample[]): ShownProof | null {
   return shown;
 }
 
-export const proofFile = (proof: SampleProof) => `proofs/${proof.id}.png`;
+/** A sample's proof as a mockup design. */
+export const proofDesign = (listing: string, { sample, proof }: ShownProof) =>
+  listingDesign(listing, `samples/${sample.id}/${proofFile(proof.id)}`);
 
 /** `proof` on `template` in `colour`, as the Customisation tab's samples mock it up. */
 export function sampleMockupUrl(
@@ -69,8 +70,7 @@ export function sampleMockupUrl(
   template: string,
   colour: string | null,
 ): string {
-  const design = listingDesign(listing, `samples/${sample.id}/${proofFile(proof)}`);
-  return mockupPreviewUrl(design, template, colour, null, {
+  return mockupPreviewUrl(proofDesign(listing, { sample, proof }), template, colour, null, {
     scale: "editor",
     version: proof.made_at,
   });

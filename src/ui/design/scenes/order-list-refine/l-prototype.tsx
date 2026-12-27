@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { OrderRow } from "../../../src/api/orders";
 import { type FilterGroup, optionsOf } from "../../../src/components/filterTokens";
 import { Chip } from "../../../src/components/ui/Chip";
-import { orderActions } from "../../../src/pages/orders/orderSwipe";
+import { orderActions } from "../../../src/pages/orders/stepActions";
 import { PhoneSheet } from "../../../src/phone/PhoneSheet";
 import { SwipeReveal, type SwipeAction } from "../../../src/phone/SwipeReveal";
 import { day, ORDERS, shortDay } from "./_fixtures";

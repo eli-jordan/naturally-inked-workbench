@@ -1,5 +1,6 @@
 import type { CustomOrderPage, OrderPage, OrderRow } from "../../api/orders";
 import { clock, dayMonth } from "../../dates";
+import { plural } from "../../plural";
 
 type Order = CustomOrderPage["custom"]["order"];
 
@@ -44,15 +45,9 @@ export function relativeDay(iso: string, now: number): string {
 export function since(iso: string, now: number): string {
   const elapsed = Math.max(0, now - new Date(iso).getTime());
   if (elapsed < MINUTE) return "a moment ago";
-  if (elapsed < HOUR) {
-    const minutes = Math.floor(elapsed / MINUTE);
-    return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  }
+  if (elapsed < HOUR) return `${plural(Math.floor(elapsed / MINUTE), "minute")} ago`;
   const days = Math.round((startOfDay(new Date(now)) - startOfDay(new Date(iso))) / (24 * HOUR));
-  if (days === 0) {
-    const hours = Math.floor(elapsed / HOUR);
-    return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  }
+  if (days === 0) return `${plural(Math.floor(elapsed / HOUR), "hour")} ago`;
   return days === 1 ? "Yesterday" : monthDay(iso);
 }
 

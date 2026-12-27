@@ -1,4 +1,4 @@
-import type { ReturnPolicyTerms, ShopChanges, ShopSettings } from "../../api/shop";
+import type { ReturnPolicyTerms, ShopChanges } from "../../api/shop";
 
 /* `who_made` and `when_made` are `updateListing`'s enums in Etsy's Open API
    reference (checked 2026-10-30). */
@@ -59,7 +59,7 @@ export const PRINT_ON_DEMAND = {
   is_supply: false,
 } satisfies ShopChanges;
 
-export function isPrintOnDemand(defaults: ShopSettings["listing_defaults"]): boolean {
+export function isPrintOnDemand(defaults: typeof PRINT_ON_DEMAND): boolean {
   return (
     defaults.who_made === PRINT_ON_DEMAND.who_made &&
     defaults.when_made === PRINT_ON_DEMAND.when_made &&

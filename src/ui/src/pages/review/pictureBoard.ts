@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import { Listeners } from "../../hooks/listeners";
 import type { Pictures } from "./reviewRules";
 import type { Picture } from "./parts/usePicture";
 
@@ -9,7 +10,7 @@ export const FIRST = "first";
  * React's state, so one that arrives draws the main button again and not the whole page. */
 export class PictureBoard {
   private readonly places = new Map<string, Pictures>();
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Listeners();
   /** The address of the last large first image to come. */
   private seen = "";
 
@@ -19,10 +20,7 @@ export class PictureBoard {
     return all.includes("loading") ? "loading" : "loaded";
   };
 
-  readonly subscribe = (changed: () => void) => {
-    this.listeners.add(changed);
-    return () => void this.listeners.delete(changed);
-  };
+  readonly subscribe = this.listeners.subscribe;
 
   /** How the picture in that place has come. */
   of(place: string) {
@@ -46,7 +44,7 @@ export class PictureBoard {
   set(place: string, state: Pictures | null) {
     if (state === null) this.places.delete(place);
     else this.places.set(place, state);
-    this.listeners.forEach((changed) => changed());
+    this.listeners.notify();
   }
 }
 

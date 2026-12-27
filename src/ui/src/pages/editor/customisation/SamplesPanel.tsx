@@ -5,16 +5,12 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { errorMessage } from "../../../errors";
 import { loadFailure, showAnswer, useData } from "../../../shell/query";
 import { client, dataOf } from "../../../api/client";
 import { type CustomListing, modelInfo } from "../../../api/customListings";
-import {
-  listingDesign,
-  type MockupPreviewScale,
-  mockupPreviewUrl,
-} from "../../../api/mockupPreviews";
+import { type MockupPreviewScale, mockupPreviewUrl } from "../../../api/mockupPreviews";
 import {
   type Sample,
   type SampleDraft,
@@ -24,7 +20,6 @@ import {
   listingPath,
   preferProof,
   preferredProof,
-  proofFile,
   proofUrl,
   sampleFileUrl,
   saveSample,
@@ -32,12 +27,13 @@ import {
 import { Lightbox, type LightboxItem } from "../../../components/Lightbox";
 import { ZoomImage } from "../../../components/ZoomImage";
 import { useProofColour } from "../../../mockups/useProofColour";
-import { PhoneScreen } from "../../../phone/PhoneScreen";
 import { useIsPhone } from "../../../phone/usePhone";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import type { MediaEntry } from "../../../types";
 import { imagesUsing } from "../gallerySamples";
-import { photoOf } from "../phone/sampleFaces";
+import { proofDesign } from "../perOrder";
+import { photoUrlOf } from "../phone/sampleFaces";
+import { plural } from "../../../plural";
 import { words } from "../../../words";
 import { SampleForm } from "./SampleForm";
 import "./samples.css";
@@ -47,9 +43,15 @@ import { ErrorText } from "../../../components/ui/ErrorText";
 /** A proof's check failure, or the run's error. */
 const WARN =
   "mx-0 mt-[2px] mb-0 block rounded-[4px] bg-[color-mix(in_srgb,var(--color-warning)_22%,transparent)] px-[6px] py-[2px] text-sm text-warning-ink";
-/** A proof that opens the lightbox: the design on checks, or its mockup. */
+/** A proof that opens the lightbox. */
 const PROOF =
   "grid aspect-square w-full cursor-zoom-in place-items-center overflow-hidden rounded-sm [border:0] p-0 [font:inherit] hover:[outline:2px_solid_var(--color-accent)] hover:[outline-offset:1px]";
+/** Its design on checks, or its mockup. */
+const LOOK = {
+  design:
+    "[background:repeating-conic-gradient(var(--color-neutral-200)_0_25%,var(--color-neutral-100)_0_50%)_0_0/12px_12px] [&_img]:max-h-[92%] [&_img]:max-w-[88%] [&_img]:object-contain [&_img]:[transition:opacity_160ms]",
+  mockup: "[&_img]:h-full [&_img]:w-full [&_img]:object-cover",
+};
 /** The selected sample's proofs, one per row on an upright phone. */
 const PROOFS =
   "grid grid-cols-[1fr_1fr] gap-3 phone:grid-cols-[minmax(0,1fr)] phone-landscape:grid-cols-[1fr_1fr]";
@@ -61,6 +63,15 @@ const THUMB_LABEL = "block w-full truncate text-xs leading-[1.25]";
 /** What max $ takes: dollars, with at most two places of cents. */
 const SPEND = /^\d+(\.\d{1,2})?$/;
 const POLL_MS = 2000;
+
+/** What the samples are shown for. */
+interface Shown {
+  listing: string;
+  custom: CustomListing;
+  colour: string | null;
+  /** A run holds the samples as they are. */
+  working: boolean;
+}
 
 /**
  * The Customisation tab's samples dock (interactions, *Samples*): **Generate**, **Agent
@@ -103,9 +114,8 @@ export function SamplesPanel({
     meta: { refresh: "page" },
   });
   const page = read.data ?? null;
-  const setPage = (next: SamplesPage) => showAnswer(["samples-page", listing], next);
-  const [actionError, setError] = useState<string | null>(null);
-  const error = actionError ?? (loadFailure(read) || null);
+  const [actionError, setError] = useState("");
+  const error = actionError || loadFailure(read);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<SampleDraft | null>(null);
   const [maxSpend, setMaxSpend] = useState<string | null>(null);
@@ -113,21 +123,18 @@ export function SamplesPanel({
   const [open, setOpen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [actualSize, setActualSize] = useState(false);
-  const [removing, setRemoving] = useState<{ sample: Sample; images: string[] } | null>(null);
+  const [removing, setRemoving] = useState<Sample | null>(null);
   const working = isWorking(page?.run ?? null);
   const phone = useIsPhone();
 
-  const act = useCallback(
-    async (call: () => Promise<SamplesPage>) => {
-      setError(null);
-      try {
-        showAnswer(["samples-page", listing], await call());
-      } catch (e) {
-        setError(errorMessage(e));
-      }
-    },
-    [listing],
-  );
+  const act = async (call: () => Promise<SamplesPage>) => {
+    setError("");
+    try {
+      showAnswer(queryKey, await call());
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
   const remove = (sample: string) =>
     act(() =>
       dataOf(
@@ -148,6 +155,7 @@ export function SamplesPanel({
     });
 
   const colour = useProofColour(custom.proof_mockup?.template, colours);
+  const shown: Shown = { listing, custom, colour, working };
 
   const report = useEffectEvent((samples: readonly Sample[]) => onSamples?.(samples));
   const loadedSamples = page?.samples;
@@ -194,47 +202,36 @@ export function SamplesPanel({
     );
   }
 
-  const form = (inSheet: boolean) => {
-    if (draft === null) return null;
-    const editing = page?.samples.find((s) => s.id === draft.id);
-    const photo = editing && photoOf(editing, custom);
-    return (
-      <SampleForm
-        key={draft.id ?? "new"}
-        questions={custom.questions}
-        initial={draft}
-        photoUrl={
-          editing && photo
-            ? sampleFileUrl(listing, editing.id, photo, editing.saved_at, "thumbnail")
-            : null
-        }
-        onCancel={() => setDraft(null)}
-        onSave={async (saved) => {
-          const next = await saveSample(listing, saved);
-          setPage(next);
-          setSelected(saved.id ?? next.samples[next.samples.length - 1]?.id ?? null);
-          setDraft(null);
-        }}
-        inSheet={inSheet}
-      />
-    );
-  };
-
-  // A phone opens the form as a full-screen sheet over the panel (interactions, *Phone*).
-  if (draft !== null && !phone) {
+  const samples = page?.samples ?? [];
+  const editing = samples.find((s) => s.id === draft?.id);
+  const form = draft && (
+    <SampleForm
+      key={draft.id ?? "new"}
+      questions={custom.questions}
+      initial={draft}
+      photoUrl={editing ? photoUrlOf(listing, editing, custom) : null}
+      onCancel={() => setDraft(null)}
+      onSave={async (saved) => {
+        const next = await saveSample(listing, saved);
+        showAnswer(queryKey, next);
+        setSelected(saved.id ?? next.samples.at(-1)?.id ?? null);
+        setDraft(null);
+      }}
+    />
+  );
+  if (form && !phone) {
     return (
       <>
         {head(false)}
-        {form(false)}
+        {form}
       </>
     );
   }
 
-  const samples = page?.samples ?? [];
   const current = samples.find((s) => s.id === selected) ?? samples[0];
-  const items = lightboxItems(listing, samples, custom, colour);
-  const openIndex = open === null ? -1 : items.findIndex((item) => item.id === open);
-  const blank = () => blankDraft(samples.length);
+  // Sample by sample, so the arrows walk through all of them (interactions, *Samples*).
+  const slides = samples.flatMap((s) => s.proofs.flatMap((proof) => slidesOf(shown, s, proof)));
+  const openIndex = slides.findIndex((slide) => slide.id === open);
 
   return (
     <>
@@ -243,11 +240,8 @@ export function SamplesPanel({
       {page?.run?.error && !working && <p className={WARN}>{page.run.error}</p>}
       {current ? (
         <SampleDetail
-          listing={listing}
+          {...shown}
           sample={current}
-          custom={custom}
-          colour={colour}
-          working={working}
           onEdit={() =>
             setDraft({
               id: current.id,
@@ -257,12 +251,11 @@ export function SamplesPanel({
             })
           }
           onRemove={() => {
-            const images = imagesUsing(media, current.id);
-            if (images.length === 0) void remove(current.id);
-            else setRemoving({ sample: current, images });
+            if (imagesUsing(media, current.id).length) setRemoving(current);
+            else void remove(current.id);
           }}
-          onOpen={(proof, kind) => setOpen(itemId(current, proof, kind))}
-          onPrefer={(proof) => void prefer(current.id, proof.id)}
+          onOpen={setOpen}
+          onPrefer={(proof) => void prefer(current.id, proof)}
         />
       ) : (
         page && (
@@ -271,42 +264,38 @@ export function SamplesPanel({
       )}
       {page && (
         <SampleStrip
-          listing={listing}
+          {...shown}
           samples={samples}
-          custom={custom}
           selected={current?.id ?? null}
-          working={working}
           onSelect={setSelected}
-          onAdd={() => setDraft(blank())}
+          onAdd={() =>
+            setDraft({
+              id: null,
+              label: `Sample ${samples.length + 1}`,
+              answers: {},
+              photo: null,
+            })
+          }
         />
       )}
-      {draft !== null && (
-        <PhoneScreen
-          title={draft.id === null ? "Add sample" : "Edit sample"}
-          onClose={() => setDraft(null)}
-          className="ls-form-sheet"
-          done={false}
-        >
-          {form(true)}
-        </PhoneScreen>
-      )}
+      {form}
       {openIndex >= 0 && (
         <Lightbox
-          items={items}
+          items={slides}
           index={openIndex}
           actualSize={actualSize}
           onActualSizeChange={setActualSize}
-          onIndexChange={(index) => setOpen(items[index]?.id ?? null)}
+          onIndexChange={(index) => setOpen(slides[index]?.id ?? null)}
           onClose={() => setOpen(null)}
         />
       )}
-      {removing !== null && (
+      {removing && (
         <RemoveUsedSampleDialog
-          sample={removing.sample}
-          images={removing.images}
+          sample={removing}
+          images={imagesUsing(media, removing.id)}
           onConfirm={() => {
             setRemoving(null);
-            void remove(removing.sample.id);
+            void remove(removing.id);
           }}
           onCancel={() => setRemoving(null)}
         />
@@ -396,42 +385,35 @@ function Answer({
       <span className="hint block">{question.type === "photo" ? "No photo" : "Left blank"}</span>
     );
   if (question.type !== "photo") return <strong>{value}</strong>;
+  const photo = (size: "file" | "thumbnail" | "editor") =>
+    sampleFileUrl(listing, sample.id, value, sample.saved_at, size);
   return (
     <ZoomImage
-      full={sampleFileUrl(listing, sample.id, value, sample.saved_at)}
-      preview={sampleFileUrl(listing, sample.id, value, sample.saved_at, "editor")}
-      placeholder={sampleFileUrl(listing, sample.id, value, sample.saved_at, "thumbnail")}
+      full={photo("file")}
+      preview={photo("editor")}
+      placeholder={photo("thumbnail")}
       label={`${sample.label}'s photo`}
     >
-      <img
-        src={sampleFileUrl(listing, sample.id, value, sample.saved_at, "thumbnail")}
-        alt="Sample photo"
-      />
+      <img src={photo("thumbnail")} alt="Sample photo" />
     </ZoomImage>
   );
 }
 
 function SampleDetail({
-  listing,
   sample,
-  custom,
-  colour,
-  working,
   onEdit,
   onRemove,
   onOpen,
   onPrefer,
-}: {
-  listing: string;
+  ...shown
+}: Shown & {
   sample: Sample;
-  custom: CustomListing;
-  colour: string | null;
-  working: boolean;
   onEdit: () => void;
   onRemove: () => void;
-  onOpen: (proof: SampleProof, kind: "design" | "mockup") => void;
-  onPrefer: (proof: SampleProof) => void;
+  onOpen: (slide: string) => void;
+  onPrefer: (proof: string) => void;
 }) {
+  const { listing, custom, working } = shown;
   const preferred = preferredProof(sample);
   return (
     <div className="flex flex-col gap-3">
@@ -467,38 +449,41 @@ function SampleDetail({
         {sample.proofs.length ? (
           sample.proofs.map((proof) => {
             const label = modelInfo(proof.model).label;
-            const mockup = mockupOf(listing, sample, proof, custom, colour, "tile");
+            const prints = proof === preferred;
             return (
               <figure key={proof.id} className="m-0 flex flex-col gap-[4px] text-sm text-ink-muted">
                 <span className="grid grid-cols-[1fr_1fr] gap-[4px]">
-                  <button
-                    type="button"
-                    className={`${PROOF} [background:repeating-conic-gradient(var(--color-neutral-200)_0_25%,var(--color-neutral-100)_0_50%)_0_0/12px_12px] [&_img]:max-h-[92%] [&_img]:max-w-[88%] [&_img]:object-contain [&_img]:[transition:opacity_160ms]`}
-                    onClick={() => onOpen(proof, "design")}
-                    aria-label={`Open ${label} design`}
-                  >
-                    <img src={proofUrl(listing, sample, proof, "editor")} alt="" />
-                  </button>
-                  {mockup && (
+                  {slidesOf(shown, sample, proof).map(({ id, of, tileUrl }) => (
                     <button
+                      key={of}
                       type="button"
-                      className={`${PROOF} [&_img]:h-full [&_img]:w-full [&_img]:object-cover`}
-                      onClick={() => onOpen(proof, "mockup")}
-                      aria-label={`Open ${label} mockup`}
+                      className={`${PROOF} ${LOOK[of]}`}
+                      onClick={() => onOpen(id)}
+                      aria-label={`Open ${label} ${of}`}
                     >
-                      <img src={mockup} alt="" />
+                      <img src={tileUrl} alt="" />
                     </button>
-                  )}
+                  ))}
                 </span>
                 <figcaption className="flex flex-wrap items-center gap-x-2">
                   {label}
                   {sample.proofs.length > 1 && (
-                    <PreferButton
-                      preferred={proof.id === preferred?.id}
-                      label={label}
+                    <button
+                      type="button"
+                      className={`${LINK} text-[length:inherit] ${prints ? "text-accent" : "text-ink-soft"}`}
+                      aria-pressed={prints}
+                      aria-label={prints ? `${label} is preferred` : `Prefer ${label}`}
+                      title={
+                        prints
+                          ? "Mockups and the image editor print this proof"
+                          : "Print this proof instead"
+                      }
                       disabled={working}
-                      onPrefer={() => onPrefer(proof)}
-                    />
+                      onClick={() => !prints && onPrefer(proof.id)}
+                    >
+                      <StarIcon aria-hidden="true" weight={prints ? "fill" : "regular"} />
+                      {prints ? "Preferred" : "Prefer"}
+                    </button>
                   )}
                   {proof.warning && !working && <span className={WARN}>{proof.warning}</span>}
                 </figcaption>
@@ -515,52 +500,17 @@ function SampleDetail({
   );
 }
 
-/** Marks the proof mockups and the layer editor print; the preferred one shows a filled star. */
-function PreferButton({
-  preferred,
-  label,
-  disabled,
-  onPrefer,
-}: {
-  preferred: boolean;
-  label: string;
-  disabled: boolean;
-  onPrefer: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`${LINK} text-[length:inherit] ${preferred ? "text-accent" : "text-ink-soft"}`}
-      aria-pressed={preferred}
-      aria-label={preferred ? `${label} is preferred` : `Prefer ${label}`}
-      title={
-        preferred ? "Mockups and the image editor print this proof" : "Print this proof instead"
-      }
-      disabled={disabled}
-      onClick={() => {
-        if (!preferred) onPrefer();
-      }}
-    >
-      <StarIcon aria-hidden="true" weight={preferred ? "fill" : "regular"} />
-      {preferred ? "Preferred" : "Prefer"}
-    </button>
-  );
-}
-
 function SampleStrip({
   listing,
-  samples,
   custom,
-  selected,
   working,
+  samples,
+  selected,
   onSelect,
   onAdd,
-}: {
-  listing: string;
+}: Shown & {
   samples: Sample[];
-  custom: CustomListing;
   selected: string | null;
-  working: boolean;
   onSelect: (id: string) => void;
   onAdd: () => void;
 }) {
@@ -572,7 +522,7 @@ function SampleStrip({
     >
       {samples.map((s) => {
         const first = preferredProof(s);
-        const photo = photoOf(s, custom);
+        const photo = photoUrlOf(listing, s, custom);
         const warned = s.proofs.some((p) => p.warning);
         return (
           <button
@@ -598,18 +548,18 @@ function SampleStrip({
               {first ? (
                 <img src={proofUrl(listing, s, first, "thumbnail")} alt="" />
               ) : (
-                photo && (
-                  <img
-                    className="h-full max-h-none w-full max-w-none object-cover opacity-55"
-                    src={sampleFileUrl(listing, s.id, photo, s.saved_at, "thumbnail")}
-                    alt=""
-                  />
-                )
-              )}
-              {!first && (
-                <span className="absolute right-[3px] bottom-[3px] left-[3px] rounded-[3px] bg-[color-mix(in_srgb,var(--color-bg)_88%,transparent)] py-[1px] text-center text-2xs font-bold">
-                  Not run
-                </span>
+                <>
+                  {photo && (
+                    <img
+                      className="h-full max-h-none w-full max-w-none object-cover opacity-55"
+                      src={photo}
+                      alt=""
+                    />
+                  )}
+                  <span className="absolute right-[3px] bottom-[3px] left-[3px] rounded-[3px] bg-[color-mix(in_srgb,var(--color-bg)_88%,transparent)] py-[1px] text-center text-2xs font-bold">
+                    Not run
+                  </span>
+                </>
               )}
               {warned && !working && (
                 <span
@@ -642,69 +592,48 @@ function SampleStrip({
   );
 }
 
-/** Every sample's proofs as slides, each design then its mockup, sample by sample, so the
- * arrows walk through all of them (interactions, *Samples*). */
-function lightboxItems(
-  listing: string,
-  samples: Sample[],
-  custom: CustomListing,
-  colour: string | null,
-): LightboxItem[] {
-  return samples.flatMap((s) =>
-    s.proofs.flatMap((proof) => {
-      const label = `${s.label} · ${modelInfo(proof.model).label}`;
-      const design: LightboxItem = {
-        id: itemId(s, proof, "design"),
-        label: `${label} · design`,
-        url: proofUrl(listing, s, proof, "editor"),
-        fullUrl: proofUrl(listing, s, proof, "file"),
-        placeholderUrl: proofUrl(listing, s, proof, "thumbnail"),
-        transparent: true,
-      };
-      const mockup = mockupOf(listing, s, proof, custom, colour, "editor");
-      if (mockup === null) return [design];
-      const on = colour ? ` on ${words(colour)}` : "";
-      const placeholderUrl = mockupOf(listing, s, proof, custom, colour, "tile");
-      return [
-        design,
-        {
-          id: itemId(s, proof, "mockup"),
-          label: `${label} · mockup${on}`,
-          url: mockup,
-          fullUrl: mockupOf(listing, s, proof, custom, colour, "full") ?? mockup,
-          ...(placeholderUrl === null ? {} : { placeholderUrl }),
-        },
-      ];
-    }),
-  );
+interface Slide extends LightboxItem {
+  of: "design" | "mockup";
+  /** The picture beside the sample's answers. */
+  tileUrl: string;
 }
 
-const blankDraft = (count: number): SampleDraft => ({
-  id: null,
-  label: `Sample ${count + 1}`,
-  answers: {},
-  photo: null,
-});
-
-const itemId = (s: Sample, proof: SampleProof, kind: "design" | "mockup") =>
-  `${s.id}-${proof.id}-${kind}`;
-
-/** The proof on the listing's proof mockup in its first colour; none until one is chosen. */
-function mockupOf(
-  listing: string,
-  s: Sample,
-  proof: SampleProof,
-  custom: CustomListing,
-  colour: string | null,
-  scale: MockupPreviewScale = "editor",
-): string | null {
+/** A proof's design, then the listing's proof mockup with it in the first colour, once one is
+ * chosen. */
+function slidesOf({ listing, custom, colour }: Shown, sample: Sample, proof: SampleProof): Slide[] {
+  const id = `${sample.id}-${proof.id}`;
+  const label = `${sample.label} · ${modelInfo(proof.model).label}`;
+  const design: Slide = {
+    of: "design",
+    id: `${id}-design`,
+    label: `${label} · design`,
+    tileUrl: proofUrl(listing, sample, proof, "editor"),
+    url: proofUrl(listing, sample, proof, "editor"),
+    fullUrl: proofUrl(listing, sample, proof, "file"),
+    placeholderUrl: proofUrl(listing, sample, proof, "thumbnail"),
+    transparent: true,
+  };
   const choice = custom.proof_mockup;
-  if (!choice) return null;
-  const design = listingDesign(listing, `samples/${s.id}/${proofFile(proof.id)}`);
-  return mockupPreviewUrl(design, choice.template, colour, choice.position ?? null, {
-    scale,
-    version: proof.made_at,
-  });
+  if (!choice) return [design];
+  const on = colour ? ` on ${words(colour)}` : "";
+  const printed = proofDesign(listing, { sample, proof });
+  const mockup = (scale: MockupPreviewScale) =>
+    mockupPreviewUrl(printed, choice.template, colour, choice.position ?? null, {
+      scale,
+      version: proof.made_at,
+    });
+  return [
+    design,
+    {
+      of: "mockup",
+      id: `${id}-mockup`,
+      label: `${label} · mockup${on}`,
+      tileUrl: mockup("tile"),
+      url: mockup("editor"),
+      fullUrl: mockup("full"),
+      placeholderUrl: mockup("tile"),
+    },
+  ];
 }
 
 function textAnswers(s: Sample, custom: CustomListing): Record<string, string> {
@@ -714,7 +643,7 @@ function textAnswers(s: Sample, custom: CustomListing): Record<string, string> {
 
 /** Removing a sample a gallery image prints leaves that image without one: the deploy then
  * waits until another sample is chosen for it on the Listing Images tab. */
-export function RemoveUsedSampleDialog({
+function RemoveUsedSampleDialog({
   sample,
   images,
   onConfirm,
@@ -725,7 +654,7 @@ export function RemoveUsedSampleDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const count = images.length === 1 ? "1 listing image" : `${images.length} listing images`;
+  const [prints, them] = images.length === 1 ? ["prints", "it"] : ["print", "them"];
   return (
     <ConfirmDialog
       title={`Remove ${sample.label}?`}
@@ -735,7 +664,7 @@ export function RemoveUsedSampleDialog({
       onCancel={onCancel}
     >
       <p>
-        {`${count} print${images.length === 1 ? "s" : ""} its proof: ${images.join(", ")}. Choose another sample for ${images.length === 1 ? "it" : "them"} on the Listing Images tab before you deploy.`}
+        {`${plural(images.length, "listing image")} ${prints} its proof: ${images.join(", ")}. Choose another sample for ${them} on the Listing Images tab before you deploy.`}
       </p>
     </ConfirmDialog>
   );
