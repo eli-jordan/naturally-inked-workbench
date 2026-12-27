@@ -341,6 +341,7 @@ class TestSteerAndKeep:
         finally:
             ai.stop()
         assert batches.all() == []
+        assert ai.queue.order() == []
         assert batching.created() == ["a", "b"]
         assert workspace.design_file("a").is_file()
 

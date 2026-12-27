@@ -356,6 +356,19 @@ def test_changes_to_one_row_and_to_two_at_the_same_time_all_land(
     assert images == [{f"image-{n}" for n in range(8)}] * 2
 
 
+def test_approvals_at_the_same_time_all_land(store: BatchStore, workspace: Workspace) -> None:
+    names = [f"item-{n}" for n in range(6)]
+    _save(store, "b1", *map(_row, names))
+
+    def approve(name: str) -> None:
+        BatchStore(workspace).review("b1", f"row-{name}", reviewed=True)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(approve, names))
+
+    assert _each(store, "reviewed") == [True] * 6
+
+
 def test_stores_over_one_workspace_share_a_record_s_lock(workspace: Workspace) -> None:
     """The engine makes its own store to mark a deploy; it must wait on the
     UI server's store mid-write rather than interleave with it."""

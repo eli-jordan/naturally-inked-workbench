@@ -46,6 +46,7 @@ STAGE = EtsyListingStage()
 RETRO_TEES, SEASONAL = 44, 99
 US_ORIGIN = 998
 PARTNER = ProductionPartner(production_partner_id=5785693, partner_name="The Print Provider")
+OTHER_PARTNER = ProductionPartner(production_partner_id=5785694, partner_name="Another Printer")
 
 
 def _a_shop(*partners: ProductionPartner) -> FakeEtsyListingClient:
@@ -181,6 +182,7 @@ def test_apply_patches_the_listing_and_then_has_nothing_to_do(
     assert patch["materials"] == ["cotton"]
     assert patch["shipping_profile_id"] == SHIPPING_PROFILE.shipping_profile_id
     assert patch["return_policy_id"] == RETURN_POLICY.return_policy_id
+    assert "production_partner_ids" not in patch
     assert patched.lock.applied["etsy_listing"]["title"] == "Take A Hike Tee"
 
     stage_plan = patched.plan()
@@ -222,8 +224,9 @@ def test_apply_without_a_listing_id_fails_loudly(
         ("shipping_profile_id", US_ORIGIN, "NOK standard tee", "US origin"),
         ("shipping_profile_id", 999, "NOK standard tee", None),
         ("shop_section_id", SEASONAL, "Retro Tees", "Seasonal"),
+        ("should_auto_renew", True, None, None),
     ],
-    ids=["shipping-profile", "profile-the-catalog-does-not-know", "section"],
+    ids=["shipping-profile", "profile-the-catalog-does-not-know", "section", "renewal"],
 )
 def test_a_setting_changed_on_etsy_is_named_on_both_sides_and_put_back(
     root: Path,
@@ -231,7 +234,7 @@ def test_a_setting_changed_on_etsy_is_named_on_both_sides_and_put_back(
     field: str,
     live: int,
     *,
-    was: str,
+    was: str | None,
     live_label: str | None,
 ) -> None:
     """Printify republishing attaches its own US-origin profile (risk 13).
@@ -277,6 +280,14 @@ def test_no_catalog_degrades_to_no_live_label_or_live_names(
     assert snapshot.live.shipping_profile is None
 
 
+def test_the_listings_own_renewal_beats_the_shops(root: Path, etsy: FakeEtsyListingClient) -> None:
+    set_etsy_listing_defaults(root, renewal="auto")
+
+    _run(root, etsy).apply()
+
+    assert etsy.updated[-1]["should_auto_renew"] is False
+
+
 def test_a_partner_is_sent_and_an_empty_live_partner_list_is_not_drift(root: Path) -> None:
     set_etsy_listing_defaults(root, who_made="someone_else")
     etsy = _a_shop(PARTNER)
@@ -287,13 +298,26 @@ def test_a_partner_is_sent_and_an_empty_live_partner_list_is_not_drift(root: Pat
     live = STAGE.read_live(listing.ctx, LISTING, lock, applied)
     assert live is not None
 
-    verdict = STAGE.plan(
-        STAGE.desired(listing.ctx, LISTING, applied),
-        applied,
-        live.model_copy(update={"production_partners": []}),
-    )
+    def drifted(*partners: ProductionPartner) -> list[str]:
+        on_etsy = live.model_copy(update={"production_partners": list(partners)})
+        verdict = STAGE.plan(STAGE.desired(listing.ctx, LISTING, applied), applied, on_etsy)
+        return [d.path for d in verdict.drift]
 
-    assert all(d.path != "production_partner_ids" for d in verdict.drift)
+    assert drifted() == []
+    assert drifted(OTHER_PARTNER) == ["production_partner_ids"]
+
+
+def test_naming_another_partner_sends_it(root: Path) -> None:
+    named = {"who_made": "someone_else", "production_partner": PARTNER.partner_name}
+    set_etsy_listing_defaults(root, **named)
+    etsy = _a_shop(PARTNER, OTHER_PARTNER)
+    listing = _run(root, etsy)
+    listing.apply()
+
+    set_etsy_listing_defaults(root, production_partner=OTHER_PARTNER.partner_name)
+    StageRun(a_context(root, etsy=etsy), [STAGE], listing.lock).apply()
+
+    assert [u["production_partner_ids"] for u in etsy.updated] == [[5785693], [5785694]]
 
 
 def test_a_policy_accepting_neither_describes_as_none() -> None:

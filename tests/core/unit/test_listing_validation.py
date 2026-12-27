@@ -225,7 +225,8 @@ def _listing(
 
 
 def _shot(template: str, colour: str | None = None) -> TemplateMediaEntry:
-    return TemplateMediaEntry(id=template, template=template, colour=colour)
+    # An id of its own: an issue names the template, not the entry.
+    return TemplateMediaEntry(id=f"shot-of-{template}", template=template, colour=colour)
 
 
 def _sampled(entry: TemplateMediaEntry, sample: str, proof: str) -> TemplateMediaEntry:

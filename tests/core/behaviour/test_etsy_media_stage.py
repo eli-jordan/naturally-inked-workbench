@@ -9,6 +9,7 @@ would just be slow, duplicate coverage of `test_render_outputs.py`.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -310,12 +311,16 @@ def test_adding_a_video_leaves_the_images_as_they_were(
 
 @pytest.mark.parametrize("name", ["care.jpg", "care.jpeg"])
 def test_a_shared_jpeg_uploads_like_a_png(
-    etsy: FakeEtsyListingClient, media: StageRun, name: str
+    etsy: FakeEtsyListingClient, media: StageRun, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     jpeg = _share(media, name, b"jpeg-bytes")
     media.edit(media=[*_media("black"), jpeg])
+    upload = Mock(wraps=etsy.upload_listing_image)
+    monkeypatch.setattr(etsy, "upload_listing_image", upload)
 
     lock = media.apply()
 
     assert [e["ref"] for e in lock.applied["etsy_media"]["manifest"]] == [BLACK, jpeg]
-    assert b"jpeg-bytes" in etsy.uploads
+    render, sent = [call.args[2] for call in upload.call_args_list]
+    assert (render.file_name, render.rank) == ("black.png", 1)
+    assert (sent.file_name, sent.rank, sent.contents) == (name, 2, b"jpeg-bytes")

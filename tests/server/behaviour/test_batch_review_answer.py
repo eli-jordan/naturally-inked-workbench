@@ -378,7 +378,7 @@ def test_a_listing_that_cannot_be_read_says_so_beside_the_ones_that_can(
         assert not listing["deployable"]
     for name in ("lake-days", "night-hike", "plant-person"):
         listing = review.listing(name)
-        assert (listing["images"], listing["setup"]) == ([], [])
+        assert (listing["name"], listing["images"], listing["setup"]) == (name, [], [])
     assert len(review.listing("sourdough-era")["images"]) == 15
 
 

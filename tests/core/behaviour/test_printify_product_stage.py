@@ -9,6 +9,7 @@ those, so a stage that passes here is not passing because the fake was kind.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -188,7 +189,7 @@ def test_a_common_copy_ref_composes_into_the_product_description(
 
 
 def test_only_a_full_resolution_design_passes_the_real_profiles_gate(
-    root: Path, printify: FakePrintifyClient
+    root: Path, printify: FakePrintifyClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The one run at real scale. The small fixture shrinks the profile; it does
     not loosen the gate, so the garment's own 4500x5400 still refuses its design."""
@@ -203,9 +204,11 @@ def test_only_a_full_resolution_design_passes_the_real_profiles_gate(
     assert "too small" in (product.plan().blocked or "")
 
     design.write_bytes(full_size)
+    upload = Mock(wraps=printify.upload_image)
+    monkeypatch.setattr(printify, "upload_image", upload)
     product.apply()
 
-    assert list(printify.uploads.values()) == [full_size]
+    upload.assert_called_once_with(design.name, full_size)
     assert len(printify.created) == 1
 
 
@@ -464,7 +467,7 @@ def test_a_discontinued_cell_is_reported_rather_than_fatal(
 
 # --------------------------------------------------------------- placement
 
-PINNED = {"x": 0.5, "y": 0.35, "scale": 0.8}
+PINNED = {"x": 0.5, "y": 0.35, "scale": 0.8, "angle": 12}
 MOVED = PlacedImage(id="", x=0.5, y=0.42, scale=0.9)
 
 
@@ -505,7 +508,7 @@ def test_a_pinned_placement_is_sent_and_put_back_when_moved_in_printify(
 ) -> None:
     product.edit(printify_placement={"default": PINNED})
     product.apply()
-    assert _placements(printify.created[0]) == {(0.5, 0.35, 0.8, 0)}
+    assert _placements(printify.created[0]) == {(0.5, 0.35, 0.8, 12)}
     _move_in_printify(printify, MOVED)
 
     [drift] = product.plan().drift
@@ -519,4 +522,4 @@ def test_a_pinned_placement_is_sent_and_put_back_when_moved_in_printify(
     product.edit(printify_placement={"default": PINNED})
     product.apply()
 
-    assert _placements(printify.updated[-1]) == {(0.5, 0.35, 0.8, 0)}
+    assert _placements(printify.updated[-1]) == {(0.5, 0.35, 0.8, 12)}

@@ -381,14 +381,14 @@ class TestSourcePreservation:
         self, documents: ListingDocuments, hand_edited: Path
     ) -> None:
         def change(raw: Document) -> Document:
-            raw["brief"] = "A sunset hike."
+            # Only a nested value, which a shallow copy would share.
             raw["etsy"]["title"] = "Hike Tee"
             return raw
 
         returned = documents.edit(NAME, change)
 
         saved = documents.read(NAME)
-        assert (saved["brief"], saved["etsy"]["title"]) == ("A sunset hike.", "Hike Tee")
+        assert saved["etsy"]["title"] == "Hike Tee"
         assert saved["design"] == {"default": "designs/take-a-hike.png"}
         assert returned == saved
         assert b"# Hiking tee" in hand_edited.read_bytes()
