@@ -64,7 +64,10 @@ AT_LEAST_ONE = "greater than or equal to 1"
 @pytest.mark.parametrize(
     ("text", "key", "reason"),
     [
-        *((f"{REPOSITORY}  interval_hours: {h}\n", "interval_hours", OFFERED) for h in (3, 5, 72)),
+        *(
+            (f"{REPOSITORY}  interval_hours: {h}\n", "interval_hours", OFFERED)
+            for h in (0, 3, 5, 72)
+        ),
         (f"{REPOSITORY}  interval_hours: twelve\n", "interval_hours", OFFERED),
         *(
             (f"{REPOSITORY}  retention: {{{key}: 0}}\n", f"retention.{key}", AT_LEAST_ONE)

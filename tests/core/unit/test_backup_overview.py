@@ -80,6 +80,10 @@ FAILED = "failed: The last backup failed: No key"
             {"state": _state(DestinationState(last_copy=NOW), check_ok=False)},
             "failed: The last check of the backup storage folder failed: Pack a3f9 is damaged",
         ),
+        (
+            {"runs": [], "state": _state(DestinationState(last_copy=NOW), check_ok=False)},
+            "failed: The last check of the backup storage folder failed: Pack a3f9 is damaged",
+        ),
     ],
 )
 def test_a_warning_lasts_as_long_as_its_problem(

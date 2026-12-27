@@ -1,14 +1,15 @@
-"""Provisioning the backup storage folder (``backup_provisioning``): every
-refusal, the one order its steps run in, and that a failure leaves the
-workspace as it was. Through ``provision`` itself, as Setup, the missing
-banner and ``backup init`` call it, against the in-memory restic; every
-folder is under ``tmp_path`` (workspace-backup plan, P2 and P3).
+"""Provisioning the backup storage folder (``backup_provisioning``): every refusal, the
+one order its steps run in, and that a failure leaves the workspace as it was. Through
+``provision`` itself, as Setup, the missing banner and ``backup init`` call it, against
+the in-memory restic.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -31,11 +32,7 @@ from etsy_listings.core.application.backup_provisioning import (
     provision,
     source_for,
 )
-from etsy_listings.core.application.backup_repository import (
-    SEVERAL_WORKSPACES,
-    BackupEnvironment,
-    backup_settings,
-)
+from etsy_listings.core.application.backup_repository import SEVERAL_WORKSPACES, backup_settings
 from etsy_listings.core.application.refusals import (
     DocumentRevisionConflictError,
     InvalidDocumentEditError,
@@ -49,334 +46,231 @@ from etsy_listings.core.errors import ConflictError, RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.backups import PASSWORD, WORKSPACE_ID, configure_backups
+from tests.support.backups import NOW, OTHER_ID, PASSWORD, WORKSPACE_ID, Backups
 from tests.support.repository_files import FakeRepository, files
-from tests.support.restic import InMemoryRestic, MemorySnapshot
 
-NOW = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
-OURS = "6a1f3c0e-2b9d-4e5a-8c7f-0d1e2f3a4b5c"
-THEIRS = "b2c4d6e8-1a3b-4c5d-9e7f-a0b1c2d3e4f5"
-HOLDS_FILES = "{} already holds files. Choose an empty or new folder."
+DISK_FULL = ResticError("restic: Fatal: disk full", exit_code=1)
 
 
-@pytest.fixture(autouse=True)
-def _no_ambient_backup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@dataclass
+class _Provisioner(Backups):
+    told: list[Path | None] = field(default_factory=list)
+    """What ``trying`` heard."""
+    asked: list[Source] = field(default_factory=list)
+    """Each time the seller was asked for a password."""
+
+    def set_up(
+        self, source: Source, *, destinations: tuple[Path, ...] = (), interval_hours: int = 12
+    ) -> Provisioned:
+        """As Setup asks: a whole new block, the form's password."""
+        block = NewBlock(destinations, interval_hours, RetentionSettings())
+        password = PasswordSource.typed(PASSWORD)
+        return self._provision(Provisioning(self.storage, source, password, new_block=block))
+
+    def replace(
+        self,
+        source: Source,
+        storage: Path | None = None,
+        *,
+        answer: str | None = PASSWORD,
+        revision: str | None = None,
+    ) -> Provisioned:
+        """As the missing banner and ``backup init`` ask: the saved block, the
+        stored password or else ``answer``."""
+
+        def ask(source: Source) -> str | None:
+            self.asked.append(source)
+            return answer
+
+        password = PasswordSource.stored_or(ask)
+        return self._provision(Provisioning(storage or self.storage, source, password, revision))
+
+    def _provision(self, asked: Provisioning) -> Provisioned:
+        return provision(self.workspace, asked, self.environment, trying=self.told.append)
+
+    def everything(self) -> dict[str, bytes | None]:
+        """Every file under ``tmp``, and every folder as None."""
+        folders = {path.as_posix(): None for path in self.tmp.rglob("*") if path.is_dir()}
+        return folders | files(self.tmp)
+
+    @contextmanager
+    def nothing_changes(self) -> Iterator[None]:
+        before = self.everything()
+        yield
+        assert self.everything() == before
+
+    def copy(self, name: str, *labels: str, repository_id: str = "fake") -> Path:
+        """A destination copy with one backup per label."""
+        copy = FakeRepository(self.tmp / name, repository_id=repository_id)
+        for label in labels:
+            copy.backup(label)
+        return copy.root
+
+
+@pytest.fixture
+def backups(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> _Provisioner:
+    """Backups off, and a restic that only :data:`PASSWORD` opens."""
     monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
-    monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(tmp_path / "restic"))
+    backups = _Provisioner(workspace)
+    monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(backups.tmp / "restic"))
+    backups.restic.password = PASSWORD
+    return backups
 
 
 @pytest.fixture
-def storage(tmp_path: Path) -> Path:
-    return tmp_path / "backups"
-
-
-@pytest.fixture
-def restic() -> InMemoryRestic:
-    fake = InMemoryRestic(lambda: NOW)
-    fake.password = PASSWORD
-    return fake
-
-
-class _Asked:
-    """A password source's ``ask`` that records each call."""
-
-    def __init__(self, answer: str | None = PASSWORD) -> None:
-        self.answer = answer
-        self.sources: list[Source] = []
-
-    def __call__(self, source: Source) -> str | None:
-        self.sources.append(source)
-        return self.answer
-
-
-def _run(
-    workspace: Workspace,
-    restic: InMemoryRestic,
-    asked: Provisioning,
-    trying: Callable[[Path | None], None] | None = None,
-) -> Provisioned:
-    env = BackupEnvironment(home=workspace.root.parent / "home", restic=restic)
-    return provision(workspace, asked, env, trying=trying)
-
-
-def _set_up(
-    workspace: Workspace,
-    restic: InMemoryRestic,
-    storage: Path,
-    source: Source | None = None,
-    *,
-    password: str = PASSWORD,
-    destinations: tuple[Path, ...] = (),
-    interval_hours: int = 12,
-) -> Provisioned:
-    """As Setup asks: a whole new block, the form's password."""
-    asked = Provisioning(
-        storage=storage,
-        source=source or NewRepository(),
-        password=PasswordSource.typed(password),
-        new_block=NewBlock(destinations, interval_hours, RetentionSettings()),
-    )
-    return _run(workspace, restic, asked)
-
-
-def _replace(
-    workspace: Workspace,
-    restic: InMemoryRestic,
-    storage: Path,
-    source: Source | None = None,
-    *,
-    ask: Callable[[Source], str | None] | None = None,
-    expected_revision: str | None = None,
-) -> Provisioned:
-    """As the missing banner and ``backup init`` ask: the saved block, the
-    stored password or else ``ask``'s."""
-    asked = Provisioning(
-        storage=storage,
-        source=source or NewRepository(),
-        password=PasswordSource.stored_or(ask or _Asked()),
-        expected_revision=expected_revision,
-    )
-    return _run(workspace, restic, asked)
-
-
-def _state(workspace: Workspace, storage: Path) -> dict[str, object]:
-    """Everything a refused or failed attempt must leave as it was."""
-    env = workspace.root / layout.ENV_FILE
-    settings = workspace.settings_file()
-    return {
-        "settings": settings.read_bytes() if settings.exists() else None,
-        "env": env.read_bytes() if env.exists() else None,
-        "beside": sorted(path.name for path in storage.parent.iterdir()),
-        "storage": files(storage) if storage.is_dir() else None,
-    }
-
-
-def _copy(folder: Path, *labels: str, repository_id: str = "fake") -> Path:
-    """A destination copy with one backup per label."""
-    copy = FakeRepository(folder, repository_id=repository_id)
-    for label in labels:
-        copy.backup(label)
-    return copy.root
-
-
-def _saved(workspace: Workspace, storage: Path, destinations: tuple[Path, ...] = ()) -> None:
+def saved(backups: _Provisioner) -> _Provisioner:
     """A saved block whose repository is missing, without a stored password."""
-    configure_backups(workspace.root, storage, destinations=destinations, password=None)
+    backups.configure(password=None)
+    return backups
 
 
 # ------------------------------------------------------------------ refusals
 
 
-@pytest.mark.parametrize("source", ["new", "copy"])
-def test_a_storage_folder_that_holds_files_is_refused_in_one_wording(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path, source: str
+@contextmanager
+def _refused[E: Exception](
+    backups: _Provisioner, error: type[E], words: str
+) -> Iterator[pytest.ExceptionInfo[E]]:
+    """Refused before anything is written or restic runs."""
+    with backups.nothing_changes(), pytest.raises(error, match=words) as caught:
+        yield caught
+    assert backups.restic.operations == []
+
+
+def test_a_storage_folder_that_cannot_be_new_is_refused_before_anything_is_asked(
+    saved: _Provisioner,
 ) -> None:
-    storage.mkdir()
-    (storage / "holiday.jpg").write_bytes(b"mine")
-    chosen = NewRepository() if source == "new" else DestinationCopy((_copy(tmp_path / "c"),))
-    _saved(workspace, tmp_path / "old")
-    before = _state(workspace, storage)
-    asked = _Asked()
+    offline = saved.tmp / "offline-drive" / "backups"
+    cloud = saved.copy("cloud", "first")
+    saved.storage.mkdir()
+    (saved.storage / "holiday.jpg").write_bytes(b"mine")
+    holds = "already holds files. Choose an empty or new folder."
 
-    with pytest.raises(ConflictError) as refused:
-        _replace(workspace, restic, storage, chosen, ask=asked)
-
-    assert str(refused.value) == HOLDS_FILES.format(storage)
-    assert asked.sources == [], "nothing is asked for an attempt already refused"
-    assert restic.operations == []
-    assert _state(workspace, storage) == before
-
-
-def test_a_storage_folder_whose_parent_is_missing_is_refused(
-    workspace: Workspace, restic: InMemoryRestic, tmp_path: Path
-) -> None:
-    offline = tmp_path / "offline-drive" / "backups"
-
-    with pytest.raises(RefusedError, match="does not exist"):
-        _set_up(workspace, restic, offline)
-
-    assert not offline.parent.exists()
-    assert not workspace.settings_file().exists()
+    for source in (NewRepository(), DestinationCopy((cloud,))):
+        with _refused(saved, ConflictError, holds) as full:
+            saved.replace(source)
+        assert str(full.value) == f"{saved.storage} {holds}"
+        with _refused(saved, RefusedError, "does not exist"):
+            saved.replace(source, offline)
+    with _refused(saved, ConnectRefusedError, "separate from the source"):
+        saved.replace(DestinationCopy((cloud,)), cloud / "inside")
+    assert saved.asked == []
 
 
 @pytest.mark.parametrize("holds", ["config", "keys", "data", "snapshots", "index"])
 def test_a_new_repository_is_refused_while_a_destination_holds_a_copy(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path, holds: str
+    backups: _Provisioner, holds: str
 ) -> None:
     """A new repository would leave the old copy looking changed, and a
     repair would then let the copy delete it: Connect is the way back."""
-    cloud = tmp_path / "cloud"
-    cloud.mkdir()
+    (cloud,) = backups.folders("cloud")
     if holds == "config":
-        (cloud / "config").write_bytes(b"{}")
+        (cloud / holds).write_bytes(b"{}")
     else:
         (cloud / holds).mkdir()
-    _saved(workspace, storage, (cloud,))
-    before = _state(workspace, storage) | {"cloud": files(cloud)}
 
-    with pytest.raises(DestinationHoldsRepositoryError) as refused:
-        _replace(workspace, restic, storage)
+    with _refused(backups, DestinationHoldsRepositoryError, "Use Connect") as refused:
+        backups.replace(NewRepository())
 
     assert refused.value.destination == cloud
-    assert "Connect" in str(refused.value)
-    assert _state(workspace, storage) | {"cloud": files(cloud)} == before
 
 
-def test_a_copy_that_is_not_a_repository_or_overlaps_the_folder_is_refused(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
-) -> None:
-    pictures = tmp_path / "pictures"
+def test_a_folder_without_a_repository_is_not_connected(saved: _Provisioner) -> None:
+    pictures = saved.tmp / "pictures"
     pictures.mkdir()
-    (pictures / "holiday.jpg").write_bytes(b"mine")
-    cloud = _copy(tmp_path / "cloud", "first")
-    _saved(workspace, storage)
-    before = _state(workspace, storage)
 
-    with pytest.raises(ConnectRefusedError, match="not a restic repository"):
-        _replace(workspace, restic, storage, DestinationCopy((pictures,)))
-    with pytest.raises(ConnectRefusedError, match="separate from the source"):
-        _replace(workspace, restic, cloud / "inside", DestinationCopy((cloud,)))
-
-    assert _state(workspace, storage) == before
-    assert restic.operations == []
+    with _refused(saved, ConnectRefusedError, "not a restic repository"):
+        saved.replace(DestinationCopy((pictures,)))
 
 
-def test_backups_off_or_already_set_up_are_refused(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
-) -> None:
-    with pytest.raises(ConflictError, match="has no backup: block\\. Add one naming"):
-        _replace(workspace, restic, storage)
-    _saved(workspace, tmp_path / "old")
-    with pytest.raises(BackupsSetUpError, match="already set up"):
-        _set_up(workspace, restic, storage)
-
-    assert not storage.exists()
+def test_backups_off_or_already_set_up_are_refused(backups: _Provisioner) -> None:
+    with _refused(backups, ConflictError, "has no backup: block\\. Add one naming"):
+        backups.replace(NewRepository())
+    backups.configure(password=None)
+    with _refused(backups, BackupsSetUpError, "already set up"):
+        backups.set_up(NewRepository())
 
 
-def test_a_stale_revision_is_refused_before_restic_runs(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path
-) -> None:
+def test_a_stale_revision_is_refused_before_restic_runs(saved: _Provisioner) -> None:
     """The save is the last step, so it is checked first: a copy that may
     take many minutes is never spent on a stale page."""
-    _saved(workspace, storage)
-    old = read_settings(workspace).revision
-    with workspace.settings_file().open("a", encoding="utf-8") as settings:
-        settings.write("  interval_hours: 6\n")
-    before = _state(workspace, storage)
+    old = read_settings(saved.workspace).revision
+    saved.configure(password=None, interval_hours=6)
 
-    with pytest.raises(DocumentRevisionConflictError):
-        _replace(workspace, restic, storage, expected_revision=old)
-
-    assert restic.operations == []
-    assert _state(workspace, storage) == before
+    with _refused(saved, DocumentRevisionConflictError, "changed on disk"):
+        saved.replace(NewRepository(), revision=old)
 
 
-def test_an_invalid_block_is_refused_by_field_before_restic_runs(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path
-) -> None:
-    with pytest.raises(InvalidDocumentEditError) as invalid:
-        _set_up(workspace, restic, storage, interval_hours=5)
+def test_an_invalid_block_is_refused_by_field_before_restic_runs(backups: _Provisioner) -> None:
+    with _refused(backups, InvalidDocumentEditError, "4, 6, 12, 24 or 48") as invalid:
+        backups.set_up(NewRepository(), interval_hours=5)
 
     assert "backup.interval_hours" in invalid.value.field_errors
-    assert restic.operations == []
-    assert not workspace.settings_file().exists()
-    assert not (workspace.root / layout.ENV_FILE).exists()
 
 
-@pytest.mark.parametrize(
-    ("source", "answer", "refusal", "words"),
-    [
-        ("new", None, RefusedError, "Enter a password"),
-        ("new", "short", RefusedError, "12 characters"),
-        ("copy", None, ConnectPasswordError, "Enter the password"),
-    ],
-)
-def test_a_missing_or_short_password_is_refused_before_anything_is_written(
-    *,
-    workspace: Workspace,
-    restic: InMemoryRestic,
-    storage: Path,
-    tmp_path: Path,
-    source: str,
-    answer: str | None,
-    refusal: type[Exception],
-    words: str,
+def test_a_missing_short_or_overridden_password_is_refused(
+    backups: _Provisioner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    chosen = NewRepository() if source == "new" else DestinationCopy((_copy(tmp_path / "c"),))
-    _saved(workspace, storage)
-    before = _state(workspace, storage)
+    cloud = backups.copy("cloud", "first")
+    with monkeypatch.context() as patch:
+        patch.setenv(BACKUP_PASSWORD_VAR, "another password entirely")
+        with _refused(backups, RefusedError, "overrides the saved password"):
+            backups.set_up(NewRepository())
 
-    with pytest.raises(refusal, match=words):
-        _replace(workspace, restic, storage, chosen, ask=_Asked(answer))
-
-    assert _state(workspace, storage) == before
-
-
-def test_a_password_the_environment_overrides_is_refused_for_set_up(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv(BACKUP_PASSWORD_VAR, "another password entirely")
-
-    with pytest.raises(RefusedError, match="overrides the saved password"):
-        _set_up(workspace, restic, storage)
-
-    assert not workspace.settings_file().exists()
-
-
-def test_a_stored_password_is_used_without_asking_or_storing_it_again(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path
-) -> None:
-    configure_backups(workspace.root, storage)
-    env = (workspace.root / layout.ENV_FILE).read_bytes()
-    asked = _Asked()
-
-    done = _replace(workspace, restic, storage, ask=asked)
-
-    assert asked.sources == []
-    assert done.stored_password is False
-    assert (workspace.root / layout.ENV_FILE).read_bytes() == env
+    backups.configure(password=None)
+    with _refused(backups, RefusedError, "Enter a password"):
+        backups.replace(NewRepository(), answer=None)
+    with _refused(backups, RefusedError, "12 characters"):
+        backups.replace(NewRepository(), answer="short")
+    with _refused(backups, ConnectPasswordError, "Enter the password"):
+        backups.replace(DestinationCopy((cloud,)), answer=None)
 
 
 # ------------------------------------------------------------------ the order
 
 
 def test_the_password_is_stored_first_the_repository_built_beside_and_the_block_saved_last(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path
+    backups: _Provisioner,
 ) -> None:
-    seen: list[tuple[str, bool, bool, list[str]]] = []
+    storage, settings = backups.storage, backups.workspace.settings_file()
+    env = backups.workspace.root / layout.ENV_FILE
+
+    def staged() -> int:
+        return sum(STAGING_MARK in path.name for path in backups.tmp.iterdir())
 
     def started(operation: str) -> None:
-        if operation == "init":
-            staged = [p.name for p in storage.parent.iterdir() if STAGING_MARK in p.name]
-            env = (workspace.root / layout.ENV_FILE).read_text(encoding="utf-8")
-            seen.append((env, workspace.settings_file().exists(), storage.exists(), staged))
+        assert operation == "init"
+        assert PASSWORD in env.read_text(encoding="utf-8")
+        assert not settings.exists(), "the block is saved only once the repository is there"
+        assert not storage.exists(), "the repository takes the folder's name whole"
+        assert staged() == 1
 
-    restic.on_start = started
+    backups.restic.on_start = started
 
-    done = _set_up(workspace, restic, storage)
+    done = backups.set_up(NewRepository())
 
-    ((env, settings_saved, storage_named, staged),) = seen
-    assert PASSWORD in env
-    assert not settings_saved, "the block is saved only once the repository is there"
-    assert not storage_named, "the repository takes the folder's name whole"
-    assert len(staged) == 1
+    assert backups.restic.operations == ["init"]
+    assert (done.brought, done.stored_password, done.workspace_id.notice) == (
+        Created("f00d"),
+        True,
+        None,
+    )
     assert (storage / "config").is_file()
-    assert not any(STAGING_MARK in p.name for p in storage.parent.iterdir())
-    assert backup_settings(workspace).repository == storage
-    assert (done.brought, done.stored_password) == (Created("f00d"), True)
+    assert staged() == 0
+    saved = backup_settings(backups.workspace)
+    assert (saved.repository, saved.workspace_id) == (storage, done.workspace_id.value)
 
 
-def test_trying_is_told_before_each_copy_or_before_a_new_repository(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
+def test_a_stored_password_is_used_without_asking_or_storing_it_again(
+    backups: _Provisioner,
 ) -> None:
-    told: list[Path | None] = []
-    _saved(workspace, storage)
-    cloud = _copy(tmp_path / "cloud", "first")
-    asked = Provisioning(storage, DestinationCopy((cloud,)), PasswordSource.stored_or(_Asked()))
+    backups.configure()
+    env = (backups.workspace.root / layout.ENV_FILE).read_bytes()
 
-    _run(workspace, restic, asked, trying=told.append)
+    done = backups.replace(NewRepository())
 
-    assert told == [cloud]
+    assert (backups.asked, done.stored_password) == ([], False)
+    assert (backups.workspace.root / layout.ENV_FILE).read_bytes() == env
 
 
 # --------------------------------------------- failure leaves nothing behind
@@ -385,264 +279,169 @@ def test_trying_is_told_before_each_copy_or_before_a_new_repository(
 @pytest.mark.parametrize("existed", [False, True])
 @pytest.mark.parametrize("entry", ["set-up", "missing"])
 def test_a_failed_init_leaves_the_workspace_as_it_was(
-    *,
-    workspace: Workspace,
-    restic: InMemoryRestic,
-    storage: Path,
-    tmp_path: Path,
-    entry: str,
-    existed: bool,
+    backups: _Provisioner, entry: str, *, existed: bool
 ) -> None:
-    if entry == "missing":
-        _saved(workspace, tmp_path / "old")
     if existed:
-        storage.mkdir()
-    before = _state(workspace, storage)
-    restic.fail("init", ResticError("restic: Fatal: disk full", exit_code=1))
-    attempt = _set_up if entry == "set-up" else _replace
+        backups.storage.mkdir()
+    if entry == "missing":
+        backups.configure(password=None)
+    else:
+        older = f"# mine\n{BACKUP_PASSWORD_VAR}=an older password\n"
+        (backups.workspace.root / layout.ENV_FILE).write_bytes(older.encode())
+    backups.restic.fail("init", DISK_FULL)
+    attempt = backups.set_up if entry == "set-up" else backups.replace
 
-    with pytest.raises(ResticError, match="disk full"):
-        attempt(workspace, restic, storage)
-
-    assert _state(workspace, storage) == before
+    with backups.nothing_changes(), pytest.raises(ResticError, match="disk full"):
+        attempt(NewRepository())
 
 
-@pytest.mark.parametrize("password", ["asked", "from .env"])
-def test_a_wrong_password_leaves_nothing_and_says_where_it_came_from(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path, password: str
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_wrong_password_stops_at_the_first_copy_and_says_where_it_came_from(
+    backups: _Provisioner, *, stored: bool
 ) -> None:
-    stored = password == "from .env"
-    configure_backups(workspace.root, storage, password=PASSWORD if stored else None)
-    cloud = _copy(tmp_path / "cloud", "first")
-    restic.password = "the old machine's password"
-    before = _state(workspace, storage) | {"cloud": files(cloud)}
+    """Every copy of one repository has the same keys."""
+    backups.configure(password=PASSWORD if stored else None)
+    copies = backups.copy("icloud", "first"), backups.copy("nas", "first")
+    backups.restic.password = "the old machine's password"
 
-    with pytest.raises(ConnectPasswordError) as refused:
-        _replace(workspace, restic, storage, DestinationCopy((cloud,)))
+    with backups.nothing_changes(), pytest.raises(ConnectPasswordError) as refused:
+        backups.replace(DestinationCopy(copies))
 
-    assert refused.value.source == cloud
+    assert refused.value.source == copies[0]
     assert (f"Set {BACKUP_PASSWORD_VAR} there" in str(refused.value)) is stored
-    assert _state(workspace, storage) | {"cloud": files(cloud)} == before
+    assert backups.restic.operations == ["verify_password"]
 
 
-def test_a_copy_that_fails_its_check_leaves_nothing_behind(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
-) -> None:
-    _saved(workspace, storage)
-    cloud = _copy(tmp_path / "cloud", "first")
-    before = _state(workspace, storage) | {"cloud": files(cloud)}
-    restic.fail("check", ResticError("restic: pack is missing", exit_code=1))
+def test_a_copy_that_fails_its_check_leaves_nothing_behind(saved: _Provisioner) -> None:
+    cloud = saved.copy("cloud", "first")
+    saved.restic.fail("check", ResticError("restic: pack is missing", exit_code=1))
 
-    with pytest.raises(ConnectRefusedError, match="pack is missing"):
-        _replace(workspace, restic, storage, DestinationCopy((cloud,)))
-
-    assert _state(workspace, storage) | {"cloud": files(cloud)} == before
+    with saved.nothing_changes(), pytest.raises(ConnectRefusedError, match="pack is missing"):
+        saved.replace(DestinationCopy((cloud,)))
 
 
 @pytest.mark.parametrize("existed", [False, True])
 def test_a_save_refused_after_the_copy_takes_the_copy_and_the_password_back(
-    *, workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path, existed: bool
+    saved: _Provisioner, *, existed: bool
 ) -> None:
     """Another edit lands while the copy runs: the save refuses it as stale,
     and the folder the seller named is left as it was, empty or absent."""
-    _saved(workspace, tmp_path / "old")
     if existed:
-        storage.mkdir()
-    cloud = _copy(tmp_path / "cloud", "first")
-    before = _state(workspace, storage)
+        saved.storage.mkdir()
+    cloud = saved.copy("cloud", "first")
+    settings = saved.workspace.settings_file().relative_to(saved.tmp).as_posix()
+    before = saved.everything()
 
     def edited_meanwhile(operation: str) -> None:
         if operation == "check":
-            with workspace.settings_file().open("a", encoding="utf-8") as settings:
-                settings.write("  interval_hours: 6\n")
+            saved.configure(password=None, interval_hours=6)
 
-    restic.on_start = edited_meanwhile
+    saved.restic.on_start = edited_meanwhile
 
     with pytest.raises(DocumentRevisionConflictError):
-        _replace(workspace, restic, storage, DestinationCopy((cloud,)))
+        saved.replace(DestinationCopy((cloud,)))
 
-    after = _state(workspace, storage)
-    assert {key: after[key] for key in ("env", "beside", "storage")} == {
-        key: before[key] for key in ("env", "beside", "storage")
-    }
-
-
-def test_a_password_set_up_replaces_is_put_back_byte_for_byte(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path
-) -> None:
-    env = workspace.root / layout.ENV_FILE
-    env.write_bytes(f"# mine\n{BACKUP_PASSWORD_VAR}=an older password\n".encode())
-    before = env.read_bytes()
-    restic.fail("init", ResticError("restic: Fatal: disk full", exit_code=1))
-
-    with pytest.raises(ResticError):
-        _set_up(workspace, restic, storage)
-
-    assert env.read_bytes() == before
+    edited = saved.workspace.settings_file().read_bytes()
+    assert saved.everything() == before | {settings: edited}
 
 
 # -------------------------------------------------------------------- copies
 
 
-def test_the_copy_is_one_way_and_the_storage_folder_gets_its_files(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
-) -> None:
-    _saved(workspace, tmp_path / "old")
-    cloud = _copy(tmp_path / "cloud" / "backups", "first")
-    destination_before = files(cloud)
+def test_the_copy_is_one_way_into_the_folder_the_seller_confirmed(saved: _Provisioner) -> None:
+    cloud = saved.copy("cloud", "first")
+    chosen = saved.tmp / "chosen"
+    before = saved.everything()
 
-    done = _replace(workspace, restic, storage, DestinationCopy((cloud,)))
+    done = saved.replace(DestinationCopy((cloud,)), chosen)
 
-    assert files(cloud) == destination_before
-    assert files(storage) == {
-        n: b for n, b in destination_before.items() if not n.startswith("locks")
+    after = saved.everything()
+    assert files(chosen) == files(cloud)
+    assert {path for path in before if before[path] != after.get(path)} == {
+        saved.workspace.settings_file().relative_to(saved.tmp).as_posix()
     }
-    assert backup_settings(workspace).repository == storage
-    assert not any(STAGING_MARK in path.name for path in storage.parent.iterdir())
+    assert {path.name for path in saved.tmp.iterdir()} == {"workspace", "cloud", "chosen"}
+    assert backup_settings(saved.workspace).repository == chosen
     assert done.stored_password is True
-    assert PASSWORD in (workspace.root / layout.ENV_FILE).read_text(encoding="utf-8")
+    assert PASSWORD in (saved.workspace.root / layout.ENV_FILE).read_text(encoding="utf-8")
 
 
 def test_of_several_copies_it_connects_the_complete_one_that_passes_a_check(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
+    backups: _Provisioner,
 ) -> None:
     """One copy still syncing (every file it has, the others have too) is
     never the source; of the complete ones, one failing a check is passed
     over."""
-    syncing = _copy(tmp_path / "icloud", "first")
-    failing = _copy(tmp_path / "nas", "first", "second")
-    passing = _copy(tmp_path / "usb", "first", "second")
-    checks: list[str] = []
+    syncing = backups.copy("icloud", "first")
+    failing = backups.copy("nas", "first", "second")
+    passing = backups.copy("usb", "first", "second")
 
-    def started(operation: str) -> None:
-        if operation == "check":
-            checks.append(operation)
-            if len(checks) == 1:
-                raise ResticError("restic: pack is missing", exit_code=1)
+    def first_check_fails(operation: str) -> None:
+        if operation == "check" and backups.restic.ran("check") == 1:
+            raise ResticError("restic: pack is missing", exit_code=1)
 
-    restic.on_start = started
-    source = source_for((syncing, failing, passing))
+    backups.restic.on_start = first_check_fails
+    copies = syncing, failing, passing
 
-    done = _set_up(workspace, restic, storage, source, destinations=(syncing, failing, passing))
+    done = backups.set_up(source_for(copies), destinations=copies)
 
-    assert source == DestinationCopy((failing, passing))
+    assert backups.told == [failing, passing]
     assert isinstance(done.brought, Connected)
     assert done.brought.source == passing
-    assert len(checks) == 2
 
 
-def test_a_wrong_password_stops_at_the_first_copy(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path
-) -> None:
-    """Every copy of one repository has the same keys."""
-    first = _copy(tmp_path / "icloud", "first")
-    second = _copy(tmp_path / "nas", "first")
-    _saved(workspace, storage)
-    restic.password = "the old machine's password"
+def test_with_no_copy_in_the_destinations_the_source_is_a_new_repository(tmp_path: Path) -> None:
+    (tmp_path / "empty").mkdir()
 
-    with pytest.raises(ConnectPasswordError):
-        _replace(workspace, restic, storage, DestinationCopy((first, second)))
-
-    assert restic.ran("verify_password") == 1
+    assert source_for((tmp_path / "new", tmp_path / "empty")) == NewRepository()
 
 
-def test_with_no_copy_in_the_destinations_the_source_is_a_new_repository(
-    tmp_path: Path,
-) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
-
-    assert source_for((tmp_path / "new", empty)) == NewRepository()
-
-
-def test_destinations_set_up_must_not_choose_between_are_refused(tmp_path: Path) -> None:
-    partial = FakeRepository(tmp_path / "partial")
-    partial.remove("config")
-    icloud = _copy(tmp_path / "icloud", "first")
-    nas = _copy(tmp_path / "nas", "other", repository_id="another")
-    lacking = (_copy(tmp_path / "a", "first"), _copy(tmp_path / "b", "first"))
-    FakeRepository.backup(_as_fake(lacking[0]), "only in a")
-    FakeRepository.backup(_as_fake(lacking[1]), "only in b")
+def test_destinations_set_up_must_not_choose_between_are_refused(backups: _Provisioner) -> None:
+    partial = backups.copy("partial", "first")
+    (partial / "config").unlink()
+    icloud, nas = backups.copy("icloud", "one"), backups.copy("nas", "two")
+    another = backups.copy("another", "one", repository_id="another")
 
     with pytest.raises(RefusedError, match="no config file"):
-        source_for((partial.root,))
+        source_for((partial,))
     with pytest.raises(RefusedError, match="two different backup repositories"):
-        source_for((icloud, nas))
+        source_for((icloud, another))
     with pytest.raises(RefusedError, match="each has files the other lacks"):
-        source_for(lacking)
-
-
-def _as_fake(root: Path) -> FakeRepository:
-    """A handle on a repository folder :func:`_copy` already made."""
-    fake = FakeRepository.__new__(FakeRepository)
-    fake.root = root
-    return fake
+        source_for((icloud, nas))
 
 
 # --------------------------------------------------------------- workspace ID
 
 
-def test_a_new_repository_gets_a_new_workspace_id(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path
-) -> None:
-    done = _set_up(workspace, restic, storage)
-
-    assert done.workspace_id.notice is None
-    assert backup_settings(workspace).workspace_id == done.workspace_id.value
-
-
 @pytest.mark.parametrize(
-    ("tags", "adopted"),
-    [((None, OURS), True), ((OURS, THEIRS), False)],
+    ("saved_id", "tags", "chosen", "notice"),
+    [
+        ("no block", [None, WORKSPACE_ID], WORKSPACE_ID, None),
+        ("no block", [WORKSPACE_ID, OTHER_ID], None, SEVERAL_WORKSPACES),
+        (None, [OTHER_ID], OTHER_ID, None),
+        (WORKSPACE_ID, [OTHER_ID], WORKSPACE_ID, None),
+    ],
 )
-def test_set_up_adopts_the_one_workspace_id_a_copy_carries(
-    *,
-    workspace: Workspace,
-    restic: InMemoryRestic,
-    storage: Path,
-    tmp_path: Path,
-    tags: tuple[str | None, str],
-    adopted: bool,
+def test_a_saved_workspace_id_is_kept_or_else_the_one_a_copy_carries_is_adopted(
+    backups: _Provisioner,
+    saved_id: str | None,
+    tags: list[str | None],
+    chosen: str | None,
+    notice: str | None,
 ) -> None:
     """ADR-0061: untagged snapshots are not counted, and several IDs are not
-    guessed between."""
-    cloud = _copy(tmp_path / "cloud", "first")
-    restic.snapshots[:] = [
-        MemorySnapshot(NOW - timedelta(days=2), tags[0]),
-        MemorySnapshot(NOW - timedelta(days=1), tags[1]),
-    ]
+    guessed between: a ``chosen`` of None is a new ID."""
+    source = DestinationCopy((backups.copy("cloud", "first"),))
+    for tag in tags:
+        backups.restic.add_snapshot(NOW - timedelta(days=1), tag)
+    attempt: Callable[[Source], Provisioned] = backups.set_up
+    if saved_id != "no block":
+        backups.configure(password=None, workspace_id=saved_id)
+        attempt = backups.replace
 
-    done = _set_up(workspace, restic, storage, DestinationCopy((cloud,)), destinations=(cloud,))
+    done = attempt(source)
 
-    chosen = backup_settings(workspace).workspace_id
+    settled = backup_settings(backups.workspace).workspace_id
+    assert settled == chosen or (chosen is None and settled not in (None, *tags))
     assert isinstance(done.brought, Connected)
-    if adopted:
-        assert (chosen, done.brought.notice) == (OURS, None)
-    else:
-        assert chosen not in (None, OURS, THEIRS)
-        assert done.brought.notice == SEVERAL_WORKSPACES
-
-
-@pytest.mark.parametrize("saved_id", [WORKSPACE_ID, None])
-def test_a_saved_block_keeps_its_workspace_id_or_adopts_the_copy_s(
-    workspace: Workspace, restic: InMemoryRestic, storage: Path, tmp_path: Path, saved_id: str
-) -> None:
-    configure_backups(workspace.root, storage, password=None, workspace_id=saved_id)
-    cloud = _copy(tmp_path / "cloud", "first")
-    restic.snapshots[:] = [MemorySnapshot(NOW - timedelta(days=1), OURS)]
-
-    _replace(workspace, restic, storage, DestinationCopy((cloud,)))
-
-    assert backup_settings(workspace).workspace_id == (saved_id or OURS)
-
-
-def test_a_saved_block_takes_the_folder_the_seller_confirmed(
-    workspace: Workspace, restic: InMemoryRestic, tmp_path: Path
-) -> None:
-    _saved(workspace, tmp_path / "old")
-    chosen = tmp_path / "new-backups"
-
-    _replace(workspace, restic, chosen)
-
-    assert backup_settings(workspace).repository == chosen
-    assert (chosen / "config").is_file()
+    assert done.brought.notice == notice

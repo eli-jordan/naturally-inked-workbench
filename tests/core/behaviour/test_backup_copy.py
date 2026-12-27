@@ -1,7 +1,7 @@
 """Copying the backup storage folder to destinations, checking and repairing
 them (workspace-backup spec, *Copy to destinations*, *Changed and unexpected
-files*, *Checking a destination*; plan, PR 4). Repositories are fake
-restic-shaped folders under ``tmp_path`` (plan, P2).
+files*, *Checking a destination*). Repositories are fake restic-shaped folders
+under ``tmp_path``.
 """
 
 from __future__ import annotations
@@ -10,7 +10,9 @@ import errno
 import os
 import random
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,8 +23,10 @@ from etsy_listings.core.backup import destinations
 from etsy_listings.core.backup.destinations import (
     ChangedFile,
     CopyHooks,
+    CopyResult,
     CopyStep,
     DestinationNotFoundError,
+    RepairResult,
     check_destination,
     copy_repository,
     create_destination,
@@ -39,556 +43,442 @@ from tests.support.repository_files import (
     missing_packs,
 )
 
+TODAY = date(2026, 11, 23)
+
+
+@dataclass
+class _Mirror:
+    """A local repository with one backup, and the folder it is copied to."""
+
+    local: FakeRepository
+    folder: Path
+    steps: list[CopyStep] = field(default_factory=list)
+    """What the latest copy did, in order."""
+
+    def copy(
+        self,
+        *,
+        suspect: str | None = None,
+        cancel: threading.Event | None = None,
+        after_listing: Callable[[], None] = lambda: None,
+        after_step: Callable[[], None] = lambda: None,
+    ) -> CopyResult:
+        self.steps.clear()
+
+        def observe(step: CopyStep) -> None:
+            self.steps.append(step)
+            after_step()
+
+        return copy_repository(
+            self.local.root,
+            self.folder,
+            suspect=frozenset(filter(None, [suspect])),
+            hooks=CopyHooks(after_listing=after_listing, observe=observe),
+            cancel=cancel,
+        )
+
+    def copied(self, *labels: str) -> tuple[str, str, str]:
+        """Back up and copy each label; the last one's pack, index and snapshot."""
+        *_, last = [self.local.backup(label) for label in labels]
+        assert self.copy().outcome == "copied"
+        return last
+
+    def repair(self, *, suspect: str | None = None) -> RepairResult:
+        suspects = frozenset(filter(None, [suspect]))
+        return repair_destination(self.local.root, self.folder, today=TODAY, suspect=suspects)
+
+    @contextmanager
+    def untouched(self) -> Iterator[None]:
+        before = identities(self.folder)
+        yield
+        assert identities(self.folder) == before
+
 
 @pytest.fixture
-def local(tmp_path: Path) -> FakeRepository:
-    repository = FakeRepository(tmp_path / "backups")
-    repository.backup("first")
-    return repository
-
-
-@pytest.fixture
-def destination(tmp_path: Path) -> Path:
+def mirror(tmp_path: Path) -> _Mirror:
     folder = tmp_path / "icloud" / "backups"
     folder.mkdir(parents=True)
-    return folder
+    local = FakeRepository(tmp_path / "backups")
+    local.backup("first")
+    return _Mirror(local, folder)
 
 
-def _prune(local: FakeRepository, *names: str) -> tuple[str, str]:
-    """What a prune that repacks does: a new pack and index, then the old
-    index, then the old packs, removed."""
-    pack = local.pack(b"repacked")
-    index = local.index(pack)
-    local.remove(*names)
-    return pack, index
+def _write(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+# ------------------------------------------------------- what a copy writes
 
 
 def test_a_copy_writes_config_and_keys_then_data_then_index_then_snapshots(
-    local: FakeRepository, destination: Path
+    mirror: _Mirror,
 ) -> None:
-    pack, index, snapshot = local.backup("second")
-    steps: list[CopyStep] = []
+    mirror.local.backup("second")
+    whole = files(mirror.local.root)
+    # Neither a lock nor a file restic is still writing is copied.
+    _write(mirror.local.root / "locks" / ("5" * 64), b"a backup running")
+    _write(mirror.local.root / "data" / "55" / f"{'5' * 64}-tmp-123456", b"half a pack")
 
-    result = copy_repository(local.root, destination, hooks=CopyHooks(observe=steps.append))
+    result = mirror.copy()
 
     assert result.outcome == "copied"
-    assert files(destination) == files(local.root)
-    written = [step.name.split("/")[0] for step in steps]
-    assert written == ["config", "keys", "data", "data", "index", "index", "snapshots", "snapshots"]
-    assert {pack, index, snapshot} <= set(result.copied)
-
-
-def test_a_damaged_local_file_stops_the_copy_before_it_reaches_the_destination(
-    local: FakeRepository, destination: Path
-) -> None:
-    pack, index, snapshot = local.backup("second")
-    (local.root / pack).write_bytes(b"pack:flipped bits")
-
-    result = copy_repository(local.root, destination)
-
-    assert result.outcome == "damaged"
-    assert pack in (result.message or "")
-    assert "damaged" in (result.message or "")
-    assert not (destination / pack).exists()
-    assert not (destination / index).exists()
-    assert not (destination / snapshot).exists()
-    assert not [name for name in files(destination) if ".copying-" in name]
+    assert files(mirror.folder) == whole
+    assert [step.name.split("/")[0] for step in mirror.steps] == [
+        *("config", "keys", "data", "data", "index", "index", "snapshots", "snapshots")
+    ]
+    assert mirror.steps == [CopyStep("copied", name) for name in result.copied]
 
 
 def test_files_the_local_repository_dropped_are_deleted_after_copying_newest_first(
-    local: FakeRepository, destination: Path
+    mirror: _Mirror,
 ) -> None:
-    old_pack, old_index, old_snapshot = local.backup("forgotten")
-    copy_repository(local.root, destination)
-    local.remove(old_snapshot)
-    new_pack, new_index = _prune(local, old_index, old_pack)
-    steps: list[CopyStep] = []
-    before = identities(destination)
+    pack, index, snapshot = mirror.copied("forgotten")
+    before = identities(mirror.folder)
+    # As a prune that repacks: a new pack and index, then the old ones removed.
+    new_pack = mirror.local.pack(b"repacked")
+    new_index = mirror.local.index(new_pack)
+    mirror.local.remove(snapshot, index, pack)
 
-    result = copy_repository(local.root, destination, hooks=CopyHooks(observe=steps.append))
+    result = mirror.copy()
 
     assert result.outcome == "copied"
-    assert files(destination) == files(local.root)
-    kept = {name: file for name, file in before.items() if name not in result.deleted}
-    assert {name: identities(destination)[name] for name in kept} == kept
-    assert steps == [
+    assert files(mirror.folder) == files(mirror.local.root)
+    assert mirror.steps == [
         CopyStep("copied", new_pack),
         CopyStep("copied", new_index),
-        CopyStep("deleted", old_snapshot),
-        CopyStep("deleted", old_index),
-        CopyStep("deleted", old_pack),
+        CopyStep("deleted", snapshot),
+        CopyStep("deleted", index),
+        CopyStep("deleted", pack),
     ]
-    assert result.deleted == (old_snapshot, old_index, old_pack)
+    assert result.deleted == (snapshot, index, pack)
+    kept = identities(mirror.folder)
+    assert all(kept[name] == before[name] for name in before if name not in result.deleted)
 
 
-def test_a_file_whose_size_changed_stops_the_copy_and_is_reported(
-    local: FakeRepository, destination: Path
+def test_a_copy_reports_and_keeps_what_restic_never_wrote_and_clears_its_own_leftovers(
+    mirror: _Mirror,
 ) -> None:
-    pack, _, _ = local.backup("second")
-    copy_repository(local.root, destination)
-    (destination / pack).write_bytes(b"truncated")
-    local.backup("third")
-    before = files(destination)
+    pack, _, _ = mirror.copied("second")
+    new = mirror.local.backup("third")
+    unexpected = ("data/a/" + "a" * 64, f"{pack} 2", "desktop.ini", "readme.copying-0a1b2c3d")
+    lock = "locks/" + "5" * 64
+    leftover = f"{new[0]}.copying-0a1b2c3d"
+    for name in (*unexpected, lock, leftover):
+        _write(mirror.folder / name, name.encode())
 
-    result = copy_repository(local.root, destination)
+    result = mirror.copy()
+
+    assert result.outcome == "copied"
+    assert set(result.copied) == set(new)
+    assert set(result.unexpected) == set(unexpected), "a restore from this copy holds the lock"
+    kept = {name: name.encode() for name in (*unexpected, lock)}
+    assert files(mirror.folder) == files(mirror.local.root) | kept
+
+
+# ------------------------------------------------------ what stops a copy
+
+
+def test_a_damaged_local_file_stops_the_copy_before_it_reaches_the_destination(
+    mirror: _Mirror,
+) -> None:
+    pack, _, _ = mirror.local.backup("second")
+    (mirror.local.root / pack).write_bytes(b"pack:flipped bits")
+
+    result = mirror.copy()
+
+    assert result.outcome == "damaged"
+    assert f"{pack} in the backup storage folder is damaged" in (result.message or "")
+    written = files(mirror.folder)
+    assert set(written) == set(result.copied)
+    assert not [name for name in written if name.startswith(("index", "snapshots"))]
+
+
+@pytest.mark.parametrize("problem", ["resized", "config of the same size", "found by the check"])
+def test_a_file_something_else_changed_stops_the_copy_and_is_reported(
+    mirror: _Mirror, problem: str
+) -> None:
+    pack, _, _ = mirror.copied("second")
+    mirror.local.backup("third")
+    name = "config" if "config" in problem else pack
+    file = mirror.folder / name
+    size = file.stat().st_size
+    if problem == "resized":
+        file.write_bytes(b"truncated")
+    elif name == "config":
+        file.write_bytes(file.read_bytes().replace(b"2", b"3"))
+
+    with mirror.untouched():
+        result = mirror.copy(suspect=pack if "check" in problem else None)
 
     assert result.outcome == "changed"
-    size = (local.root / pack).stat().st_size
-    assert result.changed == (ChangedFile(pack, expected_size=size, actual_size=9),)
-    assert pack in (result.message or "")
-    assert files(destination) == before
+    assert result.changed == (ChangedFile(name, size, file.stat().st_size),)
+    assert name in (result.message or "")
 
 
-def test_config_counts_as_changed_when_any_byte_differs(
-    local: FakeRepository, destination: Path
-) -> None:
-    copy_repository(local.root, destination)
-    config = (destination / "config").read_bytes()
-    (destination / "config").write_bytes(config.replace(b"2", b"3"))
-
-    result = copy_repository(local.root, destination)
-
-    assert result.outcome == "changed"
-    assert result.changed == (ChangedFile("config", len(config), len(config)),)
-
-
-@pytest.mark.parametrize("repair", [False, True])
-def test_a_copy_without_config_keeps_old_backups(
-    local: FakeRepository, tmp_path: Path, *, repair: bool
-) -> None:
+def test_a_copy_without_config_keeps_old_backups(mirror: _Mirror, tmp_path: Path) -> None:
     old = FakeRepository(tmp_path / "old")
     old.backup("the only copy of the old backup")
     old.remove("config")
-    before = identities(old.root)
+    mirror.folder = old.root
 
-    if repair:
+    with mirror.untouched():
+        result = mirror.copy()
         with pytest.raises(ConflictError, match="config"):
-            repair_destination(local.root, old.root, today=date(2026, 11, 23))
-    else:
-        result = copy_repository(local.root, old.root)
-        assert result.outcome == "changed"
-        assert "config" in (result.message or "")
+            mirror.repair()
 
-    assert identities(old.root) == before
+    assert result.outcome == "changed"
+    assert "config" in (result.message or "")
 
 
 def test_an_empty_backup_storage_folder_deletes_nothing_from_the_copy(
-    local: FakeRepository, destination: Path, tmp_path: Path
+    mirror: _Mirror, tmp_path: Path
 ) -> None:
-    copy_repository(local.root, destination)
-    before = identities(destination)
-    emptied = tmp_path / "emptied"
-    emptied.mkdir()
+    mirror.copy()
+    mirror.local.root = tmp_path / "emptied"
+    mirror.local.root.mkdir()
 
-    result = copy_repository(emptied, destination)
-
-    assert result.outcome == "failed"
-    assert identities(destination) == before
-
-
-@pytest.mark.parametrize("name", ["readme.copying-0a1b2c3d", "data/a/" + "a" * 64])
-def test_a_copy_keeps_non_restic_files_with_similar_names(
-    local: FakeRepository, destination: Path, name: str
-) -> None:
-    copy_repository(local.root, destination)
-    path = destination / name
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"keep this file")
-
-    result = copy_repository(local.root, destination)
-
-    assert result.unexpected == (name,)
-    assert path.read_bytes() == b"keep this file"
+    with mirror.untouched():
+        assert mirror.copy().outcome == "failed"
 
 
 def test_a_copy_keeps_an_expired_file_replaced_after_listing(
-    local: FakeRepository, destination: Path, tmp_path: Path
+    mirror: _Mirror, tmp_path: Path
 ) -> None:
-    _, _, snapshot = local.backup("expired")
-    copy_repository(local.root, destination)
-    local.remove(snapshot)
-    user_file = tmp_path / "replacement"
-    user_file.write_bytes(b"this is someone's new file")
-    target = destination / snapshot
+    _, _, snapshot = mirror.copied("expired")
+    mirror.local.remove(snapshot)
+    theirs = tmp_path / "replacement"
+    theirs.write_bytes(b"this is someone's new file")
 
-    result = copy_repository(
-        local.root, destination, hooks=CopyHooks(after_listing=lambda: user_file.replace(target))
-    )
+    def swap() -> None:
+        theirs.replace(mirror.folder / snapshot)
+
+    result = mirror.copy(after_listing=swap)
 
     assert result.outcome == "changed"
-    assert target.read_bytes() == b"this is someone's new file"
-
-
-def test_repair_sets_aside_unexpected_contents_at_an_expired_name(
-    local: FakeRepository, destination: Path
-) -> None:
-    _, _, snapshot = local.backup("expired")
-    copy_repository(local.root, destination)
-    local.remove(snapshot)
-    (destination / snapshot).write_bytes(b"unexpected contents")
-
-    result = copy_repository(local.root, destination)
-    assert result.unexpected == (snapshot,)
-    repair = repair_destination(local.root, destination, today=date(2026, 11, 23))
-
-    assert repair.set_aside is not None
-    assert (repair.set_aside / snapshot).read_bytes() == b"unexpected contents"
-    assert not (destination / snapshot).exists()
-
-
-def test_a_copy_fails_safely_if_atomic_publication_is_unavailable(
-    local: FakeRepository, destination: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def no_links(*_: object) -> None:
-        raise OSError(errno.ENOTSUP, "hard links are unavailable")
-
-    monkeypatch.setattr(
-        destinations, "os", SimpleNamespace(name="posix", link=no_links, fsync=os.fsync)
-    )
-    result = copy_repository(local.root, destination)
-
-    assert result.outcome == "failed"
-    assert files(destination) == {}
-
-
-def test_a_conflict_copy_is_reported_and_kept_while_copying_continues(
-    local: FakeRepository, destination: Path
-) -> None:
-    pack, _, _ = local.backup("second")
-    copy_repository(local.root, destination)
-    conflict = f"{pack} 2"
-    (destination / conflict).write_bytes(b"pack:second")
-    (destination / "desktop.ini").write_bytes(b"[.ShellClassInfo]")
-    new_pack, new_index, new_snapshot = local.backup("third")
-
-    result = copy_repository(local.root, destination)
-
-    assert result.outcome == "copied"
-    assert result.unexpected == (conflict, "desktop.ini")
-    assert (destination / conflict).read_bytes() == b"pack:second"
-    assert (destination / "desktop.ini").is_file()
-    assert set(result.copied) == {new_pack, new_index, new_snapshot}
-
-
-def test_temporary_files_an_interrupted_copy_left_are_deleted(
-    local: FakeRepository, destination: Path
-) -> None:
-    copy_repository(local.root, destination)
-    pack, _, _ = local.backup("second")
-    leftover = f"{pack}.copying-0a1b2c3d"
-    (destination / leftover).parent.mkdir(parents=True)
-    (destination / leftover).write_bytes(b"pack:sec")
-    lock = destination / "locks" / ("5" * 64)
-    lock.parent.mkdir(exist_ok=True)
-    lock.write_bytes(b"a restore from this copy")
-
-    result = copy_repository(local.root, destination)
-
-    assert result.outcome == "copied"
-    assert result.unexpected == ()
-    assert not (destination / leftover).exists()
-    assert lock.is_file()
-    assert files(destination) == files(local.root) | {f"locks/{lock.name}": lock.read_bytes()}
-
-
-def test_a_copy_leaves_out_the_local_locks_and_restics_temporary_files(
-    local: FakeRepository, destination: Path
-) -> None:
-    whole = files(local.root)
-    lock = local.root / "locks" / ("5" * 64)
-    lock.parent.mkdir(exist_ok=True)
-    lock.write_bytes(b"a backup running")
-    unfinished = local.root / "data" / "55" / f"{'5' * 64}-tmp-123456"
-    unfinished.parent.mkdir(exist_ok=True)
-    unfinished.write_bytes(b"half a pack")
-
-    result = copy_repository(local.root, destination)
-
-    assert result.outcome == "copied"
-    assert files(destination) == whole
-
-
-def test_an_unreachable_destination_is_skipped_and_reported(
-    local: FakeRepository, tmp_path: Path
-) -> None:
-    offline = tmp_path / "nas" / "backups"
-
-    result = copy_repository(local.root, offline)
-
-    assert result.outcome == "unreachable"
-    assert str(offline) in (result.message or "")
-    assert not (tmp_path / "nas").exists()
-
-
-def test_a_missing_destination_folder_is_unreachable_even_when_its_parent_exists(
-    local: FakeRepository, tmp_path: Path
-) -> None:
-    # iCloud signed out leaves iCloudDrive behind: creating the folder there
-    # would copy everything into a folder nothing syncs.
-    missing = tmp_path / "iCloudDrive" / "backups"
-    missing.parent.mkdir()
-
-    result = copy_repository(local.root, missing)
-
-    assert result.outcome == "unreachable"
-    assert "Folder not found" in (result.message or "")
-    assert not missing.exists()
-
-
-def test_set_up_creates_a_destination_folder_inside_an_existing_one(
-    local: FakeRepository, tmp_path: Path
-) -> None:
-    new = tmp_path / "iCloudDrive" / "backups"
-    new.parent.mkdir()
-
-    create_destination(new)
-    result = copy_repository(local.root, new)
-
-    assert result.outcome == "copied"
-    assert files(new) == files(local.root)
-
-
-def test_set_up_refuses_a_destination_whose_parent_is_missing(tmp_path: Path) -> None:
-    offline = tmp_path / "nas" / "backups"
-
-    with pytest.raises(DestinationNotFoundError, match="nas"):
-        create_destination(offline)
-
-    assert not (tmp_path / "nas").exists()
-
-
-def test_set_up_keeps_an_existing_destination_as_it_is(
-    local: FakeRepository, destination: Path
-) -> None:
-    copy_repository(local.root, destination)
-    before = identities(destination)
-
-    create_destination(destination)
-
-    assert identities(destination) == before
-
-
-def test_a_prune_after_listing_never_leaves_an_index_naming_a_missing_pack(
-    local: FakeRepository, destination: Path
-) -> None:
-    copy_repository(local.root, destination)
-    [first_pack] = [name for name in files(local.root) if name.startswith("data/")]
-    [first_index] = [name for name in files(local.root) if name.startswith("index/")]
-    pack, index, _ = local.backup("second")
-
-    def prune() -> None:
-        _prune(local, first_index, index, first_pack, pack)
-
-    def no_dangling_index(_: CopyStep) -> None:
-        assert missing_packs(destination) == set()
-
-    result = copy_repository(
-        local.root, destination, hooks=CopyHooks(after_listing=prune, observe=no_dangling_index)
-    )
-
-    assert result.outcome == "failed"
-    assert pack in (result.message or "")
-    assert "next" in (result.message or "")
-    assert missing_packs(destination) == set()
-    assert not (destination / index).exists()
-
-
-def test_a_prune_during_listing_keeps_the_previous_copy(
-    local: FakeRepository, destination: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pack, index, snapshot = local.backup("expires during listing")
-    copy_repository(local.root, destination)
-    before = identities(destination)
-    iterdir = Path.iterdir
-
-    def list_after_prune(path: Path) -> Iterator[Path]:
-        if path == local.root / "data":
-            local.remove(snapshot, index, pack)
-        return iterdir(path)
-
-    monkeypatch.setattr(Path, "iterdir", list_after_prune)
-
-    assert copy_repository(local.root, destination).outcome == "failed"
-    assert identities(destination) == before
+    assert (mirror.folder / snapshot).read_bytes() == b"this is someone's new file"
 
 
 def test_a_file_that_appears_at_the_destination_mid_copy_is_never_replaced(
-    local: FakeRepository, destination: Path
+    mirror: _Mirror,
 ) -> None:
-    _, _, snapshot = local.backup("second")
-    target = destination / snapshot
+    _, _, snapshot = mirror.local.backup("second")
+    target = mirror.folder / snapshot
 
-    def someone_writes() -> None:
-        target.parent.mkdir(parents=True)
-        target.write_bytes(b"not restic")
-
-    hooks = CopyHooks(after_listing=someone_writes)
-    result = copy_repository(local.root, destination, hooks=hooks)
+    result = mirror.copy(after_listing=lambda: _write(target, b"not restic"))
 
     assert result.outcome == "failed"
     assert snapshot in (result.message or "")
     assert target.read_bytes() == b"not restic"
-    assert not [name for name in files(destination) if ".copying-" in name]
+    assert set(files(mirror.folder)) == {*result.copied, snapshot}
 
 
-def test_stopping_part_way_ends_the_copy_after_the_current_file(
-    local: FakeRepository, destination: Path
+def test_a_copy_fails_safely_if_atomic_publication_is_unavailable(
+    mirror: _Mirror, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    local.backup("second")
+    def no_links(*_: object) -> None:
+        raise OSError(errno.ENOTSUP, "hard links are unavailable")
+
+    posix = SimpleNamespace(name="posix", link=no_links, fsync=os.fsync)
+    monkeypatch.setattr(destinations, "os", posix)
+
+    assert mirror.copy().outcome == "failed"
+    assert files(mirror.folder) == {}
+
+
+def test_a_prune_after_listing_never_leaves_an_index_naming_a_missing_pack(
+    mirror: _Mirror,
+) -> None:
+    pack, index, _ = mirror.local.backup("second")
+
+    def prune() -> None:
+        mirror.local.index(mirror.local.pack(b"repacked"))
+        mirror.local.remove(index, pack)
+
+    def no_dangling_index() -> None:
+        assert missing_packs(mirror.folder) == set()
+
+    result = mirror.copy(after_listing=prune, after_step=no_dangling_index)
+
+    assert result.outcome == "failed"
+    assert pack in (result.message or "")
+    assert "the next run catches the copy up" in (result.message or "")
+    no_dangling_index()
+    assert not (mirror.folder / index).exists()
+
+
+def test_a_prune_during_listing_keeps_the_previous_copy(
+    mirror: _Mirror, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack, index, snapshot = mirror.copied("expires during listing")
+    iterdir = Path.iterdir
+
+    def list_after_prune(path: Path) -> Iterator[Path]:
+        if path == mirror.local.root / "data":
+            mirror.local.remove(snapshot, index, pack)
+        return iterdir(path)
+
+    with mirror.untouched(), monkeypatch.context() as patch:
+        patch.setattr(Path, "iterdir", list_after_prune)
+        assert mirror.copy().outcome == "failed"
+
+
+def test_stopping_part_way_ends_the_copy_after_the_current_file(mirror: _Mirror) -> None:
     cancel = threading.Event()
 
-    def stop_after_first(_: CopyStep) -> None:
-        cancel.set()
-
-    result = copy_repository(
-        local.root, destination, hooks=CopyHooks(observe=stop_after_first), cancel=cancel
-    )
+    result = mirror.copy(cancel=cancel, after_step=cancel.set)
 
     assert result.outcome == "stopped"
     assert result.copied == ("config",)
 
 
-def test_a_file_the_sample_check_found_changed_stops_the_copy(
-    local: FakeRepository, destination: Path
+# ------------------------------------------------------- the folder itself
+
+
+@pytest.mark.parametrize("parent", [False, True])
+def test_a_missing_destination_is_reported_never_created(
+    mirror: _Mirror, tmp_path: Path, *, parent: bool
 ) -> None:
-    pack, _, _ = local.backup("second")
-    copy_repository(local.root, destination)
-    size = (destination / pack).stat().st_size
-    before = identity(destination / pack)
+    # iCloud signed out leaves iCloudDrive behind: creating the folder there
+    # would copy everything into a folder nothing syncs.
+    mirror.folder = tmp_path / "iCloudDrive" / "backups"
+    if parent:
+        mirror.folder.parent.mkdir()
 
-    result = copy_repository(local.root, destination, suspect=frozenset({pack}))
+    result = mirror.copy()
+    check = check_destination(mirror.local.root, mirror.folder)
 
-    assert result.outcome == "changed"
-    assert result.changed == (ChangedFile(pack, size, size),)
-    assert identity(destination / pack) == before
-
-
-def _copied(local: FakeRepository, destination: Path, backups: int) -> list[str]:
-    for n in range(backups):
-        local.backup(f"backup {n}")
-    copy_repository(local.root, destination)
-    return [name for name in files(destination) if name != "config"]
+    assert (result.outcome, check.outcome) == ("unreachable", "unreachable")
+    assert f"Folder not found: {mirror.folder}" in (result.message or "")
+    assert not mirror.folder.exists()
+    assert mirror.folder.parent.exists() is parent
 
 
-def test_the_sample_check_finds_a_change_that_kept_the_size(
-    local: FakeRepository, destination: Path
+def test_set_up_creates_a_destination_folder_only_inside_an_existing_one(
+    mirror: _Mirror, tmp_path: Path
 ) -> None:
-    names = _copied(local, destination, 2)
-    pack = next(name for name in names if name.startswith("data/"))
-    original = (destination / pack).read_bytes()
-    (destination / pack).write_bytes(original[:-1] + b"!")
-    before = identities(destination)
+    new = tmp_path / "iCloudDrive" / "backups"
+    with pytest.raises(DestinationNotFoundError, match="iCloudDrive was not found"):
+        create_destination(new)
+    assert not new.parent.exists()
 
-    check = check_destination(local.root, destination, fraction=1.0)
+    new.parent.mkdir()
+    create_destination(new)
+    assert list(new.iterdir()) == []
+
+    mirror.copy()
+    with mirror.untouched():
+        create_destination(mirror.folder)
+
+
+# -------------------------------------------------------- the sample check
+
+
+def test_the_sample_check_finds_a_change_that_kept_the_size(mirror: _Mirror) -> None:
+    pack, _, _ = mirror.copied("second")
+    original = (mirror.folder / pack).read_bytes()
+    (mirror.folder / pack).write_bytes(original[:-1] + b"!")
+
+    with mirror.untouched():
+        check = check_destination(mirror.local.root, mirror.folder, fraction=1.0)
 
     assert check.outcome == "changed"
     assert check.changed == (ChangedFile(pack, len(original), len(original)),)
     assert pack in (check.message or "")
-    assert identities(destination) == before
 
 
-def test_the_sample_check_compares_config_byte_for_byte(
-    local: FakeRepository, destination: Path
-) -> None:
-    _copied(local, destination, 1)
-    config = destination / "config"
+def test_the_sample_check_reads_one_file_in_twenty_and_all_of_config(mirror: _Mirror) -> None:
+    mirror.copied(*(f"backup {n}" for n in range(12)))
+    names = set(files(mirror.folder)) - {"config"}
+    config = mirror.folder / "config"
+
+    with mirror.untouched():
+        check = check_destination(mirror.local.root, mirror.folder, rng=random.Random(7))
     config.write_bytes(config.read_bytes().upper())
+    changed = check_destination(mirror.local.root, mirror.folder, rng=random.Random(7))
 
-    check = check_destination(local.root, destination, rng=random.Random(1))
-
-    assert check.outcome == "changed"
-    assert [file.name for file in check.changed] == ["config"]
-
-
-def test_the_sample_check_reads_one_file_in_twenty_and_writes_nothing(
-    local: FakeRepository, destination: Path
-) -> None:
-    names = _copied(local, destination, 12)
-    before = identities(destination)
-
-    check = check_destination(local.root, destination, rng=random.Random(7))
-
-    assert len(names) == 40
-    assert check.outcome == "ok"
-    assert len(check.checked) == 2
-    assert set(check.checked) <= set(names)
-    assert identities(destination) == before
+    assert (check.outcome, len(names), len(check.checked)) == ("ok", 40, 2)
+    assert set(check.checked) <= names
+    assert (changed.outcome, [file.name for file in changed.changed]) == ("changed", ["config"])
 
 
-def test_an_unreachable_destination_is_not_checked(local: FakeRepository, tmp_path: Path) -> None:
-    check = check_destination(local.root, tmp_path / "offline" / "backups")
-
-    assert check.outcome == "unreachable"
-    assert not (tmp_path / "offline").exists()
+# ------------------------------------------------------------------ repair
 
 
 def test_repair_sets_changed_and_unexpected_files_aside_and_completes_the_copy(
-    local: FakeRepository, destination: Path
+    mirror: _Mirror,
 ) -> None:
-    names = _copied(local, destination, 3)
-    resized, edited = [name for name in names if name.startswith("data/")][:2]
-    (destination / resized).write_bytes(b"short")
-    (destination / edited).write_bytes((destination / edited).read_bytes()[:-1] + b"!")
+    resized, _, _ = mirror.copied("resized")
+    edited, _, expired = mirror.copied("edited")
     conflict = f"{resized} 2"
-    (destination / conflict).write_bytes(b"pack:conflict")
-    local.backup("after the damage")
-    before = identities(destination)
+    (mirror.folder / resized).write_bytes(b"short")
+    (mirror.folder / edited).write_bytes((mirror.folder / edited).read_bytes()[:-1] + b"!")
+    (mirror.folder / conflict).write_bytes(b"pack:conflict")
+    mirror.local.remove(expired)
+    (mirror.folder / expired).write_bytes(b"unexpected contents")
+    mirror.local.backup("after the damage")
+    before = identities(mirror.folder)
 
-    repair = repair_destination(
-        local.root, destination, today=date(2026, 11, 23), suspect=frozenset({edited})
-    )
+    repair = mirror.repair(suspect=edited)
 
-    aside = destination.with_name("backups-set-aside-2026-11-23")
+    aside = mirror.folder.with_name("backups-set-aside-2026-11-23")
     assert repair.set_aside == aside
     assert repair.copy.outcome == "copied"
-    assert set(repair.moved) == {resized, edited, conflict}
-    assert files(destination) == files(local.root)
+    assert set(repair.moved) == {resized, edited, conflict, expired}
+    assert files(mirror.folder) == files(mirror.local.root)
     for name, file in before.items():
-        assert identity((aside if name in repair.moved else destination) / name) == file
+        assert identity((aside if name in repair.moved else mirror.folder) / name) == file
+
+
+def test_an_expired_name_with_other_contents_is_reported_not_deleted(mirror: _Mirror) -> None:
+    _, _, snapshot = mirror.copied("expired")
+    mirror.local.remove(snapshot)
+    (mirror.folder / snapshot).write_bytes(b"unexpected contents")
+
+    with mirror.untouched():
+        assert mirror.copy().unexpected == (snapshot,)
 
 
 def test_a_second_repair_the_same_day_plans_and_takes_the_next_set_aside_folder(
-    local: FakeRepository, destination: Path
+    mirror: _Mirror,
 ) -> None:
-    _copied(local, destination, 1)
-    today = date(2026, 11, 23)
-    (destination / "notes.txt").write_bytes(b"first")
-    first = repair_destination(local.root, destination, today=today)
-    (destination / "notes.txt").write_bytes(b"second")
-    planned = planned_set_aside(destination, today)
+    mirror.copy()
+    kept: list[Path] = []
+    for content, name in (
+        (b"first", "backups-set-aside-2026-11-23"),
+        (b"second", "backups-set-aside-2026-11-23-2"),
+    ):
+        (mirror.folder / "notes.txt").write_bytes(content)
+        planned = planned_set_aside(mirror.folder, TODAY)
+        repair = mirror.repair()
 
-    second = repair_destination(local.root, destination, today=today)
-
-    assert first.set_aside is not None
-    assert planned == second.set_aside == destination.with_name("backups-set-aside-2026-11-23-2")
-    assert (first.set_aside / "notes.txt").read_bytes() == b"first"
-    assert (second.set_aside / "notes.txt").read_bytes() == b"second"
+        assert planned == repair.set_aside == mirror.folder.with_name(name)
+        kept.append(planned / "notes.txt")
+    assert [notes.read_bytes() for notes in kept] == [b"first", b"second"]
 
 
-def test_repairing_a_whole_copy_moves_nothing(local: FakeRepository, destination: Path) -> None:
-    _copied(local, destination, 1)
-    before = identities(destination)
+def test_repairing_a_whole_copy_moves_nothing(mirror: _Mirror) -> None:
+    mirror.copy()
 
-    repair = repair_destination(local.root, destination, today=date(2026, 11, 23))
+    with mirror.untouched():
+        repair = mirror.repair()
 
     assert (repair.set_aside, repair.moved, repair.copy.outcome) == (None, (), "copied")
-    assert identities(destination) == before
 
 
-def test_repair_refuses_a_copy_whose_config_differs_and_moves_nothing(
-    local: FakeRepository, destination: Path
-) -> None:
+def test_repair_refuses_a_copy_whose_config_differs_and_moves_nothing(mirror: _Mirror) -> None:
     """Another repository's copy, say one left from before Create a new
     repository: setting its config aside would let the copy then delete
     every pack as expired. A damaged config cannot be told apart without
-    the password, so any changed config is refused (plan, PR 8)."""
-    _copied(local, destination, 1)
-    (destination / "config").write_bytes(b'{"version": 2, "id": "another repository"}')
-    before = identities(destination)
+    the password, so any changed config is refused."""
+    mirror.copy()
+    (mirror.folder / "config").write_bytes(b'{"version": 2, "id": "another repository"}')
 
-    with pytest.raises(ConflictError, match="another repository") as refused:
-        repair_destination(local.root, destination, today=date(2026, 11, 23))
+    with (
+        mirror.untouched(),
+        pytest.raises(ConflictError, match="another repository") as refused,
+    ):
+        mirror.repair()
 
-    assert str(destination) in str(refused.value)
-    assert identities(destination) == before
-    assert not destination.with_name("backups-set-aside-2026-11-23").exists()
+    assert str(mirror.folder) in str(refused.value)
+    assert not mirror.folder.with_name("backups-set-aside-2026-11-23").exists()
