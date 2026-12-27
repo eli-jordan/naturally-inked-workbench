@@ -43,10 +43,6 @@
     font-size: var(--text-md);
   }
 
-  .chip:has(.chip__x) {
-    padding-right: 4px;
-  }
-
   button.chip::after {
     content: "";
     position: absolute;
@@ -55,8 +51,6 @@
 
   .chip__x {
     position: relative;
-    justify-content: center;
-    align-items: center;
     min-width: 26px;
     min-height: 26px;
   }
@@ -113,21 +107,6 @@
   .page-head__title,
   .page-head__crumb {
     overflow-wrap: anywhere;
-  }
-
-  .page-head__sep {
-    display: none;
-  }
-
-  /* After a crumb the separator becomes a line break, so the way back sits
-     over the title on every page, not beside it when the title is short. */
-  .page-head:not(.page-head--editor) > .page-head__crumb + .page-head__sep {
-    display: block;
-    flex-basis: 100%;
-    height: 0;
-    overflow: hidden;
-    visibility: hidden;
-    margin-bottom: calc(-1 * var(--space-2));
   }
 
   /* A crumb is the way back, so it reads as one: a chevron and the parent's
@@ -190,7 +169,8 @@
     min-height: 46px;
   }
 
-  /* — PhoneSheet (phone/PhoneSheet.tsx): title and Done — */
+  /* — PhoneSheet (phone/PhoneSheet.tsx): title and Done, whose looks
+     PhoneScreen shares — */
   .phone-sheet__head {
     display: flex;
     align-items: center;
@@ -199,24 +179,24 @@
     margin-bottom: var(--space-2);
   }
 
-  .phone-sheet__title {
+  .phone-sheet__title,
+  .phone-screen__title {
     min-width: 0;
     margin: 0;
     font-size: var(--text-lg);
     overflow-wrap: anywhere;
   }
 
-  .phone-sheet__done {
+  .phone-sheet__done,
+  .phone-screen__done {
     flex: none;
     min-height: 44px;
     padding: 0 var(--space-2);
     border: none;
     background: none;
-    font-family: var(--font-body);
     font-size: var(--text-base);
     font-weight: 700;
     color: var(--color-accent-700);
-    cursor: pointer;
   }
 
   /* — PhoneScreen (phone/PhoneScreen.tsx): the whole screen, over the tab
@@ -243,23 +223,6 @@
 
   .phone-screen__title {
     flex: 1;
-    min-width: 0;
-    margin: 0;
-    font-size: var(--text-lg);
-    overflow-wrap: anywhere;
-  }
-
-  .phone-screen__done {
-    flex: none;
-    min-height: 44px;
-    padding: 0 var(--space-2);
-    border: none;
-    background: none;
-    font-family: var(--font-body);
-    font-size: var(--text-base);
-    font-weight: 700;
-    color: var(--color-accent-700);
-    cursor: pointer;
   }
 
   .phone-screen__body {
@@ -267,6 +230,11 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  .phone-screen--scroll .phone-screen__body {
+    display: block;
+    overflow: auto;
+    padding: var(--space-3) var(--space-3) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
   }
 
   /* A sheet takes focus itself when nothing in it asks for it
@@ -326,10 +294,6 @@
   /* Every page head keeps its actions on one row (Listings: Deploy changes and New listing). */
   .page-head__actions {
     flex-wrap: nowrap;
-  }
-
-  .modal-root {
-    justify-content: center;
   }
 
   .modal-dialog {

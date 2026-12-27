@@ -147,6 +147,11 @@
   .mg-stage > .quad-editor {
     position: sticky;
     top: var(--space-3);
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    border-radius: var(--radius-md);
+    overflow: hidden;
   }
 
   /* Marigold's stage is the photo plus its mask dock. The dock comes out to
@@ -178,19 +183,9 @@
 
   /* The photo fits the screen's height whatever its shape: the canvas
      shrinks to the image, so the overlay drawn over it still matches. */
-  .app__preview > .quad-editor,
-  .mg-stage > .quad-editor {
-    width: fit-content;
-    max-width: 100%;
-    margin-inline: auto;
-    border-radius: var(--radius-md);
-    overflow: hidden;
-  }
-
   .app__preview > .quad-editor .quad-editor__image,
   .mg-stage > .quad-editor .quad-editor__image {
     width: auto;
-    max-width: 100%;
     max-height: var(--cal-stage-h);
   }
 

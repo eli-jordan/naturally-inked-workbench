@@ -1,11 +1,12 @@
-// WCAG AA for normal text, worked out from the tokens in index.css: a new value for one of them
+// WCAG AA for normal text, worked out from the tokens in tokens.css: a new value for one of them
 // can't make text too pale to read.
 import { describe, expect, it } from "vitest";
 import css from "./index.css?raw";
+import tokens from "./tokens.css?raw";
 
 type Rgb = [number, number, number];
 
-const RULES = css
+const RULES = `${tokens}${css}`
   .replace(/\/\*[\s\S]*?\*\//g, "")
   .split("}")
   .map((rule) => rule.split("{"))
@@ -24,7 +25,7 @@ function declared(selector: string, property: string): string {
     .flatMap((rule) => rule.declarations)
     .filter(([name]) => name === property)
     .at(-1)?.[1];
-  if (value === undefined) throw new Error(`${selector} sets no ${property} in index.css`);
+  if (value === undefined) throw new Error(`${selector} sets no ${property}`);
   return value;
 }
 
@@ -38,7 +39,7 @@ function hex(colour: string): Rgb {
 /** The colour a CSS value paints, over what is under it when part of it is transparent. */
 function paint(value: string, under: Rgb): Rgb {
   const token = /^var\((--[\w-]+)\)$/.exec(value);
-  if (token?.[1]) return paint(declared(":root", token[1]), under);
+  if (token?.[1]) return paint(declared("@theme static", token[1]), under);
   const mix = /^color-mix\(in srgb, (.+?) ([\d.]+)%, (.+)\)$/.exec(value);
   if (!mix) return hex(value);
   const top = paint(mix[1] ?? "", under);

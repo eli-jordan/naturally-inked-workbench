@@ -6,7 +6,7 @@ This repo designs with marver. Before any design or canvas work, read design/AGE
 
 The app is moving from stylesheets to Tailwind v4 utilities (`src/tailwind.css`: utilities only, no preflight, imported last in `main.tsx`).
 
-- Put utilities on the element's existing `className`. The theme is the design system's variables in `index.css` (`bg-accent-100`, `p-3` for `--space-3`, `rounded-md`, `font-heading`), so use a named token, and an arbitrary value (`text-[13px]`) only for a value the tokens don't carry.
+- Put utilities on the element's existing `className`. The theme is the design system's variables, declared once in `tokens.css` (`bg-accent-100`, `p-3` for `--space-3`, `rounded-md`, `font-heading`), so use a named token, and an arbitrary value (`text-[13px]`) only for a value the tokens don't carry.
 - A utility string repeated across components becomes a component or an `@utility` in `src/tailwind.css`.
 - Keep a stylesheet only for what utilities express badly: complex selectors, `:has`, keyframes and third-party overrides.
 - Utilities that compute differently from the CSS they look like:
@@ -18,7 +18,7 @@ The app is moving from stylesheets to Tailwind v4 utilities (`src/tailwind.css`:
   - Tailwind emits arbitrary properties after every named utility, so `[font:inherit]` wipes out a `font-semibold` on the same element. Set the longhands instead (`font-[inherit] text-[length:inherit] leading-[inherit]`).
   - The global `button` rule builds to `background: 0 0`, so a button whose old rule set `background: <colour>` needs `[background:var(--color-x)]`; `bg-x` leaves the position at `0px 0px`.
   - `translate-x-*` sets `translate`, not `transform`; write `[transform:translateX(-50%)]`.
-  - The theme starts from `--*: initial`, so scale utilities whose value is a theme variable (`tracking-normal`, `tracking-wide`) set nothing; write `tracking-[0]`.
+  - Tailwind's default theme isn't loaded, so scale utilities whose value is a theme variable (`tracking-normal`, `tracking-wide`) set nothing; write `tracking-[0]`.
   - `font: inherit` also inherits `font-variant`, so a parent's `tabular-nums` reaches the element; the longhands don't, so add `[font-variant:inherit]`.
   - A rule naming an undefined variable (there is no `--space-5`) is invalid at computed-value time, so the property falls back to its initial value: phone `.bc-drop`'s `padding: var(--space-5) var(--space-4)` was `0`. Keep that value (`phone:p-0`) rather than the one the rule meant.
   - Element-qualified table rules outrank a utility: `table.listings thead th { text-align: left }` is (0,1,3), so a header cell needs `text-right!`.

@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { addFaces } from "./faces";
-import css from "./panel.css?raw";
+import tokens from "../../../ui/src/tokens.css?raw";
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("gives the page every face the assist's stylesheet names, from the bundle", () => {
+it("gives the page every face the app's tokens name, from the bundle", () => {
   const added: { family: string; weight?: string; bytes: Uint8Array }[] = [];
   vi.stubGlobal(
     "FontFace",
@@ -28,7 +28,7 @@ it("gives the page every face the assist's stylesheet names, from the bundle", (
     "Figtree 700",
   ]);
   for (const { family, bytes } of added) {
-    expect(css).toContain(`"${family}"`);
+    expect(tokens).toContain(`"${family}"`);
     expect(String.fromCharCode(...bytes.slice(0, 4))).toBe("wOF2");
   }
 });

@@ -4,7 +4,7 @@ How the [spec](spec.md) is built. File names are as of commit `49ebb3c2b`.
 
 ## Look
 
-The tokens in `src/ui/src/index.css` change in place, so every screen follows. No component gets a
+The tokens in `src/ui/src/tokens.css` change in place, so every screen follows. No component gets a
 colour of its own for this.
 
 | Token | Today | New |
@@ -36,9 +36,9 @@ which moves text when the two have different widths, so the heading stack gets a
 for the digits, which need another scale. S10 checks it. Zilla Slab's own figures are old style, so
 `--font-heading-figures` asks for lining ones of equal width.
 
-The colours are also written in `src/ui/index.html` and `public/manifest.webmanifest`, and the
-extension has its own copy (`src/browser-extension/chrome/src/panel.css`), which a test compares
-with the app's. The layer editor's `chrome.css` keeps its own.
+The tokens live in `src/ui/src/tokens.css`, Tailwind's theme, which the extension's `panel.css`
+imports too. Some colours are also written in `src/ui/index.html` and
+`public/manifest.webmanifest`. The layer editor's `chrome.css` keeps its own.
 
 The extension also carries its own font files, in `src/browser-extension/chrome/src/fonts/`, and
 adds them to the page from its bundle (`src/faces.ts`): an `@font-face` in a shadow root is ignored,

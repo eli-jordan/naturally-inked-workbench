@@ -20,7 +20,7 @@
 
 .pp-img {
   position: relative;
-  margin: 0;
+  container-type: inline-size;
   aspect-ratio: 2 / 3;
   overflow: hidden;
   border-radius: 16px;
@@ -38,20 +38,6 @@
   object-fit: cover;
 }
 
-.pp-img__logo {
-  position: absolute;
-  top: 7%;
-  left: 7%;
-  width: 14%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
-}
-
-.pp-img {
-  container-type: inline-size;
-}
-
 /* — Tags — */
 
 .pp-type {
@@ -66,10 +52,6 @@
 .pp-type svg {
   width: 13px;
   height: 13px;
-}
-
-.pp-type--scene svg {
-  color: var(--color-accent-600);
 }
 
 .pp-type--video svg {
@@ -116,17 +98,6 @@
   font-weight: 600;
 }
 
-.pp-facts__why {
-  display: block;
-  font-weight: 400;
-  font-size: var(--text-sm);
-  color: var(--ink-muted);
-}
-
-.pp-facts--compact > div {
-  grid-template-columns: 70px 1fr;
-}
-
 /* — Variants — */
 
 .pp-variants {
@@ -153,6 +124,11 @@
 
 .pp-variant:hover {
   background: color-mix(in srgb, var(--color-text) 4%, var(--color-bg));
+}
+
+.pp-variant:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 .pp-variant.is-on {
@@ -192,20 +168,12 @@
 }
 
 .pp-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--color-divider);
   border-radius: 12px;
   background: var(--color-bg);
-  font-family: var(--font-body);
-  font-size: var(--text-md);
   font-weight: 600;
-  color: var(--color-text);
-  cursor: pointer;
 }
 
 .pp-action:hover {
@@ -216,12 +184,6 @@
   width: 17px;
   height: 17px;
   color: var(--color-accent-700);
-}
-
-.pp-action:focus-visible,
-.pp-variant:focus-within {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 .pp-daychips {
@@ -238,10 +200,8 @@
   border: 1px solid var(--color-divider);
   border-radius: 10px;
   background: var(--color-bg);
-  font-family: var(--font-body);
   font-size: var(--text-2xs);
   color: var(--ink-muted);
-  cursor: pointer;
 }
 
 .pp-daychip b {
@@ -278,17 +238,20 @@
 
 .pp-split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: var(--space-6);
+  /* The panel takes 45% of the row between these widths, so a narrow window keeps the list's
+     titles readable. */
+  grid-template-columns: minmax(0, 1fr) clamp(400px, 45%, 540px);
+  gap: 20px;
   align-items: start;
 }
 
 .pp-panel {
   position: sticky;
-  top: var(--space-4);
+  top: 120px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-4);
+  padding: var(--space-3);
   border: 1px solid var(--color-divider);
   border-radius: 16px;
   background: var(--color-surface);
@@ -296,8 +259,6 @@
 
 .pp-panel__title {
   margin: 0 0 6px;
-  font-family: var(--font-heading);
-  font-feature-settings: var(--font-heading-figures);
   font-size: var(--text-lg);
 }
 
@@ -305,16 +266,11 @@
   font-size: var(--text-xs);
 }
 
-.pa-pick:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 3px;
-}
-
 /* Desktop week */
 
 .pad-list {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
@@ -322,9 +278,10 @@
 
 .pad-row {
   display: grid;
-  grid-template-columns: 56px 40px minmax(0, 1fr) 110px 150px;
-  gap: var(--space-3);
+  grid-template-columns: 14px 40px minmax(0, 1fr) auto;
+  gap: var(--space-2);
   align-items: center;
+  min-height: 72px;
   padding: 6px 10px;
   border: 1px solid var(--color-divider);
   border-radius: 12px;
@@ -343,10 +300,6 @@
 
 .pad-row .pp-img {
   border-radius: 6px;
-}
-
-.pad-row .pp-img__logo {
-  display: none;
 }
 
 .pad-date {
@@ -372,14 +325,9 @@
   text-overflow: ellipsis;
 }
 
-.pad-main .pp-note {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .pad-act {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
 }
@@ -387,8 +335,6 @@
 /* ——— The prototype's second layer, inside the real shell ——— */
 
 .pp-status {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
   white-space: nowrap;
 }
@@ -397,17 +343,21 @@
   position: absolute;
   inset: 0;
   display: grid;
+  align-content: center;
   place-items: center;
+  gap: 10px;
+  padding: 0 12%;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: center;
+  color: var(--color-text);
   background: color-mix(in srgb, var(--color-bg) 55%, transparent);
 }
 
 .pp-img__busy .spinner {
+  justify-self: center;
   width: 28px;
   height: 28px;
-}
-
-.pp-note--danger {
-  color: var(--color-danger-700);
 }
 
 .pp-note--warn {
@@ -454,26 +404,6 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-divider);
-}
-
-.pp-panel__decide .btn {
-  justify-content: center;
-}
-
-.pad-row {
-  grid-template-columns: 56px 40px minmax(0, 1fr) 110px 190px;
-}
-
-.pad-row:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
-.pad-row.is-failed {
-  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
-  background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface));
 }
 
 .pad-row.is-skipped {
@@ -481,19 +411,11 @@
   border-style: dashed;
 }
 
-.pad-row.is-failed .pp-note {
-  color: var(--color-danger-700);
-}
-
 .pad-gap {
   width: 40px;
   aspect-ratio: 2 / 3;
   border: 2px dashed var(--color-divider);
   border-radius: 6px;
-}
-
-.pad-act {
-  align-items: center;
 }
 
 /* The dashboard's "pins are ready" card. */
@@ -532,10 +454,6 @@
   border-radius: 6px;
 }
 
-.pp-ready__fan .pp-img__logo {
-  display: none;
-}
-
 .pp-ready__fan .pp-img:nth-child(odd) {
   transform: rotate(-5deg);
 }
@@ -548,7 +466,6 @@
 
 .pa-pick {
   display: grid;
-  grid-template-columns: 56px 1fr auto;
   gap: 10px;
   align-items: center;
   padding: 8px;
@@ -557,52 +474,11 @@
   background: var(--color-bg);
 }
 
-.pa-pick img {
-  width: 56px;
-  height: 56px;
-  border-radius: 8px;
-  object-fit: cover;
-}
-
-.pa-pick[aria-disabled="true"] {
-  opacity: 0.55;
-}
-
-.pp-panel {
-  top: 84px;
-  max-height: calc(100vh - 100px);
-  overflow-y: auto;
-}
-
 .pp-daychip:disabled {
   opacity: 0.4;
-  cursor: not-allowed;
 }
 
 /* ——— Round 2: photo patterns, Change image, wide detail panel, tabs, paged deck, phone grid ——— */
-
-.pp-img--art .pp-img__art {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 18% 12%;
-  box-sizing: border-box;
-  object-fit: contain;
-}
-
-.pp-img__busy {
-  align-content: center;
-  gap: 10px;
-  padding: 0 12%;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  text-align: center;
-  color: var(--color-text);
-}
-
-.pp-img__busy .spinner {
-  justify-self: center;
-}
 
 .pp-pattern {
   display: flex;
@@ -637,7 +513,10 @@
 }
 
 .pp-change__menu {
+  display: grid;
+  gap: 6px;
   width: 100%;
+  padding: var(--space-2);
 }
 
 .pp-change__head {
@@ -656,11 +535,7 @@
   padding: 9px 10px;
   border: 0;
   border-radius: 10px;
-  background: transparent;
-  font-family: var(--font-body);
-  color: var(--color-text);
   text-align: left;
-  cursor: pointer;
 }
 
 .pp-change__opt:hover:not(:disabled) {
@@ -668,13 +543,11 @@
 }
 
 .pp-change__opt:focus-visible {
-  outline: 2px solid var(--color-accent);
   outline-offset: -2px;
 }
 
 .pp-change__opt:disabled {
   opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .pp-change__icon {
@@ -690,13 +563,6 @@
   width: 16px;
   height: 16px;
   color: var(--color-accent-700);
-}
-
-.pp-change__swatch {
-  width: 18px;
-  height: 18px;
-  border: 1px solid rgb(0 0 0 / 15%);
-  border-radius: 50%;
 }
 
 .pp-change__text {
@@ -720,21 +586,7 @@
   color: var(--color-accent-700);
 }
 
-.pp-change__text .pp-change__cost.is-free {
-  color: var(--color-accent-2-700);
-}
-
 /* Tabs under the page head */
-
-.page-head.pp-tabbed-head {
-  margin-bottom: 0;
-  padding-bottom: var(--space-2);
-  border-bottom: 0;
-}
-
-.pp-tabs {
-  margin-bottom: var(--space-4);
-}
 
 .pp-sticky-head .pp-tabs {
   margin-bottom: 0;
@@ -742,56 +594,11 @@
 
 /* Desktop: a narrower week list, a wide detail panel led by the picture */
 
-.pp-split {
-  grid-template-columns: minmax(0, 1fr) 540px;
-  gap: var(--space-5, 20px);
-}
-
 /* Added with the real data: below the prototype's 1440px frame the 540px panel squeezed the
    list's titles to a word, so the panel takes 45% of the row, from 400px up to 540px. */
-.pp-split {
-  grid-template-columns: minmax(0, 1fr) clamp(400px, 45%, 540px);
-}
-
-.pad-row {
-  grid-template-columns: 52px 40px minmax(0, 1fr) auto;
-}
-
-.pp-panel {
-  top: 120px;
-  max-height: calc(100vh - 136px);
-  padding: var(--space-3);
-}
-
 .pp-details {
   display: grid;
   gap: var(--space-3);
-}
-
-.pp-details__pic {
-  display: grid;
-  gap: 6px;
-}
-
-.pp-details__pic .pp-img {
-  width: 100%;
-  border-radius: 12px;
-}
-
-.pp-details__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.pp-details__head .pp-panel__title {
-  margin: 0;
-}
-
-.pp-details .pp-facts__why {
-  display: block;
 }
 
 .pp-daychip small {
@@ -801,19 +608,8 @@
 
 /* Desktop panel, round 3: Pin and Details tabs, no scrollbar of its own */
 
-.pp-panel,
-.pp-panel--fit,
-.pp-panel--grow {
-  max-height: none;
-  overflow: visible;
-}
-
 .pp-panel--grow {
   position: static;
-}
-
-.pp-panel__tabs {
-  margin: calc(-1 * var(--space-1, 4px)) 0 0;
 }
 
 .pp-pane {
@@ -837,25 +633,6 @@
   width: min(100%, calc(100vh - 360px));
 }
 
-.pp-pane__line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: var(--text-md);
-}
-
-.pp-pane__line > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pp-pane .pp-pattern {
-  margin: 0;
-}
-
 .pp-pane .pp-panel__decide {
   padding-top: 0;
   border-top: 0;
@@ -872,16 +649,12 @@
 
 /* Round 5: fixed day slots on the desktop week; the day rail stays, the pin card moves. */
 
-.pad-list {
-  gap: 8px;
-}
-
 .pad-slot {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
   gap: var(--space-2);
   align-items: stretch;
-  padding: 3px;
+  padding: 3px 3px 3px 8px;
   border-radius: 14px;
   transition: background-color 0.12s;
 }
@@ -896,9 +669,6 @@
 }
 
 .pad-slot .pad-row {
-  grid-template-columns: 14px 40px minmax(0, 1fr) auto;
-  gap: var(--space-2);
-  min-height: 72px;
   transition:
     transform 0.12s,
     box-shadow 0.12s,
@@ -963,23 +733,12 @@
 
 .pp-facts__etsy {
   flex: none;
-}
-
-.pad-chips .tag {
-  white-space: nowrap;
-}
-
-.pp-facts__etsy {
   font-size: var(--text-sm);
   font-weight: 500;
 }
 
-.pp-panel {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.pad-slot {
-  padding: 3px 3px 3px 8px;
+.pad-chips .tag {
+  white-space: nowrap;
 }
 
 /* Round 6: the card on the drop target slides out while you hover; both cards pop in on drop.
@@ -1086,12 +845,6 @@
 }
 
 /* Change image: the listing's mockups as thumbnails, artwork alone as swatches. */
-.pp-change__menu {
-  display: grid;
-  gap: 6px;
-  padding: var(--space-2);
-}
-
 .pp-change__thumbs {
   display: flex;
   flex-wrap: wrap;
@@ -1106,11 +859,9 @@
   aspect-ratio: 1;
   border: 2px solid transparent;
   border-radius: 8px;
-  cursor: pointer;
 }
 
 .pp-change__thumb img {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1169,7 +920,6 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  align-items: center;
   gap: 12px;
   padding: 8px 8px 8px 0;
   border: 0;
@@ -1177,7 +927,6 @@
   font: inherit;
   color: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .pl-thumb {
   position: relative;
@@ -1186,9 +935,6 @@
 }
 .pl-thumb .pp-img {
   border-radius: 8px;
-}
-.pl-thumb .pp-img__logo {
-  display: none;
 }
 .pl-thumb__play {
   position: absolute;
@@ -1268,28 +1014,15 @@
   border-top: 1px solid var(--color-divider);
   background: var(--color-bg);
 }
-.pd-bar__wide {
-  grid-column: 1 / -1;
-  justify-content: center;
-  min-height: 52px;
-}
-
 /* Skip and Approve under the pin's page */
 .pb-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   min-height: 52px;
   padding: 0 12px;
   border: 1px solid var(--color-divider);
   border-radius: 14px;
   background: var(--color-bg);
-  font-family: var(--font-body);
   font-size: var(--text-base);
   font-weight: 700;
-  color: var(--color-text);
-  cursor: pointer;
 }
 .pb-btn svg {
   width: 20px;
@@ -1307,10 +1040,6 @@
   border-color: var(--color-neutral-600);
   background: var(--color-neutral-600);
   color: #fff;
-}
-.pb-btn:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 .pb-btn:disabled {
@@ -1369,9 +1098,6 @@
   margin: 0 0 var(--space-6);
 }
 .pp-section__title {
-  margin: 0 0 var(--space-2);
-  font-family: var(--font-heading);
-  font-feature-settings: var(--font-heading-figures);
   font-size: var(--text-lg);
 }
 .ps-row {
@@ -1414,7 +1140,6 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--color-text);
   cursor: pointer;
   border-radius: 999px;
 }
@@ -1453,11 +1178,6 @@
   justify-content: space-between;
   align-items: baseline;
 }
-.ps-sec__name {
-  font-family: var(--font-heading);
-  font-feature-settings: var(--font-heading-figures);
-  font-size: var(--text-base);
-}
 .ps-field {
   display: grid;
   gap: 4px;
@@ -1468,7 +1188,6 @@
 .ps-field input,
 .ps-field select {
   width: 100%;
-  color: var(--color-text);
 }
 .pp-settings {
   max-width: 640px;
@@ -1486,7 +1205,6 @@
 }
 .ps-row--mix {
   justify-content: flex-start;
-  gap: var(--space-5, 20px);
 }
 .ps-mix {
   display: inline-flex;
@@ -1565,7 +1283,6 @@
 }
 .py-top p {
   flex: 1 1 320px;
-  margin: 0;
 }
 .py-year {
   display: grid;
@@ -1627,7 +1344,6 @@
   font: inherit;
   font-size: var(--text-md);
   text-align: left;
-  cursor: pointer;
 }
 .py-occ__name:hover b {
   text-decoration: underline;
@@ -1648,7 +1364,6 @@
   font: inherit;
   font-size: var(--text-sm);
   font-weight: 600;
-  cursor: pointer;
 }
 .py-count:hover {
   border-color: var(--color-accent);
@@ -1656,9 +1371,6 @@
 .py-count--big {
   justify-self: start;
   font-size: var(--text-md);
-}
-.py-occ__meta {
-  margin: 0;
 }
 .py-track {
   position: relative;
@@ -1720,7 +1432,6 @@
   background: var(--color-surface, #fff);
   font: inherit;
   font-size: var(--text-sm);
-  cursor: pointer;
 }
 .py-sec.is-on {
   border-color: var(--color-accent);
@@ -1847,7 +1558,6 @@
   border-radius: 50%;
   background: rgb(0 0 0 / 55%);
   color: #fff;
-  cursor: pointer;
 }
 .pp-img__playpause svg {
   width: 20px;
@@ -1855,14 +1565,12 @@
 }
 .pp-img__playpause:focus-visible {
   outline: 2px solid #fff;
-  outline-offset: 2px;
 }
 
 /* Pin stats (interactions, *Pin stats*), lifted from the prototype: tiles, the chart, the range
    dropdown and the top pins inset. */
 .ps-tiles {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
 .ps-tile {
@@ -1885,9 +1593,6 @@
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   margin-bottom: var(--space-6);
 }
-.pp-chart {
-  margin: 0;
-}
 .pp-chart__legend {
   display: flex;
   justify-content: center;
@@ -1908,9 +1613,8 @@
 }
 .pp-chart__bars {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-auto-flow: column;
   gap: 8px;
-  height: 220px;
   padding-bottom: 20px;
   border-bottom: 1px solid var(--color-divider);
 }
@@ -1950,11 +1654,6 @@
 .pp-chart__key--video,
 .pp-chart__seg--video {
   background: var(--color-warning);
-}
-.pp-chart__bars {
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
 }
 .pp-chart--dense .pp-chart__bars {
   gap: 4px;
@@ -2002,6 +1701,7 @@
 }
 .pt-inset ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0 0 6px;
   padding: 0;
@@ -2011,6 +1711,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 .pt-inset li b {
   font-variant-numeric: tabular-nums;
@@ -2049,9 +1750,6 @@ ul.ps-tiles {
   padding: 0;
   list-style: none;
 }
-.pt-inset ul {
-  grid-template-columns: minmax(0, 1fr);
-}
 .pt-inset li > * {
   flex: none;
 }
@@ -2063,9 +1761,6 @@ ul.ps-tiles {
 }
 .pt-inset .pt-inset__square {
   aspect-ratio: 1;
-}
-.pt-inset li {
-  gap: 8px;
 }
 .pt-inset li > .pt-inset__title {
   flex: 1;
@@ -2103,7 +1798,6 @@ ul.ps-tiles {
 .py-phone__row {
   display: grid;
   grid-template-columns: 1fr auto auto;
-  align-items: center;
   gap: 8px;
   width: 100%;
   min-height: 48px;
@@ -2112,7 +1806,6 @@ ul.ps-tiles {
   background: none;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 .py-phone__row b {
   overflow: hidden;
