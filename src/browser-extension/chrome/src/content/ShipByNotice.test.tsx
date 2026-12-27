@@ -3,6 +3,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openShipByDialog } from "../etsy/fake-etsy";
 import orderPage from "../etsy/fixtures/order-ship-by.html?raw";
 import type { Replies, Request } from "../messages";
 import { ShipByNotice } from "./ShipByNotice";
@@ -32,7 +33,7 @@ function etsy() {
       document.querySelector("#drawer-menu")!.replaceChildren(clone("drawer-items"));
     } else if (el.getAttribute("role") === "menuitem") {
       pressedFor.push(el.dataset.order);
-      document.querySelector("#wt-modal-container")!.replaceChildren(clone("dialog"));
+      openShipByDialog();
     }
   });
   document.body.addEventListener("submit", (event) => {

@@ -86,11 +86,28 @@ export function fakeConversation(answer: Answer = "posts", { takesInput = true }
   return etsy;
 }
 
-const clone = (id: string) => the<HTMLTemplateElement>(`#${id}`).content.cloneNode(true);
+const clone = (id: string) => the<HTMLTemplateElement>(`#${id}`).content.cloneNode(true) as DocumentFragment;
 
 /** How long the drawer's reply box takes to copy its text into Etsy's state: about 155 ms on the
  * real page (2026-12-23), a second or more in a background tab. */
 export const DRAWER_STATE_MS = 30;
+
+/** Opens the *Update ship by date* dialog as Etsy does (seen 2026-12-27): first with a date list
+ * that is empty, which goes from the page while Etsy asks for the dates, then drawn afresh with
+ * them. `dates: false` never gets that far. */
+export function openShipByDialog({ dates = true } = {}) {
+  const container = the("#wt-modal-container");
+  const dialog = clone("dialog");
+  const empty = dialog.cloneNode(true) as DocumentFragment;
+  the("select", empty).replaceChildren();
+  container.replaceChildren(empty);
+  setTimeout(() => container.querySelector("form")?.remove(), 10);
+  if (dates) setTimeout(() => container.replaceChildren(dialog), 30);
+}
+
+/** Etsy draws the dialog afresh, back on its own date and note with its button enabled (seen
+ * 2026-12-27 on a dialog opened a second time on the same page). */
+const resetShipByDialog = () => the("#wt-modal-container").replaceChildren(clone("dialog"));
 
 /** The order's page: its menu opens the *Update ship by date* dialog, whose button closes it;
  * the drawer's *Message buyer* opens a reply box there. As on the real page, the box's text
@@ -99,7 +116,7 @@ export const DRAWER_STATE_MS = 30;
  * latest message, in a `pre.note` beside its date link (assumed: the real drawer was seen showing
  * the latest message on a fresh load, not yet straight after a Send); `showsSent: false` is a
  * drawer that just empties. */
-export function fakeOrderPage(answer: Answer = "posts", { showsSent = true } = {}): FakeEtsy {
+export function fakeOrderPage(answer: Answer = "posts", { showsSent = true, dates = true, resets = false } = {}): FakeEtsy {
   const etsy = fake(orderPage);
   const { signal } = etsy;
   const drawer = () => the("#drawer-messages");
@@ -119,6 +136,9 @@ export function fakeOrderPage(answer: Answer = "posts", { showsSent = true } = {
       showState();
     }, DRAWER_STATE_MS);
   }, { signal });
+  if (resets) {
+    document.addEventListener("change", () => void setTimeout(resetShipByDialog, 5), { signal, once: true });
+  }
   const went = (done: () => void) => {
     if (answer === "refuses" || answer === "refuses-then-posts") refusal();
     if (answer === "posts") done();
@@ -127,7 +147,7 @@ export function fakeOrderPage(answer: Answer = "posts", { showsSent = true } = {
   document.addEventListener("click", (event) => {
     const el = event.target as HTMLElement;
     if (el.getAttribute("aria-label") === "Order actions") the("#drawer-menu").replaceChildren(clone("drawer-items"));
-    else if (el.getAttribute("role") === "menuitem") the("#wt-modal-container").replaceChildren(clone("dialog"));
+    else if (el.getAttribute("role") === "menuitem") openShipByDialog({ dates });
     else if (pressed(event, "Message buyer") || pressed(event, "Reply")) {
       drawer().replaceChildren(clone("drawer-compose"));
       state = the<HTMLTextAreaElement>("textarea", drawer()).value;
