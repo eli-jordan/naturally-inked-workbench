@@ -94,6 +94,8 @@ class _App(Backups):
     def first_run(self) -> dict[str, Any]:
         """The history's one entry, once the run that set-up started has ended."""
         wait_for(lambda: len(self.get("/api/backup/history")["runs"]) == 1, timeout=120)
+        # The history has the run just before the app is free for the next one.
+        wait_for(lambda: self.get()["running"] is None)
         entry: dict[str, Any] = self.get("/api/backup/history")["runs"][0]
         # As text: pytest cuts a dict message short, and the message is the cause.
         assert entry["run"]["outcome"] == "succeeded", json.dumps(entry["run"], indent=2)
