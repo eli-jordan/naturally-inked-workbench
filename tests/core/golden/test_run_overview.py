@@ -13,17 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from etsy_listings.core.application.deploy.events import (
-    BlockedOutcomeDTO,
-    EtsyListingStagePlanDTO,
-    IdleOutcomeDTO,
-    PlanDTO,
-    PublishStagePlanDTO,
-    RenderStagePlanDTO,
-    RetractStagePlanDTO,
-    RunPhase,
-    WorkOutcomeDTO,
-)
+from etsy_listings.core.application.deploy.events import PlanView, RunPhase
 from etsy_listings.core.application.deploy.run_overview import run_overview
 from etsy_listings.core.application.deploy.run_view import (
     Applied,
@@ -33,6 +23,7 @@ from etsy_listings.core.application.deploy.run_view import (
     RunView,
     StageRuntime,
 )
+from etsy_listings.core.engine.change import Plan, StageBlocked, StageIdle, StagePlan, StageWork
 from etsy_listings.core.engine.stages.render import RenderSceneSnapshot, RenderSnapshot
 
 from tests.support.goldens import check_scenarios
@@ -40,13 +31,13 @@ from tests.support.goldens import check_scenarios
 GOLDEN = Path(__file__).parent / "presentation" / "run_overview.yaml"
 AT = datetime(2026, 9, 21, 10, 0, tzinfo=UTC)
 
-WORK = WorkOutcomeDTO(reason="changed")
-IDLE = IdleOutcomeDTO()
-BLOCKED = BlockedOutcomeDTO(message="bad price")
-RENDER = RenderStagePlanDTO(outcome=WORK)
-LISTING = EtsyListingStagePlanDTO(outcome=WORK)
-PUBLISH = PublishStagePlanDTO(outcome=WORK)
-RETRACT = RetractStagePlanDTO(outcome=WORK)
+WORK = StageWork(reason="changed")
+IDLE = StageIdle()
+BLOCKED = StageBlocked(message="bad price")
+RENDER = StagePlan("render", outcome=WORK)
+LISTING = StagePlan("etsy_listing", outcome=WORK)
+PUBLISH = StagePlan("publish", outcome=WORK)
+RETRACT = StagePlan("retract", outcome=WORK)
 
 APPLYING = Applying(started_at=AT)
 APPLIED = Applied(started_at=AT, finished_at=AT)
@@ -55,21 +46,22 @@ FAILED = Failed(message="nope", started_at=AT, finished_at=AT)
 
 def _plan(
     listing: str, *stages: Any, etsy_id: int | None = 1, publishable: bool = False
-) -> PlanDTO:
-    return PlanDTO(
+) -> PlanView:
+    plan = Plan(
         listing=listing,
         is_live=etsy_id is not None,
         etsy_listing_id=etsy_id,
         stage_plans=stages,
         publishable=publishable,
     )
+    return PlanView.model_validate(plan)
 
 
-def _listing(plan: PlanDTO | None, **fields: Any) -> ListingRunView:
+def _listing(plan: PlanView | None, **fields: Any) -> ListingRunView:
     return ListingRunView(**({"reviewed_plan": plan, "plan": plan, "fingerprint": "fp"} | fields))
 
 
-def _ran(plan: PlanDTO, **runtime: StageRuntime) -> ListingRunView:
+def _ran(plan: PlanView, **runtime: StageRuntime) -> ListingRunView:
     return _listing(plan, stage_runtime=runtime)
 
 
@@ -98,8 +90,8 @@ def _scene(template: str, colour: str | None, state: str, *, preview: bool) -> R
     )
 
 
-def _rendering(*scenes: RenderSceneSnapshot) -> RenderStagePlanDTO:
-    return RenderStagePlanDTO(outcome=WORK, snapshot=RenderSnapshot(scenes=scenes))
+def _rendering(*scenes: RenderSceneSnapshot) -> StagePlan:
+    return StagePlan("render", outcome=WORK, snapshot=RenderSnapshot(scenes=scenes))
 
 
 def _shown(view: RunView) -> dict[str, Any]:
@@ -133,8 +125,8 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
             add=_listing(_plan("add", RENDER, etsy_id=None)),
             change=_listing(_plan("change", PUBLISH)),
             remove=_listing(_plan("remove", RETRACT)),
-            blocked=_listing(_plan("blocked", PublishStagePlanDTO(outcome=BLOCKED))),
-            idle=_listing(_plan("idle", PublishStagePlanDTO(outcome=IDLE))),
+            blocked=_listing(_plan("blocked", StagePlan("publish", outcome=BLOCKED))),
+            idle=_listing(_plan("idle", StagePlan("publish", outcome=IDLE))),
             unplanned=_listing(None, plan_failure="missing title", failure_message="missing"),
             replanning=ListingRunView(reviewed_plan=_plan("replanning", PUBLISH)),
         )
@@ -158,9 +150,9 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
         _view(
             "applying",
             apply_started=True,
-            alpha=_ran(_plan("alpha", RENDER, PublishStagePlanDTO(outcome=IDLE)), render=APPLIED),
+            alpha=_ran(_plan("alpha", RENDER, StagePlan("publish", outcome=IDLE)), render=APPLIED),
             bravo=_ran(_plan("bravo", RENDER, PUBLISH, RETRACT), publish=APPLYING),
-            charlie=_ran(_plan("charlie", LISTING, RenderStagePlanDTO(outcome=IDLE))),
+            charlie=_ran(_plan("charlie", LISTING, StagePlan("render", outcome=IDLE))),
         )
     ),
     "a failed stage needs attention": lambda: _shown(
@@ -170,11 +162,11 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
         _view(
             "applying",
             apply_started=True,
-            alpha=_listing(_plan("alpha", RENDER, PublishStagePlanDTO(outcome=IDLE)), stale=True),
+            alpha=_listing(_plan("alpha", RENDER, StagePlan("publish", outcome=IDLE)), stale=True),
         )
     ),
     "a clean plan runs nothing": lambda: _shown(
-        _view(clean=_listing(_plan("clean", RenderStagePlanDTO(outcome=IDLE))))
+        _view(clean=_listing(_plan("clean", StagePlan("render", outcome=IDLE))))
     ),
     "a partly applied batch": lambda: _shown(
         _view(
@@ -183,7 +175,7 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
             success=_ran(_plan("success", RENDER), render=APPLIED),
             failed=_listing(_plan("failed", RENDER), failure_message="nope"),
             stale=_listing(
-                _plan("stale", RenderStagePlanDTO(outcome=IDLE)),
+                _plan("stale", StagePlan("render", outcome=IDLE)),
                 stale=True,
                 failure_message="changed",
                 fingerprint=None,
@@ -194,8 +186,8 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
         _view(
             "applying",
             apply_started=True,
-            clean=_listing(_plan("clean", RenderStagePlanDTO(outcome=IDLE))),
-            blocked=_listing(_plan("blocked", PublishStagePlanDTO(outcome=BLOCKED))),
+            clean=_listing(_plan("clean", StagePlan("render", outcome=IDLE))),
+            blocked=_listing(_plan("blocked", StagePlan("publish", outcome=BLOCKED))),
             pending=_listing(_plan("pending", RENDER)),
             attention=ListingRunView(plan_failure="invalid", failure_message="invalid"),
         )
@@ -204,7 +196,7 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
         _view(
             "applied",
             apply_started=True,
-            clean=_listing(_plan("clean", RenderStagePlanDTO(outcome=IDLE))),
+            clean=_listing(_plan("clean", StagePlan("render", outcome=IDLE))),
             done=_ran(_plan("done", RENDER), render=APPLIED),
         )
     ),
@@ -226,22 +218,22 @@ SCENARIOS: dict[str, Callable[[], Any]] = {
         )
     ),
     "nothing to do": lambda: _shown(
-        _view(clean=_listing(_plan("clean", RenderStagePlanDTO(outcome=IDLE))))
+        _view(clean=_listing(_plan("clean", StagePlan("render", outcome=IDLE))))
     ),
     "only publishing would change anything": lambda: _shown(
         _view(
-            draft=_listing(_plan("draft", RenderStagePlanDTO(outcome=IDLE), publishable=True)),
+            draft=_listing(_plan("draft", StagePlan("render", outcome=IDLE), publishable=True)),
             live=_listing(_plan("live", RENDER)),
         )
     ),
     "a planning failure is never nothing to do": lambda: _shown(
         _view(
-            clean=_listing(_plan("clean", RenderStagePlanDTO(outcome=IDLE))),
+            clean=_listing(_plan("clean", StagePlan("render", outcome=IDLE))),
             unreviewed=ListingRunView(plan_failure="missing title"),
         )
     ),
     "a review not ready yet has nothing to do decided": lambda: _shown(
-        _view("planned", clean=_listing(_plan("clean", RenderStagePlanDTO(outcome=IDLE))))
+        _view("planned", clean=_listing(_plan("clean", StagePlan("render", outcome=IDLE))))
     ),
     **{
         f"stage when {'applying' if started else 'planning'} and {phase}": _stage_of(

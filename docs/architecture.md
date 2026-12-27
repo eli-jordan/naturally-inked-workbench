@@ -211,7 +211,7 @@ module, including ones the test never meant to fake, and stops working once a
 caller holds the function rather than the module.
 
 Every seam a host fills lives in `application/dependencies.py`, not beside the
-worker that calls it, because the deploy executor and the AI runner are
+worker that calls it, because the deploy worker and the AI runner are
 implementation-only: a host names the seam without importing the machinery
 behind the coordinator. Everything else an operation coordinates through (the
 AI run registry, the batch queue, AI readiness and the deploy-to-AI handoff) is
@@ -588,8 +588,8 @@ Two consequences worth knowing:
 main thread, which owns Ctrl-C. `create_app` constructs one
 `ProposalStore`, staging and batch store, `AiCoordinator`
 (`core/application/ai`: run registry, runner and batch queue) and
-`Deployments` (`core/application/deploy`: registry, FIFO executor and review
-check) per server process. Constructing them starts nothing. The lifespan runs `ensure_state_imported` first (importing any legacy `.state/` JSON/JSONL records into `.state/state.db` once), starts preparations, sweeps expired staging, starts deployments, then starts AI work (returning interrupted batch rows to the queue), scene warming, backups and timed jobs. On shutdown it stops the job gate, scheduler, backups, scene warmer, AI work, deployments, preparations, and backdrop measurements, then calls `close_all_dbs()` so every SQLite handle closes cleanly on Windows. uvicorn waits for the lifespan without a timeout.
+`Deployments` (`core/application/deploy`: the runs remembered, their one FIFO worker and the
+review check) per server process. Constructing them starts nothing. The lifespan runs `ensure_state_imported` first (importing any legacy `.state/` JSON/JSONL records into `.state/state.db` once), starts preparations, sweeps expired staging, starts deployments, then starts AI work (returning interrupted batch rows to the queue), scene warming, backups and timed jobs. On shutdown it stops the job gate, scheduler, backups, scene warmer, AI work, deployments, preparations, and backdrop measurements, then calls `close_all_dbs()` so every SQLite handle closes cleanly on Windows. uvicorn waits for the lifespan without a timeout.
 
 FastAPI serves the generated-contract routes and the built SPA. React Router
 provides the dashboard, listings and editor, individual/workspace deployment,
@@ -597,7 +597,7 @@ listing-template editor, the batches index, batch upload/staging/summary/review 
 routes (`src/ui/src/main.tsx`). Setup and authentication remain terminal
 workflows, not a web setup wizard.
 
-Deployment uses one FIFO worker for the workspace. The registry reserves
+Deployment uses one FIFO worker for the workspace. `Deployments` reserves
 listing names when a run is queued; reviewed applies carry fingerprints and
 the exact reviewed listing set, checked by `Deployments.submit` before
 anything is queued (ADR-0039, ADR-0042). Core owns run identity, event
@@ -606,7 +606,7 @@ and `server/api/airuns.py` translate requests into commands, frame events as
 SSE, honour `Last-Event-ID` replay and poll for disconnects. Closing an SSE
 connection never cancels work. AI runs have their own registry and thread per
 run; cancelling one kills the waiting `t3` process tree and discards the answer,
-while the T3 turn itself may still finish in T3 Code (`t3` cannot interrupt one). Both registries
+while the T3 turn itself may still finish in T3 Code (`t3` cannot interrupt one). Both kinds of run
 live in memory and are lost on process restart; listing state, cached
 proposals and batch records persist on disk. There is no run-history recorder.
 
@@ -773,7 +773,7 @@ caller:
   it, because it has nowhere else to wait. The gate keeps the line, so a
   resume that lands just before the run joins it still starts the run.
 - `wait_admit` blocks in line until admitted, and gives up when the gate
-  stops. The deploy executor, the scene warmer loops and each timed job use it.
+  stops. The deploy worker, the scene warmer loops and each timed job use it.
 
 What a ticket is handed to owns it. An AI run, manual or batch, releases its
 ticket in `finish`, after its listeners have written the batch row, and a
@@ -1583,7 +1583,7 @@ later. Each traces to a decision.
   carrying on past a failure all live in `core/engine/run.py`, behind
   `plan_listings` / `apply_listings`. An entry point or coordinator supplies
   the listings and handles the resulting `RunReport` or events; the deployment
-  executor drives these same functions rather than a second execution path.
+  worker drives these same functions rather than a second execution path.
   Read-only status queries go through `core/engine/status.py`, which decodes
   remote identities and applied lifecycle so stage persistence stays out of
   application and server code. The engine also exports `build_plan` /
@@ -2042,7 +2042,6 @@ production graph transitively (ADR-0052):
 | Core is transport-independent | `core` imports nothing from `server`, `cli`, FastAPI, Starlette, uvicorn, Typer or questionary |
 | Server does not depend on the CLI | `server` imports nothing from `cli`, Typer or questionary |
 | Only the launcher reaches the server | `cli` imports nothing from `server`, FastAPI, Starlette or uvicorn, except the single ignored edge `cli.ui -> server.hosting` |
-| Deployment runs go through `Deployments` | `application.deploy.executor` and `.review` are importable only by `application.deploy.deployments` |
 | AI runs go through `AiCoordinator` | `application.ai.runner` is importable only by `application.ai.coordinator` and `application.ai.batch_queue` |
 
 The launcher exception is one import edge, not an exemption for the CLI

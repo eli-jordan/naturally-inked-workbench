@@ -110,14 +110,14 @@ export interface RunDelta {
   listings: Record<string, Partial<ListingRunView>>;
 }
 
-export type ActionDTO = components["schemas"]["ActionDTO"];
-export type DriftDTO = components["schemas"]["DriftDTO"];
-export type FieldChangeDTO = components["schemas"]["FieldChangeDTO"];
-export type ListChangeDTO = components["schemas"]["ListChangeDTO"];
-export type PriceChangeDTO = components["schemas"]["PriceChangeDTO"];
-export type MediaChangeDTO = components["schemas"]["MediaChangeDTO"];
+export type ActionDTO = components["schemas"]["Action"];
+export type DriftDTO = components["schemas"]["Drift"];
+export type FieldChangeDTO = components["schemas"]["FieldChange"];
+export type ListChangeDTO = components["schemas"]["ListChange"];
+export type PriceChangeDTO = components["schemas"]["PriceChange"];
+export type MediaChangeDTO = components["schemas"]["MediaChange"];
 export type ChangeDTO = FieldChangeDTO | ListChangeDTO | PriceChangeDTO | MediaChangeDTO;
-export type PlanDTO = components["schemas"]["PlanDTO"];
+export type PlanDTO = components["schemas"]["PlanView"];
 export type StagePlanDTO = PlanDTO["stage_plans"][number];
 
 export function stageWillRun(stage: StagePlanDTO): boolean {

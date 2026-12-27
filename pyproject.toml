@@ -380,16 +380,6 @@ ignore_imports = [
 # contracts and lets only a module's own tests import it.
 
 [[tool.importlinter.contracts]]
-name = "Deployment runs are reached through Deployments, not its worker or review check"
-type = "protected"
-protected_modules = [
-    "etsy_listings.core.application.deploy.executor",
-    "etsy_listings.core.application.deploy.review",
-]
-allowed_importers = ["etsy_listings.core.application.deploy.deployments"]
-as_packages = false
-
-[[tool.importlinter.contracts]]
 name = "AI runs are reached through AiCoordinator, not the thread that runs them"
 type = "protected"
 protected_modules = ["etsy_listings.core.application.ai.runner"]

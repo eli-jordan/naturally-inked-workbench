@@ -14,9 +14,10 @@ import shutil
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
 
 from etsy_listings.cli.render import format_plan
-from etsy_listings.core.application.deploy.events import stage_plan_dto
+from etsy_listings.core.application.deploy.events import AnyStagePlanView
 from etsy_listings.core.clients.etsy.fakes import DAY_SECONDS, FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.models import (
     Inventory,
@@ -431,7 +432,7 @@ def test_the_stage_plan_carries_its_group_to_the_review(ctx, workspace_root) -> 
     edit_listing(workspace_root, media=TWO_VIDEOS)
 
     stage_plan = _videos_plan(ctx, a_lock(remote={"etsy_listing_id": ETSY_LISTING_ID}))
-    dto = stage_plan_dto(stage_plan)
+    dto = TypeAdapter(AnyStagePlanView).validate_python(stage_plan, from_attributes=True)
 
     assert dto.stage == "etsy_videos"
     assert dto.group == "etsy_media"

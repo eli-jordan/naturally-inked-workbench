@@ -3,14 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import (
-    BaseModel,
-    BeforeValidator,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    model_validator,
-)
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints, model_validator
 
 from etsy_listings.core.application.ai.events import AiRunEvent, AiRunPhase, WorkflowStep
 from etsy_listings.core.application.ai.readiness import AiReadinessBlock
@@ -658,68 +651,6 @@ class ListingBatch(ApiModel):
     row_id: str
     reviewed: bool
     reviewable: bool
-
-
-class _CreateRunRequest(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
-    publish: bool = False
-    """Publish new and still-draft listings on Etsy rather than leave drafts.
-    Off unless asked; an apply must repeat what its reviewed plan chose."""
-
-
-class ListingPlanRequest(_CreateRunRequest):
-    kind: Literal["plan"]
-    scope: Literal["listings"]
-    listings: list[str] = Field(min_length=1)
-
-
-class WorkspacePlanRequest(_CreateRunRequest):
-    kind: Literal["plan"]
-    scope: Literal["workspace"]
-
-
-class BatchPlanRequest(_CreateRunRequest):
-    """Plan the reviewed rows of one listing batch that have changes to
-    deploy; the server resolves which."""
-
-    kind: Literal["plan"]
-    scope: Literal["batch"]
-    batch_id: str
-
-
-class ListingApplyRequest(_CreateRunRequest):
-    kind: Literal["apply"]
-    scope: Literal["listings"]
-    listings: list[str] = Field(min_length=1)
-    expect: dict[str, str]
-
-
-class WorkspaceApplyRequest(_CreateRunRequest):
-    kind: Literal["apply"]
-    scope: Literal["workspace"]
-    listings: list[str]
-    expect: dict[str, str]
-    reviewed_run_id: str
-
-
-class BatchApplyRequest(_CreateRunRequest):
-    kind: Literal["apply"]
-    scope: Literal["batch"]
-    batch_id: str
-    listings: list[str]
-    expect: dict[str, str]
-    reviewed_run_id: str
-
-
-CreateRunRequest = (
-    ListingPlanRequest
-    | WorkspacePlanRequest
-    | BatchPlanRequest
-    | ListingApplyRequest
-    | WorkspaceApplyRequest
-    | BatchApplyRequest
-)
 
 
 class _RunSummary(_HeldByBackup):

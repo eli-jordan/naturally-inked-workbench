@@ -1,6 +1,44 @@
 {
   "components": {
     "schemas": {
+      "Action": {
+        "description": "``missing_outputs`` is the subset of ``outputs`` that does not exist on\ndisk right now. It is the stage that observes this, never the renderer:\npresentation may not stat a file.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "inputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Inputs",
+            "type": "array"
+          },
+          "missing_outputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Outputs",
+            "type": "array"
+          },
+          "outputs": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Outputs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "description"
+        ],
+        "title": "Action",
+        "type": "object"
+      },
       "ActionBody": {
         "properties": {
           "rating": {
@@ -17,43 +55,6 @@
           }
         },
         "title": "ActionBody",
-        "type": "object"
-      },
-      "ActionDTO": {
-        "properties": {
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "inputs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Inputs",
-            "type": "array"
-          },
-          "missing_outputs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Missing Outputs",
-            "type": "array"
-          },
-          "outputs": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Outputs",
-            "type": "array"
-          }
-        },
-        "required": [
-          "description",
-          "inputs",
-          "outputs",
-          "missing_outputs"
-        ],
-        "title": "ActionDTO",
         "type": "object"
       },
       "ActionDone": {
@@ -1920,11 +1921,11 @@
         },
         "required": [
           "kind",
-          "scope",
-          "batch_id",
           "listings",
           "expect",
-          "reviewed_run_id"
+          "reviewed_run_id",
+          "scope",
+          "batch_id"
         ],
         "title": "BatchApplyRequest",
         "type": "object"
@@ -2469,26 +2470,6 @@
           "cost"
         ],
         "title": "BelowCostRow",
-        "type": "object"
-      },
-      "BlockedOutcomeDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "const": "blocked",
-            "default": "blocked",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message"
-        ],
-        "title": "BlockedOutcomeDTO",
         "type": "object"
       },
       "BlockedReason": {
@@ -5782,7 +5763,7 @@
         "title": "DraftListingRequest",
         "type": "object"
       },
-      "DriftDTO": {
+      "Drift": {
         "properties": {
           "last_applied": {
             "title": "Last Applied"
@@ -5810,6 +5791,7 @@
                 "type": "null"
               }
             ],
+            "description": "ADR-0038: a human name for ``last_applied``/``live``'s raw id, from the\nshop catalog already resolved this run, so ``plan()`` stays pure.",
             "title": "Live Label"
           },
           "path": {
@@ -5822,7 +5804,7 @@
           "last_applied",
           "live"
         ],
-        "title": "DriftDTO",
+        "title": "Drift",
         "type": "object"
       },
       "EasterRule": {
@@ -5927,14 +5909,12 @@
         "title": "EntryPhoto",
         "type": "object"
       },
-      "EtsyActivateStagePlanDTO": {
-        "additionalProperties": false,
-        "description": "Only in a run that asked to publish drafts (``publishing_pipeline``).",
+      "EtsyActivateStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -5948,26 +5928,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -5978,25 +5959,23 @@
           },
           "stage": {
             "const": "etsy_activate",
-            "default": "etsy_activate",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyActivateStagePlanDTO",
+        "title": "EtsyActivateStagePlan",
         "type": "object"
       },
-      "EtsyDraftStagePlanDTO": {
-        "additionalProperties": false,
-        "description": "A custom listing's stages (ADR-0064) carry no snapshot: their changes\nare the review.",
+      "EtsyDraftStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6010,26 +5989,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6040,24 +6020,23 @@
           },
           "stage": {
             "const": "etsy_draft",
-            "default": "etsy_draft",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyDraftStagePlanDTO",
+        "title": "EtsyDraftStagePlan",
         "type": "object"
       },
-      "EtsyInventoryStagePlanDTO": {
-        "additionalProperties": false,
+      "EtsyInventoryStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6071,26 +6050,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6101,15 +6081,15 @@
           },
           "stage": {
             "const": "etsy_inventory",
-            "default": "etsy_inventory",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyInventoryStagePlanDTO",
+        "title": "EtsyInventoryStagePlan",
         "type": "object"
       },
       "EtsyListingConfig": {
@@ -6354,13 +6334,12 @@
         "title": "EtsyListingSnapshot",
         "type": "object"
       },
-      "EtsyListingStagePlanDTO": {
-        "additionalProperties": false,
+      "EtsyListingStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6374,26 +6353,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6410,15 +6390,15 @@
           },
           "stage": {
             "const": "etsy_listing",
-            "default": "etsy_listing",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyListingStagePlanDTO",
+        "title": "EtsyListingStagePlan",
         "type": "object"
       },
       "EtsyLookups": {
@@ -6498,13 +6478,12 @@
         "title": "EtsyMediaSnapshot",
         "type": "object"
       },
-      "EtsyMediaStagePlanDTO": {
-        "additionalProperties": false,
+      "EtsyMediaStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6518,26 +6497,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6554,24 +6534,23 @@
           },
           "stage": {
             "const": "etsy_media",
-            "default": "etsy_media",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyMediaStagePlanDTO",
+        "title": "EtsyMediaStagePlan",
         "type": "object"
       },
-      "EtsyPersonalizationStagePlanDTO": {
-        "additionalProperties": false,
+      "EtsyPersonalizationStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6585,26 +6564,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6615,24 +6595,23 @@
           },
           "stage": {
             "const": "etsy_personalization",
-            "default": "etsy_personalization",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyPersonalizationStagePlanDTO",
+        "title": "EtsyPersonalizationStagePlan",
         "type": "object"
       },
-      "EtsyPropertiesStagePlanDTO": {
-        "additionalProperties": false,
+      "EtsyPropertiesStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6646,26 +6625,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6676,15 +6656,15 @@
           },
           "stage": {
             "const": "etsy_properties",
-            "default": "etsy_properties",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyPropertiesStagePlanDTO",
+        "title": "EtsyPropertiesStagePlan",
         "type": "object"
       },
       "EtsyReturnPolicyDefaults-Input": {
@@ -6816,13 +6796,12 @@
         "title": "EtsyVideosSnapshot",
         "type": "object"
       },
-      "EtsyVideosStagePlanDTO": {
-        "additionalProperties": false,
+      "EtsyVideosStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -6836,26 +6815,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -6872,15 +6852,15 @@
           },
           "stage": {
             "const": "etsy_videos",
-            "default": "etsy_videos",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "EtsyVideosStagePlanDTO",
+        "title": "EtsyVideosStagePlan",
         "type": "object"
       },
       "Event": {
@@ -7222,7 +7202,7 @@
         "title": "Failed",
         "type": "object"
       },
-      "FieldChangeDTO": {
+      "FieldChange": {
         "properties": {
           "after": {
             "title": "After"
@@ -7246,7 +7226,7 @@
           "before",
           "after"
         ],
-        "title": "FieldChangeDTO",
+        "title": "FieldChange",
         "type": "object"
       },
       "FieldError": {
@@ -8547,19 +8527,6 @@
         "title": "HistoryEntry",
         "type": "object"
       },
-      "IdleOutcomeDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "type": {
-            "const": "idle",
-            "default": "idle",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "title": "IdleOutcomeDTO",
-        "type": "object"
-      },
       "ImageChange": {
         "additionalProperties": false,
         "properties": {
@@ -8842,7 +8809,7 @@
         "title": "LimitsImpact",
         "type": "object"
       },
-      "ListChangeDTO": {
+      "ListChange": {
         "properties": {
           "added": {
             "items": {},
@@ -8865,6 +8832,7 @@
             "type": "array"
           },
           "reordered": {
+            "default": false,
             "title": "Reordered",
             "type": "boolean"
           }
@@ -8872,10 +8840,9 @@
         "required": [
           "path",
           "added",
-          "removed",
-          "reordered"
+          "removed"
         ],
-        "title": "ListChangeDTO",
+        "title": "ListChange",
         "type": "object"
       },
       "ListingApplyRequest": {
@@ -9671,7 +9638,7 @@
           "plan": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PlanDTO"
+                "$ref": "#/components/schemas/PlanView"
               },
               {
                 "type": "null"
@@ -9711,7 +9678,7 @@
           "reviewed_plan": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PlanDTO"
+                "$ref": "#/components/schemas/PlanView"
               },
               {
                 "type": "null"
@@ -10817,7 +10784,8 @@
         "title": "MatchedListing",
         "type": "object"
       },
-      "MediaChangeDTO": {
+      "MediaChange": {
+        "description": "``before == after``: same image, new bytes (a re-rendered mockup).",
         "properties": {
           "after": {
             "anyOf": [
@@ -10857,7 +10825,7 @@
           "before",
           "after"
         ],
-        "title": "MediaChangeDTO",
+        "title": "MediaChange",
         "type": "object"
       },
       "MediaFileSummary": {
@@ -15324,104 +15292,6 @@
         "title": "PlacementState",
         "type": "object"
       },
-      "PlanDTO": {
-        "properties": {
-          "etsy_listing_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Etsy Listing Id"
-          },
-          "is_live": {
-            "title": "Is Live",
-            "type": "boolean"
-          },
-          "listing": {
-            "title": "Listing",
-            "type": "string"
-          },
-          "publishable": {
-            "default": false,
-            "description": "An apply that opts in to publishing would make this listing live on\nEtsy (``Plan.publishable``).",
-            "title": "Publishable",
-            "type": "boolean"
-          },
-          "stage_plans": {
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "etsy_activate": "#/components/schemas/EtsyActivateStagePlanDTO",
-                  "etsy_draft": "#/components/schemas/EtsyDraftStagePlanDTO",
-                  "etsy_inventory": "#/components/schemas/EtsyInventoryStagePlanDTO",
-                  "etsy_listing": "#/components/schemas/EtsyListingStagePlanDTO",
-                  "etsy_media": "#/components/schemas/EtsyMediaStagePlanDTO",
-                  "etsy_personalization": "#/components/schemas/EtsyPersonalizationStagePlanDTO",
-                  "etsy_properties": "#/components/schemas/EtsyPropertiesStagePlanDTO",
-                  "etsy_videos": "#/components/schemas/EtsyVideosStagePlanDTO",
-                  "printify_product": "#/components/schemas/ProductStagePlanDTO",
-                  "publish": "#/components/schemas/PublishStagePlanDTO",
-                  "render": "#/components/schemas/RenderStagePlanDTO",
-                  "retract": "#/components/schemas/RetractStagePlanDTO"
-                },
-                "propertyName": "stage"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/RenderStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/ProductStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/PublishStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyListingStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyMediaStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyVideosStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/RetractStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyActivateStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyDraftStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyInventoryStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyPropertiesStagePlanDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/EtsyPersonalizationStagePlanDTO"
-                }
-              ]
-            },
-            "title": "Stage Plans",
-            "type": "array"
-          }
-        },
-        "required": [
-          "listing",
-          "is_live",
-          "etsy_listing_id",
-          "stage_plans"
-        ],
-        "title": "PlanDTO",
-        "type": "object"
-      },
       "PlanRunDetail": {
         "properties": {
           "batch_id": {
@@ -15617,6 +15487,104 @@
           "phase"
         ],
         "title": "PlanRunSummary",
+        "type": "object"
+      },
+      "PlanView": {
+        "properties": {
+          "etsy_listing_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etsy Listing Id"
+          },
+          "is_live": {
+            "title": "Is Live",
+            "type": "boolean"
+          },
+          "listing": {
+            "title": "Listing",
+            "type": "string"
+          },
+          "publishable": {
+            "default": false,
+            "description": "An apply that opts in to publishing would make this listing live on\nEtsy (``Plan.publishable``).",
+            "title": "Publishable",
+            "type": "boolean"
+          },
+          "stage_plans": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "etsy_activate": "#/components/schemas/EtsyActivateStagePlan",
+                  "etsy_draft": "#/components/schemas/EtsyDraftStagePlan",
+                  "etsy_inventory": "#/components/schemas/EtsyInventoryStagePlan",
+                  "etsy_listing": "#/components/schemas/EtsyListingStagePlan",
+                  "etsy_media": "#/components/schemas/EtsyMediaStagePlan",
+                  "etsy_personalization": "#/components/schemas/EtsyPersonalizationStagePlan",
+                  "etsy_properties": "#/components/schemas/EtsyPropertiesStagePlan",
+                  "etsy_videos": "#/components/schemas/EtsyVideosStagePlan",
+                  "printify_product": "#/components/schemas/ProductStagePlan",
+                  "publish": "#/components/schemas/PublishStagePlan",
+                  "render": "#/components/schemas/RenderStagePlan",
+                  "retract": "#/components/schemas/RetractStagePlan"
+                },
+                "propertyName": "stage"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/RenderStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/ProductStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/PublishStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyListingStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyMediaStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyVideosStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/RetractStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyActivateStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyDraftStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyInventoryStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyPropertiesStagePlan"
+                },
+                {
+                  "$ref": "#/components/schemas/EtsyPersonalizationStagePlan"
+                }
+              ]
+            },
+            "title": "Stage Plans",
+            "type": "array"
+          }
+        },
+        "required": [
+          "listing",
+          "is_live",
+          "etsy_listing_id",
+          "stage_plans"
+        ],
+        "title": "PlanView",
         "type": "object"
       },
       "Point": {
@@ -16094,13 +16062,19 @@
         "title": "PreviewCounts",
         "type": "object"
       },
-      "PriceChangeDTO": {
+      "PriceChange": {
         "properties": {
           "after": {
+            "examples": [
+              "349 NOK"
+            ],
             "title": "After",
             "type": "string"
           },
           "before": {
+            "examples": [
+              "349 NOK"
+            ],
             "title": "Before",
             "type": "string"
           },
@@ -16131,7 +16105,7 @@
           "before",
           "after"
         ],
-        "title": "PriceChangeDTO",
+        "title": "PriceChange",
         "type": "object"
       },
       "PricingPlanSummary": {
@@ -16344,13 +16318,12 @@
         "title": "ProductSnapshot",
         "type": "object"
       },
-      "ProductStagePlanDTO": {
-        "additionalProperties": false,
+      "ProductStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -16364,26 +16337,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -16400,15 +16374,15 @@
           },
           "stage": {
             "const": "printify_product",
-            "default": "printify_product",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "ProductStagePlanDTO",
+        "title": "ProductStagePlan",
         "type": "object"
       },
       "ProductVariantSnapshot": {
@@ -16768,13 +16742,12 @@
         "title": "PublishSnapshot",
         "type": "object"
       },
-      "PublishStagePlanDTO": {
-        "additionalProperties": false,
+      "PublishStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -16788,26 +16761,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -16824,15 +16798,15 @@
           },
           "stage": {
             "const": "publish",
-            "default": "publish",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "PublishStagePlanDTO",
+        "title": "PublishStagePlan",
         "type": "object"
       },
       "Purchased": {
@@ -17363,13 +17337,12 @@
         "title": "RenderSnapshot",
         "type": "object"
       },
-      "RenderStagePlanDTO": {
-        "additionalProperties": false,
+      "RenderStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -17383,26 +17356,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -17419,15 +17393,15 @@
           },
           "stage": {
             "const": "render",
-            "default": "render",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "RenderStagePlanDTO",
+        "title": "RenderStagePlan",
         "type": "object"
       },
       "RepositoryOverview": {
@@ -17681,13 +17655,12 @@
         "title": "RetentionSettings",
         "type": "object"
       },
-      "RetractStagePlanDTO": {
-        "additionalProperties": false,
+      "RetractStagePlan": {
         "properties": {
           "drift": {
             "default": [],
             "items": {
-              "$ref": "#/components/schemas/DriftDTO"
+              "$ref": "#/components/schemas/Drift"
             },
             "title": "Drift",
             "type": "array"
@@ -17701,26 +17674,27 @@
                 "type": "null"
               }
             ],
+            "description": "The engine's answer, so the review nests ``etsy_videos`` under\n``etsy_media`` without inferring it from a name.",
             "title": "Group"
           },
           "outcome": {
             "discriminator": {
               "mapping": {
-                "blocked": "#/components/schemas/BlockedOutcomeDTO",
-                "idle": "#/components/schemas/IdleOutcomeDTO",
-                "work": "#/components/schemas/WorkOutcomeDTO"
+                "blocked": "#/components/schemas/StageBlocked",
+                "idle": "#/components/schemas/StageIdle",
+                "work": "#/components/schemas/StageWork"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/IdleOutcomeDTO"
+                "$ref": "#/components/schemas/StageIdle"
               },
               {
-                "$ref": "#/components/schemas/WorkOutcomeDTO"
+                "$ref": "#/components/schemas/StageWork"
               },
               {
-                "$ref": "#/components/schemas/BlockedOutcomeDTO"
+                "$ref": "#/components/schemas/StageBlocked"
               }
             ],
             "title": "Outcome"
@@ -17731,15 +17705,15 @@
           },
           "stage": {
             "const": "retract",
-            "default": "retract",
             "title": "Stage",
             "type": "string"
           }
         },
         "required": [
+          "stage",
           "outcome"
         ],
-        "title": "RetractStagePlanDTO",
+        "title": "RetractStagePlan",
         "type": "object"
       },
       "ReturnPolicyChoice": {
@@ -21206,6 +21180,37 @@
         "title": "Stage",
         "type": "object"
       },
+      "StageBlocked": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "const": "blocked",
+            "default": "blocked",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "StageBlocked",
+        "type": "object"
+      },
+      "StageIdle": {
+        "properties": {
+          "type": {
+            "const": "idle",
+            "default": "idle",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "StageIdle",
+        "type": "object"
+      },
       "StageOverview": {
         "description": "One stage across the reviewed listings.",
         "properties": {
@@ -21265,6 +21270,63 @@
           "attention_listing"
         ],
         "title": "StageOverview",
+        "type": "object"
+      },
+      "StageWork": {
+        "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "changes": {
+            "default": [],
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "field": "#/components/schemas/FieldChange",
+                  "list": "#/components/schemas/ListChange",
+                  "media": "#/components/schemas/MediaChange",
+                  "price": "#/components/schemas/PriceChange"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FieldChange"
+                },
+                {
+                  "$ref": "#/components/schemas/ListChange"
+                },
+                {
+                  "$ref": "#/components/schemas/PriceChange"
+                },
+                {
+                  "$ref": "#/components/schemas/MediaChange"
+                }
+              ]
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "type": {
+            "const": "work",
+            "default": "work",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "StageWork",
         "type": "object"
       },
       "StagingDetail": {
@@ -22872,64 +22934,6 @@
         "title": "Work",
         "type": "object"
       },
-      "WorkOutcomeDTO": {
-        "additionalProperties": false,
-        "properties": {
-          "actions": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/ActionDTO"
-            },
-            "title": "Actions",
-            "type": "array"
-          },
-          "changes": {
-            "default": [],
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "field": "#/components/schemas/FieldChangeDTO",
-                  "list": "#/components/schemas/ListChangeDTO",
-                  "media": "#/components/schemas/MediaChangeDTO",
-                  "price": "#/components/schemas/PriceChangeDTO"
-                },
-                "propertyName": "kind"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/FieldChangeDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/ListChangeDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/PriceChangeDTO"
-                },
-                {
-                  "$ref": "#/components/schemas/MediaChangeDTO"
-                }
-              ]
-            },
-            "title": "Changes",
-            "type": "array"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "type": {
-            "const": "work",
-            "default": "work",
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason"
-        ],
-        "title": "WorkOutcomeDTO",
-        "type": "object"
-      },
       "WorkflowStep": {
         "description": "One node of the three-node indicator (``AiWorkflowIndicator.tsx``'s\n``WorkflowStep``): an AI run's, or a batch row's.",
         "properties": {
@@ -23013,10 +23017,10 @@
         },
         "required": [
           "kind",
-          "scope",
           "listings",
           "expect",
-          "reviewed_run_id"
+          "reviewed_run_id",
+          "scope"
         ],
         "title": "WorkspaceApplyRequest",
         "type": "object"

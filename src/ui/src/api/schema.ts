@@ -4656,6 +4656,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /**
+     * Action
+     * @description ``missing_outputs`` is the subset of ``outputs`` that does not exist on
+     *     disk right now. It is the stage that observes this, never the renderer:
+     *     presentation may not stat a file.
+     */
+    Action: {
+      /** Description */
+      description: string;
+      /**
+       * Inputs
+       * @default []
+       */
+      inputs: string[];
+      /**
+       * Missing Outputs
+       * @default []
+       */
+      missing_outputs: string[];
+      /**
+       * Outputs
+       * @default []
+       */
+      outputs: string[];
+    };
     /** ActionBody */
     ActionBody: {
       /**
@@ -4668,17 +4693,6 @@ export interface components {
        * @default
        */
       text: string;
-    };
-    /** ActionDTO */
-    ActionDTO: {
-      /** Description */
-      description: string;
-      /** Inputs */
-      inputs: string[];
-      /** Missing Outputs */
-      missing_outputs: string[];
-      /** Outputs */
-      outputs: string[];
     };
     /** ActionDone */
     ActionDone: {
@@ -5897,16 +5911,6 @@ export interface components {
       price: string;
       /** Size */
       size: string;
-    };
-    /** BlockedOutcomeDTO */
-    BlockedOutcomeDTO: {
-      /** Message */
-      message: string;
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      type: "blocked";
     };
     /** BlockedReason */
     BlockedReason: {
@@ -7364,15 +7368,19 @@ export interface components {
         [key: string]: unknown;
       };
     };
-    /** DriftDTO */
-    DriftDTO: {
+    /** Drift */
+    Drift: {
       /** Last Applied */
       last_applied: unknown;
       /** Last Applied Label */
       last_applied_label?: string | null;
       /** Live */
       live: unknown;
-      /** Live Label */
+      /**
+       * Live Label
+       * @description ADR-0038: a human name for ``last_applied``/``live``'s raw id, from the
+       *     shop catalog already resolved this run, so ``plan()`` stays pure.
+       */
       live_label?: string | null;
       /** Path */
       path: string;
@@ -7424,23 +7432,24 @@ export interface components {
       /** Path */
       path: string;
     };
-    /**
-     * EtsyActivateStagePlanDTO
-     * @description Only in a run that asked to publish drafts (``publishing_pipeline``).
-     */
-    EtsyActivateStagePlanDTO: {
+    /** EtsyActivateStagePlan */
+    EtsyActivateStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       /** Snapshot */
       snapshot?: null;
       /**
@@ -7449,24 +7458,24 @@ export interface components {
        */
       stage: "etsy_activate";
     };
-    /**
-     * EtsyDraftStagePlanDTO
-     * @description A custom listing's stages (ADR-0064) carry no snapshot: their changes
-     *     are the review.
-     */
-    EtsyDraftStagePlanDTO: {
+    /** EtsyDraftStagePlan */
+    EtsyDraftStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       /** Snapshot */
       snapshot?: null;
       /**
@@ -7475,20 +7484,24 @@ export interface components {
        */
       stage: "etsy_draft";
     };
-    /** EtsyInventoryStagePlanDTO */
-    EtsyInventoryStagePlanDTO: {
+    /** EtsyInventoryStagePlan */
+    EtsyInventoryStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       /** Snapshot */
       snapshot?: null;
       /**
@@ -7603,20 +7616,24 @@ export interface components {
       /** @description ``None`` for a listing with no Etsy id at all, not an empty one. */
       live: components["schemas"]["EtsyListingFacts"] | null;
     };
-    /** EtsyListingStagePlanDTO */
-    EtsyListingStagePlanDTO: {
+    /** EtsyListingStagePlan */
+    EtsyListingStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       snapshot?: components["schemas"]["EtsyListingSnapshot"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -7659,20 +7676,24 @@ export interface components {
       /** Live */
       live: components["schemas"]["LiveImageSnapshot"][];
     };
-    /** EtsyMediaStagePlanDTO */
-    EtsyMediaStagePlanDTO: {
+    /** EtsyMediaStagePlan */
+    EtsyMediaStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       snapshot?: components["schemas"]["EtsyMediaSnapshot"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -7680,20 +7701,24 @@ export interface components {
        */
       stage: "etsy_media";
     };
-    /** EtsyPersonalizationStagePlanDTO */
-    EtsyPersonalizationStagePlanDTO: {
+    /** EtsyPersonalizationStagePlan */
+    EtsyPersonalizationStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       /** Snapshot */
       snapshot?: null;
       /**
@@ -7702,20 +7727,24 @@ export interface components {
        */
       stage: "etsy_personalization";
     };
-    /** EtsyPropertiesStagePlanDTO */
-    EtsyPropertiesStagePlanDTO: {
+    /** EtsyPropertiesStagePlan */
+    EtsyPropertiesStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       /** Snapshot */
       snapshot?: null;
       /**
@@ -7788,20 +7817,24 @@ export interface components {
       /** Live */
       live: components["schemas"]["LiveVideoSnapshot"][];
     };
-    /** EtsyVideosStagePlanDTO */
-    EtsyVideosStagePlanDTO: {
+    /** EtsyVideosStagePlan */
+    EtsyVideosStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       snapshot?: components["schemas"]["EtsyVideosSnapshot"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -7980,8 +8013,8 @@ export interface components {
        */
       started_at: string;
     };
-    /** FieldChangeDTO */
-    FieldChangeDTO: {
+    /** FieldChange */
+    FieldChange: {
       /** After */
       after: unknown;
       /** Before */
@@ -8511,14 +8544,6 @@ export interface components {
       };
       run: components["schemas"]["RunRecord"];
     };
-    /** IdleOutcomeDTO */
-    IdleOutcomeDTO: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      type: "idle";
-    };
     /** ImageChange */
     ImageChange: {
       /** Colour */
@@ -8634,8 +8659,8 @@ export interface components {
        */
       templates_needing_inference: string[];
     };
-    /** ListChangeDTO */
-    ListChangeDTO: {
+    /** ListChange */
+    ListChange: {
       /** Added */
       added: unknown[];
       /**
@@ -8647,7 +8672,10 @@ export interface components {
       path: string;
       /** Removed */
       removed: unknown[];
-      /** Reordered */
+      /**
+       * Reordered
+       * @default false
+       */
       reordered: boolean;
     };
     /** ListingApplyRequest */
@@ -9014,7 +9042,7 @@ export interface components {
        * @enum {string}
        */
       readonly group: "add" | "change" | "remove" | "attention";
-      plan: components["schemas"]["PlanDTO"] | null;
+      plan: components["schemas"]["PlanView"] | null;
       /**
        * Plan Failure
        * @description Why the listing could not be planned, kept only while it has no plan to show.
@@ -9031,7 +9059,7 @@ export interface components {
        * @description ``template|colour`` of each scene the shown plan re-renders with no preview yet.
        */
       readonly previews_waiting: string[];
-      reviewed_plan: components["schemas"]["PlanDTO"] | null;
+      reviewed_plan: components["schemas"]["PlanView"] | null;
       /** Stage Runtime */
       stage_runtime: {
         [key: string]:
@@ -9501,8 +9529,11 @@ export interface components {
       /** Title */
       title: string;
     };
-    /** MediaChangeDTO */
-    MediaChangeDTO: {
+    /**
+     * MediaChange
+     * @description ``before == after``: same image, new bytes (a re-rendered mockup).
+     */
+    MediaChange: {
       /** After */
       after: string | null;
       /** Before */
@@ -11370,37 +11401,6 @@ export interface components {
       /** Undo Count */
       undo_count: number;
     };
-    /** PlanDTO */
-    PlanDTO: {
-      /** Etsy Listing Id */
-      etsy_listing_id: number | null;
-      /** Is Live */
-      is_live: boolean;
-      /** Listing */
-      listing: string;
-      /**
-       * Publishable
-       * @description An apply that opts in to publishing would make this listing live on
-       *     Etsy (``Plan.publishable``).
-       * @default false
-       */
-      publishable: boolean;
-      /** Stage Plans */
-      stage_plans: (
-        | components["schemas"]["RenderStagePlanDTO"]
-        | components["schemas"]["ProductStagePlanDTO"]
-        | components["schemas"]["PublishStagePlanDTO"]
-        | components["schemas"]["EtsyListingStagePlanDTO"]
-        | components["schemas"]["EtsyMediaStagePlanDTO"]
-        | components["schemas"]["EtsyVideosStagePlanDTO"]
-        | components["schemas"]["RetractStagePlanDTO"]
-        | components["schemas"]["EtsyActivateStagePlanDTO"]
-        | components["schemas"]["EtsyDraftStagePlanDTO"]
-        | components["schemas"]["EtsyInventoryStagePlanDTO"]
-        | components["schemas"]["EtsyPropertiesStagePlanDTO"]
-        | components["schemas"]["EtsyPersonalizationStagePlanDTO"]
-      )[];
-    };
     /** PlanRunDetail */
     PlanRunDetail: {
       /**
@@ -11515,6 +11515,37 @@ export interface components {
        * @default false
        */
       waiting_for_backup: boolean;
+    };
+    /** PlanView */
+    PlanView: {
+      /** Etsy Listing Id */
+      etsy_listing_id: number | null;
+      /** Is Live */
+      is_live: boolean;
+      /** Listing */
+      listing: string;
+      /**
+       * Publishable
+       * @description An apply that opts in to publishing would make this listing live on
+       *     Etsy (``Plan.publishable``).
+       * @default false
+       */
+      publishable: boolean;
+      /** Stage Plans */
+      stage_plans: (
+        | components["schemas"]["RenderStagePlan"]
+        | components["schemas"]["ProductStagePlan"]
+        | components["schemas"]["PublishStagePlan"]
+        | components["schemas"]["EtsyListingStagePlan"]
+        | components["schemas"]["EtsyMediaStagePlan"]
+        | components["schemas"]["EtsyVideosStagePlan"]
+        | components["schemas"]["RetractStagePlan"]
+        | components["schemas"]["EtsyActivateStagePlan"]
+        | components["schemas"]["EtsyDraftStagePlan"]
+        | components["schemas"]["EtsyInventoryStagePlan"]
+        | components["schemas"]["EtsyPropertiesStagePlan"]
+        | components["schemas"]["EtsyPersonalizationStagePlan"]
+      )[];
     };
     /** Point */
     Point: {
@@ -11743,11 +11774,17 @@ export interface components {
        */
       required: number;
     };
-    /** PriceChangeDTO */
-    PriceChangeDTO: {
-      /** After */
+    /** PriceChange */
+    PriceChange: {
+      /**
+       * After
+       * @example 349 NOK
+       */
       after: string;
-      /** Before */
+      /**
+       * Before
+       * @example 349 NOK
+       */
       before: string;
       /** Color */
       color?: string | null;
@@ -11869,20 +11906,24 @@ export interface components {
       /** Live */
       live: components["schemas"]["ProductVariantSnapshot"][];
     };
-    /** ProductStagePlanDTO */
-    ProductStagePlanDTO: {
+    /** ProductStagePlan */
+    ProductStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       snapshot?: components["schemas"]["ProductSnapshot"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -12045,20 +12086,24 @@ export interface components {
        */
       below_cost: components["schemas"]["BelowCostRow"][];
     };
-    /** PublishStagePlanDTO */
-    PublishStagePlanDTO: {
+    /** PublishStagePlan */
+    PublishStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       snapshot?: components["schemas"]["PublishSnapshot"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -12336,20 +12381,24 @@ export interface components {
       /** Scenes */
       scenes: components["schemas"]["RenderSceneSnapshot"][];
     };
-    /** RenderStagePlanDTO */
-    RenderStagePlanDTO: {
+    /** RenderStagePlan */
+    RenderStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       snapshot?: components["schemas"]["RenderSnapshot"] | null;
       /**
        * @description discriminator enum property added by openapi-typescript
@@ -12480,20 +12529,24 @@ export interface components {
        */
       weekly: number;
     };
-    /** RetractStagePlanDTO */
-    RetractStagePlanDTO: {
+    /** RetractStagePlan */
+    RetractStagePlan: {
       /**
        * Drift
        * @default []
        */
-      drift: components["schemas"]["DriftDTO"][];
-      /** Group */
+      drift: components["schemas"]["Drift"][];
+      /**
+       * Group
+       * @description The engine's answer, so the review nests ``etsy_videos`` under
+       *     ``etsy_media`` without inferring it from a name.
+       */
       group?: string | null;
       /** Outcome */
       outcome:
-        | components["schemas"]["IdleOutcomeDTO"]
-        | components["schemas"]["WorkOutcomeDTO"]
-        | components["schemas"]["BlockedOutcomeDTO"];
+        | components["schemas"]["StageIdle"]
+        | components["schemas"]["StageWork"]
+        | components["schemas"]["StageBlocked"];
       /** Snapshot */
       snapshot?: null;
       /**
@@ -14001,6 +14054,24 @@ export interface components {
        */
       state: "done" | "now" | "warn" | "todo" | "skipped";
     };
+    /** StageBlocked */
+    StageBlocked: {
+      /** Message */
+      message: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "blocked";
+    };
+    /** StageIdle */
+    StageIdle: {
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "idle";
+    };
     /**
      * StageOverview
      * @description One stage across the reviewed listings.
@@ -14027,6 +14098,31 @@ export interface components {
        * @description Reviewed listings this stage will run for.
        */
       total: number;
+    };
+    /** StageWork */
+    StageWork: {
+      /**
+       * Actions
+       * @default []
+       */
+      actions: components["schemas"]["Action"][];
+      /**
+       * Changes
+       * @default []
+       */
+      changes: (
+        | components["schemas"]["FieldChange"]
+        | components["schemas"]["ListChange"]
+        | components["schemas"]["PriceChange"]
+        | components["schemas"]["MediaChange"]
+      )[];
+      /** Reason */
+      reason: string;
+      /**
+       * @description discriminator enum property added by openapi-typescript
+       * @enum {string}
+       */
+      type: "work";
     };
     /** StagingDetail */
     StagingDetail: {
@@ -14708,31 +14804,6 @@ export interface components {
        * @default false
        */
       nothing_to_do: boolean;
-    };
-    /** WorkOutcomeDTO */
-    WorkOutcomeDTO: {
-      /**
-       * Actions
-       * @default []
-       */
-      actions: components["schemas"]["ActionDTO"][];
-      /**
-       * Changes
-       * @default []
-       */
-      changes: (
-        | components["schemas"]["FieldChangeDTO"]
-        | components["schemas"]["ListChangeDTO"]
-        | components["schemas"]["PriceChangeDTO"]
-        | components["schemas"]["MediaChangeDTO"]
-      )[];
-      /** Reason */
-      reason: string;
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      type: "work";
     };
     /**
      * WorkflowStep

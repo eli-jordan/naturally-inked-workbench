@@ -87,15 +87,9 @@ def _wait_until_terminal(
     while time.monotonic() < deadline:
         detail: dict[str, Any] = client.get(f"/api/runs/{run_id}").json()
         if detail["phase"] in TERMINAL:
-            return detail | {"events": _events(client, run_id)}
+            return detail
         time.sleep(0.05)
     pytest.fail(f"run {run_id} never reached a terminal phase")
-
-
-def _events(client: TestClient, run_id: str) -> list[dict[str, Any]]:
-    """The run's event log, read in-process: the API serves only the view folded from it."""
-    run = cast(Any, client.app).state.services.deployments.get(run_id)
-    return [event.model_dump(mode="json") for event in run.events]
 
 
 def _merged(deltas: list[dict[str, Any]]) -> dict[str, Any]:
@@ -124,10 +118,9 @@ def _apply(client: TestClient, expect: dict[str, str] | None = None) -> dict[str
 
 
 def _planned(detail: dict[str, Any]) -> dict[str, str]:
-    """Each listing's fingerprint; a listing planned again once its previews
-    exist counts at its later event."""
-    events = [event for event in detail["events"] if event["type"] == "listing_planned"]
-    return {event["listing"]: event["fingerprint"] for event in events}
+    """Each listing's fingerprint, in review order."""
+    view = detail["view"]
+    return {name: view["listings"][name]["fingerprint"] for name in view["reviewed_listing_order"]}
 
 
 def _workspace_apply(client: TestClient, reviewed: str, expect: dict[str, str]) -> Any:
@@ -151,7 +144,7 @@ def test_a_plan_run_is_created_read_marked_seen_and_listed(
 
     assert response.status_code == 202
     body = response.json()
-    assert (body["kind"], body["listings"], body["phase"]) == ("plan", [LISTING], "queued")
+    assert (body["kind"], body["listings"]) == ("plan", [LISTING])
     assert (body["seen"], body["scope"], body["reviewed_run_id"]) == (False, "listings", None)
     datetime.fromisoformat(body["created_at"])
     other = _plan(client, "second")
@@ -160,14 +153,11 @@ def test_a_plan_run_is_created_read_marked_seen_and_listed(
     assert client.get("/api/runs", params={"listing": "never-touched"}).json() == []
 
     detail = _wait_until_terminal(client, body["id"])
-    assert (detail["events"][0]["type"], detail["events"][0]["phase"]) == ("phase", "queued")
-    assert all("occurred_at" in event for event in detail["events"] if event["type"] == "phase")
-    assert any(e["type"] == "listing_planned" for e in detail["events"])
-    planned = [e for e in detail["events"] if e["type"] == "listing_planned"][-1]
     view = detail["view"]
-    assert (view["version"], view["phase"]) == (len(detail["events"]), "ready")
-    assert view["listings"][LISTING]["plan"] == planned["plan"]
-    assert view["listings"][LISTING]["fingerprint"] == planned["fingerprint"]
+    assert list(view["phase_times"]) == ["queued", "planning", "planned", "previewing", "ready"]
+    assert view["phase"] == "ready"
+    assert view["listings"][LISTING]["plan"]["listing"] == LISTING
+    assert view["listings"][LISTING]["fingerprint"]
 
     seen = client.post(f"/api/runs/{body['id']}/seen")
     assert (seen.status_code, seen.json()["seen"]) == (200, True)
@@ -198,8 +188,7 @@ def test_a_run_publishes_drafts_only_when_asked(client: TestClient) -> None:
     publishing_detail = _wait_until_terminal(client, publishing["id"])
 
     def stages(detail: dict[str, Any]) -> list[str]:
-        planned = [e for e in detail["events"] if e["type"] == "listing_planned"][-1]
-        return [sp["stage"] for sp in planned["plan"]["stage_plans"]]
+        return [sp["stage"] for sp in detail["view"]["listings"][LISTING]["plan"]["stage_plans"]]
 
     assert "etsy_activate" not in stages(plain_detail)
     assert stages(publishing_detail)[-1] == "etsy_activate"
@@ -332,7 +321,9 @@ def test_a_listing_apply_requires_the_post_preview_fingerprint(workspace_root: P
     with TestClient(create_app(seeded.workspace, context_factory=context)) as client:
         detail = _wait_until_terminal(client, _plan(client)["id"])
         assert detail["phase"] == "ready"
-        initial, latest = [e for e in detail["events"] if e["type"] == "listing_planned"]
+        stream = parse_sse(client.get(f"/api/runs/{detail['id']}/events").text)
+        patches = [frame["data"]["listings"].get(LISTING, {}) for frame in stream]
+        initial, latest = [patch for patch in patches if patch.get("plan")]
         assert initial["fingerprint"] != latest["fingerprint"]
         initial_media = _stage_plan(initial, "etsy_media")
         latest_media = _stage_plan(latest, "etsy_media")
@@ -343,9 +334,8 @@ def test_a_listing_apply_requires_the_post_preview_fingerprint(workspace_root: P
         stale_run = _apply(client, {LISTING: initial["fingerprint"]})
         stale = _wait_until_terminal(client, stale_run["id"])
         assert stale["phase"] == "stale", stale
-        failure = next(e for e in stale["events"] if e["type"] == "listing_failed")
-        assert failure["stale_plan"] == latest["plan"]
-        assert not any(e["type"] == "stage_applying" for e in stale["events"])
+        shown = stale["view"]["listings"][LISTING]
+        assert (shown["plan"], shown["stage_runtime"]) == (latest["plan"], {})
 
         done = _wait_until_terminal(client, _apply(client, {LISTING: latest["fingerprint"]})["id"])
         assert done["phase"] == "applied", done
@@ -443,9 +433,6 @@ def test_a_plan_run_streams_its_full_event_sequence(client: TestClient) -> None:
     assert deltas[0]["data"]["run"]["phase"] == "queued"
     assert _merged(deltas) == client.get(f"/api/runs/{created['id']}").json()["view"]
     assert _merged(deltas)["phase"] == "ready"
-    types = [e["type"] for e in _events(client, created["id"])]
-    assert len(types) == len(deltas)
-    assert {"stage_checking", "stage_planned", "listing_planned", "preview_rendered"} <= set(types)
 
     def replay(last_event_id: str) -> list[dict[str, Any]]:
         stream = client.get(
@@ -463,11 +450,9 @@ def test_an_apply_run_streams_its_full_event_sequence(client: TestClient) -> Non
 
     deltas = parse_sse(client.get(f"/api/runs/{created['id']}/events").text)
     view = _merged(deltas)
-    types = {e["type"] for e in _events(client, created["id"])}
 
     assert view == client.get(f"/api/runs/{created['id']}").json()["view"]
     assert (view["phase"], view["apply_started"]) == ("applied", True)
-    assert {"stage_applying", "stage_applied", "progress"} <= types
     runtime = view["listings"][LISTING]["stage_runtime"]
     assert runtime
     assert {status["kind"] for status in runtime.values()} == {"applied"}
@@ -502,7 +487,7 @@ def test_closing_the_stream_does_not_cancel_the_run(workspace_root: Path) -> Non
             with ThreadPoolExecutor(1) as pool:
                 frames = pool.submit(asyncio.run, read_until_gone()).result(timeout=15)
 
-            assert frames[0].startswith(b"id: 1\nevent: phase\n")
+            assert frames[0].startswith(b"id: 1\nevent: delta\n")
             assert run.phase == "planning"
             assert not run.cancel_requested
             contexts.gate.release()
