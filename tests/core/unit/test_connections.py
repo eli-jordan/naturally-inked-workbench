@@ -19,8 +19,8 @@ import httpx
 import pytest
 
 from etsy_listings.core import connections
-from etsy_listings.core.clients.etsy.listings import HttpEtsyListingClient
-from etsy_listings.core.clients.etsy.market import EtsyMarketClient, HttpEtsyMarketClient
+from etsy_listings.core.clients.etsy.listings import EtsyListingClient
+from etsy_listings.core.clients.etsy.market import EtsyMarketClient
 from etsy_listings.core.clients.etsy.transport import BASE_URL as ETSY_BASE_URL
 from etsy_listings.core.clients.printify import Blueprint, CachedCatalogClient, FakeCatalogClient
 from etsy_listings.core.config.secrets import MissingCredentialError
@@ -74,7 +74,7 @@ def test_no_etsy_credentials_are_demanded_until_a_request(workspace_root: Path) 
 def test_etsy_credentials_present_build_a_real_client(workspace_root: Path) -> None:
     _env(workspace_root, KEY_PAIR)
 
-    assert isinstance(connections.etsy_listing_client(workspace_root), HttpEtsyListingClient)
+    assert isinstance(connections.etsy_listing_client(workspace_root), EtsyListingClient)
 
 
 def test_half_a_key_pair_reads_as_absent(workspace_root: Path) -> None:
@@ -131,7 +131,6 @@ def test_a_run_can_borrow_credentials_without_borrowing_the_workspace_cache(
         model="1717",
     )
     CachedCatalogClient(FakeCatalogClient([expected], {}, {}), cache_db(workspace)).blueprints()
-    assert not workspace.catalog_cache_dir().exists()
     credentials_root = tmp_path / "credentials"
     credentials_root.mkdir()
     _env(credentials_root, KEY_PAIR)
@@ -139,7 +138,7 @@ def test_a_run_can_borrow_credentials_without_borrowing_the_workspace_cache(
     ctx = connections.run_context(workspace, credentials_root=credentials_root)
 
     assert ctx.catalog.blueprints() == [expected]
-    assert isinstance(ctx.etsy, HttpEtsyListingClient)
+    assert isinstance(ctx.etsy, EtsyListingClient)
 
 
 def test_the_shop_client_looks_up_without_a_bearer_when_nobody_signed_in(
@@ -198,7 +197,7 @@ def test_the_market_client_needs_only_the_key_pair_not_a_sign_in(workspace_root:
     seen: list[httpx.Request] = []
 
     client = _market_over(workspace_root, seen)
-    assert isinstance(client, HttpEtsyMarketClient)
+    assert isinstance(client, EtsyMarketClient)
     client.search_active("hiking shirt")
 
     assert seen[0].headers["x-api-key"] == "test-keystring:test-secret"

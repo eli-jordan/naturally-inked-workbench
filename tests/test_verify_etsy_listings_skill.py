@@ -226,7 +226,8 @@ def test_the_sign_in_is_never_refreshed_only_recopied_from_the_live_file(
         "refresh_expires_at": "2099-01-01T00:00:00+00:00",
     }
     store = connections.etsy_token_store(root)
-    store.save(real.StoredTokens.parse(stale))
+    store.path.parent.mkdir(parents=True)
+    store.path.write_text(json.dumps(stale), encoding="utf-8")
     live.write_text(json.dumps(stale), encoding="utf-8")
     with pytest.raises(EtsyAuthError, match="never refreshes"):
         store.access_token()

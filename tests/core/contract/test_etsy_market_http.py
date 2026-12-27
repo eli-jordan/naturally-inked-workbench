@@ -15,7 +15,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from etsy_listings.core.clients.etsy.market import HttpEtsyMarketClient
+from etsy_listings.core.clients.etsy.market import EtsyMarketClient
 from etsy_listings.core.clients.etsy.transport import BASE_URL as ETSY_BASE_URL
 from etsy_listings.core.clients.etsy.transport import EtsyApiError, Timing
 from etsy_listings.core.clients.etsy.transport import Transport as EtsyTransport
@@ -30,8 +30,8 @@ SEARCH_ROW = {k: v for k, v in BATCH_ROW.items() if k not in ("shop", "images")}
 THUMBNAIL = "https://i.etsystatic.com/il_170x135.3908130649.jpg"
 
 
-def _client(handler) -> HttpEtsyMarketClient:
-    return HttpEtsyMarketClient(etsy_transport(handler, bearer=None))
+def _client(handler) -> EtsyMarketClient:
+    return EtsyMarketClient(etsy_transport(handler, bearer=None))
 
 
 def _results(*rows: dict, count: int | None = None) -> dict:
@@ -313,9 +313,9 @@ def test_a_review_response_without_a_count_is_refused() -> None:
 # at once, since retrying cannot fix it.
 
 
-def _retrying(seen: Recorder, slept: list[float]) -> HttpEtsyMarketClient:
+def _retrying(seen: Recorder, slept: list[float]) -> EtsyMarketClient:
     """The client on the transport's own retry policy, recording each wait in ``slept``."""
-    return HttpEtsyMarketClient(
+    return EtsyMarketClient(
         EtsyTransport(
             EtsyAppKey("k", "s"),
             client=httpx.Client(transport=httpx.MockTransport(seen), base_url=ETSY_BASE_URL),
@@ -414,7 +414,7 @@ def test_the_shop_s_active_listings_are_read_page_by_page() -> None:
         offset = int(request.url.params["offset"])
         return httpx.Response(200, json=_results(*rows[offset : offset + 2], count=3))
 
-    client = HttpEtsyMarketClient(etsy_transport(handler, bearer=None), page_size=2)
+    client = EtsyMarketClient(etsy_transport(handler, bearer=None), page_size=2)
 
     found = client.shop_active_listings(67961328)
 

@@ -9,7 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+
+from pydantic import TypeAdapter
 
 from etsy_listings.core.clients.etsy.oauth import OAuthError, TokenResponse
 from etsy_listings.core.errors import UserFacingError
@@ -50,8 +51,8 @@ class StoredTokens:
     refresh_token: str
     expires_at: datetime
     refresh_expires_at: datetime
-    scope: str
     user_id: int
+    scope: str = ""
 
     def is_fresh(self, now: datetime, *, margin: timedelta = REFRESH_MARGIN) -> bool:
         return now + margin < self.expires_at
@@ -59,30 +60,12 @@ class StoredTokens:
     def refresh_expires_in(self, now: datetime) -> timedelta:
         return self.refresh_expires_at - now
 
-    def to_document(self) -> dict[str, Any]:
-        return {
-            "access_token": self.access_token,
-            "refresh_token": self.refresh_token,
-            "expires_at": self.expires_at.isoformat(),
-            "refresh_expires_at": self.refresh_expires_at.isoformat(),
-            "scope": self.scope,
-            "user_id": self.user_id,
-        }
-
     @classmethod
-    def parse(cls, document: Any) -> StoredTokens | None:
-        if not isinstance(document, dict):
-            return None
+    def read(cls, path: Path) -> StoredTokens | None:
+        """``None`` for no file, or one that holds no usable tokens."""
         try:
-            return cls(
-                access_token=str(document["access_token"]),
-                refresh_token=str(document["refresh_token"]),
-                expires_at=datetime.fromisoformat(str(document["expires_at"])),
-                refresh_expires_at=datetime.fromisoformat(str(document["refresh_expires_at"])),
-                scope=str(document.get("scope", "")),
-                user_id=int(document["user_id"]),
-            )
-        except (KeyError, TypeError, ValueError):
+            return _STORED.validate_json(path.read_bytes())
+        except (OSError, ValueError):
             return None
 
     @classmethod
@@ -96,6 +79,8 @@ class StoredTokens:
             user_id=response.user_id,
         )
 
+
+_STORED = TypeAdapter(StoredTokens)
 
 RefreshFn = Callable[[str], TokenResponse]
 """Exchanges a refresh token for a new pair. Injected rather than imported so
@@ -130,22 +115,15 @@ class TokenStore:
         return self._path
 
     def load(self) -> StoredTokens | None:
-        try:
-            raw = self._path.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        try:
-            document = json.loads(raw)
-        except ValueError:
-            return None
-        return StoredTokens.parse(document)
+        return StoredTokens.read(self._path)
 
     def save(self, tokens: StoredTokens) -> None:
         """Write atomically. The ``chmod`` is best-effort: on Windows it only
         sets the read-only bit."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         temp = self._path.with_name(self._path.name + ".tmp")
-        temp.write_text(json.dumps(tokens.to_document(), indent=2) + "\n", encoding="utf-8")
+        document = json.dumps(vars(tokens), indent=2, default=datetime.isoformat)
+        temp.write_text(document + "\n", encoding="utf-8")
         with contextlib.suppress(OSError):
             temp.chmod(0o600)
         temp.replace(self._path)

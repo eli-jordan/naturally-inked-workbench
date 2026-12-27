@@ -32,6 +32,7 @@ from etsy_listings.core.application.simulator.workspace_copy import read_record
 from etsy_listings.core.orders.transitions import Deadline
 from etsy_listings.core.telemetry import active
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.schemas import from_object
 
 DEADLINES_JOB = "deadlines"
@@ -69,7 +70,6 @@ Mode = Annotated[SimulatorMode, Depends(_mode)]
 router = APIRouter(prefix="/api/simulator", tags=["simulator"])
 config_router = APIRouter(tags=["app"])
 ETSY_URL = "https://www.etsy.com"
-_NOT_SIMULATOR = {404: "Not a simulator, or no such conversation"}
 
 
 class AppConfig(BaseModel):
@@ -81,10 +81,10 @@ class AppConfig(BaseModel):
 
 
 @config_router.get("/api/app-config")
-def app_config(request: Request) -> AppConfig:
+def app_config(request: Request, services: App) -> AppConfig:
     """What the web UI needs to know about the server it runs on. A simulator's Etsy links
     point at the address the page was opened on, so a phone on the network follows them."""
-    simulator = app_state.services(request).simulator is not None
+    simulator = services.simulator is not None
     return AppConfig(
         etsy_url=str(request.base_url).rstrip("/") if simulator else ETSY_URL,
         simulator=simulator,
@@ -211,9 +211,8 @@ def _order(view: conversations.OrderView | None) -> OrderState | None:
 
 
 @router.get("")
-def overview(request: Request, _mode: Mode) -> SimulatorOverview:
+def overview(request: Request, workspace: Shop, _mode: Mode) -> SimulatorOverview:
     """The fake buyers' conversations, newest first, with their orders' statuses."""
-    workspace = app_state.workspace(request)
     record = read_record(workspace.root)
     shown = {s.receipt.receipt: s for s in receipts.listed(workspace, now=datetime.now(UTC))}
     rows = []
@@ -243,7 +242,7 @@ def overview(request: Request, _mode: Mode) -> SimulatorOverview:
 
 
 @router.get("/listings")
-def listings(request: Request, _mode: Mode) -> list[SimListing]:
+def listings(workspace: Shop, _mode: Mode) -> list[SimListing]:
     """The deployed listings a fake buyer can buy, custom and stock."""
     return [
         from_object(
@@ -254,13 +253,15 @@ def listings(request: Request, _mode: Mode) -> list[SimListing]:
                 from_object(SimQuestion, q, options=list(q.options)) for q in listing.questions
             ],
         )
-        for listing in shop.shop_listings(app_state.workspace(request))
+        for listing in shop.shop_listings(workspace)
     ]
 
 
 @router.post("/purchases")
 async def purchase(  # noqa: PLR0913 -- the checkout form's fields
     request: Request,
+    workspace: Shop,
+    services: App,
     *,
     mode: Mode,
     listing: Annotated[str, Form()],
@@ -294,7 +295,6 @@ async def purchase(  # noqa: PLR0913 -- the checkout form's fields
         note=note.strip() or None,
         stand_in=skip_design,
     )
-    workspace = app_state.workspace(request)
     receipt = await run_in_threadpool(
         purchases.place,
         workspace,
@@ -307,15 +307,16 @@ async def purchase(  # noqa: PLR0913 -- the checkout form's fields
     if not custom:
         await run_in_threadpool(add_stock_order, simulator_controls(request), receipt)
     jobs = [RECEIPTS_JOB, *(["print_files"] if custom and skip_design else []), FOLLOW_UPS_JOB]
-    known = app_state.services(request).scheduler.job_names
+    known = services.scheduler.job_names
     taken_in = all([await run_in_threadpool(_run, request, job) for job in jobs if job in known])
     return Purchased(receipt=receipt, taken_in=taken_in)
 
 
 @router.get("/conversations/{receipt}")
-def conversation(request: Request, receipt: int, _mode: Mode) -> ConversationDetail:
+def conversation(
+    request: Request, workspace: Shop, receipt: int, _mode: Mode
+) -> ConversationDetail:
     """One conversation, oldest message first, with its order."""
-    workspace = app_state.workspace(request)
     found = next(
         (
             view
@@ -390,11 +391,9 @@ def mark(request: Request, body: MarkConversations, _mode: Mode) -> Response:
 
 
 @router.post("/conversations/{receipt}/skip-deadline")
-def skip_deadline(request: Request, receipt: int, _mode: Mode) -> DeadlineSkipped:
+def skip_deadline(request: Request, workspace: Shop, receipt: int, _mode: Mode) -> DeadlineSkipped:
     """Moves the order's next reply deadline to now and runs the deadlines job."""
-    deadline = conversations.skip_to_next_deadline(
-        app_state.workspace(request), receipt, now=datetime.now(UTC)
-    )
+    deadline = conversations.skip_to_next_deadline(workspace, receipt, now=datetime.now(UTC))
     return DeadlineSkipped(deadline=deadline, ran=_run(request, DEADLINES_JOB))
 
 

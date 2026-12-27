@@ -9,12 +9,13 @@ the text as its value, ``buyer_email`` is null, and the address is complete.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from pydantic import BaseModel, field_validator
 
+from etsy_listings.core.blank import list_or_empty
 from etsy_listings.core.clients.etsy.models import InventoryPropertyValue
-from etsy_listings.core.clients.etsy.transport import Transport, results_of
+from etsy_listings.core.clients.etsy.transport import Transport
 
 PERSONALIZATION_PROPERTY_ID = 54
 """The property every personalization answer arrives under, photo or text."""
@@ -57,10 +58,6 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _null_is_empty(value: object) -> object:
-    return () if value is None else value
-
-
 class Transaction(BaseModel, extra="ignore", frozen=True):
     transaction_id: int
     title: str = ""
@@ -74,7 +71,7 @@ class Transaction(BaseModel, extra="ignore", frozen=True):
     """The product's size and colour. ``null`` once the receipt has shipped
     (spike 2's response)."""
 
-    _variations = field_validator("variations", "product_data", mode="before")(_null_is_empty)
+    _variations = field_validator("variations", "product_data", mode="before")(list_or_empty)
 
     @property
     def personalization_answers(self) -> tuple[TransactionVariation, ...]:
@@ -119,7 +116,7 @@ class Receipt(BaseModel, extra="ignore", frozen=True):
     transactions: tuple[Transaction, ...] = ()
     shipments: tuple[ReceiptShipment, ...] = ()
 
-    _lists = field_validator("transactions", "shipments", mode="before")(_null_is_empty)
+    _lists = field_validator("transactions", "shipments", mode="before")(list_or_empty)
 
     @property
     def is_cancelled(self) -> bool:
@@ -128,6 +125,8 @@ class Receipt(BaseModel, extra="ignore", frozen=True):
 
 @dataclass(frozen=True)
 class ShipmentRequest:
+    """Its fields are named as Etsy's request names them."""
+
     tracking_code: str
     carrier_name: str
     """A name Etsy recognises, or ``other``, which loses the carrier's
@@ -136,14 +135,7 @@ class ShipmentRequest:
     send_bcc: bool = False
 
     def body(self) -> dict[str, Any]:
-        body: dict[str, Any] = {
-            "tracking_code": self.tracking_code,
-            "carrier_name": self.carrier_name,
-            "send_bcc": self.send_bcc,
-        }
-        if self.note_to_buyer is not None:
-            body["note_to_buyer"] = self.note_to_buyer
-        return body
+        return {name: value for name, value in vars(self).items() if value is not None}
 
 
 @dataclass(frozen=True)
@@ -152,26 +144,7 @@ class AccountName:
     full: str | None
 
 
-class EtsyReceiptClient(Protocol):
-    def receipts_changed_since(self, shop_id: int, since: int) -> list[Receipt]: ...
-
-    def get_receipt(self, shop_id: int, receipt_id: int) -> Receipt:
-        """One receipt as it is now: the address an order ships to, and the
-        shipments already posted. A receipt outside the shop is a 404
-        ``EtsyApiError``."""
-        ...
-
-    def create_receipt_shipment(
-        self, shop_id: int, receipt_id: int, shipment: ShipmentRequest
-    ) -> Receipt: ...
-
-    def buyer_name(self, user_id: int) -> AccountName:
-        """The name on a buyer's Etsy account, which may differ from the receipt's ship-to
-        name (a gift). Needs ``email_r``."""
-        ...
-
-
-class HttpEtsyReceiptClient:
+class EtsyReceiptClient:
     def __init__(self, transport: Transport, *, page_size: int = PAGE_SIZE) -> None:
         self._transport = transport
         self._page_size = page_size
@@ -182,27 +155,23 @@ class HttpEtsyReceiptClient:
         Etsy lists newest first, so a receipt changed while the pages are
         read pushes earlier rows onto the next page: one seen twice is kept
         once, at its first position."""
+        path = f"/v3/application/shops/{shop_id}/receipts"
         found: dict[int, Receipt] = {}
-        offset = 0
-        while True:
-            body: Any = self._transport.get(
-                f"/v3/application/shops/{shop_id}/receipts",
-                params={"min_last_modified": since, "limit": self._page_size, "offset": offset},
-            ).json()
-            rows = results_of(body)
-            for row in rows:
-                receipt = Receipt.model_validate(row)
-                found.setdefault(receipt.receipt_id, receipt)
-            offset += len(rows)
-            total = body.get("count") if isinstance(body, dict) else None
-            if len(rows) < self._page_size or not isinstance(total, int) or offset >= total:
-                return list(found.values())
+        for row in self._transport.rows(path, page_size=self._page_size, min_last_modified=since):
+            receipt = Receipt.model_validate(row)
+            found.setdefault(receipt.receipt_id, receipt)
+        return list(found.values())
 
     def get_receipt(self, shop_id: int, receipt_id: int) -> Receipt:
+        """One receipt as it is now: the address an order ships to, and the
+        shipments already posted. A receipt outside the shop is a 404
+        ``EtsyApiError``."""
         response = self._transport.get(f"/v3/application/shops/{shop_id}/receipts/{receipt_id}")
         return Receipt.model_validate(response.json())
 
     def buyer_name(self, user_id: int) -> AccountName:
+        """The name on a buyer's Etsy account, which may differ from the receipt's ship-to
+        name (a gift). Needs ``email_r``."""
         body: Any = self._transport.get(f"/v3/application/users/{user_id}").json()
         account = body if isinstance(body, dict) else {}
         first, last = (_text(account.get(key)) for key in ("first_name", "last_name"))

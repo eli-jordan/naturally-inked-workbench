@@ -14,7 +14,8 @@ from etsy_listings.core.clients.printify.models import (
     Product,
     ProductSpec,
 )
-from etsy_listings.core.config.artwork import DesignMap, Resolved, Tone, resolve
+from etsy_listings.core.config import listing_validation as rules
+from etsy_listings.core.config.artwork import DesignMap, Tone
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.money import Money
@@ -22,16 +23,8 @@ from etsy_listings.core.config.printify_placement import PrintifyPlacement
 from etsy_listings.core.engine.change import Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile, hash_file
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
-from etsy_listings.core.engine.stages.gates import (
-    check_artwork,
-    check_colours_enabled,
-    check_design_resolution,
-    check_garment_profile_chosen,
-    check_price_source,
-    concrete_description,
-    resolved_design,
-)
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
+from etsy_listings.core.engine.stages.gates import concrete_description, refuse, resolved_design
 from etsy_listings.core.engine.stages.product_diff import compare
 from etsy_listings.core.engine.stages.product_document import (
     AppliedProduct,
@@ -70,7 +63,7 @@ class ProductSnapshot(BaseModel, frozen=True):
     live: tuple[ProductVariantSnapshot, ...]
 
 
-NO_SHOP_BLOCKED = Blocked(
+NO_SHOP_BLOCKED = (
     "this listing will not be uploaded to Printify: no Printify "
     "shop is configured for this workspace.\n"
     "Run `etsy-listings setup` to point it at one."
@@ -88,70 +81,54 @@ class _ListingInputs:
     paths: dict[str, Path]
 
 
-def _listing_inputs(workspace: Workspace, listing: str) -> _ListingInputs | Blocked:
+def _listing_inputs(workspace: Workspace, listing: str) -> _ListingInputs:
     config = workspace.load_listing(listing)
     # ADR-0043: an unpriced listing is written, and refused here. Before the
     # variants are built, because `resolved_price` raises `KeyError` rather
     # than refusing, and a `KeyError` ends a `--all` batch.
-    blocked = (
-        check_garment_profile_chosen(config.garment_profile)
-        or check_colours_enabled(config)
-        or check_price_source(pricing_plan=config.pricing_plan, priced_sizes=bool(config.prices))
+    refuse(rules.check_garment_profile_chosen(config.garment_profile))
+    refuse(rules.check_colours_enabled(config))
+    refuse(
+        rules.check_price_source(pricing_plan=config.pricing_plan, priced_sizes=bool(config.prices))
     )
-    if blocked is not None:
-        return blocked
     profile = workspace.load_garment_profile(config.garment_profile)
 
     description = concrete_description(config.etsy, workspace.compose_description)
-    if isinstance(description, Blocked):
-        return description
-
-    blocked = check_artwork(config, profile, {})
-    if blocked is not None:
-        return blocked
+    refuse(rules.check_artwork(config, profile, {}))
     listing_dir = workspace.listing_dir(listing)
     paths = {
         ref: workspace.resolve_ref(ref, listing_dir=listing_dir)
         for ref in dict.fromkeys(ref for ref in config.design.values() if ref is not None)
     }
     for path in paths.values():
-        blocked = check_design_resolution(path, profile)
-        if blocked is not None:
-            return blocked
+        refuse(rules.check_design_resolution(path, profile))
     return _ListingInputs(config, profile, description, paths)
 
 
 class PrintifyProductStage(Stage[PrintifyProductDesired, AppliedProduct, Product]):
     name = "printify_product"
-    local = False
-    group: str | None = None
     applied_model = AppliedProduct
 
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedProduct | None
-    ) -> PrintifyProductDesired | Blocked:
+    ) -> PrintifyProductDesired:
         """The garment check runs before the variant matrix and pricing plan."""
         workspace = ctx.workspace
         if workspace.defaults.printify.shop_id is None:
-            return NO_SHOP_BLOCKED
+            raise StageBlockedError(NO_SHOP_BLOCKED)
 
         inputs = _listing_inputs(workspace, listing)
-        if isinstance(inputs, Blocked):
-            return inputs
         config, profile, paths = inputs.config, inputs.profile, inputs.paths
 
         resolved = listing_cells(workspace, ctx.catalog, listing)
         variants = priced_variants(resolved.cells)
 
-        blocked = check_garment_unchanged(
+        check_garment_unchanged(
             applied,
             blueprint_id=resolved.blueprint_id,
             print_provider_id=resolved.print_provider_id,
         )
-        if blocked is not None:
-            return blocked
-
         groups = _group_by_design(
             config.design,
             config.printify_placement,
@@ -159,9 +136,6 @@ class PrintifyProductStage(Stage[PrintifyProductDesired, AppliedProduct, Product
             [variant.colour_slug for variant in variants],
             paths,
         )
-        if isinstance(groups, Blocked):
-            return groups
-
         return PrintifyProductDesired(
             title=config.etsy.title,
             description=inputs.description,
@@ -278,46 +252,32 @@ def _group_by_design(
     tones: Mapping[str, Tone],
     colours: Sequence[str],
     paths: Mapping[str, Path],
-) -> tuple[ArtworkGroup, ...] | Blocked:
+) -> tuple[ArtworkGroup, ...]:
     digests: dict[str, str] = {}
     groups: dict[str, _Grouping] = {}
     for colour in dict.fromkeys(colours):
-        resolution = resolve(design, colour, tones)
-        if not isinstance(resolution, Resolved):
-            return _unresolved(design, colour, tones)
+        resolution = resolved_design(design, colour, tones, where="the Printify product")
         ref = resolution.ref
         if ref not in digests:
             digests[ref] = hash_file(paths[ref])
         grouping = groups.setdefault(digests[ref], _Grouping(paths[ref], [], {}))
         grouping.colours.append(colour)
         grouping.design_keys[colour if resolution.source == "colour" else resolution.source] = None
-    built = [_artwork_group(digest, grouping, placements) for digest, grouping in groups.items()]
-    return _all_or_first_blocked(built)
-
-
-def _all_or_first_blocked(
-    built: list[ArtworkGroup | Blocked],
-) -> tuple[ArtworkGroup, ...] | Blocked:
-    blocked = next((group for group in built if isinstance(group, Blocked)), None)
-    return blocked or tuple(group for group in built if isinstance(group, ArtworkGroup))
-
-
-def _unresolved(design: DesignMap, colour: str, tones: Mapping[str, Tone]) -> Blocked:
-    blocked = resolved_design(design, colour, tones, where="the Printify product")
-    assert isinstance(blocked, Blocked)
-    return blocked
+    return tuple(
+        _artwork_group(digest, grouping, placements) for digest, grouping in groups.items()
+    )
 
 
 def _artwork_group(
     digest: str, grouping: _Grouping, placements: Mapping[str, PrintifyPlacement]
-) -> ArtworkGroup | Blocked:
+) -> ArtworkGroup:
     """Every key printing one file shares one Printify print area, so they share one placement."""
     keys = tuple(key for key in grouping.design_keys if key in placements)
     pins = [placements[key] for key in keys]
     disagreeing = next((i for i, pin in enumerate(pins) if not pin.matches(pins[0])), None)
     if disagreeing is not None:
         first, other = keys[0], keys[disagreeing]
-        return Blocked(
+        raise StageBlockedError(
             f"printify_placement.{first} and printify_placement.{other} differ, but "
             f"design.{first} and design.{other} are the same file, which Printify prints "
             f"from one print area with one placement. Give them the same placement, or "

@@ -28,8 +28,9 @@ from PIL import Image
 
 from etsy_listings import __about__
 from etsy_listings.core.clients.etsy.listings import EtsyListingClient
+from etsy_listings.core.clients.printify.catalog import CatalogClient
 from etsy_listings.core.clients.printify.fakes import FakeCatalogClient
-from etsy_listings.core.clients.printify.protocol import CatalogClient, PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.engine.context import Event, EventSink, RunContext
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.workspace.listing_documents import with_entry_ids

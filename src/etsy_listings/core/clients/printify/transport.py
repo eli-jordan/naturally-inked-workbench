@@ -8,7 +8,7 @@ Every failure the live API returns is ``{"status": "error", "code": ...,
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -135,3 +135,14 @@ class Transport:
 
     def get(self, path: str, **kwargs: Any) -> httpx.Response:
         return self.request("GET", path, **kwargs)
+
+    def pages(self, path: str, *, limit: int) -> Iterator[list[Any]]:
+        """The rows of each page Printify answers, up to the first empty one."""
+        page = 1
+        while True:
+            body: Any = self.get(path, params={"page": page, "limit": limit}).json()
+            rows = body.get("data", [])
+            yield rows
+            if not rows or page >= int(body.get("last_page", page)):
+                return
+            page += 1

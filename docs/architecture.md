@@ -269,10 +269,10 @@ sequenceDiagram
         loop each stage, in pipeline order (ADR-0007)
             Engine->>Lock: parse_applied_for(stage.name, stage.applied_model)
             Engine->>Stage: desired(ctx, listing, applied)
-            alt desired is not Blocked
+            alt the stage doesn't refuse
                 Engine->>Stage: read_live(ctx, listing, lock, applied)
                 Engine->>Stage: plan(desired, applied, live) â†’ Verdict
-            else desired is Blocked
+            else desired raises StageBlockedError
                 Engine->>Engine: record blocked StagePlan without live read
             end
         end
@@ -488,8 +488,8 @@ a separate domain from the listing and listing-template locks. All template-conf
 A folder is absent (no `template.yaml`), unreadable (one that will not load), in
 need of repair (a calibration transaction stands in the way) or loaded, and reading
 that never raises, so one bad template stays that template's problem: the rail
-lists it with its reason, a listing check skips it and the render stage answers
-`Blocked`. A caller names what it needs from the answer: `.config` to skip what
+lists it with its reason, a listing check skips it and the render stage
+refuses. A caller names what it needs from the answer: `.config` to skip what
 will not load, `.reason` to report it, `.require()` for the config or the state's
 refusal. Those refusals carry categories (a missing config is `MissingError`, an
 unreadable one and a needed repair `ConflictError`); routes that answered a
@@ -847,7 +847,7 @@ so a reader names its intent rather than deciding the policy. `capture_settings(
 is a run's: it raises, and the run fails with the message; a run reads once, so its
 limits, providers and market weights share a revision (ADR-0057).
 `settings_or_problem()` answers `Settings | SettingsProblem` for a read whose answer
-carries the problem: the render stage's `Blocked`, a listing's issue, AI readiness,
+carries the problem: the render stage's refusal, a listing's issue, AI readiness,
 a route's refusal. `settings_if_readable(skipping=...)` is a best-effort follow-up's
 and logs what it skipped: queueing coverage, or the batch queue's dispatch, which has
 no slots until the file is fixed. `ConfigLoadError` keeps no category for this: the
@@ -1612,30 +1612,31 @@ later. Each traces to a decision.
   was two stages' and they disagreed: one caught `ValidationError` and
   answered `None`, the other indexed the dict and raised `KeyError`, which is
   not a `UserFacingError` and so ended a whole `--all` batch.
-- **A refusal is `Blocked`, whichever question produced it.** One vocabulary for
+- **A refusal reaches the plan as `StagePlan.blocked`, whichever question produced it.** One vocabulary for
   "this cannot run", reaching the plan two ways because a refusal has two
   moments. A **pre-flight** refusal — no shop configured, copy still a
-  sentinel, a design too small — is `desired()` returning `Blocked`, before a
+  sentinel, a design too small — is `desired()` raising `StageBlockedError`, before a
   document exists for a run that was never going to happen. A refusal only the
   live state can prove — a retail price below Printify's cost, which needs
   `variants[].cost` and therefore cannot be known before `read_live` (ADR-0020's
   amendment) — is `plan()` returning `Verdict.refused(...)`, which the engine
-  turns into the same `StagePlan.blocked`. Neither may raise, and a stage still
-  never names itself. What is forbidden is the third shape: a stage that will
+  turns into the same `StagePlan.blocked`. `build_plan` catches the error around
+  `desired()` alone, so the other stages keep their plans and an error during
+  apply is never read as a refusal. A stage still never names itself. What is forbidden is the third shape: a stage that will
   not run reporting a `reason` instead. `format_plan` prints a reason only for
   stages that *do* run, so a listing priced under cost skipped `publish` in
   silence, under a plan reading "No changes."
   Missing render templates/photos, template-kind colour mismatches and
-  unresolved artwork use shared config checks and return `Blocked`. Template
+  unresolved artwork use shared config checks and refuse. Template
   load failures are adapted to the same stage refusal. Artwork that cannot
   resolve — no design, an unclassified colour, an empty light/dark slot, a
   colourless `single` scene in light/dark mode, a design ref naming no file —
-  is refused through `gates.check_artwork` and `gates.resolved_design`; no
-  artwork configuration raises out of a stage (`ADR-0053`).
+  is refused through `check_artwork` and `gates.resolved_design`; no artwork
+  configuration ends a run with another error (`ADR-0053`).
 - **One rule behind that vocabulary, not one per reader.**
   `core/config/listing_validation.py` owns every local refusal about a
   listing — predicate, message and all — and `core/engine/stages/gates.py` is
-  the adapter that turns one into a `Blocked` for a stage, exactly as
+  the adapter that turns one into a stage's refusal (`refuse`), exactly as
   `Issue`'s tab and severity turn one into a line in the editor's banner.
   These were once two modules and the garment-profile rule diverged:
   `.strip()` on the engine's side, a bare truth test on the editor's, so a

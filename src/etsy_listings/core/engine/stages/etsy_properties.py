@@ -14,21 +14,20 @@ from etsy_listings.core.clients.etsy.listings import AttributeWrite
 from etsy_listings.core.clients.etsy.models import ListingProperty
 from etsy_listings.core.engine.change import Drift, FieldChange
 from etsy_listings.core.engine.context import RunContext
-from etsy_listings.core.engine.stage import Blocked
 from etsy_listings.core.engine.stages import etsy_target
 from etsy_listings.core.engine.stages.etsy_write import EtsyWriteStage
 
 NO_SHOP_CONSEQUENCE = "this custom listing's attributes will not be set on Etsy"
 
 
-class AppliedAttribute(BaseModel, frozen=True, extra="ignore"):
+class AppliedAttribute(BaseModel, extra="ignore", frozen=True):
     property_id: int
     name: str
     value_ids: tuple[int, ...]
     values: tuple[str, ...]
 
 
-class AppliedEtsyProperties(BaseModel, frozen=True, extra="ignore"):
+class AppliedEtsyProperties(BaseModel, extra="ignore", frozen=True):
     attributes: tuple[AppliedAttribute, ...]
 
 
@@ -54,11 +53,9 @@ class EtsyPropertiesStage(
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedEtsyProperties | None
-    ) -> EtsyPropertiesDesired | Blocked:
+    ) -> EtsyPropertiesDesired:
         del applied
         garment = etsy_target.custom_garment(ctx, listing, consequence=NO_SHOP_CONSEQUENCE)
-        if isinstance(garment, Blocked):
-            return garment
         attributes = tuple(
             AppliedAttribute(
                 property_id=a.property_id, name=a.name, value_ids=a.value_ids, values=a.values

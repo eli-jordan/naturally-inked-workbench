@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from etsy_listings.core.clients.etsy.listings import (
-    HttpEtsyListingClient,
+    EtsyListingClient,
     ImageUpload,
     VideoBudgetExhaustedError,
     VideoSlotsFullError,
@@ -32,8 +32,8 @@ SHOP = f"/v3/application/shops/{SHOP_ID}"
 LISTING_PAYLOAD = recorded("etsy-listing")
 
 
-def _client(handler) -> HttpEtsyListingClient:
-    return HttpEtsyListingClient(etsy_transport(handler))
+def _client(handler) -> EtsyListingClient:
+    return EtsyListingClient(etsy_transport(handler))
 
 
 def _results(*results: dict) -> dict:
@@ -554,11 +554,11 @@ def _refusing(status: int, error: str) -> Recorder:
     return Recorder(httpx.Response(status, json={"error": error}))
 
 
-def _upload(client: HttpEtsyListingClient) -> None:
+def _upload(client: EtsyListingClient) -> None:
     client.upload_listing_video(SHOP_ID, LISTING_ID, file_name="a.mp4", contents=b"x")
 
 
-def _attach(client: HttpEtsyListingClient) -> None:
+def _attach(client: EtsyListingClient) -> None:
     client.attach_listing_video(SHOP_ID, LISTING_ID, 844256454)
 
 

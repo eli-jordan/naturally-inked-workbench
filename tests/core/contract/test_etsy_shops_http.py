@@ -12,7 +12,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from etsy_listings.core.clients.etsy.shops import HttpEtsyShopClient
+from etsy_listings.core.clients.etsy.shops import EtsyShopClient
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 
 from tests.support.http import Recorder, etsy_transport
@@ -28,8 +28,8 @@ SHOP = {
 }
 
 
-def _client(handler) -> HttpEtsyShopClient:
-    return HttpEtsyShopClient(etsy_transport(handler))
+def _client(handler) -> EtsyShopClient:
+    return EtsyShopClient(etsy_transport(handler))
 
 
 # ---------------------------------------------------------------- find_shops

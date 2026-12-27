@@ -17,7 +17,6 @@ import pytest
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.personalization import (
     EtsyPersonalizationClient,
-    HttpEtsyPersonalizationClient,
     PersonalizationOption,
     PersonalizationProblem,
     PersonalizationQuestion,
@@ -63,7 +62,7 @@ ONE_SLOT = PHOTO.model_copy(
 def test_questions_are_written_as_the_json_body_spike_8_sent() -> None:
     seen = Recorder(httpx.Response(201, json=cassette("personalization-written.json")))
 
-    HttpEtsyPersonalizationClient(etsy_transport(seen)).update_personalization(
+    EtsyPersonalizationClient(etsy_transport(seen)).update_personalization(
         SHOP_ID, LISTING_ID, [PHOTO, NAME]
     )
 
@@ -76,7 +75,7 @@ def test_questions_are_written_as_the_json_body_spike_8_sent() -> None:
 def test_questions_are_read_from_the_unscoped_path() -> None:
     seen = Recorder(cassette("personalization-read.json"))
 
-    HttpEtsyPersonalizationClient(etsy_transport(seen)).get_personalization(LISTING_ID)
+    EtsyPersonalizationClient(etsy_transport(seen)).get_personalization(LISTING_ID)
 
     assert seen.path == f"/v3/application/listings/{LISTING_ID}/personalization"
 
@@ -105,7 +104,7 @@ def _replaying_etsy() -> Callable[[httpx.Request], httpx.Response]:
 
 
 def _http() -> EtsyPersonalizationClient:
-    return HttpEtsyPersonalizationClient(etsy_transport(_replaying_etsy()))
+    return EtsyPersonalizationClient(etsy_transport(_replaying_etsy()))
 
 
 def _fake() -> EtsyPersonalizationClient:

@@ -37,7 +37,6 @@ _JOBS: Final[dict[Action, tuple[str, ...]]] = {
     "cancel": (RECEIPTS_JOB, PRINT_FILES_JOB, FOLLOW_UPS_JOB),
     "skip-wait": (),
 }
-_REFUSED: Final = {404: "Not a simulator, or no such order", 422: "Refused, with the reason"}
 
 
 class SimAction(BaseModel):

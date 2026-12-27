@@ -46,6 +46,12 @@ def stored(*, now: datetime = T0, **overrides: object) -> StoredTokens:
     return StoredTokens(**{**base.__dict__, **overrides})
 
 
+def _saved(tmp_path: Path, tokens: StoredTokens) -> Path:
+    path = tmp_path / "tokens.json"
+    TokenStore(path, refresh=_never).save(tokens)
+    return path
+
+
 class Clock:
     """A clock a test moves by hand."""
 
@@ -65,26 +71,32 @@ class Clock:
 def test_a_stored_pair_survives_a_round_trip(tmp_path: Path) -> None:
     tokens = stored()
 
-    assert StoredTokens.parse(tokens.to_document()) == tokens
+    assert StoredTokens.read(_saved(tmp_path, tokens)) == tokens
 
 
-def test_the_document_records_absolute_instants_a_human_can_read() -> None:
+def test_the_document_records_absolute_instants_a_human_can_read(tmp_path: Path) -> None:
     """`expires_in` seconds are meaningless once the process that received
     them is gone, and this file outlives it."""
-    document = stored().to_document()
+    document = json.loads(_saved(tmp_path, stored()).read_bytes())
 
     assert document["expires_at"] == (T0 + timedelta(seconds=3600)).isoformat()
     assert document["refresh_expires_at"] == (T0 + REFRESH_TOKEN_LIFETIME).isoformat()
 
 
 @pytest.mark.parametrize(
-    "document",
-    ["not an object", {}, {"access_token": "a"}, {**stored().to_document(), "expires_at": "soon"}],
+    "change",
+    ["not an object", {"access_token": None}, {"user_id": "someone"}, {"expires_at": "soon"}],
+    ids=repr,
 )
-def test_a_document_that_will_not_decode_reads_as_absent(document: object) -> None:
+def test_a_document_that_will_not_decode_reads_as_absent(tmp_path: Path, change: object) -> None:
     """The same answer the lockfile gives, for the same reason: a credential
     file we cannot read is one we cannot prove anything about."""
-    assert StoredTokens.parse(document) is None
+    path = _saved(tmp_path, stored())
+    if isinstance(change, dict):
+        change = json.loads(path.read_bytes()) | change
+    path.write_text(json.dumps(change), encoding="utf-8")
+
+    assert StoredTokens.read(path) is None
 
 
 def test_freshness_leaves_a_margin_before_the_real_expiry() -> None:

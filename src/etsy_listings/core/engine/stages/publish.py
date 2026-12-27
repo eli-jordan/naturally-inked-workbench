@@ -12,17 +12,15 @@ from typing import override
 from pydantic import BaseModel
 
 from etsy_listings.core.clients.printify.models import Product
-from etsy_listings.core.clients.printify.protocol import PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
+from etsy_listings.core.config import listing_validation as rules
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.engine.change import Drift, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
 from etsy_listings.core.engine.stages.etsy_target import ETSY_LISTING_ID_KEY, etsy_listing_id
-from etsy_listings.core.engine.stages.gates import (
-    check_copy_is_concrete,
-    check_garment_profile_chosen,
-)
+from etsy_listings.core.engine.stages.gates import refuse
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
 from etsy_listings.core.engine.stages.product_document import (
     AppliedVariant,
@@ -61,7 +59,7 @@ POLL_CEILING_SECONDS = 600.0
 """~10 minutes. The probe's own publish took ~8 seconds; this is headroom,
 not an expectation."""
 
-NO_SHOP_BLOCKED = Blocked(
+NO_SHOP_BLOCKED = (
     "this listing will not be published to Etsy: no Printify shop is "
     "configured for this workspace.\n"
     "Run `etsy-listings setup` to point it at one."
@@ -88,7 +86,7 @@ class PublishWithoutProductError(UserFacingError, RuntimeError):
         )
 
 
-class PublishApplied(BaseModel, frozen=True, extra="ignore"):
+class PublishApplied(BaseModel, extra="ignore", frozen=True):
     sync_flags: dict[str, bool]
     variants: tuple[AppliedVariant, ...]
 
@@ -144,7 +142,6 @@ class PublishSnapshot(BaseModel, frozen=True):
 @dataclass(frozen=True)
 class PublishLive:
     external_id: str | None
-    external_handle: str | None
     variant_costs: dict[int, int]
     """Enabled variants only -- the retail price this listing wants for one
     Printify has never priced is not a below-cost question."""
@@ -152,8 +149,6 @@ class PublishLive:
 
 class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
     name = "publish"
-    local = False
-    group: str | None = None
     applied_model = PublishApplied
 
     def __init__(
@@ -170,19 +165,17 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: PublishApplied | None
-    ) -> PublishDesired | Blocked:
+    ) -> PublishDesired:
         del applied
         if ctx.workspace.defaults.printify.shop_id is None:
-            return NO_SHOP_BLOCKED
+            raise StageBlockedError(NO_SHOP_BLOCKED)
 
         config = ctx.workspace.load_listing(listing)
         # Before `listing_cells`, which loads the profile this names.
-        blocked = check_garment_profile_chosen(config.garment_profile)
-        if blocked is not None:
-            return blocked
-        blocked = check_copy_is_concrete(title=config.etsy.title, lead=config.etsy.description.lead)
-        if blocked is not None:
-            return blocked
+        refuse(rules.check_garment_profile_chosen(config.garment_profile))
+        refuse(
+            rules.check_copy_is_concrete(title=config.etsy.title, lead=config.etsy.description.lead)
+        )
 
         resolved = listing_cells(ctx.workspace, ctx.catalog, listing)
         return PublishDesired(
@@ -205,7 +198,6 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
             return None
         return PublishLive(
             external_id=product.external.id if product.external else None,
-            external_handle=product.external.handle if product.external else None,
             variant_costs={v.id: v.cost for v in product.variants if v.is_enabled},
         )
 
@@ -336,7 +328,7 @@ def _below_cost(desired_prices: dict[int, int], costs: dict[int, int]) -> tuple[
 
 
 def _below_cost_message(variant_ids: tuple[int, ...]) -> str:
-    """The consequence first, the remedy under it: ``Blocked``'s shape."""
+    """The consequence first, the remedy under it: ``StageBlockedError``'s shape."""
     listed = ", ".join(str(v) for v in variant_ids)
     return (
         f"this listing will not be published: the price for variant(s) {listed} is "

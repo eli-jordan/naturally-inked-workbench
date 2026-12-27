@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.clients.printify import HttpCatalogClient
+from etsy_listings.core.clients.printify import CatalogClient
 from etsy_listings.core.clients.printify.models import Blueprint, PrintProvider
 from etsy_listings.core.clients.printify.resolve import CatalogResolutionError, resolve_blueprint
 
@@ -53,7 +53,7 @@ def _garment(blueprints: list[Blueprint]) -> Blueprint:
 
 
 @pytest.fixture(scope="session")
-def blueprints(catalog: HttpCatalogClient) -> list[Blueprint]:
+def blueprints(catalog: CatalogClient) -> list[Blueprint]:
     """The whole catalog, fetched once: every resolution below reads the same
     live list rather than asking Printify for it again."""
     return catalog.blueprints()
@@ -65,7 +65,7 @@ def garment(blueprints: list[Blueprint]) -> Blueprint:
 
 
 @pytest.fixture(scope="session")
-def provider(catalog: HttpCatalogClient, garment: Blueprint) -> PrintProvider:
+def provider(catalog: CatalogClient, garment: Blueprint) -> PrintProvider:
     providers = catalog.print_providers(garment.id)
     assert providers, f"no print providers for blueprint {garment.id}"
     return providers[0]
@@ -73,7 +73,7 @@ def provider(catalog: HttpCatalogClient, garment: Blueprint) -> PrintProvider:
 
 @pytest.fixture(scope="session")
 def variant_payload(
-    catalog: HttpCatalogClient, garment: Blueprint, provider: PrintProvider
+    catalog: CatalogClient, garment: Blueprint, provider: PrintProvider
 ) -> dict[str, Any]:
     """The raw variants response. The *shape* is what several tests below are
     about, so they read the payload rather than the decoded model."""
@@ -121,7 +121,7 @@ class TestAuthenticatedCatalogEndpoints:
             assert blueprint.id > 0
             assert blueprint.title
 
-    def test_print_providers_accept_the_configured_token(self, catalog: HttpCatalogClient) -> None:
+    def test_print_providers_accept_the_configured_token(self, catalog: CatalogClient) -> None:
         response = catalog._transport.get("/v1/catalog/blueprints/706/print_providers.json")
         assert response.status_code == 200
         payload = response.json()
@@ -134,7 +134,7 @@ class TestAuthenticatedCatalogEndpoints:
 
 
 class TestVariantsMatchWhatTheCodeAssumes:
-    """Assumptions ``HttpCatalogClient.variants`` and ``build_profile`` rest on.
+    """Assumptions ``CatalogClient.variants`` and ``build_profile`` rest on.
     Each, if wrong, yields a plausible-looking profile that fails much later --
     which is what happened the last time one of them was wrong."""
 
@@ -144,7 +144,7 @@ class TestVariantsMatchWhatTheCodeAssumes:
         """The bug that motivated the contract layer in the first place."""
         assert "placeholders" not in variant_payload, (
             "Printify now returns a top-level `placeholders`; "
-            "HttpCatalogClient.variants reads it per-variant"
+            "CatalogClient.variants reads it per-variant"
         )
         assert "placeholders" in variant_payload["variants"][0]
 
@@ -164,7 +164,7 @@ class TestVariantsMatchWhatTheCodeAssumes:
         assert isinstance(placeholder["height"], int)
 
     def test_the_front_placeholder_exists_and_decodes(
-        self, catalog: HttpCatalogClient, garment: Blueprint, provider: PrintProvider
+        self, catalog: CatalogClient, garment: Blueprint, provider: PrintProvider
     ) -> None:
         """``new`` writes ``placeholder: front`` into every profile it creates."""
         variant_set = catalog.variants(garment.id, provider.id)
@@ -178,14 +178,14 @@ class TestVariantsMatchWhatTheCodeAssumes:
         assert area.height > 0
 
     def test_colours_and_sizes_are_non_empty(
-        self, catalog: HttpCatalogClient, garment: Blueprint, provider: PrintProvider
+        self, catalog: CatalogClient, garment: Blueprint, provider: PrintProvider
     ) -> None:
         variant_set = catalog.variants(garment.id, provider.id)
         assert variant_set.colors, "no colours -- `new` would write an empty listing"
         assert {v.options.size for v in variant_set.variants}
 
     def test_shipping_decodes(
-        self, catalog: HttpCatalogClient, garment: Blueprint, provider: PrintProvider
+        self, catalog: CatalogClient, garment: Blueprint, provider: PrintProvider
     ) -> None:
         """Phase 2 prices against these; decoding them is worth knowing now."""
         assert catalog.shipping(garment.id, provider.id).profiles
@@ -197,7 +197,7 @@ class TestTheOfflineTranscriptsStillMatchReality:
     *adds* is ignored -- as it should be -- while one it *removes* fails."""
 
     def test_blueprint_keys_the_transcript_claims_still_exist(
-        self, catalog: HttpCatalogClient, contract_fixtures: dict[str, Any]
+        self, catalog: CatalogClient, contract_fixtures: dict[str, Any]
     ) -> None:
         transcribed = set(contract_fixtures["blueprints"][0])
         live = catalog._transport.get("/v1/catalog/blueprints.json").json()[0]
@@ -208,7 +208,7 @@ class TestTheOfflineTranscriptsStillMatchReality:
 
     def test_provider_keys_the_transcript_claims_still_exist(
         self,
-        catalog: HttpCatalogClient,
+        catalog: CatalogClient,
         garment: Blueprint,
         contract_fixtures: dict[str, Any],
     ) -> None:

@@ -15,11 +15,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from etsy_listings.core.clients.printify import (
-    HttpCatalogClient,
-    PrintifyApiError,
-    PrintifyAuthError,
-)
+from etsy_listings.core.clients.printify import CatalogClient, PrintifyApiError, PrintifyAuthError
 
 from tests.support.http import Recorder, recorded, transport
 
@@ -35,8 +31,8 @@ with the fixture and none of them agreed with the API. A contract fixture that i
 transcript is worse than no contract test."""
 
 
-def _client(handler, token: str = "test-token") -> HttpCatalogClient:
-    return HttpCatalogClient(transport(handler, token=token))
+def _client(handler, token: str = "test-token") -> CatalogClient:
+    return CatalogClient(transport(handler, token=token))
 
 
 def test_every_catalog_request_carries_the_bearer_token() -> None:
@@ -139,7 +135,7 @@ def test_token_is_resolved_lazily_so_a_cache_hit_never_needs_one() -> None:
         calls.append(1)
         return "lazy-token"
 
-    client = HttpCatalogClient(transport(Recorder(BLUEPRINTS_PAYLOAD), token=token))
+    client = CatalogClient(transport(Recorder(BLUEPRINTS_PAYLOAD), token=token))
     assert calls == []
     client.blueprints()
     assert calls == [1]

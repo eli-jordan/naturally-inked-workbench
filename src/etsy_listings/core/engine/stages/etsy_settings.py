@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from etsy_listings.core.clients.etsy.listings import (
-    EtsyDeployClient,
+    EtsyListingClient,
     ensure_processing_profile,
     find_processing_profile,
 )
@@ -27,7 +27,7 @@ from etsy_listings.core.config.defaults import EtsyListingDefaults
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.engine.context import RunContext
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 
 NO_SHIPPING_PROFILE = (
     "no shipping_profile is configured for it.\n"
@@ -90,7 +90,7 @@ class EtsySettings:
 
     def __init__(
         self,
-        client: EtsyDeployClient,
+        client: EtsyListingClient,
         shop_id: int,
         configured_profile: Callable[[], int | None] = lambda: None,
         *,
@@ -114,11 +114,11 @@ class EtsySettings:
             catalog=ctx.shop_catalog(shop_id),
         )
 
-    def resolve(self, wanted: WantedSettings, *, consequence: str) -> ResolvedSettings | Blocked:
+    def resolve(self, wanted: WantedSettings, *, consequence: str) -> ResolvedSettings:
         """``consequence`` is what will not happen to the listing, from the user's side; every
         refusal follows it with the same reason, whichever stage asks."""
         if wanted.shipping_profile is None:
-            return Blocked(f"{consequence}: {NO_SHIPPING_PROFILE}")
+            raise StageBlockedError(f"{consequence}: {NO_SHIPPING_PROFILE}")
         catalog = (
             self._catalog
             if self._catalog is not None
@@ -134,7 +134,7 @@ class EtsySettings:
                 else None
             )
         except ShopCatalogError as exc:
-            return Blocked(f"{consequence}: {exc}")
+            raise StageBlockedError(f"{consequence}: {exc}") from exc
         return ResolvedSettings(shipping, policy, partner, section, catalog)
 
     def processing_profile(self, listing: EtsyListing | None) -> int | None:

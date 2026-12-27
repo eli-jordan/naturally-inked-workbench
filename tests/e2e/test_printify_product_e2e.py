@@ -35,7 +35,7 @@ import httpx
 import pytest
 from PIL import Image, ImageDraw
 
-from etsy_listings.core.clients.printify.catalog import HttpCatalogClient
+from etsy_listings.core.clients.printify.catalog import CatalogClient
 from etsy_listings.core.clients.printify.models import Blueprint, PrintProvider, VariantSet
 from etsy_listings.core.clients.printify.resolve import resolve_blueprint
 
@@ -77,19 +77,19 @@ def _test_design(size: tuple[int, int]) -> bytes:
 
 
 @pytest.fixture(scope="session")
-def garment(catalog: HttpCatalogClient) -> Blueprint:
+def garment(catalog: CatalogClient) -> Blueprint:
     return resolve_blueprint(GARMENT_BRAND, GARMENT_MODEL, catalog.blueprints())
 
 
 @pytest.fixture(scope="session")
-def provider(catalog: HttpCatalogClient, garment: Blueprint) -> PrintProvider:
+def provider(catalog: CatalogClient, garment: Blueprint) -> PrintProvider:
     providers = catalog.print_providers(garment.id)
     assert providers, f"no print providers for blueprint {garment.id}"
     return next((p for p in providers if p.title == PREFERRED_PROVIDER), providers[0])
 
 
 @pytest.fixture(scope="session")
-def variants(catalog: HttpCatalogClient, garment: Blueprint, provider: PrintProvider) -> VariantSet:
+def variants(catalog: CatalogClient, garment: Blueprint, provider: PrintProvider) -> VariantSet:
     return catalog.variants(garment.id, provider.id)
 
 

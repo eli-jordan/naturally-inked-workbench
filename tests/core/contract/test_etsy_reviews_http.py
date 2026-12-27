@@ -6,7 +6,7 @@ from __future__ import annotations
 import httpx
 
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyReviewClient
-from etsy_listings.core.clients.etsy.reviews import HttpEtsyReviewClient, ShopReview
+from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient, ShopReview
 
 from tests.support.http import etsy_transport
 
@@ -40,7 +40,7 @@ def test_reviews_are_read_page_by_page_since_a_time() -> None:
         offset = int(request.url.params["offset"])
         return httpx.Response(200, json={"count": 3, "results": rows[offset : offset + 2]})
 
-    client = HttpEtsyReviewClient(etsy_transport(handler, bearer=None), page_size=2)
+    client = EtsyReviewClient(etsy_transport(handler, bearer=None), page_size=2)
 
     found = client.reviews_since(SHOP_ID, SINCE)
 
@@ -59,7 +59,7 @@ def test_reviews_are_read_page_by_page_since_a_time() -> None:
 
 
 def test_a_shop_with_no_reviews_reads_empty() -> None:
-    client = HttpEtsyReviewClient(
+    client = EtsyReviewClient(
         etsy_transport(lambda _: httpx.Response(200, json={"count": 0, "results": []}), bearer=None)
     )
 

@@ -16,14 +16,14 @@ from etsy_listings.core.engine.events import (
 )
 from etsy_listings.core.engine.lifecycle import walk as lifecycle_walk
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import AnyStage, Blocked
+from etsy_listings.core.engine.stage import AnyStage, StageBlockedError
 from etsy_listings.core.engine.stages.etsy_target import etsy_listing_id
 
 
 @dataclass(frozen=True)
 class StageState:
     """Types erased, like :data:`AnyStage`: only the stage that produced the
-    states looks inside. ``desired`` is a ``Blocked`` when the stage refused."""
+    states looks inside. ``desired`` is ``None`` when the stage refused."""
 
     stage: AnyStage
     desired: Any
@@ -99,10 +99,14 @@ def _held_by_earlier_block(stage: AnyStage, earlier: list[StageState]) -> StageS
         f"this listing will stay a draft on Etsy: the {blocker.stage.name} stage is blocked.\n"
         f"Fix what {blocker.stage.name} reports, then apply again."
     )
+    return _refused(stage, message)
+
+
+def _refused(stage: AnyStage, message: str, applied: Any = None) -> StageState:
     return StageState(
         stage=stage,
-        desired=Blocked(message),
-        applied=None,
+        desired=None,
+        applied=applied,
         live=None,
         stage_plan=StagePlan.block(
             stage.name, message, group=stage.group, chosen_at_apply=stage.chosen_at_apply
@@ -118,18 +122,7 @@ def _all_blocked(
     *,
     published: bool,
 ) -> PlannedRun:
-    states = tuple(
-        StageState(
-            stage=stage,
-            desired=Blocked(message),
-            applied=None,
-            live=None,
-            stage_plan=StagePlan.block(
-                stage.name, message, group=stage.group, chosen_at_apply=stage.chosen_at_apply
-            ),
-        )
-        for stage in stages
-    )
+    states = tuple(_refused(stage, message) for stage in stages)
     return _assemble(listing, lock, states, published=published)
 
 
@@ -138,21 +131,10 @@ def _walk(
 ) -> StageState:
     on_event(EngineStageChecking(listing, stage.name))
     applied = lock.parse_applied_for(stage.name, stage.applied_model)
-    desired = stage.desired(ctx, listing, applied)
-
-    if isinstance(desired, Blocked):
-        state = StageState(
-            stage=stage,
-            desired=desired,
-            applied=applied,
-            live=None,
-            stage_plan=StagePlan.block(
-                stage.name,
-                desired.message,
-                group=stage.group,
-                chosen_at_apply=stage.chosen_at_apply,
-            ),
-        )
+    try:
+        desired = stage.desired(ctx, listing, applied)
+    except StageBlockedError as refusal:
+        state = _refused(stage, str(refusal), applied)
         on_event(EngineStagePlanned(listing, state.stage_plan))
         return state
 

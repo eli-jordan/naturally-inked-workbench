@@ -16,11 +16,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from etsy_listings.core.clients.printify import (
-    HttpPrintifyClient,
-    PrintifyApiError,
-    PrintifyAuthError,
-)
+from etsy_listings.core.clients.printify import PrintifyApiError, PrintifyAuthError, PrintifyClient
 from etsy_listings.core.clients.retry import RetryPolicy
 
 from tests.support.http import Recorder, always, transport
@@ -48,8 +44,8 @@ ERROR_PAYLOAD = {
 sentence naming the field, and is the only part worth showing a user."""
 
 
-def _client(handler, token: str = "test-token") -> HttpPrintifyClient:
-    return HttpPrintifyClient(transport(handler, token=token))
+def _client(handler, token: str = "test-token") -> PrintifyClient:
+    return PrintifyClient(transport(handler, token=token))
 
 
 def test_shops_carries_the_bearer_token_and_hits_the_documented_path() -> None:
@@ -126,9 +122,7 @@ def test_the_token_is_resolved_lazily() -> None:
         calls.append("resolved")
         return "late-token"
 
-    client = HttpPrintifyClient(
-        transport(always(httpx.Response(200, json=SHOPS_PAYLOAD)), token=token)
-    )
+    client = PrintifyClient(transport(always(httpx.Response(200, json=SHOPS_PAYLOAD)), token=token))
     assert calls == []
 
     client.shops()
@@ -181,8 +175,8 @@ def test_an_empty_error_body_still_names_the_status() -> None:
 # still sees a real decoded error when the retries run out.
 
 
-def _retrying_client(handler, policy: RetryPolicy) -> HttpPrintifyClient:
-    return HttpPrintifyClient(transport(handler, policy=policy))
+def _retrying_client(handler, policy: RetryPolicy) -> PrintifyClient:
+    return PrintifyClient(transport(handler, policy=policy))
 
 
 INSTANT = RetryPolicy(attempts=3, base_delay=0.0, max_delay=0.0, jitter=0.0)

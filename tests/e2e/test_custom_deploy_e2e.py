@@ -34,15 +34,14 @@ import yaml
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.orders.agent_api import AgentVersion, add_version, photo_crop
-from etsy_listings.core.clients.etsy import HttpEtsyListingClient
+from etsy_listings.core.clients.etsy import EtsyListingClient
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.clients.etsy.transport import Transport as EtsyTransport
 from etsy_listings.core.clients.printify import (
     CatalogClient,
-    HttpCatalogClient,
-    HttpPrintifyClient,
     PrintifyApiError,
+    PrintifyClient,
     ShippingAddress,
     resolve_blueprint,
     resolve_print_provider,
@@ -59,8 +58,8 @@ from etsy_listings.core.clients.printify.models import (
 )
 from etsy_listings.core.clients.printify.orders import (
     STANDARD_SHIPPING,
-    HttpPrintifyOrderClient,
     OrderSpec,
+    PrintifyOrderClient,
 )
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.money import Money
@@ -176,7 +175,7 @@ def _garment(catalog: CatalogClient) -> Garment:
 
 @pytest.fixture(scope="module")
 def garment(printify_token: str) -> Garment:
-    return _garment(HttpCatalogClient(PrintifyTransport(printify_token)))
+    return _garment(CatalogClient(PrintifyTransport(printify_token)))
 
 
 # --------------------------------------------------------------- the reference
@@ -200,7 +199,7 @@ def _printify_products(api: httpx.Client, shop_id: int) -> Iterator[dict[str, An
 
 
 def _reference_id(
-    api: httpx.Client, shop_id: int, garment: Garment, etsy: HttpEtsyListingClient
+    api: httpx.Client, shop_id: int, garment: Garment, etsy: EtsyListingClient
 ) -> int:
     """The newest active listing a Printify product of the same blueprint and provider made:
     the app's normal deploy path. Reads only."""
@@ -236,7 +235,7 @@ def reference(
     printify_api: httpx.Client,
     credentials_workspace: Workspace,
     garment: Garment,
-    etsy_client: HttpEtsyListingClient,
+    etsy_client: EtsyListingClient,
     etsy_transport: EtsyTransport,
 ) -> Reference:
     printify_shop = credentials_workspace.defaults.printify.require_shop_id()
@@ -305,8 +304,8 @@ class Leftovers:
     printify_shop: int
     etsy_shop: int
     printify_api: httpx.Client
-    printify: HttpPrintifyClient
-    etsy: HttpEtsyListingClient
+    printify: PrintifyClient
+    etsy: EtsyListingClient
     etsy_transport: EtsyTransport
     profiles_before: set[int]
     orders: list[str] = field(default_factory=list)
@@ -441,8 +440,8 @@ def sweep_test_orders(api: httpx.Client, shop_id: int) -> list[str]:
 def leftovers(
     workspace: Workspace,
     printify_api: httpx.Client,
-    printify_client: HttpPrintifyClient,
-    etsy_client: HttpEtsyListingClient,
+    printify_client: PrintifyClient,
+    etsy_client: EtsyListingClient,
     etsy_transport: EtsyTransport,
 ) -> Iterator[Leftovers]:
     printify_shop = workspace.defaults.printify.require_shop_id()
@@ -504,7 +503,7 @@ def workspace(
     return Workspace.discover(root_override=root)
 
 
-class RecordedUploads(HttpPrintifyClient):
+class RecordedUploads(PrintifyClient):
     """The real Printify client, keeping every upload it made."""
 
     def __init__(self, transport: PrintifyTransport) -> None:
@@ -553,7 +552,7 @@ def shops(
     workspace: Workspace,
     tmp_path: Path,
     printify_token: str,
-    etsy_client: HttpEtsyListingClient,
+    etsy_client: EtsyListingClient,
 ) -> Iterator[Shops]:
     upscaler = Upscaler()
     printify = RecordedUploads(PrintifyTransport(printify_token))
@@ -562,11 +561,11 @@ def shops(
         etsy_listing=etsy_client,
         printify=printify,
         printify_orders=orders,
-        catalog=HttpCatalogClient(PrintifyTransport(printify_token)),
+        catalog=CatalogClient(PrintifyTransport(printify_token)),
         cli_host=_agent(workspace, upscaler).host(),
     )
     if _real_order():
-        clients.real_printify_orders = HttpPrintifyOrderClient(PrintifyTransport(printify_token))
+        clients.real_printify_orders = PrintifyOrderClient(PrintifyTransport(printify_token))
     receipt = 9_000_000_000 + random.randrange(10**8)
     app = CustomOrderApp(
         workspace, clients, etsy_client, receipt=receipt, extension_dir=extension_folder(tmp_path)

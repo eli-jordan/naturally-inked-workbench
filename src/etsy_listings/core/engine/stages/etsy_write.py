@@ -19,8 +19,6 @@ class EtsyWriteStage[D, A: BaseModel, L](Stage[D, A, L]):
     """``plan`` writes on the first run, then when ``changes`` finds an edit, then when
     ``drift`` finds Etsy no longer holding what was written."""
 
-    local = False
-    group: str | None = None
     writing: str
     """``plan``'s reason on the first run."""
     changed: str

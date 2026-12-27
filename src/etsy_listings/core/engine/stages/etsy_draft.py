@@ -11,32 +11,30 @@ from typing import Final, override
 
 from pydantic import BaseModel
 
-from etsy_listings.core.clients.etsy.listings import DraftListing, EtsyDeployClient
+from etsy_listings.core.clients.etsy.listings import DraftListing, EtsyListingClient
 from etsy_listings.core.clients.etsy.models import Listing as EtsyListing
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
-from etsy_listings.core.config.listing import Listing
+from etsy_listings.core.config.listing_validation import check_copy_is_concrete
 from etsy_listings.core.engine.change import Drift, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
 from etsy_listings.core.engine.stages.etsy_settings import EtsySettings, WantedSettings
 from etsy_listings.core.engine.stages.etsy_target import (
     ETSY_LISTING_ID_KEY,
-    check_etsy_shop,
     etsy_listing_id,
+    require_etsy_shop,
 )
 from etsy_listings.core.engine.stages.gates import (
-    check_copy_is_concrete,
-    check_garment_profile_chosen,
+    chosen_profile,
     concrete_description,
     custom_garment_shape,
+    refuse,
 )
 from etsy_listings.core.engine.stages.product_document import money
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.garment_shape.cells import listing_cells
-from etsy_listings.core.garment_shape.facts import GarmentShape
-from etsy_listings.core.workspace.workspace import Workspace
 
 NO_SHOP_CONSEQUENCE = "this custom listing will not be created on Etsy"
 
@@ -45,7 +43,7 @@ UNSET_PROCESSING_PROFILE: Final = 0
 the 3 to 7 day one: ``apply`` creates it, and only ``apply`` writes."""
 
 
-class AppliedEtsyDraft(BaseModel, frozen=True, extra="ignore"):
+class AppliedEtsyDraft(BaseModel, extra="ignore", frozen=True):
     listing_id: int
 
 
@@ -58,19 +56,15 @@ class EtsyDraftDesired:
 
 class EtsyDraftStage(Stage[EtsyDraftDesired, AppliedEtsyDraft, EtsyListing]):
     name = "etsy_draft"
-    local = False
-    group: str | None = None
     applied_model = AppliedEtsyDraft
 
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedEtsyDraft | None
-    ) -> EtsyDraftDesired | Blocked:
+    ) -> EtsyDraftDesired:
         if applied is not None:
             return EtsyDraftDesired(draft=None)
-        blocked = check_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
-        if blocked is not None:
-            return blocked
+        require_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
         return _first_draft(ctx, listing)
 
     @override
@@ -123,26 +117,23 @@ class EtsyDraftStage(Stage[EtsyDraftDesired, AppliedEtsyDraft, EtsyListing]):
         )
 
 
-def _first_draft(ctx: RunContext, listing: str) -> EtsyDraftDesired | Blocked:
+def _first_draft(ctx: RunContext, listing: str) -> EtsyDraftDesired:
     workspace = ctx.workspace
     config = workspace.load_listing(listing)
-    copy = _copy(workspace, config)
-    if isinstance(copy, Blocked):
-        return copy
-    description, shape = copy
-    profile = workspace.load_garment_profile(config.garment_profile)
+    profile = chosen_profile(workspace, config)
+    refuse(check_copy_is_concrete(title=config.etsy.title, lead=config.etsy.description.lead))
+    shape = custom_garment_shape(config, profile)
+    description = concrete_description(config.etsy, workspace.compose_description)
     defaults = workspace.defaults.etsy.listing_defaults
     settings = EtsySettings.of(ctx)
     # A draft has no section: `etsy_listing` patches it in once the draft exists.
     wanted = replace(WantedSettings.of(config, profile, defaults), section=None)
     resolved = settings.resolve(wanted, consequence=NO_SHOP_CONSEQUENCE)
-    if isinstance(resolved, Blocked):
-        return resolved
     partner = resolved.production_partner
     readiness = settings.processing_profile(None)
     prices = [cell.price for cell in listing_cells(workspace, ctx.catalog, listing).cells]
     if not prices:
-        return Blocked(f"{NO_SHOP_CONSEQUENCE}: none of its colours and sizes is made.")
+        raise StageBlockedError(f"{NO_SHOP_CONSEQUENCE}: none of its colours and sizes is made.")
     draft = DraftListing(
         title=config.etsy.title,
         description=description,
@@ -161,30 +152,8 @@ def _first_draft(ctx: RunContext, listing: str) -> EtsyDraftDesired | Blocked:
     return EtsyDraftDesired(draft=draft, partner_name=partner_name)
 
 
-def _copy(workspace: Workspace, config: Listing) -> tuple[str, GarmentShape] | Blocked:
-    """The draft's description and its garment's shape, once the listing is one a draft can be
-    made of."""
-    blocked = check_garment_profile_chosen(config.garment_profile) or check_copy_is_concrete(
-        title=config.etsy.title, lead=config.etsy.description.lead
-    )
-    if blocked is not None:
-        return blocked
-    profile = workspace.load_garment_profile(config.garment_profile)
-    shape = custom_garment_shape(config, profile)
-    if isinstance(shape, Blocked):
-        return shape
-    description = concrete_description(config.etsy, workspace.compose_description)
-    if isinstance(description, Blocked):
-        return description
-    return description, shape
-
-
-class ProductionPartnerDroppedError(UserFacingError):
-    pass
-
-
 def _check_partner(
-    client: EtsyDeployClient, created: EtsyListing, draft: DraftListing, name: str | None
+    client: EtsyListingClient, created: EtsyListing, draft: DraftListing, name: str | None
 ) -> None:
     """Etsy accepts an unknown partner id and leaves the listing with none
     (spike 8), so the answer is read. A draft without its partner is deleted
@@ -198,7 +167,7 @@ def _check_partner(
         client.delete_listing(created.listing_id)
         removed = True
     left = "It was deleted again." if removed else f"Delete draft {created.listing_id} on Etsy."
-    raise ProductionPartnerDroppedError(
+    raise UserFacingError(
         f"Etsy created the custom listing's draft without its production partner "
         f"{name} ({wanted}). {left}\n"
         f"Check {name} is a production partner in Shop Manager, then deploy again."

@@ -8,11 +8,8 @@ from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import Blocked
-from etsy_listings.core.engine.stages.gates import (
-    check_garment_profile_chosen,
-    custom_garment_shape,
-)
+from etsy_listings.core.engine.stage import StageBlockedError
+from etsy_listings.core.engine.stages.gates import chosen_profile, custom_garment_shape
 from etsy_listings.core.garment_shape.facts import GarmentShape
 
 ETSY_LISTING_ID_KEY = "etsy_listing_id"
@@ -41,13 +38,12 @@ class EtsyListingNotMintedError(RuntimeError):
         )
 
 
-def check_etsy_shop(ctx: RunContext, *, consequence: str) -> Blocked | None:
-    """``consequence`` is what will not happen to this listing, from the
-    user's side. Returns rather than raises: a raise would unwind the stage
-    walk and take the other stages' plans with it."""
-    if ctx.workspace.defaults.etsy.shop_id is not None:
-        return None
-    return Blocked(f"{consequence}: no Etsy shop is configured for this workspace.\n{SHOP_REMEDY}")
+def require_etsy_shop(ctx: RunContext, *, consequence: str) -> None:
+    """``consequence`` is what will not happen to this listing, from the user's side."""
+    if ctx.workspace.defaults.etsy.shop_id is None:
+        raise StageBlockedError(
+            f"{consequence}: no Etsy shop is configured for this workspace.\n{SHOP_REMEDY}"
+        )
 
 
 def etsy_listing_id(lock: Lockfile) -> int | None:
@@ -70,18 +66,10 @@ class CustomGarment:
     shape: GarmentShape
 
 
-def custom_garment(ctx: RunContext, listing: str, *, consequence: str) -> CustomGarment | Blocked:
+def custom_garment(ctx: RunContext, listing: str, *, consequence: str) -> CustomGarment:
     """A custom listing's garment profile and its shape, once the shop is connected and the
     garment is one custom listings support."""
-    blocked = check_etsy_shop(ctx, consequence=consequence)
-    if blocked is not None:
-        return blocked
+    require_etsy_shop(ctx, consequence=consequence)
     config = ctx.workspace.load_listing(listing)
-    blocked = check_garment_profile_chosen(config.garment_profile)
-    if blocked is not None:
-        return blocked
-    profile = ctx.workspace.load_garment_profile(config.garment_profile)
-    shape = custom_garment_shape(config, profile)
-    if isinstance(shape, Blocked):
-        return shape
-    return CustomGarment(profile=profile, shape=shape)
+    profile = chosen_profile(ctx.workspace, config)
+    return CustomGarment(profile=profile, shape=custom_garment_shape(config, profile))

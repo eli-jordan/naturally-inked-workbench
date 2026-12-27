@@ -23,8 +23,7 @@ from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.listings import (
     AttributeWrite,
     DraftListing,
-    EtsyCustomListingClient,
-    HttpEtsyListingClient,
+    EtsyListingClient,
     InventoryNotReadBackError,
     InventoryWrite,
     ProductWrite,
@@ -91,8 +90,8 @@ def _inventory(prices: dict[str, str] = PRICES, **on_property: tuple[int, ...]) 
 # ---------------------------------------------------------------- HTTP only
 
 
-def _client(handler) -> HttpEtsyListingClient:
-    return HttpEtsyListingClient(etsy_transport(handler))
+def _client(handler) -> EtsyListingClient:
+    return EtsyListingClient(etsy_transport(handler))
 
 
 def test_a_draft_is_created_with_spike_8s_form_body() -> None:
@@ -260,11 +259,11 @@ ON_PROPERTY_REFUSAL = (
 )
 
 
-def _http() -> EtsyCustomListingClient:
+def _http() -> EtsyListingClient:
     return _client(_replaying_etsy)
 
 
-def _fake() -> EtsyCustomListingClient:
+def _fake() -> EtsyListingClient:
     fake = FakeEtsyListingClient(
         production_partners=[ProductionPartner(production_partner_id=PARTNER)]
     )
@@ -274,12 +273,12 @@ def _fake() -> EtsyCustomListingClient:
 
 
 @pytest.fixture(params=[_http, _fake], ids=["http", "fake"])
-def client(request: pytest.FixtureRequest) -> EtsyCustomListingClient:
-    factory: Callable[[], EtsyCustomListingClient] = request.param
+def client(request: pytest.FixtureRequest) -> EtsyListingClient:
+    factory: Callable[[], EtsyListingClient] = request.param
     return factory()
 
 
-def test_a_created_draft_names_its_production_partner(client: EtsyCustomListingClient) -> None:
+def test_a_created_draft_names_its_production_partner(client: EtsyListingClient) -> None:
     listing = client.create_draft_listing(SHOP_ID, DRAFT)
 
     assert listing.state == "draft"
@@ -288,7 +287,7 @@ def test_a_created_draft_names_its_production_partner(client: EtsyCustomListingC
 
 
 def test_the_3_to_7_day_profile_is_created_when_the_shop_lacks_it(
-    client: EtsyCustomListingClient,
+    client: EtsyListingClient,
 ) -> None:
     """The shop had only its 2 to 5 day profile (spike 8)."""
     profile = ensure_processing_profile(client, SHOP_ID)
@@ -298,14 +297,14 @@ def test_the_3_to_7_day_profile_is_created_when_the_shop_lacks_it(
     assert profile.readiness_state_id != READINESS
 
 
-def test_an_existing_profile_is_found_rather_than_created(client: EtsyCustomListingClient) -> None:
+def test_an_existing_profile_is_found_rather_than_created(client: EtsyListingClient) -> None:
     profile = ensure_processing_profile(client, SHOP_ID, min_days=2, max_days=5)
 
     assert profile.readiness_state_id == READINESS
 
 
 def test_written_inventory_reads_back_with_etsys_own_value_ids(
-    client: EtsyCustomListingClient,
+    client: EtsyListingClient,
 ) -> None:
     """Etsy gives each size a listing-level value id, not the taxonomy's, so
     the read-back compares values rather than ids."""
@@ -326,7 +325,7 @@ def test_written_inventory_reads_back_with_etsys_own_value_ids(
 
 
 def test_a_price_on_one_of_two_linked_properties_is_refused(
-    client: EtsyCustomListingClient,
+    client: EtsyListingClient,
 ) -> None:
     listing = client.create_draft_listing(SHOP_ID, DRAFT)
 
@@ -347,7 +346,7 @@ def test_a_deleted_draft_is_gone() -> None:
     assert fake.get_listing(listing.listing_id) is None
 
 
-def test_a_written_attribute_reads_back_with_its_values(client: EtsyCustomListingClient) -> None:
+def test_a_written_attribute_reads_back_with_its_values(client: EtsyListingClient) -> None:
     listing = client.create_draft_listing(SHOP_ID, DRAFT)
 
     written = client.update_listing_property(SHOP_ID, listing.listing_id, MATERIAL)

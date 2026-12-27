@@ -76,9 +76,7 @@ class Controls:
         return shop_id
 
     def receipt(self, receipt: int) -> Receipt:
-        found = next(
-            (r for r in self.state.read().receipts if r.get("receipt_id") == receipt), None
-        )
+        found = self.state.read().receipt(receipt)
         if found is None:
             raise no_receipt(receipt)
         return Receipt.model_validate(found)
@@ -234,7 +232,7 @@ def cancel(c: Controls, receipt: int, *, now: datetime) -> str:
     stamp = int(now.timestamp())
 
     def change(records: SimRecords) -> None:
-        found = next((r for r in records.receipts if r.get("receipt_id") == receipt), None)
+        found = records.receipt(receipt)
         if found is None:
             raise no_receipt(receipt)
         if Receipt.model_validate(found).is_shipped:

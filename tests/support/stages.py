@@ -33,7 +33,6 @@ class ScriptedStage(Stage[Any, ScriptedApplied, Any]):
 
     name: str
     local: bool = True
-    group: str | None = None
     applied_model: type[ScriptedApplied] = ScriptedApplied
     remote: dict[str, Any] = field(default_factory=dict)
     verdict: Literal["work", "refused", "idle"] = "work"

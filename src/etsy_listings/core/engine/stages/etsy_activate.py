@@ -7,11 +7,11 @@ from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy import models as etsy_models
 from etsy_listings.core.engine.change import Verdict
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
+from etsy_listings.core.engine.stage import Stage, StageApplyResult
 from etsy_listings.core.engine.stages.etsy_target import (
-    check_etsy_shop,
     etsy_listing_id,
     require_etsy_listing_id,
+    require_etsy_shop,
 )
 
 if TYPE_CHECKING:
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 STAGE_NAME = "etsy_activate"
 
 
-class EtsyActivateApplied(BaseModel, frozen=True, extra="ignore"):
+class EtsyActivateApplied(BaseModel, extra="ignore", frozen=True):
     state: str = "active"
 
 
@@ -33,8 +33,6 @@ class EtsyActivateDesired:
 
 class EtsyActivateStage(Stage[EtsyActivateDesired, EtsyActivateApplied, etsy_models.Listing]):
     name = STAGE_NAME
-    local = False
-    group: str | None = None
     applied_model = EtsyActivateApplied
     needs_every_earlier_stage = True
     chosen_at_apply = True
@@ -42,11 +40,9 @@ class EtsyActivateStage(Stage[EtsyActivateDesired, EtsyActivateApplied, etsy_mod
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: EtsyActivateApplied | None
-    ) -> EtsyActivateDesired | Blocked:
+    ) -> EtsyActivateDesired:
         del applied
-        blocked = check_etsy_shop(ctx, consequence="this listing will not be published on Etsy")
-        if blocked is not None:
-            return blocked
+        require_etsy_shop(ctx, consequence="this listing will not be published on Etsy")
         return EtsyActivateDesired(lifecycle=ctx.workspace.load_listing(listing).lifecycle)
 
     @override

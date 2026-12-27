@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any, Protocol
+from typing import Any
 
 from etsy_listings.core.clients.etsy.models import (
     Inventory,
@@ -17,23 +17,13 @@ from etsy_listings.core.clients.etsy.models import (
     ListingVideo,
     ProcessingProfile,
     ProductionPartner,
-    ReturnPolicy,
     ShippingProfile,
     ShopSection,
     VariationImageLink,
 )
-from etsy_listings.core.clients.etsy.personalization import (
-    EtsyPersonalizationClient,
-    HttpEtsyPersonalizationClient,
-    PersonalizationQuestion,
-)
-from etsy_listings.core.clients.etsy.shops import ShopMetadataReads
-from etsy_listings.core.clients.etsy.transport import (
-    HTTP_NOT_FOUND,
-    EtsyApiError,
-    Transport,
-    results_of,
-)
+from etsy_listings.core.clients.etsy.personalization import EtsyPersonalizationClient
+from etsy_listings.core.clients.etsy.shops import ShopMetadata
+from etsy_listings.core.clients.etsy.transport import HTTP_NOT_FOUND, EtsyApiError, results_of
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.errors import UserFacingError
 
@@ -107,50 +97,6 @@ class ImageUpload:
     alt_text: str = ""
     overwrite: bool = False
     listing_image_id: int | None = None
-
-
-class EtsyListingClient(Protocol):
-    def get_listing(
-        self, listing_id: int, *, include_images: bool = False, include_videos: bool = False
-    ) -> Listing | None: ...
-
-    def listing_states(self, listing_ids: Sequence[int]) -> dict[int, str]: ...
-
-    def update_listing(self, shop_id: int, listing_id: int, patch: dict[str, Any]) -> Listing: ...
-
-    def upload_listing_image(
-        self, shop_id: int, listing_id: int, upload: ImageUpload
-    ) -> ListingImage: ...
-
-    def upload_listing_video(
-        self, shop_id: int, listing_id: int, *, file_name: str, contents: bytes
-    ) -> ListingVideo: ...
-
-    def attach_listing_video(
-        self, shop_id: int, listing_id: int, video_id: int
-    ) -> ListingVideo: ...
-
-    def delete_listing_video(self, shop_id: int, listing_id: int, video_id: int) -> None: ...
-
-    def get_listing_inventory(self, listing_id: int) -> Inventory: ...
-
-    def update_variation_images(
-        self, shop_id: int, listing_id: int, links: list[VariationImageLink]
-    ) -> None: ...
-
-    def get_listing_variation_images(
-        self, shop_id: int, listing_id: int
-    ) -> list[VariationImageLink]: ...
-
-    def shipping_profiles(self, shop_id: int) -> list[ShippingProfile]: ...
-
-    def production_partners(self, shop_id: int) -> list[ProductionPartner]: ...
-
-    def shop_sections(self, shop_id: int) -> list[ShopSection]: ...
-
-    def return_policies(self, shop_id: int) -> list[ReturnPolicy]: ...
-
-    def create_shop_section(self, shop_id: int, title: str) -> ShopSection: ...
 
 
 CUSTOM_PROCESSING_DAYS = (3, 7)
@@ -311,40 +257,6 @@ class AttributeWrite:
     values: tuple[str, ...]
 
 
-class EtsyCustomListingClient(Protocol):
-    """The writes that build a custom listing, which no Printify product
-    creates (ADR-0064)."""
-
-    def create_draft_listing(self, shop_id: int, draft: DraftListing) -> Listing: ...
-
-    def write_inventory(self, listing_id: int, inventory: InventoryWrite) -> Inventory: ...
-
-    def get_listing_properties(
-        self, shop_id: int, listing_id: int
-    ) -> tuple[ListingProperty, ...]: ...
-
-    def update_listing_property(
-        self, shop_id: int, listing_id: int, attribute: AttributeWrite
-    ) -> ListingProperty: ...
-
-    def processing_profiles(self, shop_id: int) -> list[ProcessingProfile]: ...
-
-    def create_processing_profile(
-        self, shop_id: int, *, min_days: int, max_days: int
-    ) -> ProcessingProfile: ...
-
-    def delete_listing(self, listing_id: int) -> None:
-        """Retire and delete call Etsy directly for a custom listing: there is
-        no Printify product whose deletion cascades (ADR-0064)."""
-        ...
-
-
-class EtsyDeployClient(
-    EtsyListingClient, EtsyCustomListingClient, EtsyPersonalizationClient, Protocol
-):
-    """Everything the deploy engine writes to Etsy, for both listing kinds."""
-
-
 def find_processing_profile(
     profiles: Sequence[ProcessingProfile],
     min_days: int = CUSTOM_PROCESSING_DAYS[0],
@@ -361,7 +273,7 @@ def find_processing_profile(
 
 
 def ensure_processing_profile(
-    client: EtsyCustomListingClient,
+    client: EtsyListingClient,
     shop_id: int,
     *,
     min_days: int = CUSTOM_PROCESSING_DAYS[0],
@@ -384,21 +296,13 @@ def ensure_processing_profile(
         return found
 
 
-class HttpEtsyListingClient(ShopMetadataReads):
-    def __init__(self, transport: Transport) -> None:
-        self._transport = transport
-        self._personalization = HttpEtsyPersonalizationClient(transport)
-
-    def get_personalization(self, listing_id: int) -> tuple[PersonalizationQuestion, ...]:
-        return self._personalization.get_personalization(listing_id)
-
-    def update_personalization(
-        self, shop_id: int, listing_id: int, questions: Sequence[PersonalizationQuestion]
-    ) -> tuple[PersonalizationQuestion, ...]:
-        return self._personalization.update_personalization(shop_id, listing_id, questions)
+class EtsyListingClient(ShopMetadata, EtsyPersonalizationClient):
+    """Everything the deploy engine writes to Etsy, for both listing kinds."""
 
     def delete_listing(self, listing_id: int) -> None:
-        """Needs ``listings_d``. A listing already gone is not an error."""
+        """Retire and delete call this for a custom listing: there is no Printify
+        product whose deletion cascades (ADR-0064). Needs ``listings_d``. A listing
+        already gone is not an error."""
         try:
             self._transport.delete(f"/v3/application/listings/{listing_id}")
         except EtsyApiError as exc:
@@ -536,18 +440,15 @@ class HttpEtsyListingClient(ShopMetadataReads):
     ) -> ListingImage:
         """Upload at ``upload.rank`` with its alt text; Etsy has no
         image-update endpoint, so alt text is only set here."""
-        file_name, contents, rank = upload.file_name, upload.contents, upload.rank
-        alt_text, overwrite = upload.alt_text, upload.overwrite
-        listing_image_id = upload.listing_image_id
-        data: dict[str, str] = {"rank": str(rank), "alt_text": alt_text}
-        if overwrite:
+        data = {"rank": str(upload.rank), "alt_text": upload.alt_text}
+        if upload.overwrite:
             data["overwrite"] = "true"
-        if listing_image_id is not None:
-            data["listing_image_id"] = str(listing_image_id)
+        if upload.listing_image_id is not None:
+            data["listing_image_id"] = str(upload.listing_image_id)
         response = self._transport.post(
             f"/v3/application/shops/{shop_id}/listings/{listing_id}/images",
             data=data,
-            files={"image": (file_name, contents)},
+            files={"image": (upload.file_name, upload.contents)},
         )
         return ListingImage.model_validate(response.json())
 
@@ -587,16 +488,7 @@ class HttpEtsyListingClient(ShopMetadataReads):
     def update_variation_images(
         self, shop_id: int, listing_id: int, links: list[VariationImageLink]
     ) -> None:
-        body = {
-            "variation_images": [
-                {
-                    "property_id": link.property_id,
-                    "value_id": link.value_id,
-                    "image_id": link.image_id,
-                }
-                for link in links
-            ]
-        }
+        body = {"variation_images": [link.model_dump(exclude={"value"}) for link in links]}
         self._transport.post(
             f"/v3/application/shops/{shop_id}/listings/{listing_id}/variation-images", json=body
         )

@@ -15,7 +15,7 @@ import base64
 import httpx
 import pytest
 
-from etsy_listings.core.clients.printify import HttpPrintifyClient
+from etsy_listings.core.clients.printify import PrintifyClient
 from etsy_listings.core.clients.printify.models import (
     PlacedImage,
     Placeholder,
@@ -48,8 +48,8 @@ WRONG_SHOP = _validation_failed(
 OTHER_VALIDATION = _validation_failed(8251, "something else entirely")
 
 
-def _client(handler) -> HttpPrintifyClient:
-    return HttpPrintifyClient(transport(handler, policy=INSTANT))
+def _client(handler) -> PrintifyClient:
+    return PrintifyClient(transport(handler, policy=INSTANT))
 
 
 SPEC = ProductSpec(

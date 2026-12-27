@@ -13,12 +13,12 @@ from etsy_listings.core.config.media import MAX_IMAGES, MediaEntry, media_kind
 from etsy_listings.core.engine.change import Action, Drift, MediaChange, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile, hash_file, to_workspace_relative_posix
-from etsy_listings.core.engine.stage import Blocked, Stage, StageApplyResult
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
 from etsy_listings.core.engine.stages.etsy_target import (
     EtsyListingTarget,
-    check_etsy_shop,
     etsy_listing_id,
     require_etsy_listing_id,
+    require_etsy_shop,
 )
 from etsy_listings.core.engine.stages.render import entry_image
 from etsy_listings.core.engine.stages.variation_links import (
@@ -67,13 +67,13 @@ class EtsyMediaSnapshot(BaseModel, frozen=True):
     live: tuple[LiveImageSnapshot, ...]
 
 
-class AppliedMediaEntry(BaseModel, frozen=True, extra="ignore"):
+class AppliedMediaEntry(BaseModel, extra="ignore", frozen=True):
     ref: str
     hash: str
     alt_text: str = ""
 
 
-class AppliedEtsyMedia(BaseModel, frozen=True, extra="ignore"):
+class AppliedEtsyMedia(BaseModel, extra="ignore", frozen=True):
     manifest: tuple[AppliedMediaEntry, ...]
     variation_images: dict[str, str] = {}
     """colour slug -> manifest ref, only when `variation_images:` names a
@@ -126,7 +126,6 @@ class LiveImage:
 
 @dataclass(frozen=True)
 class EtsyMediaLive:
-    live_image_ids: frozenset[int]
     dangling_refs: tuple[str, ...]
     """Refs `lock.remote` says were uploaded, whose id is no longer among the
     listing's images: a replacement or an outside deletion shows no other
@@ -161,18 +160,14 @@ def _manifest_entry(
 
 class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
     name = "etsy_media"
-    local = False
-    group: str | None = None
     applied_model = AppliedEtsyMedia
 
     @override
     def desired(
         self, ctx: RunContext, listing: str, applied: AppliedEtsyMedia | None
-    ) -> EtsyMediaDesired | Blocked:
+    ) -> EtsyMediaDesired:
         del applied
-        blocked = check_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
-        if blocked is not None:
-            return blocked
+        require_etsy_shop(ctx, consequence=NO_SHOP_CONSEQUENCE)
 
         config = ctx.workspace.load_listing(listing)
 
@@ -181,7 +176,7 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
             isinstance(entry, TemplateMediaEntry) and entry.template == variation_template
             for entry in config.media
         ):
-            return Blocked(
+            raise StageBlockedError(
                 f"etsy.variation_images names {variation_template!r}, which is not "
                 f"referenced anywhere in media:."
             )
@@ -225,7 +220,7 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
             )
             for image in live.images
         )
-        return EtsyMediaLive(live_image_ids=live_ids, dangling_refs=dangling, images=images)
+        return EtsyMediaLive(dangling_refs=dangling, images=images)
 
     @override
     def plan(
@@ -234,39 +229,19 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
         applied: AppliedEtsyMedia | None,
         live: EtsyMediaLive | None,
     ) -> Verdict:
-        drift_found = _drift(applied, live)
-
+        changes = _media_changes(desired, applied)
         if applied is None:
             return Verdict.work(
-                _first_run_reason(desired),
-                actions=_actions(desired),
-                changes=_media_changes(desired, None),
-                drift=drift_found,
+                _first_run_reason(desired), actions=_actions(desired), changes=changes
             )
-
-        wanted = desired.applied()
-        order_changed = tuple(e.ref for e in wanted.manifest) != tuple(
-            e.ref for e in applied.manifest
+        edited = changes or desired.applied().variation_images != applied.variation_images
+        return Verdict.reconcile(
+            edited="the media manifest changed" if edited else None,
+            drifted="Etsy's images disagree with what was last applied -- re-asserting",
+            changes=changes,
+            drift=_drift(applied, live),
+            actions=_actions(desired),
         )
-        hash_changed = {e.ref: e.hash for e in wanted.manifest} != {
-            e.ref: e.hash for e in applied.manifest
-        }
-        variation_changed = wanted.variation_images != applied.variation_images
-
-        if order_changed or hash_changed or variation_changed:
-            return Verdict.work(
-                "the media manifest changed",
-                actions=_actions(desired),
-                changes=_media_changes(desired, applied),
-                drift=drift_found,
-            )
-        if drift_found:
-            return Verdict.work(
-                "Etsy's images disagree with what was last applied -- re-asserting",
-                actions=_actions(desired),
-                drift=drift_found,
-            )
-        return Verdict.no_work(drift=drift_found)
 
     @override
     def snapshot(self, desired: EtsyMediaDesired, live: EtsyMediaLive | None) -> EtsyMediaSnapshot:

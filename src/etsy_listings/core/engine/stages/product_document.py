@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.config.printify_placement import CENTRED, PrintifyPlacement
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.garment_shape.cells import ListingCell
 
 __all__ = [
@@ -25,7 +25,7 @@ __all__ = [
 ]
 
 
-class AppliedVariant(BaseModel, frozen=True, extra="ignore"):
+class AppliedVariant(BaseModel, extra="ignore", frozen=True):
     id: int
     price: int
     colour_slug: str
@@ -44,7 +44,7 @@ class ArtworkGroup:
     """The ``printify_placement`` keys that pin it."""
 
 
-class AppliedPrintArea(BaseModel, frozen=True, extra="ignore"):
+class AppliedPrintArea(BaseModel, extra="ignore", frozen=True):
     """ADR-0053."""
 
     design_hash: str
@@ -53,7 +53,7 @@ class AppliedPrintArea(BaseModel, frozen=True, extra="ignore"):
     """What was sent; a lockfile from before placements were recorded sent ``CENTRED``."""
 
 
-class AppliedProduct(BaseModel, frozen=True, extra="ignore"):
+class AppliedProduct(BaseModel, extra="ignore", frozen=True):
     title: str
     description: str
     blueprint_id: int
@@ -136,9 +136,9 @@ class PrintifyProductDesired:
 
 def check_garment_unchanged(
     was: AppliedProduct | None, *, blueprint_id: int, print_provider_id: int
-) -> Blocked | None:
+) -> None:
     if was is None:
-        return None
+        return
 
     changes: list[str] = []
     if was.blueprint_id != blueprint_id:
@@ -146,9 +146,9 @@ def check_garment_unchanged(
     if was.print_provider_id != print_provider_id:
         changes.append(f"print provider {was.print_provider_id} -> {print_provider_id}")
     if not changes:
-        return None
+        return
 
-    return Blocked(
+    raise StageBlockedError(
         f"this listing's Printify product was created with a different garment: "
         f"{', '.join(changes)}.\n"
         f"Printify cannot change either on an existing product -- it accepts the "

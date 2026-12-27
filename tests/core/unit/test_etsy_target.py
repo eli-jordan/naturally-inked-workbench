@@ -13,13 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.engine.stages.etsy_target import (
     ETSY_LISTING_ID_KEY,
     EtsyListingNotMintedError,
-    check_etsy_shop,
     etsy_listing_id,
     require_etsy_listing_id,
+    require_etsy_shop,
 )
 
 from tests.support.builders import a_context, a_lock, set_etsy_shop_id
@@ -33,20 +33,19 @@ LISTING_ID = 4572550919
 def test_a_configured_shop_is_not_a_refusal(workspace_root: Path) -> None:
     set_etsy_shop_id(workspace_root, 12345678)
 
-    assert check_etsy_shop(a_context(workspace_root), consequence="nothing happens") is None
+    require_etsy_shop(a_context(workspace_root), consequence="nothing happens")
 
 
 def test_an_unconfigured_shop_refuses_in_the_callers_terms(workspace_root: Path) -> None:
-    """``Blocked``'s contract, and the reason this function takes a phrase
+    """``StageBlockedError``'s contract, and the reason this function takes a phrase
     rather than a whole message: the first line is the *consequence* to this
     listing, which only the calling stage knows. Writing it per stage is what
     let one of the two copies open with the cause instead."""
-    blocked = check_etsy_shop(
-        a_context(workspace_root), consequence="this listing's images will not be uploaded to Etsy"
-    )
+    consequence = "this listing's images will not be uploaded to Etsy"
+    with pytest.raises(StageBlockedError) as refused:
+        require_etsy_shop(a_context(workspace_root), consequence=consequence)
 
-    assert isinstance(blocked, Blocked)
-    head, *remedy = blocked.message.splitlines()
+    head, *remedy = str(refused.value).splitlines()
     assert head.startswith("this listing's images will not be uploaded to Etsy")
     assert "no Etsy shop is configured" in head
     assert remedy == ["Run `etsy-listings setup`, then `etsy-listings auth`, to connect one."]

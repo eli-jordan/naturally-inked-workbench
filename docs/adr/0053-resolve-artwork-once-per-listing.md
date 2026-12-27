@@ -8,8 +8,8 @@ file overrides the base. Which colour is light or dark stays a garment-profile
 fact. One pure function, `core/config/artwork.py`, turns the map, a depicted
 colour and the profile's tones into either a file or the reason there is none.
 Listing validation, the render and Printify stages, the editor's previews and
-the AI workflow all ask it, and a failed resolution reaches a stage as
-`Blocked`, never as an exception. An artwork group, whether a render layer's
+the AI workflow all ask it, and a failed resolution blocks the stage
+that asked while the run's other stages still plan. An artwork group, whether a render layer's
 design identity or a Printify print area, is keyed by the resolved file's
 content hash.
 

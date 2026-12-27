@@ -17,7 +17,6 @@ import pytest
 
 from etsy_listings.core.clients.printify.fakes import FakePrintifyOrderClient
 from etsy_listings.core.clients.printify.orders import (
-    HttpPrintifyOrderClient,
     Order,
     OrderCreateUncertainError,
     OrderLineItemSpec,
@@ -62,8 +61,8 @@ SPEC = OrderSpec(
 """Spike 3's order, with spike 1's receipt as its external id."""
 
 
-def _client(handler) -> HttpPrintifyOrderClient:
-    return HttpPrintifyOrderClient(transport(handler, policy=INSTANT))
+def _client(handler) -> PrintifyOrderClient:
+    return PrintifyOrderClient(transport(handler, policy=INSTANT))
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in CASSETTES.glob("*.json")))

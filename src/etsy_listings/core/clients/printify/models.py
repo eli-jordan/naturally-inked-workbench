@@ -95,7 +95,7 @@ class ShippingProfile(BaseModel, frozen=True):
 
 
 class ShippingRates(BaseModel, frozen=True):
-    profiles: tuple[ShippingProfile, ...]
+    profiles: tuple[ShippingProfile, ...] = ()
 
     def first_item_cost_cents(self, variant_id: int) -> UsdCents | None:
         for profile in self.profiles:
@@ -117,7 +117,7 @@ class Shop(BaseModel, frozen=True):
         return self.sales_channel not in (None, "", "disconnected")
 
 
-class Upload(BaseModel, frozen=True, extra="ignore"):
+class Upload(BaseModel, extra="ignore", frozen=True):
     id: str
     file_name: str = ""
     width: int = 0
@@ -127,7 +127,7 @@ class Upload(BaseModel, frozen=True, extra="ignore"):
     the print file from its own storage during the create call (spike 3)."""
 
 
-class PlacedImage(BaseModel, frozen=True, extra="ignore"):
+class PlacedImage(BaseModel, extra="ignore", frozen=True):
     id: str
     x: float = 0.5
     y: float = 0.5
@@ -136,17 +136,17 @@ class PlacedImage(BaseModel, frozen=True, extra="ignore"):
     """Printify refuses a non-integer angle (400, code 8150), even ``0.0``."""
 
 
-class Placeholder(BaseModel, frozen=True, extra="ignore"):
+class Placeholder(BaseModel, extra="ignore", frozen=True):
     position: str
     images: tuple[PlacedImage, ...] = ()
 
 
-class PrintAreaSpec(BaseModel, frozen=True, extra="ignore"):
+class PrintAreaSpec(BaseModel, extra="ignore", frozen=True):
     variant_ids: tuple[int, ...]
     placeholders: tuple[Placeholder, ...]
 
 
-class ProductVariant(BaseModel, frozen=True, extra="ignore"):
+class ProductVariant(BaseModel, extra="ignore", frozen=True):
     id: int
     price: int
     is_enabled: bool = False
@@ -156,13 +156,13 @@ class ProductVariant(BaseModel, frozen=True, extra="ignore"):
     is_available: bool = True
 
 
-class ProductExternal(BaseModel, frozen=True, extra="ignore"):
+class ProductExternal(BaseModel, extra="ignore", frozen=True):
     id: str
     handle: str | None = None
     shipping_template_id: str | None = None
 
 
-class Product(BaseModel, frozen=True, extra="ignore"):
+class Product(BaseModel, extra="ignore", frozen=True):
     id: str
     title: str = ""
     description: str = ""

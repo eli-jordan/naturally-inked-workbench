@@ -28,7 +28,7 @@ from etsy_listings.core.clients.etsy.tokens import EtsyAuthError, EtsyRefreshBus
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.clients.printify import PrintifyAuthError
 from etsy_listings.core.clients.printify.models import Shop
-from etsy_listings.core.clients.printify.protocol import PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.config.secrets import PRINTIFY_TOKEN_VAR
 from etsy_listings.core.layers.runtime import NODE_VERSION, LayerRuntime, LayerRuntimeError
 from etsy_listings.core.workspace import layout

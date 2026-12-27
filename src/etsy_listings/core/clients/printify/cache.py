@@ -12,13 +12,13 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
+from etsy_listings.core.clients.printify.catalog import CatalogClient
 from etsy_listings.core.clients.printify.models import (
     Blueprint,
     PrintProvider,
     ShippingRates,
     VariantSet,
 )
-from etsy_listings.core.clients.printify.protocol import CatalogClient
 from etsy_listings.core.workspace.sqlite import JsonTtlCache, WorkspaceDb
 
 DEFAULT_TTL = timedelta(days=1)

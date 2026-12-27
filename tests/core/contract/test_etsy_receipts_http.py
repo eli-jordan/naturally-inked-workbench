@@ -20,7 +20,6 @@ from etsy_listings.core.clients.etsy.fakes import FakeEtsyReceiptClient
 from etsy_listings.core.clients.etsy.receipts import (
     AccountName,
     EtsyReceiptClient,
-    HttpEtsyReceiptClient,
     Receipt,
     ShipmentRequest,
 )
@@ -75,7 +74,7 @@ def test_a_buyer_s_account_gives_the_first_and_full_name(
 ) -> None:
     seen = Recorder({"user_id": 42, **account})
 
-    assert HttpEtsyReceiptClient(etsy_transport(seen)).buyer_name(42) == name
+    assert EtsyReceiptClient(etsy_transport(seen)).buyer_name(42) == name
     assert (seen.method, seen.path) == ("GET", "/v3/application/users/42")
 
 
@@ -91,7 +90,7 @@ def test_changed_receipts_are_read_page_by_page_since_a_time() -> None:
         _page(cassette("receipt-paid.json"), _stock_receipt(4259189704), count=3),
         _page(_stock_receipt(4259189705), count=3),
     )
-    client = HttpEtsyReceiptClient(etsy_transport(seen), page_size=2)
+    client = EtsyReceiptClient(etsy_transport(seen), page_size=2)
 
     receipts = client.receipts_changed_since(SHOP_ID, SINCE)
 
@@ -109,7 +108,7 @@ def test_a_receipt_pushed_onto_the_next_page_is_returned_once() -> None:
         _page(_stock_receipt(4259189705), _stock_receipt(4259189704), count=4),
         _page(_stock_receipt(4259189704), cassette("receipt-paid.json"), count=4),
     )
-    client = HttpEtsyReceiptClient(etsy_transport(seen), page_size=2)
+    client = EtsyReceiptClient(etsy_transport(seen), page_size=2)
 
     receipts = client.receipts_changed_since(SHOP_ID, SINCE)
 
@@ -120,9 +119,7 @@ def test_a_receipt_pushed_onto_the_next_page_is_returned_once() -> None:
 def test_tracking_is_posted_as_the_json_body_spike_2_sent() -> None:
     seen = Recorder(cassette("receipt-shipped.json"))
 
-    HttpEtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(
-        SHOP_ID, RECEIPT_ID, SHIPMENT
-    )
+    EtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(SHOP_ID, RECEIPT_ID, SHIPMENT)
 
     assert (seen.method, seen.path) == ("POST", f"{RECEIPTS}/{RECEIPT_ID}/tracking")
     assert seen.body == cassette("receipt-shipment-request.json")
@@ -131,7 +128,7 @@ def test_tracking_is_posted_as_the_json_body_spike_2_sent() -> None:
 def test_a_shipment_without_a_note_sends_none() -> None:
     seen = Recorder(cassette("receipt-shipped.json"))
 
-    HttpEtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(
+    EtsyReceiptClient(etsy_transport(seen)).create_receipt_shipment(
         SHOP_ID, RECEIPT_ID, ShipmentRequest(tracking_code="1Z999", carrier_name="ups")
     )
 
@@ -141,7 +138,7 @@ def test_a_shipment_without_a_note_sends_none() -> None:
 def test_one_receipt_is_read_by_its_id() -> None:
     seen = Recorder(cassette("receipt-paid.json"))
 
-    receipt = HttpEtsyReceiptClient(etsy_transport(seen)).get_receipt(SHOP_ID, RECEIPT_ID)
+    receipt = EtsyReceiptClient(etsy_transport(seen)).get_receipt(SHOP_ID, RECEIPT_ID)
 
     assert (seen.method, seen.path) == ("GET", f"{RECEIPTS}/{RECEIPT_ID}")
     assert receipt.receipt_id == RECEIPT_ID
@@ -164,7 +161,7 @@ def _replaying_etsy(request: httpx.Request) -> httpx.Response:
 
 
 def _http() -> EtsyReceiptClient:
-    return HttpEtsyReceiptClient(etsy_transport(_replaying_etsy))
+    return EtsyReceiptClient(etsy_transport(_replaying_etsy))
 
 
 def _fake() -> EtsyReceiptClient:

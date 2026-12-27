@@ -26,7 +26,8 @@ from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.shopcatalog import EtsyShopCatalog
 from etsy_listings.core.clients.etsy.shops import EtsyShopClient
 from etsy_listings.core.clients.etsy.tokens import StoredTokens
-from etsy_listings.core.clients.printify.protocol import CatalogClient, PrintifyClient
+from etsy_listings.core.clients.printify.catalog import CatalogClient
+from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.config.currencies import OFFERED_CURRENCIES
 from etsy_listings.core.config.defaults import Defaults, EtsyReturnPolicyDefaults
 from etsy_listings.core.config.secrets import Secrets
@@ -294,9 +295,9 @@ def _etsy_lookups(
             available=False, problem=f"No Etsy shop is configured yet. Run `{SETUP}`."
         )
     shop = EtsyShopCatalog(client, shop_id)
-    asked_partners = _submit(pool, shop.production_partners)
-    asked_profiles = _submit(pool, shop.shipping_profiles)
-    asked_policies = _submit(pool, shop.return_policies)
+    asked_partners = _submit(pool, lambda: shop.production_partners)
+    asked_profiles = _submit(pool, lambda: shop.shipping_profiles)
+    asked_policies = _submit(pool, lambda: shop.return_policies)
     try:
         partners = asked_partners.result()
         profiles = asked_profiles.result()

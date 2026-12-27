@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationInfo, field_validator, model_validator
 
+from etsy_listings.core.blank import list_or_empty
 from etsy_listings.core.config.money import Money
 
 
@@ -200,11 +201,8 @@ class Listing(BaseModel, extra="ignore"):
     def _decode(cls, value: object) -> object:
         return _unescape_copy(value) if isinstance(value, dict) else value
 
-    @field_validator("images", "videos", mode="before")
-    @classmethod
-    def _null_images_is_none_requested(cls, value: object) -> object:
-        """Etsy sends ``null`` for media not in ``includes`` (measured)."""
-        return () if value is None else value
+    # Etsy sends ``null`` for media not in ``includes`` (measured).
+    _not_included = field_validator("images", "videos", mode="before")(list_or_empty)
 
 
 def _drop_nulls(value: object) -> object:

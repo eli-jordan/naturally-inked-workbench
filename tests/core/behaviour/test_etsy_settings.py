@@ -6,6 +6,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.models import (
     Listing,
@@ -16,7 +18,7 @@ from etsy_listings.core.clients.etsy.shopcatalog import ReturnPolicyTerms
 from etsy_listings.core.config.defaults import EtsyListingDefaults
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.listing import Listing as ListingConfig
-from etsy_listings.core.engine.stage import Blocked
+from etsy_listings.core.engine.stage import StageBlockedError
 from etsy_listings.core.engine.stages.etsy_settings import (
     NO_SHIPPING_PROFILE,
     EtsySettings,
@@ -57,24 +59,18 @@ def _settings(etsy: FakeEtsyListingClient, configured: int | None = None) -> Ets
     return EtsySettings(etsy, SHOP_ID, lambda: configured)
 
 
-def _resolve(wanted: WantedSettings) -> ResolvedSettings | Blocked:
+def _resolve(wanted: WantedSettings) -> ResolvedSettings:
     return _settings(_etsy()).resolve(wanted, consequence=CONSEQUENCE)
 
 
 def _refusal(wanted: WantedSettings) -> str:
-    refused = _resolve(wanted)
-    assert isinstance(refused, Blocked), refused
-    return refused.message
-
-
-def _resolved(wanted: WantedSettings) -> ResolvedSettings:
-    resolved = _resolve(wanted)
-    assert isinstance(resolved, ResolvedSettings), resolved
-    return resolved
+    with pytest.raises(StageBlockedError) as refused:
+        _resolve(wanted)
+    return str(refused.value)
 
 
 def test_each_setting_resolves_to_the_shops_resource() -> None:
-    resolved = _resolved(replace(WANTED, section="Hiking"))
+    resolved = _resolve(replace(WANTED, section="Hiking"))
 
     assert resolved.shipping_profile == SHIPPING_PROFILE
     assert resolved.return_policy == RETURN_POLICY
@@ -83,11 +79,11 @@ def test_each_setting_resolves_to_the_shops_resource() -> None:
 
 
 def test_no_section_is_looked_up_when_none_is_named() -> None:
-    assert _resolved(WANTED).section is None
+    assert _resolve(WANTED).section is None
 
 
 def test_no_partner_is_looked_up_when_the_seller_makes_the_item() -> None:
-    resolved = _resolved(replace(WANTED, needs_partner=False, production_partner="Nobody"))
+    resolved = _resolve(replace(WANTED, needs_partner=False, production_partner="Nobody"))
 
     assert resolved.production_partner is None
 

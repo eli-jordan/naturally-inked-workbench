@@ -43,7 +43,7 @@ _GONE: Final = _Gone.GONE
 _StatsPart = Literal["listing", "reviews"]
 
 
-class CachedEtsyMarketClient:
+class CachedEtsyMarketClient(EtsyMarketClient):
     def __init__(
         self,
         inner: EtsyMarketClient,

@@ -9,21 +9,18 @@ from pathlib import Path
 
 import httpx
 
-from etsy_listings.core.clients.etsy.listings import HttpEtsyListingClient
-from etsy_listings.core.clients.etsy.market import EtsyMarketClient, HttpEtsyMarketClient
+from etsy_listings.core.clients.etsy.listings import EtsyListingClient
+from etsy_listings.core.clients.etsy.market import EtsyMarketClient
 from etsy_listings.core.clients.etsy.oauth import TokenResponse
-from etsy_listings.core.clients.etsy.receipts import EtsyReceiptClient, HttpEtsyReceiptClient
-from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient, HttpEtsyReviewClient
-from etsy_listings.core.clients.etsy.shops import EtsyShopClient, HttpEtsyShopClient
+from etsy_listings.core.clients.etsy.receipts import EtsyReceiptClient
+from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient
+from etsy_listings.core.clients.etsy.shops import EtsyShopClient
 from etsy_listings.core.clients.etsy.tokens import TokenStore, utcnow
 from etsy_listings.core.clients.etsy.transport import OAuthClient
 from etsy_listings.core.clients.etsy.transport import Transport as EtsyTransport
 from etsy_listings.core.clients.printify import (
     CachedCatalogClient,
     CatalogClient,
-    HttpCatalogClient,
-    HttpPrintifyClient,
-    HttpPrintifyOrderClient,
     PrintifyClient,
     PrintifyOrderClient,
     Transport,
@@ -49,12 +46,12 @@ def printify_transport(root: Path) -> Transport:
 
 
 def printify_client_for(token: str) -> PrintifyClient:
-    return HttpPrintifyClient(Transport(token))
+    return PrintifyClient(Transport(token))
 
 
 def catalog_client(workspace: Workspace, *, credentials_root: Path | None = None) -> CatalogClient:
     return CachedCatalogClient(
-        HttpCatalogClient(printify_transport(credentials_root or workspace.root)),
+        CatalogClient(printify_transport(credentials_root or workspace.root)),
         cache_db(workspace),
     )
 
@@ -62,11 +59,11 @@ def catalog_client(workspace: Workspace, *, credentials_root: Path | None = None
 def printify_client(
     workspace: Workspace, *, credentials_root: Path | None = None
 ) -> PrintifyClient:
-    return HttpPrintifyClient(printify_transport(credentials_root or workspace.root))
+    return PrintifyClient(printify_transport(credentials_root or workspace.root))
 
 
 def printify_order_client(workspace: Workspace) -> PrintifyOrderClient:
-    return HttpPrintifyOrderClient(printify_transport(workspace.root))
+    return PrintifyOrderClient(printify_transport(workspace.root))
 
 
 def etsy_tokens_file(root: Path) -> Path:
@@ -110,14 +107,14 @@ def etsy_transport(
 
 def etsy_listing_client(
     root: Path, *, http: httpx.Client | None = None, oauth: OAuthFactory = OAuthClient
-) -> HttpEtsyListingClient:
-    return HttpEtsyListingClient(etsy_transport(root, http=http, oauth=oauth))
+) -> EtsyListingClient:
+    return EtsyListingClient(etsy_transport(root, http=http, oauth=oauth))
 
 
 def etsy_receipt_client(
     root: Path, *, http: httpx.Client | None = None, oauth: OAuthFactory = OAuthClient
 ) -> EtsyReceiptClient:
-    return HttpEtsyReceiptClient(etsy_transport(root, http=http, oauth=oauth))
+    return EtsyReceiptClient(etsy_transport(root, http=http, oauth=oauth))
 
 
 def etsy_shop_client(
@@ -128,15 +125,15 @@ def etsy_shop_client(
     def bearer() -> str | None:
         return store.access_token() if store.load() is not None else None
 
-    return HttpEtsyShopClient(EtsyTransport(_etsy_app_key_source(root), bearer=bearer, client=http))
+    return EtsyShopClient(EtsyTransport(_etsy_app_key_source(root), bearer=bearer, client=http))
 
 
 def etsy_market_client(root: Path, *, http: httpx.Client | None = None) -> EtsyMarketClient:
-    return HttpEtsyMarketClient(EtsyTransport(_etsy_app_key_source(root), client=http))
+    return EtsyMarketClient(EtsyTransport(_etsy_app_key_source(root), client=http))
 
 
 def etsy_review_client(root: Path, *, http: httpx.Client | None = None) -> EtsyReviewClient:
-    return HttpEtsyReviewClient(EtsyTransport(_etsy_app_key_source(root), client=http))
+    return EtsyReviewClient(EtsyTransport(_etsy_app_key_source(root), client=http))
 
 
 def run_context(
