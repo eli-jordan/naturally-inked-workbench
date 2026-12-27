@@ -14,7 +14,7 @@ function renderCard(actions: SwipeAction[]) {
   renderAt("/", {
     "/": (
       <ListCards label="Things">
-        <ListCard title="Night hike" tint="needs" open="/things/night-hike" actions={actions}>
+        <ListCard title="Night hike" open="/things/night-hike" actions={actions}>
           <button type="button">In the body</button>
         </ListCard>
       </ListCards>

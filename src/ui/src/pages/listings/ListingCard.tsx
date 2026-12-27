@@ -64,27 +64,23 @@ function Slideshow({ name, onClose }: { name: string; onClose: () => void }) {
 
 /** A listing's design on the backdrop it reads against (dark designs on light); with `name`, a
  * tap opens the listing's images. */
-export function DesignPicture({
+function DesignPicture({
   src,
   backdrop,
   name,
-  large = false,
   eager = false,
 }: {
   /** The design's thumbnail; none, an empty backdrop. */
   src: string | null;
   backdrop: ListingSummary["design_backdrop"];
   name: string | null;
-  /** A batch card's 104px picture instead of a list card's. */
-  large?: boolean;
   /** Above-the-fold cards decode synchronously from cache to avoid a blank first frame. */
   eager?: boolean;
 }) {
   const [showing, setShowing] = useState(false);
-  const size = large ? "size-[104px] rounded-[18px] p-[6px]" : `${CARD_PICTURE} p-[4px]`;
   const face = (
     <span
-      className={`grid flex-none place-items-center overflow-hidden ${size} ${backdrop === "light" ? "bg-[#f1ede6] [box-shadow:inset_0_0_0_1px_var(--color-divider)]" : "bg-[#2a2a2c]"}`}
+      className={`grid flex-none place-items-center overflow-hidden p-[4px] ${CARD_PICTURE} ${backdrop === "light" ? "bg-[#f1ede6] [box-shadow:inset_0_0_0_1px_var(--color-divider)]" : "bg-[#2a2a2c]"}`}
     >
       {src !== null && (
         <img
@@ -146,7 +142,7 @@ const ISSUES = "m-0 flex list-none flex-col gap-[6px] self-stretch p-0";
 
 /** The listing's errors and warnings as the editor words them: one in full, more as a count
  * that opens to them. */
-export function ListingIssues({ listing }: { listing: ListingSummary }) {
+function ListingIssues({ listing }: { listing: ListingSummary }) {
   const { block, warn } = listing.issue_counts;
   const [open, setOpen] = useState(false);
   const detail = useListingDetail(listing.name, block + warn > 0, `${block}/${warn}`);
@@ -238,9 +234,6 @@ function listingActions(
   return actions;
 }
 
-/** The text column beside a card's picture. */
-export const CARD_TEXT = "flex min-w-0 flex-1 flex-col [align-items:start] gap-[6px] pt-[2px]";
-
 export const CARD_NAME =
   "line-clamp-2 text-base leading-[1.3] font-semibold [overflow-wrap:anywhere]";
 
@@ -249,8 +242,64 @@ function groundOf({ issue_counts, status }: ListingSummary): CardGround {
   return status === "inactive" ? "done" : "plain";
 }
 
+function hasIssues({ issue_counts: { block, warn } }: ListingSummary): boolean {
+  return block + warn > 0;
+}
+
 /** A listing on a phone, in the order card's shape: its design (a tap opens its images), its name
- * and status, its garment and a custom listing's open orders, then its problems across the foot. */
+ * and status, its garment and the page's own lines (`children`), then its problems across the
+ * foot. The Listings page and a batch both draw it. */
+export function ListingPictureCard({
+  name,
+  listing,
+  to,
+  design,
+  ground = null,
+  struck = false,
+  actions,
+  eager,
+  children,
+}: {
+  name: string;
+  /** None while it loads, or when there is no such listing. */
+  listing: ListingSummary | undefined;
+  /** None when there is no listing to open. */
+  to: string | null;
+  design: { src: string | null; backdrop: ListingSummary["design_backdrop"] };
+  /** None, the ground the listing's own state gives. */
+  ground?: CardGround | null;
+  /** The name crossed out. */
+  struck?: boolean;
+  actions: SwipeAction[];
+  eager: boolean;
+  children?: ReactNode;
+}) {
+  const custom = listing?.kind === "custom";
+  return (
+    <PictureCard
+      to={to}
+      title={name}
+      titleClassName={`line-clamp-2 [overflow-wrap:anywhere] ${struck ? "line-through" : ""}`}
+      aside={listing && <StatusTag status={listing.status} />}
+      ground={ground ?? (listing ? groundOf(listing) : "plain")}
+      picture={<DesignPicture {...design} name={to === null ? null : name} eager={eager} />}
+      kind={
+        listing === undefined
+          ? null
+          : { custom, label: custom ? KIND_LABELS.custom : KIND_LABELS.stock }
+      }
+      actions={actions}
+      foot={listing && hasIssues(listing) && <ListingIssues listing={listing} />}
+    >
+      {listing && (
+        <span className="text-sm leading-[1.3] text-ink-muted">{listing.garment_profile}</span>
+      )}
+      {children}
+    </PictureCard>
+  );
+}
+
+/** A listing in the phone's Listings page, with a custom listing's open orders. */
 export function ListingCard({
   row,
   count,
@@ -262,33 +311,20 @@ export function ListingCard({
   onGesture: (row: ListingSummary, gesture: Gesture) => void;
   eager?: boolean;
 }) {
-  const { block, warn } = row.issue_counts;
-  const custom = row.kind === "custom";
+  const src =
+    row.design === null ? null : listingDesignThumbnailUrl(row.design, row.design_version);
   return (
-    <PictureCard
+    <ListingPictureCard
+      name={row.name}
+      listing={row}
       to={`/listings/${encodeURIComponent(row.name)}`}
-      title={row.name}
-      titleClassName="line-clamp-2 [overflow-wrap:anywhere]"
-      aside={<StatusTag status={row.status} />}
-      ground={groundOf(row)}
-      picture={
-        <DesignPicture
-          src={
-            row.design === null ? null : listingDesignThumbnailUrl(row.design, row.design_version)
-          }
-          backdrop={row.design_backdrop}
-          name={row.name}
-          eager={eager}
-        />
-      }
-      kind={{ custom, label: custom ? KIND_LABELS.custom : KIND_LABELS.stock }}
+      design={{ src, backdrop: row.design_backdrop }}
       actions={listingActions(row, onGesture)}
-      foot={block + warn > 0 && <ListingIssues listing={row} />}
+      eager={eager}
     >
-      <span className="text-sm leading-[1.3] text-ink-muted">{row.garment_profile}</span>
       {count !== undefined && count.open > 0 && (
         <OrdersLink listing={row.name} count={count} className="min-h-[36px] self-start px-0" />
       )}
-    </PictureCard>
+    </ListingPictureCard>
   );
 }

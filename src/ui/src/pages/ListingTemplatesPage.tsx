@@ -247,7 +247,6 @@ function PhoneTemplateCard({
     <>
       <ListCard
         title={<span className={CARD_NAME}>{template.name}</span>}
-        tint="quiet"
         open={`/listing-templates/${encodeURIComponent(template.name)}`}
         openLabel={`Open ${template.name}`}
         actions={[
