@@ -85,6 +85,28 @@ def approved_order(store: OrderStore, receipt: int, design: bytes) -> None:
     )
 
 
+def blocked_on_its_print_file(store: OrderStore, receipt: int, *, at: datetime) -> None:
+    """An approved order whose print file failed one check."""
+    approved_order(store, receipt, key_design())
+    transitions.blocked(
+        store,
+        receipt,
+        cause="print_file",
+        detail="The print file failed its checks: 3.1% of it is semi-transparent.",
+        problems=["3.1% of it is semi-transparent."],
+        at=at,
+    )
+
+
+def print_png() -> bytes:
+    """A print file that passes every check."""
+    art = Image.new("RGBA", (4500, 5400), (0, 0, 0, 0))
+    ImageDraw.Draw(art).ellipse((400, 400, 4000, 5000), fill=(30, 90, 160, 255))
+    buffer = io.BytesIO()
+    art.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
 def finishing_order(store: OrderStore, receipt: int, design: bytes) -> bytes:
     """An approved order whose print file passed its gates (``finishing``): the bytes in
     ``print/print.png``, what fulfilment step 4 uploads."""

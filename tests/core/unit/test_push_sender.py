@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -37,44 +38,48 @@ def store(workspace: Workspace) -> DeviceStore:
     return DeviceStore(workspace)
 
 
-@pytest.fixture
-def device(store: DeviceStore) -> Device:
+def _device(store: DeviceStore, origin: str = ORIGIN) -> Device:
     subscription = Subscription.model_validate(
         {"endpoint": ENDPOINT, "keys": {"p256dh": "BPub", "auth": "a1"}}
     )
-    return store.add(subscription, name="iPhone", origin=ORIGIN, now=NOW)
+    return store.add(subscription, name="iPhone", origin=origin, now=NOW)
 
 
-class _Answer:
-    def __init__(self, status: int, text: str = "") -> None:
-        self.status_code = status
-        self.text = text
+@pytest.fixture
+def device(store: DeviceStore) -> Device:
+    return _device(store)
 
 
-def _patch_webpush(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[dict[str, Any]]:
-    calls: list[dict[str, Any]] = []
+class PushService:
+    """What ``pywebpush`` is asked to send, and how the push service answers it."""
 
-    def webpush(**kwargs: Any) -> _Answer:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.answer: SimpleNamespace | Exception = SimpleNamespace(status_code=201, text="")
+
+    def webpush(self, **kwargs: Any) -> SimpleNamespace:
         # pywebpush writes `aud` and `exp` into the claims it is given.
-        calls.append({**kwargs, "claims_seen": dict(kwargs["vapid_claims"])})
+        self.calls.append({**kwargs, "claims_seen": dict(kwargs["vapid_claims"])})
         kwargs["vapid_claims"]["aud"] = "https://web.push.apple.com"
-        if isinstance(answer, BaseException):
-            raise answer
-        return answer
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
 
-    monkeypatch.setattr("pywebpush.webpush", webpush)
-    return calls
+
+@pytest.fixture(autouse=True)
+def service(monkeypatch: pytest.MonkeyPatch) -> PushService:
+    service = PushService()
+    monkeypatch.setattr("pywebpush.webpush", service.webpush)
+    return service
 
 
 def test_a_push_is_declarative_and_opens_the_app_on_the_devices_origin(
-    monkeypatch: pytest.MonkeyPatch, workspace: Workspace, device: Device
+    service: PushService, workspace: Workspace, device: Device
 ) -> None:
-    calls = _patch_webpush(monkeypatch, _Answer(201))
-
     delivery = WebPushSender(workspace).send(device, PUSH)
 
     assert delivery == Delivery(ok=True, status=201, gone=False, reason="")
-    (call,) = calls
+    (call,) = service.calls
     assert json.loads(call["data"]) == {
         "web_push": 8030,
         "notification": {
@@ -93,54 +98,47 @@ def test_a_push_is_declarative_and_opens_the_app_on_the_devices_origin(
 
 
 def test_the_picture_goes_outside_what_safari_reads(
-    monkeypatch: pytest.MonkeyPatch, workspace: Workspace, device: Device
+    service: PushService, workspace: Workspace, device: Device
 ) -> None:
-    calls = _patch_webpush(monkeypatch, _Answer(201))
     push = replace(PUSH, tag="order-42", image="https://i.etsystatic.com/1/il_570xN.jpg")
 
     WebPushSender(workspace).send(device, push)
 
-    payload = json.loads(calls[0]["data"])
+    payload = json.loads(service.calls[0]["data"])
     assert payload["notification"]["tag"] == "order-42"
     assert payload["extras"] == {"icon": "https://i.etsystatic.com/1/il_570xN.jpg"}
 
 
 def test_each_send_gets_fresh_claims_naming_the_devices_origin(
-    monkeypatch: pytest.MonkeyPatch, workspace: Workspace, device: Device
+    service: PushService, workspace: Workspace, device: Device
 ) -> None:
-    calls = _patch_webpush(monkeypatch, _Answer(201))
     sender = WebPushSender(workspace)
 
     sender.send(device, PUSH)
     sender.send(device, PUSH)
 
-    assert [call["claims_seen"] for call in calls] == [{"sub": ORIGIN}, {"sub": ORIGIN}]
-    assert calls[0]["vapid_claims"] is not calls[1]["vapid_claims"]
+    assert [call["claims_seen"] for call in service.calls] == [{"sub": ORIGIN}, {"sub": ORIGIN}]
+    first, second = service.calls
+    assert first["vapid_claims"] is not second["vapid_claims"]
 
 
 def test_a_device_on_a_port_signs_with_its_host_alone(
-    monkeypatch: pytest.MonkeyPatch, workspace: Workspace, store: DeviceStore
+    service: PushService, workspace: Workspace, store: DeviceStore
 ) -> None:
     # The seller's test copy runs behind `tailscale serve --https=8443`.
-    subscription = Subscription.model_validate(
-        {"endpoint": ENDPOINT, "keys": {"p256dh": "BPub", "auth": "a1"}}
-    )
-    device = store.add(subscription, name="iPhone", origin=ORIGIN + ":8443", now=NOW)
-    calls = _patch_webpush(monkeypatch, _Answer(201))
+    WebPushSender(workspace).send(_device(store, ORIGIN + ":8443"), PUSH)
 
-    WebPushSender(workspace).send(device, PUSH)
-
-    claims = calls[0]["claims_seen"]
+    claims = service.calls[0]["claims_seen"]
     assert claims == {"sub": ORIGIN}
     # py_vapid's own check, which refuses a `sub` with a port.
     vapid_keys(workspace).private.sign({**claims, "aud": "https://web.push.apple.com"})
 
 
 def test_a_gone_subscription_removes_the_device(
-    monkeypatch: pytest.MonkeyPatch, workspace: Workspace, store: DeviceStore, device: Device
+    service: PushService, workspace: Workspace, store: DeviceStore, device: Device
 ) -> None:
-    refused = WebPushException("Push failed: 410 Gone", response=_Answer(410, "unsubscribed"))
-    _patch_webpush(monkeypatch, refused)
+    gone = SimpleNamespace(status_code=410, text="unsubscribed")
+    service.answer = WebPushException("Push failed: 410 Gone", response=gone)
 
     delivery = deliver(store, WebPushSender(workspace), device, PUSH, now=NOW)
 
@@ -149,9 +147,9 @@ def test_a_gone_subscription_removes_the_device(
 
 
 def test_a_network_error_is_a_failed_delivery_and_keeps_the_device(
-    monkeypatch: pytest.MonkeyPatch, workspace: Workspace, store: DeviceStore, device: Device
+    service: PushService, workspace: Workspace, store: DeviceStore, device: Device
 ) -> None:
-    _patch_webpush(monkeypatch, requests.ConnectionError("no route to host"))
+    service.answer = requests.ConnectionError("no route to host")
 
     delivery = deliver(store, WebPushSender(workspace), device, PUSH, now=NOW)
 
@@ -178,13 +176,9 @@ def test_the_recording_sender_can_answer_gone(store: DeviceStore, device: Device
     assert store.all() == []
 
 
-def test_no_sender_sends_nothing(
-    monkeypatch: pytest.MonkeyPatch, store: DeviceStore, device: Device
-) -> None:
-    calls = _patch_webpush(monkeypatch, _Answer(201))
-
+def test_no_sender_sends_nothing(service: PushService, store: DeviceStore, device: Device) -> None:
     delivery = deliver(store, NoSender(), device, PUSH, now=NOW)
 
-    assert calls == []
+    assert service.calls == []
     assert (delivery.ok, delivery.gone) == (False, False)
     assert store.all() == [device]

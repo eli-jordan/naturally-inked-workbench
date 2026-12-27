@@ -5,7 +5,6 @@ proofs through ``add-version --sample``, each replacing the sample's proof from 
 
 from __future__ import annotations
 
-import itertools
 import json
 import shutil
 import threading
@@ -14,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from etsy_listings.core.application.orders import samples, turns
 from etsy_listings.core.application.orders.agent_api import (
@@ -25,17 +23,26 @@ from etsy_listings.core.application.orders.agent_api import (
     log,
     open_session,
 )
-from etsy_listings.core.application.orders.design_runs import DesignRuns
-from etsy_listings.core.clients.t3 import T3Client, ThreadRun
+from etsy_listings.core.clients.t3 import ThreadRun
 from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
 from etsy_listings.core.orders.runs import Owner, load_run, run_dir, samples_owners, save_run
-from etsy_listings.core.orders.samples import list_samples
+from etsy_listings.core.orders.samples import Sample, list_samples
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.builders import edit_listing
+from tests.support.custom_order import custom_designs, custom_shop
 from tests.support.print_files import FakeUpscaler
-from tests.support.t3 import LINK, THREAD, DesignAgent, Turn, key_design, turn_finished
+from tests.support.t3 import (
+    LINK,
+    THREAD,
+    DesignAgent,
+    Turn,
+    design_queue,
+    key_design,
+    name_t3_project,
+    turn_finished,
+)
 
 NOW = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
 PHOTO = {"id": "photo", "type": "photo", "label": "Photo", "required": True, "fills": "subject"}
@@ -45,27 +52,74 @@ NB, GPT = "nano-banana-2.1", "gpt-image-2"
 
 @pytest.fixture
 def workspace(workspace_root: Path) -> Workspace:
-    edit_listing(
-        workspace_root,
-        kind="custom",
-        custom={"questions": [PHOTO, NAME], "proofs": [{"model": NB}, {"model": GPT}]},
-    )
-    path = workspace_root / "settings.yaml"
-    document = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else None) or {}
-    document.setdefault("custom_designs", {})["design_runs"] = {"t3_project": "shop-workspace"}
-    path.write_bytes(yaml.safe_dump(document).encode())
-    workspace = Workspace.discover(root_override=workspace_root)
-    for label, name in (("Golden, BISCUIT", "BISCUIT"), ("Frenchie, no name", "")):
-        samples.save_sample(
-            workspace,
-            LISTING,
-            sample=None,
-            label=label,
-            answers={"name": name},
-            photo=key_design((40, 40)),
-            at=NOW,
-        )
+    name_t3_project(workspace_root)
+    asks = {"questions": [PHOTO, NAME], "proofs": [{"model": NB}, {"model": GPT}]}
+    workspace = custom_shop(workspace_root, **asks)
+    _save(workspace, {"name": "BISCUIT"}, label="Golden, BISCUIT")
+    _save(workspace, {"name": ""}, label="Frenchie, no name")
     return workspace
+
+
+def _save(
+    workspace: Workspace,
+    answers: dict[str, str],
+    *,
+    label: str = "Golden",
+    photo: bool = True,
+    **where: Any,
+) -> Sample:
+    """The Customisation tab saves a sample: a new one, or the ``sample`` in ``where``."""
+    file = key_design((40, 40)) if photo else None
+    said = {"label": label, "answers": answers, "photo": file, "sample": None, "at": NOW}
+    return samples.save_sample(workspace, LISTING, **{**said, **where})
+
+
+def _request(workspace: Workspace) -> str:
+    return samples.request_run(workspace, LISTING, max_spend=None, at=NOW).id
+
+
+def _running(workspace: Workspace) -> str:
+    run = _request(workspace)
+    save_run(workspace, load_run(workspace, run).model_copy(update={"state": "running"}))
+    return run
+
+
+def _add(workspace: Workspace, run: str, sample: str | None, model: str = NB) -> Any:
+    said = AgentVersion(model, "Ok")
+    return add_version(workspace, run, key_design(), said, FakeUpscaler(), sample=sample, at=NOW)
+
+
+def _end(workspace: Workspace, run: str) -> None:
+    ending = turns.RUNNING | turns.ASKING
+    turns.end(Owner.of(workspace, run), run, ThreadRun("completed"), NOW, ending=ending)
+
+
+def _made(workspace: Workspace, *models: str) -> None:
+    """A run that ended with a proof of the first sample from each of ``models``."""
+    run = _running(workspace)
+    for model in models:
+        _add(workspace, run, "s1", model)
+    _end(workspace, run)
+
+
+def _proofs(workspace: Workspace) -> list[tuple[str, str]]:
+    first = list_samples(workspace, LISTING)[0]
+    return [(proof.id, proof.model) for proof in first.proofs]
+
+
+def _retired(workspace: Workspace) -> list[str]:
+    """The ids of the first sample's proofs kept in its history."""
+    history = workspace.listing_samples_dir(LISTING) / "s1" / "proofs" / "history"
+    return [path.name.partition("-")[0] for path in history.glob("*.png")]
+
+
+BADGE = {
+    "id": "size",
+    "type": "choice",
+    "label": "Badge",
+    "options": ["Round", "Oval"],
+    "fills": "shape",
+}
 
 
 @pytest.mark.parametrize(
@@ -81,27 +135,12 @@ def workspace(workspace_root: Path) -> Workspace:
 def test_a_sample_s_answers_must_fit_the_listing_s_questions(
     workspace: Workspace, answers: dict[str, str], *, photo: bool, refusal: str
 ) -> None:
-    size = {
-        "id": "size",
-        "type": "choice",
-        "label": "Badge",
-        "options": ["Round", "Oval"],
-        "fills": "shape",
-    }
     name = {**NAME, "max_length": 12}
-    edit_listing(workspace.root, custom={"questions": [PHOTO, name, size], "proofs": []})
+    edit_listing(workspace.root, custom={"questions": [PHOTO, name, BADGE], "proofs": []})
     before = list_samples(workspace, LISTING)
 
     with pytest.raises(RefusedError, match=refusal):
-        samples.save_sample(
-            workspace,
-            LISTING,
-            sample=None,
-            label="Golden",
-            answers=answers,
-            photo=key_design((40, 40)) if photo else None,
-            at=NOW,
-        )
+        _save(workspace, answers, photo=photo)
 
     assert list_samples(workspace, LISTING) == before
 
@@ -110,61 +149,28 @@ def test_a_text_answer_is_cut_at_the_256_etsy_takes_when_the_question_sets_no_li
     workspace: Workspace,
 ) -> None:
     with pytest.raises(RefusedError, match="takes up to 256"):
-        samples.save_sample(
-            workspace,
-            LISTING,
-            sample=None,
-            label="Long",
-            answers={"name": "X" * 257},
-            photo=key_design((40, 40)),
-            at=NOW,
-        )
+        _save(workspace, {"name": "X" * 257})
 
 
 def test_a_stock_listing_has_no_samples_and_generate_needs_one(workspace: Workspace) -> None:
     for sample in list_samples(workspace, LISTING):
         samples.remove_sample(workspace, LISTING, sample.id)
     with pytest.raises(ConflictError, match="add a sample first"):
-        samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
+        _request(workspace)
 
     edit_listing(workspace.root, kind="stock", custom=None)
     with pytest.raises(ConflictError, match="isn't a custom listing"):
-        samples.save_sample(
-            workspace, LISTING, sample=None, label="x", answers={}, photo=None, at=NOW
-        )
+        _save(workspace, {}, photo=False)
 
 
 def test_generate_is_refused_while_a_samples_run_is_queued(workspace: Workspace) -> None:
-    queued = samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
+    queued = _request(workspace)
 
-    with pytest.raises(ConflictError, match=f"samples run {queued.id} is still queued"):
-        samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
-
-
-def _running(workspace: Workspace) -> str:
-    record = samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
-    save_run(workspace, record.model_copy(update={"state": "running"}))
-    return record.id
+    with pytest.raises(ConflictError, match=f"samples run {queued} is still queued"):
+        _request(workspace)
 
 
-def _add(workspace: Workspace, run: str, sample: str | None, model: str = NB) -> Any:
-    said = AgentVersion(model, "Ok")
-    return add_version(workspace, run, key_design(), said, FakeUpscaler(), sample=sample, at=NOW)
-
-
-def _queue(agent: DesignAgent) -> DesignRuns:
-    delays = lambda: itertools.repeat(0.01)  # noqa: E731 -- a schedule for these tests only
-    return DesignRuns(
-        agent.workspace, T3Client(agent.host()), clock=lambda: NOW, delays=delays, idle_grace=0
-    )
-
-
-def _end(workspace: Workspace, run: str) -> None:
-    ending = turns.RUNNING | turns.ASKING
-    turns.end(Owner.of(workspace, run), run, ThreadRun("completed"), NOW, ending=ending)
-
-
-def test_the_queue_runs_the_samples_job_and_its_proofs_land_on_each_sample(
+def test_the_queue_runs_the_samples_jobs_in_the_listing_s_one_thread(
     workspace: Workspace,
 ) -> None:
     def make_proofs(run: str) -> Turn:
@@ -175,38 +181,24 @@ def test_the_queue_runs_the_samples_job_and_its_proofs_land_on_each_sample(
         return turn_finished({"summary": "Proofs for both samples.", "spend": 0.22})
 
     agent = DesignAgent(workspace, {"samples": make_proofs})
-    queue = _queue(agent)
-    run = samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
-
+    queue = design_queue(agent, clock=lambda: NOW)
+    run = _request(workspace)
     queue.tick()
     assert queue.wait(timeout=60)
 
     assert "Job: samples" in agent.briefs[0]
-    assert f"`etsy-listings design finish {run.id}`" in agent.briefs[0]
-    ended = load_run(workspace, run.id)
-    assert (ended.state, ended.summary, ended.spend) == (
-        "finished",
-        "Proofs for both samples.",
-        0.22,
-    )
-    assert (ended.thread_id, ended.link) == (THREAD, LINK)
+    assert f"`etsy-listings design finish {run}`" in agent.briefs[0]
+    ended = load_run(workspace, run)
+    assert (ended.state, ended.summary) == ("finished", "Proofs for both samples.")
+    assert (ended.spend, ended.thread_id, ended.link) == (0.22, THREAD, LINK)
     assert [line.text for line in ended.log] == ["Four proofs made."]
     found = list_samples(workspace, LISTING)
     assert [[p.model for p in s.proofs] for s in found] == [[NB, GPT], [NB, GPT]]
     assert (workspace.listing_samples_dir(LISTING) / "s2" / "proofs" / "v2.png").is_file()
 
-
-def test_every_generate_goes_into_the_listing_s_one_thread(workspace: Workspace) -> None:
-    def one_proof(run: str) -> Turn:
-        _add(workspace, run, "s1")
-        return turn_finished({"summary": "One proof."})
-
-    agent = DesignAgent(workspace, {"samples": one_proof})
-    queue = _queue(agent)
-    for _ in range(2):
-        samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
-        queue.tick()
-        assert queue.wait(timeout=60)
+    _request(workspace)
+    queue.tick()
+    assert queue.wait(timeout=60)
 
     assert agent.sent == [("start", THREAD), ("send", THREAD)]
     assert agent.titles == [f"Samples: {LISTING}"]
@@ -220,16 +212,12 @@ def test_a_new_proof_replaces_the_samples_proof_from_its_model_under_the_same_id
     workspace: Workspace,
 ) -> None:
     """So a listing mockup that prints ``samples/s1/proofs/v2.png`` shows the new proof."""
-    first = _running(workspace)
-    _add(workspace, first, "s1")
-    _add(workspace, first, "s1", GPT)
-    _end(workspace, first)
+    _made(workspace, NB, GPT)
     second = _running(workspace)
     _add(workspace, second, "s1", GPT)
 
-    [s1, _] = list_samples(workspace, LISTING)
-    assert [(p.id, p.model) for p in s1.proofs] == [("v1", NB), ("v2", GPT)]
-    assert s1.run == second
+    assert _proofs(workspace) == [("v1", NB), ("v2", GPT)]
+    assert list_samples(workspace, LISTING)[0].run == second
     folder = workspace.listing_samples_dir(LISTING) / "s1" / "proofs"
     assert sorted(p.name for p in folder.glob("*.png")) == ["v1.png", "v2.png"]
     [old] = (folder / "history").glob("v2-*.json")
@@ -241,60 +229,31 @@ def test_a_new_proof_replaces_the_samples_proof_from_its_model_under_the_same_id
 def test_generate_retires_proofs_from_models_no_longer_on_the_listing(
     workspace: Workspace,
 ) -> None:
-    first = _running(workspace)
-    _add(workspace, first, "s1")
-    _add(workspace, first, "s1", GPT)
-    _end(workspace, first)
-    edit_listing(
-        workspace.root,
-        kind="custom",
-        custom={"questions": [PHOTO, NAME], "proofs": [{"model": NB}]},
-    )
+    _made(workspace, NB, GPT)
+    custom_shop(workspace.root, questions=[PHOTO, NAME])
 
-    samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
+    _request(workspace)
 
-    [s1, _] = list_samples(workspace, LISTING)
-    assert [(p.id, p.model) for p in s1.proofs] == [("v1", NB)]
-    history = workspace.listing_samples_dir(LISTING) / "s1" / "proofs" / "history"
-    assert [p.name.partition("-")[0] for p in history.glob("*.png")] == ["v2"]
+    assert _proofs(workspace) == [("v1", NB)]
+    assert _retired(workspace) == ["v2"]
 
 
 def test_a_proof_takes_an_id_no_retired_proof_used(workspace: Workspace) -> None:
-    first = _running(workspace)
-    _add(workspace, first, "s1", GPT)
-    _end(workspace, first)
-    edit_listing(
-        workspace.root,
-        kind="custom",
-        custom={"questions": [PHOTO, NAME], "proofs": [{"model": NB}]},
-    )
-    second = samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
-    save_run(workspace, second.model_copy(update={"state": "running"}))
+    _made(workspace, GPT)
+    custom_shop(workspace.root, questions=[PHOTO, NAME])
 
-    _add(workspace, second.id, "s1")
+    _add(workspace, _running(workspace), "s1")
 
-    [s1, _] = list_samples(workspace, LISTING)
-    assert [(p.id, p.model) for p in s1.proofs] == [("v2", NB)]
+    assert _proofs(workspace) == [("v2", NB)]
 
 
 def test_editing_a_sample_moves_its_proofs_to_the_history(workspace: Workspace) -> None:
-    run = _running(workspace)
-    _add(workspace, run, "s1")
+    _add(workspace, _running(workspace), "s1")
 
-    samples.save_sample(
-        workspace,
-        LISTING,
-        sample="s1",
-        label="Golden, BISCUIT",
-        answers={"name": "BISCUIT II"},
-        photo=None,
-        at=NOW,
-    )
+    _save(workspace, {"name": "BISCUIT II"}, photo=False, sample="s1")
 
-    [s1, _] = list_samples(workspace, LISTING)
-    assert s1.proofs == []
-    history = workspace.listing_samples_dir(LISTING) / "s1" / "proofs" / "history"
-    assert len(list(history.glob("v1-*.png"))) == 1
+    assert _proofs(workspace) == []
+    assert _retired(workspace) == ["v1"]
 
 
 def test_a_proof_is_refused_for_a_sample_saved_since_the_run_read_its_context(
@@ -303,15 +262,7 @@ def test_a_proof_is_refused_for_a_sample_saved_since_the_run_read_its_context(
     run = _running(workspace)
     context(workspace, run, at=NOW)
     later = NOW.replace(hour=10)
-    samples.save_sample(
-        workspace,
-        LISTING,
-        sample="s1",
-        label="Golden",
-        answers={"name": "REX"},
-        photo=None,
-        at=later,
-    )
+    _save(workspace, {"name": "REX"}, photo=False, sample="s1", at=later)
     with pytest.raises(ConflictError, match="last read it"):
         _add(workspace, run, "s1")
 
@@ -339,11 +290,7 @@ def test_the_context_lists_every_samples_answers(workspace: Workspace) -> None:
 def test_a_samples_run_tries_providers_in_the_shop_s_order(workspace: Workspace) -> None:
     """The Admin page's Custom designs panel orders Kie and Kittl, and sets the Kittl reserve,
     for every design run, samples included (plan PR 20)."""
-    path = workspace.root / "settings.yaml"
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    document["custom_designs"]["providers"] = ["kie", "kittl"]
-    document["custom_designs"]["kittl_reserve_per_day"] = 4
-    path.write_bytes(yaml.safe_dump(document).encode())
+    custom_designs(workspace.root, providers=["kie", "kittl"], kittl_reserve_per_day=4)
 
     found = context(workspace, _running(workspace))
 
@@ -375,8 +322,8 @@ def test_a_seller_session_on_the_samples_goes_in_the_listing_s_thread(
         _add(workspace, run, "s1")
         return turn_finished({"summary": "One proof."})
 
-    queue = _queue(DesignAgent(workspace, {"samples": one_proof}))
-    samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
+    queue = design_queue(DesignAgent(workspace, {"samples": one_proof}), clock=lambda: NOW)
+    _request(workspace)
     queue.tick()
     assert queue.wait(timeout=60)
 
@@ -398,7 +345,7 @@ def test_a_locked_listing_with_no_run_in_hand_doesnt_hold_up_the_queue(
     workspace: Workspace,
 ) -> None:
     _end(workspace, _running(workspace))
-    tick = threading.Thread(target=_queue(DesignAgent(workspace, {})).tick)
+    tick = threading.Thread(target=design_queue(DesignAgent(workspace, {})).tick)
 
     with Owner(workspace, listing=LISTING).lock():
         tick.start()
@@ -412,11 +359,11 @@ def test_a_locked_listing_with_no_run_in_hand_doesnt_hold_up_the_queue(
 def test_runs_named_for_another_listing_are_left_out(workspace: Workspace) -> None:
     """A renamed or copied listing folder carries runs whose ids name the old listing; their
     folders resolve there, so the queue and the panel leave them alone."""
-    run = samples.request_run(workspace, LISTING, max_spend=None, at=NOW)
+    run = _request(workspace)
     copy = workspace.listing_dir("pet-copy")
     copy.mkdir()
     shutil.copytree(workspace.listing_samples_dir(LISTING), copy / "samples")
 
     assert Owner(workspace, listing="pet-copy").runs() == []
-    assert [r.id for owner in samples_owners(workspace) for r in owner.runs()] == [run.id]
+    assert [r.id for owner in samples_owners(workspace) for r in owner.runs()] == [run]
     assert len(list_samples(workspace, "pet-copy")) == 2

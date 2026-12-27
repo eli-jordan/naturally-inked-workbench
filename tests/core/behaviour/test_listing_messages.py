@@ -26,7 +26,7 @@ from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.orders import CustomPart, Variant
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.builders import FIXTURE_LISTING, edit_listing
+from tests.support.builders import FIXTURE_LISTING, copy_listing, edit_listing
 
 SETTINGS = CustomDesignsSettings()
 PROOF = "common-copy/buyer_messages/default-proof.md"
@@ -49,17 +49,20 @@ def _custom_listing(root: Path, name: str = FIXTURE_LISTING, **messages: object)
     if messages:
         custom["messages"] = messages
     if name != FIXTURE_LISTING:
-        source = root / "listings" / FIXTURE_LISTING
-        (root / "listings" / name).mkdir()
-        (root / "listings" / name / "listing.yaml").write_bytes(
-            (source / "listing.yaml").read_bytes()
-        )
+        copy_listing(root, name)
     edit_listing(root, name, kind="custom", custom=custom)
 
 
-def _workspace(root: Path) -> Workspace:
-    write_missing_defaults(BUYER_MESSAGES, root)
-    return Workspace.discover(root_override=root)
+@pytest.fixture
+def workspace(workspace_root: Path) -> Workspace:
+    """A workspace with the shop defaults, whose fixture listing is custom."""
+    _custom_listing(workspace_root)
+    write_missing_defaults(BUYER_MESSAGES, workspace_root)
+    return Workspace.discover(root_override=workspace_root)
+
+
+def _family(workspace: Workspace) -> MessageFamily[BuyerMessageKind]:
+    return listing_family(workspace.load_listing(FIXTURE_LISTING).custom)
 
 
 def _order(**answers: str) -> CustomPart:
@@ -71,89 +74,74 @@ def _order(**answers: str) -> CustomPart:
     )
 
 
-def _sample(root: Path, number: int, label: str, **answers: str) -> None:
-    folder = root / "listings" / FIXTURE_LISTING / "samples" / f"s{number}"
+def _sample(root: Path, **answers: str) -> None:
+    folder = root / "listings" / FIXTURE_LISTING / "samples" / "s1"
     folder.mkdir(parents=True)
-    sample = {
-        "id": f"s{number}",
-        "label": label,
-        "answers": answers,
-        "saved_at": "2026-12-01T00:00:00Z",
-    }
+    sample = {"id": "s1", "label": "", "answers": answers, "saved_at": "2026-12-01T00:00:00Z"}
     (folder / "sample.json").write_bytes(json.dumps(sample).encode())
 
 
 class TestDraftingFromTheOrdersListing:
-    def test_the_listings_own_text_fills_the_buyers_answers(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root, proof={"text": OWN_PROOF})
-        workspace = _workspace(workspace_root)
-
-        text = draft(
-            workspace,
-            _order(name="BISCUIT", badge="gold"),
-            "proof",
-            SETTINGS,
-            buyer_first_name="Sam",
-        )
-
-        assert text == "Hi Sam\nThe banner reads BISCUIT.\nA gold badge."
-
-    def test_an_unanswered_question_drops_its_line(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root, proof={"text": OWN_PROOF})
-        workspace = _workspace(workspace_root)
-
-        text = draft(workspace, _order(badge="copper"), "proof", SETTINGS, buyer_first_name="Sam")
-
-        assert text == "Hi Sam\nA copper badge."
-
-    def test_a_kind_the_listing_doesnt_name_uses_the_shop_default(
-        self, workspace_root: Path
+    @pytest.mark.parametrize(
+        ("kind", "answers", "drafted"),
+        [
+            (
+                "proof",
+                {"name": "BISCUIT", "badge": "gold"},
+                "Hi Sam\nThe banner reads BISCUIT.\nA gold badge.",
+            ),
+            ("proof", {"badge": "copper"}, "Hi Sam\nA copper badge."),
+            ("reminder", {}, None),
+        ],
+        ids=["the buyer's answers", "an unanswered question", "an unknown placeholder"],
+    )
+    def test_the_listings_own_text_is_filled(
+        self,
+        workspace: Workspace,
+        kind: BuyerMessageKind,
+        answers: dict[str, str],
+        drafted: str | None,
     ) -> None:
-        _custom_listing(workspace_root, proof={"text": OWN_PROOF})
-        workspace = _workspace(workspace_root)
+        own = {"proof": {"text": OWN_PROOF}, "reminder": {"text": "Hi {pet_colour}"}}
+        _custom_listing(workspace.root, **own)
+
+        text = draft(workspace, _order(**answers), kind, SETTINGS, buyer_first_name="Sam")
+
+        assert text == drafted
+
+    @pytest.mark.parametrize(
+        ("messages", "opens", "says"),
+        [
+            ({"proof": {"text": OWN_PROOF}}, "Hi Sam,", "checking in about the proof"),
+            ({"reminder": {"ref": PROOF}}, "", "Here is the proof"),
+        ],
+        ids=["the shop default", "the file the listing names"],
+    )
+    def test_a_message_without_text_of_its_own_uses_a_file(
+        self, workspace: Workspace, messages: dict[str, object], opens: str, says: str
+    ) -> None:
+        _custom_listing(workspace.root, **messages)
 
         text = draft(workspace, _order(name="Maple"), "reminder", SETTINGS, buyer_first_name="Sam")
 
         assert text is not None
-        assert text.startswith("Hi Sam,")
-        assert "checking in about the proof" in text
+        assert text.startswith(opens)
+        assert says in text
 
-    def test_a_listing_names_a_file_for_a_message(self, workspace_root: Path) -> None:
-        _custom_listing(
-            workspace_root, reminder={"ref": "common-copy/buyer_messages/default-proof.md"}
-        )
-        workspace = _workspace(workspace_root)
+    def test_the_photo_answer_is_no_placeholder_value(self, workspace: Workspace) -> None:
+        order = _order(name="Maple")
 
-        text = draft(workspace, _order(name="Maple"), "reminder", SETTINGS, buyer_first_name="Sam")
+        values = message_values(workspace, order, "proof", SETTINGS, buyer_first_name="Sam")
 
-        assert text is not None
-        assert "Here is the proof" in text
-
-    def test_an_unknown_placeholder_drafts_nothing(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root, proof={"text": "Hi {pet_colour}"})
-        workspace = _workspace(workspace_root)
-
-        assert draft(workspace, _order(), "proof", SETTINGS, buyer_first_name="Sam") is None
-
-    def test_the_photo_answer_is_no_placeholder_value(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        workspace = _workspace(workspace_root)
-
-        values = message_values(
-            workspace, _order(name="Maple"), "proof", SETTINGS, buyer_first_name="Sam"
-        )
-
-        assert values["name"] == "Maple"
-        assert values["subject_name"] == "Maple"
+        assert (values["name"], values["subject_name"]) == ("Maple", "Maple")
         assert "subject" not in values
 
 
 class TestUsage:
-    def test_counts_the_other_custom_listings_that_use_a_file(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root, proof={"text": OWN_PROOF})
-        _custom_listing(workspace_root, "second", reminder={"ref": PROOF})
-        _custom_listing(workspace_root, "third", proof={"text": "Hi"})
-        workspace = _workspace(workspace_root)
+    def test_counts_the_other_custom_listings_that_use_a_file(self, workspace: Workspace) -> None:
+        _custom_listing(workspace.root, proof={"text": OWN_PROOF})
+        _custom_listing(workspace.root, "second", reminder={"ref": PROOF})
+        _custom_listing(workspace.root, "third", proof={"text": "Hi"})
 
         usage = listing_messages.file_usage(workspace, excluding=FIXTURE_LISTING)
 
@@ -162,108 +150,77 @@ class TestUsage:
         assert usage["common-copy/buyer_messages/default-printing-notice.md"] == 2
 
     def test_a_stock_listing_uses_no_message(self, workspace_root: Path) -> None:
-        workspace = _workspace(workspace_root)
+        stock = Workspace.discover(root_override=workspace_root)
 
-        assert listing_messages.file_usage(workspace) == {}
+        assert listing_messages.file_usage(stock) == {}
 
 
 class TestEdits:
     def test_a_listings_question_placeholders_are_allowed_in_its_files(
-        self, workspace_root: Path
+        self, workspace: Workspace
     ) -> None:
-        _custom_listing(workspace_root)
-        workspace = _workspace(workspace_root)
-        file = create_file(_family(workspace), workspace, "proof", body="Hi")
+        family = _family(workspace)
+        file = create_file(family, workspace, "proof", body="Hi")
+        body = "Hi {buyer_first_name}, {name} is ready."
 
-        saved = save_file(
-            _family(workspace),
-            workspace,
-            file.ref,
-            body="Hi {buyer_first_name}, {name} is ready.",
-            expected_revision=file.revision,
-        )
+        saved = save_file(family, workspace, file.ref, body=body, expected_revision=file.revision)
 
-        assert saved.document.body == "Hi {buyer_first_name}, {name} is ready."
+        assert saved.document.body == body
         with pytest.raises(RefusedError, match=r"unknown placeholder \{name\}; use one of"):
             create_file(BUYER_MESSAGES, workspace, "proof", body="{name}")
 
-    def test_a_shop_default_is_never_saved(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        workspace = _workspace(workspace_root)
-        before = (workspace_root / PROOF).read_bytes()
-        shop_default = read_file(BUYER_MESSAGES, workspace, PROOF)
-        assert shop_default is not None
+    def test_a_shop_default_is_never_saved(self, workspace: Workspace) -> None:
+        before = (workspace.root / PROOF).read_bytes()
+        default = read_file(BUYER_MESSAGES, workspace, PROOF)
+        assert default is not None
+        revision = default.revision
 
         with pytest.raises(RefusedError, match="shop default"):
             save_file(
-                _family(workspace),
-                workspace,
-                PROOF,
-                body="Hello",
-                expected_revision=shop_default.revision,
+                _family(workspace), workspace, PROOF, body="Hello", expected_revision=revision
             )
 
-        assert (workspace_root / PROOF).read_bytes() == before
+        assert (workspace.root / PROOF).read_bytes() == before
 
-    def test_a_created_file_has_no_summary(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        workspace = _workspace(workspace_root)
-
+    def test_a_created_file_has_no_summary(self, workspace: Workspace) -> None:
         made = create_file(_family(workspace), workspace, "reminder", body="Nudge")
 
-        assert (made.ref, made.document.summary) == (
-            "common-copy/buyer_messages/reminder-2.md",
-            None,
-        )
+        assert made.ref == "common-copy/buyer_messages/reminder-2.md"
+        assert made.document.summary is None
 
 
 class TestPreview:
-    def test_fills_from_a_sample(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        _sample(workspace_root, 1, "Golden · BISCUIT", name="BISCUIT", badge="gold")
-        workspace = _workspace(workspace_root)
+    @pytest.mark.parametrize(
+        ("sample", "text", "dropped"),
+        [
+            (
+                {"name": "BISCUIT", "badge": "gold"},
+                "Hi Sarah\nThe banner reads BISCUIT.\nA gold badge.",
+                0,
+            ),
+            ({"badge": "copper"}, "Hi Sarah\nA copper badge.", 1),
+        ],
+        ids=["every answer", "no name"],
+    )
+    def test_fills_from_a_sample_and_counts_the_lines_it_leaves_out(
+        self, workspace: Workspace, sample: dict[str, str], text: str, dropped: int
+    ) -> None:
+        _sample(workspace.root, **sample)
+        request = PreviewRequest("proof", OWN_PROOF, "s1")
 
-        filled = listing_messages.preview(
-            workspace, FIXTURE_LISTING, PreviewRequest("proof", OWN_PROOF, "s1"), settings=SETTINGS
-        )
+        filled = listing_messages.preview(workspace, FIXTURE_LISTING, request, settings=SETTINGS)
 
-        assert filled.text == "Hi Sarah\nThe banner reads BISCUIT.\nA gold badge."
-        assert filled.dropped == 0
+        assert (filled.text, filled.dropped) == (text, dropped)
 
-    def test_counts_a_line_a_sample_leaves_out(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        _sample(workspace_root, 2, "Frenchie · no name", badge="copper")
-        workspace = _workspace(workspace_root)
+    def test_without_samples_names_each_placeholder(self, workspace: Workspace) -> None:
+        request = PreviewRequest("proof", OWN_PROOF, None)
 
-        filled = listing_messages.preview(
-            workspace, FIXTURE_LISTING, PreviewRequest("proof", OWN_PROOF, "s2"), settings=SETTINGS
-        )
-
-        assert filled.dropped == 1
-        assert "banner" not in filled.text
-
-    def test_without_samples_names_each_placeholder(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        workspace = _workspace(workspace_root)
-
-        filled = listing_messages.preview(
-            workspace, FIXTURE_LISTING, PreviewRequest("proof", OWN_PROOF, None), settings=SETTINGS
-        )
+        filled = listing_messages.preview(workspace, FIXTURE_LISTING, request, settings=SETTINGS)
 
         assert filled.text.splitlines()[1] == "The banner reads [Name on the shirt]."
 
-    def test_refuses_a_placeholder_this_listing_lacks(self, workspace_root: Path) -> None:
-        _custom_listing(workspace_root)
-        workspace = _workspace(workspace_root)
+    def test_refuses_a_placeholder_this_listing_lacks(self, workspace: Workspace) -> None:
+        request = PreviewRequest("proof", "{pet_colour}", None)
 
         with pytest.raises(BuyerMessageError, match="pet_colour"):
-            listing_messages.preview(
-                workspace,
-                FIXTURE_LISTING,
-                PreviewRequest("proof", "{pet_colour}", None),
-                settings=SETTINGS,
-            )
-
-
-def _family(workspace: Workspace) -> MessageFamily[BuyerMessageKind]:
-    return listing_family(workspace.load_listing(FIXTURE_LISTING).custom)
+            listing_messages.preview(workspace, FIXTURE_LISTING, request, settings=SETTINGS)

@@ -4,11 +4,8 @@ transition table; no route sends on Etsy or touches Printify."""
 
 from __future__ import annotations
 
-import io
 import json
-import shutil
 import threading
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -18,268 +15,146 @@ from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
 
 from etsy_listings.core.application.orders import agent_api
 from etsy_listings.core.application.orders.design_runs import request_run
 from etsy_listings.core.application.orders.shipping import close_delivered
 from etsy_listings.core.application.scheduler import TimedJob
 from etsy_listings.core.config.custom_designs import DesignBudgetSettings
-from etsy_listings.core.conversations import (
-    ConversationStore,
-    CustomRead,
-    Entry,
-    FollowUpRead,
-    Message,
-)
+from etsy_listings.core.conversations import ConversationStore, CustomRead, FollowUpRead, Message
 from etsy_listings.core.errors import ConflictError
 from etsy_listings.core.follow_ups import FollowUp
-from etsy_listings.core.orders import (
-    OrderStore,
-    Variant,
-    transitions,
-)
-from etsy_listings.core.orders.runs import (
-    AgentThread,
-    Owner,
-    RunRecord,
-    RunState,
-    load_run,
-    order_runs,
-    run_dir,
-    save_run,
-)
+from etsy_listings.core.orders import Variant, transitions
+from etsy_listings.core.orders.runs import AgentThread, Owner, load_run, run_dir, save_run
 from etsy_listings.core.workspace.sqlite import KV_INTAKE_HEALTH, kv_set, state_db
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.orders import OrderEventLog
 
 from tests.support.builders import FIXTURE_LISTING as LISTING
-from tests.support.builders import edit_listing
 from tests.support.clients import FakeClients
+from tests.support.custom_order import MODEL, RECEIPT, Api, BoughtOrder, custom_shop
 from tests.support.follow_ups import FollowUps
 from tests.support.orders import Stage, advance_to, order_run
-from tests.support.print_files import FakeUpscaler, approved_order
-from tests.support.print_files import key_design as print_key_design
-from tests.support.t3 import (
-    LINK,
-    THREAD,
-    key_design,
-)
+from tests.support.print_files import FakeUpscaler, blocked_on_its_print_file, print_png
+from tests.support.t3 import LINK, THREAD, key_design
 
-RECEIPT = 4270811257
 OTHER = 4270811300
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
-PHOTO = {"id": "photo", "type": "photo", "label": "Photo of your pet", "fills": "subject"}
-MODEL = "nano-banana-2.1"
 
 
 @pytest.fixture
 def workspace(workspace_root: Path) -> Workspace:
-    edit_listing(
-        workspace_root,
-        kind="custom",
-        custom={
-            "brief": "A woodcut of the {subject}.",
-            "questions": [PHOTO],
-            "proofs": [{"model": MODEL}],
-        },
-    )
-    return Workspace.discover(root_override=workspace_root)
+    return custom_shop(workspace_root)
 
 
 @pytest.fixture
-def store(workspace: Workspace) -> OrderStore:
-    return OrderStore(workspace)
+def order(workspace: Workspace) -> BoughtOrder:
+    return BoughtOrder(workspace)
 
 
-def _order(
-    store: OrderStore,
+@pytest.fixture
+def api(client: TestClient) -> Api:
+    return Api(client)
+
+
+def _walk(
+    order: BoughtOrder,
     status: Stage = "paid",
     receipt: int = RECEIPT,
     *,
     at: datetime = NOW,
-    **fields: Any,
+    picked: str | None = None,
 ) -> None:
     """Ana's order, walked to ``status``; a generate run leaves two candidates."""
-    variant = Variant(colour="Black", size="L")
-    answers = {"photo": "photo/1.jpg"}
     advance_to(
-        store,
+        order.store,
         receipt,
         status,
         at=at,
         model=MODEL,
         versions=2,
+        picked=picked,
         buyer="Ana",
         current=False,
-        **fields,
-        variant=variant,
-        answers=answers,
+        variant=Variant(colour="Black", size="L"),
+        answers={"photo": "photo/1.jpg"},
     )
 
 
-def _two_models(workspace: Workspace) -> None:
-    edit_listing(
-        workspace.root,
-        kind="custom",
-        custom={
-            "brief": "A woodcut of the {subject}.",
-            "questions": [PHOTO],
-            "proofs": [{"model": MODEL}, {"model": "gpt-image-2"}],
-        },
-    )
+def _said(order: BoughtOrder, sender: Any, text: str, message_id: str = "130219") -> None:
+    said = Message(message_id=message_id, sender=sender, text=text, at=NOW, recorded_at=NOW)
+    ConversationStore(order.workspace).append(RECEIPT, said)
 
 
-def _message(
-    store: OrderStore,
-    sender: Any,
-    text: str,
-    *,
-    message_id: str = "130219",
-    classification: Any = None,
-) -> str:
-    """A message in the receipt's conversation, with the classify run's reading when given."""
-    said: list[Entry] = [
-        Message(message_id=message_id, sender=sender, text=text, at=NOW, recorded_at=NOW)
-    ]
-    if classification is not None:
-        said.append(
-            CustomRead(
-                at=NOW, recorded_at=NOW, messages=[message_id], by="ai", value=classification
-            )
-        )
-    ConversationStore(store.workspace).append(RECEIPT, *said)
-    return message_id
+def _budget(order: BoughtOrder, run: str) -> dict[str, Any]:
+    return dict(json.loads((run_dir(order.workspace, run) / "budget.json").read_bytes()))
 
 
-def _rerun(store: OrderStore) -> CustomRead:
-    """The seller's latest *Not right?*."""
-    readings = ConversationStore(store.workspace).load(RECEIPT).custom_readings()
-    return [r for r in readings if r.by == "seller"][-1]
+GENERATED = [
+    ("Photo", "done"),
+    ("Proof", "now"),
+    ("Buyer approval", "todo"),
+    ("Printing", "todo"),
+    ("Shipped", "todo"),
+]
 
 
-def _stopped(store: OrderStore, run: str, state: RunState, cause: Any) -> None:
-    """The run ended as ``state`` and blocked its order, as the queue leaves it."""
-    save_run(
-        store.workspace,
-        load_run(store.workspace, run).model_copy(update={"state": state, "ended_at": NOW}),
-    )
-    transitions.blocked(store, RECEIPT, cause=cause, detail="It stopped.", at=NOW)
-
-
-def _asking(workspace: Workspace, store: OrderStore, job: Any) -> RunRecord:
-    """A run that stopped to ask (exit 2), as the queue leaves it: the order still in its
-    step, the run waiting on the seller in its T3 thread."""
-    _order(store)
-    run = request_run(workspace, RECEIPT, job="photo-check", at=NOW)
-    if job != "photo-check":
-        save_run(store.workspace, run.model_copy(update={"state": "finished", "ended_at": NOW}))
-        transitions.photo_checked(store, RECEIPT, problem=None, at=NOW)
-        run = order_run(store.workspace, RECEIPT, job=job, notes="", at=NOW)
-    stopped = run.model_copy(
-        update={
-            "state": "asking",
-            "started_at": NOW,
-            "ended_at": NOW,
-            "thread_id": THREAD,
-            "link": LINK,
-        }
-    )
-    save_run(store.workspace, stopped)
-    return stopped
-
-
-def test_a_shipped_custom_order_keeps_its_ship_by_date_in_the_list(
-    store: OrderStore, client: TestClient
+def test_the_list_carries_each_order_with_its_presentation_and_the_needs_you_count(
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "awaiting_review")
-    store.update_custom(
-        RECEIPT, lambda o: o, shared={"ship_by": NOW + timedelta(days=5), "shipped_at": NOW}
+    _walk(order, "awaiting_review")
+    order.change(shared={"ship_by": NOW + timedelta(days=5)})
+    _walk(order, receipt=OTHER, at=NOW + timedelta(hours=1))
+
+    assert api.get("/api/orders")["needs_you"] == 1
+    ours, other = api.rows()[RECEIPT], api.rows()[OTHER]
+    assert (ours["label"], ours["group"]) == ("Pick a proof", "needs_you")
+    assert (other["label"], other["group"]) == ("Generating", "waiting")
+    assert other["waiting"] is True
+    assert ours["next"] == "Pick the design for Ana's proof"
+    assert (ours["photo"], ours["ship_by"]) == ("photo/1.jpg", "2026-12-07T12:00:00Z")
+    assert (ours["listing"], ours["variant"]) == (LISTING, "Black · L")
+    assert (ours["custom"], ours["follow_up"]) == (True, None)
+    step = ours["next_step"]
+    assert (step["kind"], step["title"]) == ("custom", "Pick the design for Ana's proof")
+    assert step["body"]
+    assert step["primary"]["label"] == "Send proof for approval"
+    assert [(s["name"], s["state"]) for s in ours["stages"]] == GENERATED
+
+
+def test_an_order_s_row_and_page_link_to_printify_once_it_is_made_there(
+    order: BoughtOrder, api: Api
+) -> None:
+    """Its row keeps the ship-by date beside the day it shipped."""
+    _walk(order, "awaiting_review")
+    assert (api.rows()[RECEIPT]["printify_url"], api.get()["printify_url"]) == (None, None)
+
+    made = {"printify_order_id": "abc", "printify_order_label": "28877318.6"}
+    order.change(shared={**made, "ship_by": NOW + timedelta(days=5), "shipped_at": NOW})
+
+    row = api.rows()[RECEIPT]
+    assert row["printify_url"] == (
+        "https://printify.com/app/store/28877318/orders/1?sort=-created_at&searchKey=28877318.6"
     )
-
-    [row] = client.get("/api/orders").json()["orders"]
-
+    assert api.get()["printify_url"] == row["printify_url"]
     assert datetime.fromisoformat(row["ship_by"]) == NOW + timedelta(days=5)
     assert datetime.fromisoformat(row["shipped_at"]) == NOW
 
 
-def test_the_list_and_page_link_a_custom_order_to_printify_once_it_is_made_there(
-    store: OrderStore, client: TestClient
+def test_the_order_page_carries_its_versions_timeline_and_the_row_s_status(
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "awaiting_review")
-    [row] = client.get("/api/orders").json()["orders"]
-    assert row["printify_url"] is None
-    assert client.get(f"/api/orders/{RECEIPT}").json()["printify_url"] is None
+    _walk(order, "awaiting_review")
 
-    made = {"printify_order_id": "abc", "printify_order_label": "28877318.6"}
-    store.update_custom(RECEIPT, lambda o: o, shared=made)
-    [row] = client.get("/api/orders").json()["orders"]
-    assert row["printify_url"] == (
-        "https://printify.com/app/store/28877318/orders/1?sort=-created_at&searchKey=28877318.6"
-    )
-    assert client.get(f"/api/orders/{RECEIPT}").json()["printify_url"] == row["printify_url"]
+    page, row = api.get(), api.rows()[RECEIPT]
 
-
-def test_the_list_carries_each_order_with_its_presentation_and_the_needs_you_count(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store, "awaiting_review")
-    store.update_custom(RECEIPT, lambda o: o, shared={"ship_by": NOW + timedelta(days=5)})
-    _order(store, receipt=OTHER, at=NOW + timedelta(hours=1))
-
-    response = client.get("/api/orders")
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["needs_you"] == 1
-    rows = {row["receipt"]: row for row in body["orders"]}
-    assert (rows[RECEIPT]["label"], rows[RECEIPT]["group"]) == ("Pick a proof", "needs_you")
-    assert (rows[OTHER]["label"], rows[OTHER]["group"]) == ("Generating", "waiting")
-    assert rows[RECEIPT]["next"] == "Pick the design for Ana's proof"
-    assert rows[RECEIPT]["photo"] == "photo/1.jpg"
-    assert rows[RECEIPT]["ship_by"] == "2026-12-07T12:00:00Z"
-    assert (rows[RECEIPT]["listing"], rows[RECEIPT]["variant"]) == (LISTING, "Black · L")
-    assert (rows[RECEIPT]["custom"], rows[RECEIPT]["follow_up"]) == (True, None)
-    step = rows[RECEIPT]["next_step"]
-    assert (step["kind"], step["title"]) == ("custom", "Pick the design for Ana's proof")
-    assert step["body"]
-    assert step["primary"]["label"] == "Send proof for approval"
-    assert rows[OTHER]["waiting"] is True
-    assert [(s["name"], s["state"]) for s in rows[RECEIPT]["stages"]] == [
-        ("Photo", "done"),
-        ("Proof", "now"),
-        ("Buyer approval", "todo"),
-        ("Printing", "todo"),
-        ("Shipped", "todo"),
-    ]
-
-
-def test_the_order_page_and_its_row_show_one_status_and_next_step(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store, "awaiting_review")
-
-    page = client.get(f"/api/orders/{RECEIPT}").json()
-    [row] = client.get("/api/orders").json()["orders"]
-
-    shown = ("label", "tone", "group", "waiting", "next_step")
-    assert {k: page[k] for k in shown} == {k: row[k] for k in shown}
+    shared = ("label", "tone", "group", "waiting", "next_step")
+    assert {k: page[k] for k in shared} == {k: row[k] for k in shared}
     assert page["next_step"]["kind"] == "custom"
-
-
-def test_the_order_page_carries_its_versions_timeline_and_next_card(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store, "awaiting_review")
-
-    response = client.get(f"/api/orders/{RECEIPT}")
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["custom"]["order"]["status"] == "awaiting_review"
-    assert [v["id"] for v in body["custom"]["order"]["versions"]] == ["v1", "v2"]
-    shown = body["custom"]["presentation"]
+    assert page["custom"]["order"]["status"] == "awaiting_review"
+    assert [v["id"] for v in page["custom"]["order"]["versions"]] == ["v1", "v2"]
+    shown = page["custom"]["presentation"]
     assert (shown["label"], shown["stage"], shown["stage_warning"]) == ("Pick a proof", 1, False)
     assert shown["next"]["primary"] == {
         "label": "Send proof for approval",
@@ -287,39 +162,24 @@ def test_the_order_page_carries_its_versions_timeline_and_next_card(
         "message": None,
         "url": None,
     }
-    assert [(s["name"], s["state"]) for s in body["stages"]] == [
-        ("Photo", "done"),
-        ("Proof", "now"),
-        ("Buyer approval", "todo"),
-        ("Printing", "todo"),
-        ("Shipped", "todo"),
-    ]
-    triggers = [e["payload"]["trigger"] for e in body["timeline"] if e["kind"] == "status"]
+    assert [(s["name"], s["state"]) for s in page["stages"]] == GENERATED
+    triggers = [e["payload"]["trigger"] for e in page["timeline"] if e["kind"] == "status"]
     assert triggers == ["intake", "run_requested", "photo_checked", "run_finished"]
 
 
 def test_the_order_page_names_the_listing_s_questions_mockup_editor_and_colour(
-    workspace: Workspace, store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    """The ordered colour is named as mockup photos are: ``exceptions.yaml``, else its slug."""
-    edit_listing(
-        workspace.root,
-        kind="custom",
-        custom={
-            "brief": "A woodcut of the {subject}.",
-            "questions": [PHOTO],
-            "proofs": [{"model": "gpt-image-2"}, {"model": MODEL}, {"model": MODEL}],
-            "proof_mockup": {"template": "flat-lay-01"},
-        },
-    )
+    """The ordered colour is named as mockup photos are: ``exceptions.yaml``, else its slug. An
+    order whose listing is gone still opens, without what the listing says."""
+    workspace = order.workspace
+    proofs = [{"model": "gpt-image-2"}, {"model": MODEL}, {"model": MODEL}]
+    custom_shop(workspace.root, proofs=proofs, proof_mockup={"template": "flat-lay-01"})
     workspace.exceptions_file().write_bytes(b"Heather Prism Peach: prism-peach\n")
-    _order(store)
-    store.update_custom(
-        RECEIPT,
-        lambda o: o.model_copy(update={"variant": Variant(colour="Heather Prism Peach", size="L")}),
-    )
+    _walk(order)
+    order.change(variant=Variant(colour="Heather Prism Peach", size="L"))
 
-    custom = client.get(f"/api/orders/{RECEIPT}").json()["custom"]
+    custom = api.get()["custom"]
 
     assert custom["questions"] == [{"id": "photo", "type": "photo", "label": "Photo of your pet"}]
     assert custom["listing_mockup"] == {"template": "flat-lay-01", "position": None}
@@ -331,118 +191,70 @@ def test_the_order_page_names_the_listing_s_questions_mockup_editor_and_colour(
         "style_reference": False,
     }
 
+    order.change(listing="retired-and-deleted")
+    gone = api.get()["custom"]
+    assert (gone["questions"], gone["listing_mockup"]) == ([], None)
 
-def test_an_order_whose_listing_is_gone_still_opens_without_its_questions(
-    workspace: Workspace, store: OrderStore, client: TestClient
+
+def test_the_order_serves_its_listing_s_style_reference_when_it_has_one(
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store)
-    store.update_custom(RECEIPT, lambda o: o.model_copy(update={"listing": "retired-and-deleted"}))
-
-    body = client.get(f"/api/orders/{RECEIPT}").json()
-
-    assert (body["custom"]["questions"], body["custom"]["listing_mockup"]) == ([], None)
-
-
-def test_the_order_serves_its_listing_s_style_reference(
-    workspace: Workspace, store: OrderStore, client: TestClient
-) -> None:
-    reference = workspace.root / "designs" / "style.png"
+    _walk(order)
+    address = f"/api/files/style-references/{LISTING}/"
+    assert api.client.get(address).status_code == 404
+    reference = order.workspace.root / "designs" / "style.png"
     reference.parent.mkdir(exist_ok=True)
     reference.write_bytes(key_design((40, 50)))
-    edit_listing(
-        workspace.root,
-        kind="custom",
-        custom={
-            "brief": "A woodcut of the {subject}.",
-            "questions": [PHOTO],
-            "proofs": [{"model": MODEL}],
-            "style_reference": "designs/style.png",
-        },
-    )
-    _order(store)
+    custom_shop(order.workspace.root, style_reference="designs/style.png")
 
-    served = client.get(f"/api/files/style-references/{LISTING}/")
+    served = api.client.get(address)
 
     assert (served.status_code, served.content) == (200, reference.read_bytes())
-    assert (
-        client.get(f"/api/orders/{RECEIPT}").json()["custom"]["editor"]["style_reference"] is True
-    )
+    assert api.get()["custom"]["editor"]["style_reference"] is True
 
 
-def test_an_order_whose_listing_has_no_style_reference_serves_none(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store)
-
-    assert client.get(f"/api/files/style-references/{LISTING}/").status_code == 404
-
-
-def _syncing(workspace: Workspace, run: Any) -> TestClient:
+def _syncing(workspace: Workspace, run: Any) -> Api:
     def jobs(_workspace: Workspace, _clients: Any) -> tuple[TimedJob, ...]:
         return (TimedJob("etsy_receipts", timedelta(hours=1), run, label="Receipts"),)
 
-    return TestClient(create_app(workspace, clients=FakeClients().factories(), timed_jobs=jobs))
+    app = create_app(workspace, clients=FakeClients().factories(), timed_jobs=jobs)
+    return Api(TestClient(app), "/api/orders")
 
 
-def test_sync_orders_takes_in_receipts_now_and_says_when(workspace: Workspace) -> None:
-    store = OrderStore(workspace)
-    client = _syncing(workspace, lambda: _order(store))
-    assert client.get("/api/orders").json()["synced_at"] is None
+def test_sync_orders_takes_in_receipts_now_and_says_when(order: BoughtOrder) -> None:
+    orders = _syncing(order.workspace, lambda: _walk(order))
+    assert orders.get()["synced_at"] is None
 
-    response = client.post("/api/orders/sync")
+    synced = orders.post("/sync")
 
-    assert response.status_code == 200
-    body = response.json()
-    assert [row["receipt"] for row in body["orders"]] == [RECEIPT]
-    assert body["synced_at"] is not None
-    assert client.get("/api/orders").json()["synced_at"] == body["synced_at"]
+    assert [row["receipt"] for row in synced["orders"]] == [RECEIPT]
+    assert synced["synced_at"] is not None
+    assert orders.get()["synced_at"] == synced["synced_at"]
 
 
-def test_a_sync_that_fails_says_so(workspace: Workspace) -> None:
+def test_a_sync_that_fails_says_so_and_needs_the_receipts_job(
+    workspace: Workspace, api: Api
+) -> None:
     def failing() -> None:
         raise RuntimeError("Etsy was down")
 
-    response = _syncing(workspace, failing).post("/api/orders/sync")
-
-    assert response.status_code == 502
-    assert "server log" in response.json()["detail"]
+    assert "server log" in _syncing(workspace, failing).post("/sync", status=502)["detail"]
+    api.post("/api/orders/sync", status=503)
 
 
-def test_a_server_without_the_receipts_job_cannot_sync(client: TestClient) -> None:
-    assert client.post("/api/orders/sync").status_code == 503
-
-
-def test_picking_a_version_makes_it_current_for_the_proof(
-    store: OrderStore, client: TestClient
+def test_picking_a_version_makes_it_current_and_the_page_and_row_name_the_last_one(
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "awaiting_review")
+    _walk(order, "awaiting_review")
 
-    response = client.post(f"/api/orders/{RECEIPT}/current-version", json={"version": "v2"})
+    for version in ("v1", "v2"):
+        part = api.post("/current-version", {"version": version})["custom"]["order"]
+        assert (part["current_version"], part["status"]) == (version, "proof_ready")
+        assert order.part.current_version == version
+    page = api.post("/current-version", {"version": "v1"})
 
-    assert response.status_code == 200
-    assert (
-        response.json()["custom"]["order"]["current_version"],
-        response.json()["custom"]["order"]["status"],
-    ) == (
-        "v2",
-        "proof_ready",
-    )
-    assert store.require_custom(RECEIPT).current_version == "v2"
-
-
-def test_the_page_and_its_row_name_the_version_picked_last(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store, "awaiting_review")
-
-    for version in ("v1", "v2", "v1"):
-        page = client.post(
-            f"/api/orders/{RECEIPT}/current-version", json={"version": version}
-        ).json()
-
-    [row] = client.get("/api/orders").json()["orders"]
     assert page["next_step"]["primary"]["label"] == "Send Candidate A to Ana"
-    assert row["next_step"]["primary"]["label"] == "Send Candidate A to Ana"
+    assert api.rows()[RECEIPT]["next_step"]["primary"]["label"] == "Send Candidate A to Ana"
     assert page["custom"]["presentation"]["send_labels"] == {
         "v1": "Send Candidate A to Ana",
         "v2": "Send Candidate B to Ana",
@@ -450,181 +262,153 @@ def test_the_page_and_its_row_name_the_version_picked_last(
 
 
 def test_the_order_takes_its_own_mockup_and_resets_to_the_listing(
-    store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "awaiting_review")
+    """Each change is one ``changed`` event the order's SSE stream carries to other open pages;
+    saving the same mockup again sends nothing."""
+    _walk(order, "awaiting_review")
     corners = [(300.0, 200.0), (700.0, 210.0), (690.0, 700.0), (290.0, 690.0)]
     position = {"bounding_box": [{"x": x, "y": y} for x, y in corners]}
+    choice = {"template": "flat-lay-01", "position": position}
 
-    adjusted = client.put(
-        f"/api/orders/{RECEIPT}/mockup", json={"template": "flat-lay-01", "position": position}
-    )
+    adjusted = api.ask("PUT", "/mockup", json=choice)
+    api.ask("PUT", "/mockup", json=choice)
 
-    assert adjusted.status_code == 200
-    assert adjusted.json()["custom"]["order"]["mockup"] == {
-        "template": "flat-lay-01",
-        "position": position,
-    }
-    mockup = store.require_custom(RECEIPT).mockup
-    assert mockup is not None
-    assert mockup.template == "flat-lay-01"
+    assert adjusted["custom"]["order"]["mockup"] == choice
+    assert order.part.mockup is not None
+    assert order.part.mockup.template == "flat-lay-01"
+    assert order.payloads("changed") == [{"what": "mockup"}]
 
-    reset = client.delete(f"/api/orders/{RECEIPT}/mockup")
+    api.ask("DELETE", "/mockup")
 
-    assert reset.status_code == 200
-    assert store.require_custom(RECEIPT).mockup is None
-
-
-def test_a_mockup_change_signals_other_pages_silently(
-    store: OrderStore, client: TestClient
-) -> None:
-    """Each nudge is one ``changed`` event the order's SSE stream carries to other open pages;
-    the timeline shows none of them, and saving the same mockup again sends nothing."""
-    _order(store, "awaiting_review")
-    choice = {"template": "flat-lay-01", "position": None}
-
-    client.put(f"/api/orders/{RECEIPT}/mockup", json=choice)
-    client.put(f"/api/orders/{RECEIPT}/mockup", json=choice)
-    client.delete(f"/api/orders/{RECEIPT}/mockup")
-
-    changed = [e.payload for e in store.events(RECEIPT) if e.kind == "changed"]
-    assert changed == [{"what": "mockup"}, {"what": "mockup"}]
+    assert order.part.mockup is None
+    assert order.payloads("changed") == [{"what": "mockup"}] * 2
 
 
 def test_not_right_on_an_approved_order_only_corrects_the_reading(
-    store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "approved", picked="v1")
-    message = _message(store, "buyer", "Love it!", classification="approval")
+    _walk(order, "approved", picked="v1")
+    read = CustomRead(at=NOW, recorded_at=NOW, messages=["130219"], by="ai", value="approval")
+    _said(order, "buyer", "Love it!")
+    ConversationStore(order.workspace).append(RECEIPT, read)
 
-    response = client.post(
-        f"/api/orders/{RECEIPT}/messages/{message}/classification",
-        json={"classification": "changes"},
-    )
+    api.post("/messages/130219/classification", {"classification": "changes"})
 
-    assert response.status_code == 200
-    assert store.require_custom(RECEIPT).status == "approved"
-    assert order_runs(store.workspace, RECEIPT) == []
+    assert (order.status, order.runs) == ("approved", [])
+    readings = order.conversation.custom_readings()
+    assert [(r.by, r.value) for r in readings] == [("ai", "approval"), ("seller", "changes")]
 
 
 def test_the_design_editor_queues_an_edit_run_with_its_notes_and_budget(
-    store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "awaiting_review")
-    transitions.version_picked(store, RECEIPT, version="v2", at=NOW)
+    _walk(order, "proof_ready", picked="v2")
+    budget = {"max_generations": 3, "max_spend": "0.30"}
 
-    response = client.post(
-        f"/api/orders/{RECEIPT}/runs",
-        json={
-            "job": "edit",
-            "notes": "Greener eyes",
-            "budget": {"max_generations": 3, "max_spend": "0.30"},
-        },
-    )
+    queued = api.post("/runs", {"job": "edit", "notes": "Greener eyes", "budget": budget}, 201)
 
-    assert response.status_code == 201
-    assert response.json()["custom"]["order"]["status"] == "generating"
-    run = response.json()["custom"]["runs"][-1]
+    assert queued["custom"]["order"]["status"] == "generating"
+    run = queued["custom"]["runs"][-1]
     assert (run["job"], run["state"], run["notes"]) == ("edit", "queued", "Greener eyes")
-    budget = json.loads(
-        (store.workspace.order_dir(RECEIPT) / "runs" / run["id"] / "budget.json").read_bytes()
-    )
-    assert (budget["max_generations"], budget["max_spend"], budget["max_versions"]) == (3, 0.3, 3)
-    assert budget["allowed_models"] == [MODEL]
+    saved = _budget(order, run["id"])
+    assert (saved["max_generations"], saved["max_spend"], saved["max_versions"]) == (3, 0.3, 3)
+    assert saved["allowed_models"] == [MODEL]
 
 
 def test_the_design_editor_s_models_narrow_what_the_run_may_use(
-    workspace: Workspace, store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _two_models(workspace)
-    _order(store, "awaiting_review")
+    custom_shop(order.workspace.root, proofs=[{"model": MODEL}, {"model": "gpt-image-2"}])
+    _walk(order, "awaiting_review")
 
-    response = client.post(
-        f"/api/orders/{RECEIPT}/runs", json={"job": "generate", "models": ["gpt-image-2"]}
-    )
+    queued = api.post("/runs", {"job": "generate", "models": ["gpt-image-2"]}, 201)
 
-    assert response.status_code == 201
-    run = response.json()["custom"]["runs"][-1]["id"]
-    budget = json.loads(
-        (store.workspace.order_dir(RECEIPT) / "runs" / run / "budget.json").read_bytes()
-    )
+    budget = _budget(order, queued["custom"]["runs"][-1]["id"])
     assert budget["allowed_models"] == ["gpt-image-2"]
     assert budget["model_costs"] == {"gpt-image-2": 0.05}
 
 
 def test_the_order_page_links_the_order_s_thread_once_it_has_one(
-    workspace: Workspace, store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store)
-    assert client.get(f"/api/orders/{RECEIPT}").json()["custom"]["thread"] is None
+    _walk(order)
+    assert api.get()["custom"]["thread"] is None
 
-    run = request_run(workspace, RECEIPT, job="photo-check", at=NOW)
-    save_run(workspace, run.model_copy(update={"thread_id": THREAD, "link": LINK}))
-    assert client.get(f"/api/orders/{RECEIPT}").json()["custom"]["thread"] is None
+    run = request_run(order.workspace, RECEIPT, job="photo-check", at=NOW)
+    save_run(order.workspace, run.model_copy(update={"thread_id": THREAD, "link": LINK}))
+    assert api.get()["custom"]["thread"] is None, "a run's own thread isn't the order's"
 
-    Owner.of(workspace, run.id).save_thread(AgentThread(thread_id="mcp:new", link="https://t3/new"))
-    saved = client.get(f"/api/orders/{RECEIPT}").json()["custom"]["thread"]
+    thread = AgentThread(thread_id="mcp:new", link="https://t3/new")
+    Owner.of(order.workspace, run.id).save_thread(thread)
+    saved = api.get()["custom"]["thread"]
     assert (saved["thread_id"], saved["link"]) == ("mcp:new", "https://t3/new")
 
 
 def test_retry_now_queues_a_failed_edit_run_again_with_its_notes_and_budget(
-    workspace: Workspace, store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _order(store, "awaiting_review")
-    transitions.version_picked(store, RECEIPT, version="v1", at=NOW)
+    _walk(order, "proof_ready")
     budget = DesignBudgetSettings(max_generations=2, max_spend=Decimal("0.20"))
-    run = request_run(workspace, RECEIPT, job="edit", at=NOW, notes="Greener eyes", budget=budget)
-    _stopped(store, run.id, "failed", "run_failed")
+    run = request_run(
+        order.workspace, RECEIPT, job="edit", at=NOW, notes="Greener eyes", budget=budget
+    )
+    save_run(order.workspace, run.model_copy(update={"state": "failed", "ended_at": NOW}))
+    transitions.blocked(order.store, RECEIPT, cause="run_failed", detail="It stopped.", at=NOW)
 
-    response = client.post(f"/api/orders/{RECEIPT}/retry")
+    api.post("/retry")
 
-    assert response.status_code == 200
-    assert store.require_custom(RECEIPT).status == "generating"
-    failed, again = order_runs(store.workspace, RECEIPT)
+    assert order.status == "generating"
+    failed, again = order.runs
     assert (failed.id, failed.state) == (run.id, "failed")
     assert (again.job, again.state, again.notes) == ("edit", "queued", "Greener eyes")
-    queued_budget = json.loads(
-        (store.workspace.order_dir(RECEIPT) / "runs" / again.id / "budget.json").read_bytes()
-    )
-    assert (queued_budget["max_generations"], queued_budget["max_spend"]) == (2, 0.2)
+    queued = _budget(order, again.id)
+    assert (queued["max_generations"], queued["max_spend"]) == (2, 0.2)
 
 
 def test_finishing_a_resumed_generate_run_moves_the_order_to_pick_a_proof(
-    workspace: Workspace, store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    run = _asking(workspace, store, "generate")
-    agent_api.add_version(
-        workspace, run.id, key_design(), agent_api.AgentVersion(MODEL, "Ok"), FakeUpscaler()
-    )
+    """The run stopped to ask (exit 2) and carried on in its T3 thread."""
+    _walk(order)
+    transitions.run_requested(order.store, RECEIPT, job="photo-check", at=NOW)
+    transitions.photo_checked(order.store, RECEIPT, problem=None, at=NOW)
+    run = order_run(order.workspace, RECEIPT, job="generate", at=NOW, state="asking")
+    asked = {"started_at": NOW, "ended_at": NOW, "thread_id": THREAD, "link": LINK}
+    save_run(order.workspace, run.model_copy(update=asked))
+    said = agent_api.AgentVersion(MODEL, "Ok")
+    agent_api.add_version(order.workspace, run.id, key_design(), said, FakeUpscaler())
 
-    response = client.post(f"/api/orders/{RECEIPT}/runs/{run.id}/finish")
+    finished = api.post(f"/runs/{run.id}/finish")
 
-    assert response.status_code == 200
-    assert response.json()["custom"]["order"]["status"] == "awaiting_review"
-    assert load_run(store.workspace, run.id).state == "finished"
-    [ended] = [e.payload for e in store.events(RECEIPT) if e.kind == "agent_run"]
-    assert (ended["run"], ended["outcome"], ended["versions"], ended["link"]) == (
-        run.id,
-        "completed",
-        ["v1"],
-        LINK,
-    )
+    assert finished["custom"]["order"]["status"] == "awaiting_review"
+    assert load_run(order.workspace, run.id).state == "finished"
+    [ended] = order.payloads("agent_run")
+    assert (ended["run"], ended["outcome"]) == (run.id, "completed")
+    assert (ended["versions"], ended["link"]) == (["v1"], LINK)
 
 
-def _frames(raw: str) -> list[dict[str, Any]]:
-    """One dict per SSE frame: ``id`` and ``event`` as sent, ``data`` decoded."""
+# --------------------------------------------------------------- the order's stream
+
+
+def _stream(api: Api, after: int | None = None, **params: Any) -> list[dict[str, Any]]:
+    """One dict per SSE frame past ``after``: ``id`` and ``event`` as sent, ``data`` decoded."""
+    headers = {} if after is None else {"Last-Event-ID": str(after)}
+    answer = api.client.get(f"{api.root}/events", headers=headers, params=params)
+    assert answer.status_code == 200
+    assert answer.headers["content-type"].startswith("text/event-stream")
     frames = []
-    for block in raw.strip("\n").split("\n\n"):
+    for block in answer.text.strip("\n").split("\n\n") if answer.text else []:
         fields = dict(line.split(": ", 1) for line in block.splitlines())
         frames.append({**fields, "data": json.loads(fields["data"])})
     return frames
 
 
 def test_the_order_stream_pushes_a_status_event_when_a_transition_happens(
-    store: OrderStore, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    order: BoughtOrder, api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _order(store)
-    seen = len(store.events(RECEIPT))
+    _walk(order)
+    seen = len(order.store.events(RECEIPT))
     waiting = threading.Event()
     wait = OrderEventLog.wait_for_events
 
@@ -634,84 +418,58 @@ def test_the_order_stream_pushes_a_status_event_when_a_transition_happens(
 
     monkeypatch.setattr(OrderEventLog, "wait_for_events", waited)
     with ThreadPoolExecutor(1) as pool:
-        stream = pool.submit(
-            client.get, f"/api/orders/{RECEIPT}/events", headers={"Last-Event-ID": str(seen)}
-        )
+        stream = pool.submit(_stream, api, seen)
         assert waiting.wait(timeout=10), "the stream never opened"
-        transitions.run_requested(store, RECEIPT, job="photo-check", at=NOW)
-        transitions.cancelled(store, RECEIPT, at=NOW)
-        response = stream.result(timeout=15)
+        transitions.run_requested(order.store, RECEIPT, job="photo-check", at=NOW)
+        transitions.cancelled(order.store, RECEIPT, at=NOW)
+        frames = stream.result(timeout=15)
 
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    frames = _frames(response.text)
-    assert [(f["id"], f["event"]) for f in frames] == [
-        (str(seen + 1), "status"),
-        (str(seen + 2), "status"),
-    ]
+    sent = [(str(seen + 1), "status"), (str(seen + 2), "status")]
+    assert [(f["id"], f["event"]) for f in frames] == sent
     assert [f["data"]["payload"]["to"] for f in frames] == ["photo_check", "cancelled"]
     assert frames[0]["data"]["kind"] == "status"
+    assert [f["id"] for f in _stream(api)] == ["1", "2", "3"], "all of it from the start"
+    assert [f["data"]["payload"]["to"] for f in _stream(api, after=2)] == ["cancelled"]
 
 
-def test_the_order_stream_replays_what_came_after_last_event_id(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store)
-    transitions.run_requested(store, RECEIPT, job="photo-check", at=NOW)
-    transitions.cancelled(store, RECEIPT, at=NOW)
-
-    replayed = _frames(client.get(f"/api/orders/{RECEIPT}/events").text)
-    after = _frames(
-        client.get(f"/api/orders/{RECEIPT}/events", headers={"Last-Event-ID": "2"}).text
-    )
-
-    assert [f["id"] for f in replayed] == ["1", "2", "3"]
-    assert [f["data"]["payload"]["to"] for f in after] == ["cancelled"]
-
-
-def test_the_order_stream_says_when_the_conversation_grows(store: OrderStore) -> None:
+def test_the_order_stream_says_when_the_conversation_grows(order: BoughtOrder) -> None:
     """A captured message goes into the receipt's conversation, not the log: the stream sends a
     silent ``changed`` frame at the log's position so the page reloads."""
-    _order(store)
-    seen = len(store.events(RECEIPT))
-    log = OrderEventLog(store, RECEIPT)
-    _message(store, "buyer", "Is it ready?")
+    _walk(order)
+    seen = len(order.store.events(RECEIPT))
+    log = OrderEventLog(order.store, RECEIPT)
+    _said(order, "buyer", "Is it ready?")
 
     grew, done = log.wait_for_events(seen, timeout=1)
     quiet, _ = log.wait_for_events(seen, timeout=0)
 
-    assert [(e.seq, e.kind, e.payload) for e in grew] == [
-        (seen, "changed", {"what": "conversation"})
-    ]
+    told = [(seen, "changed", {"what": "conversation"})]
+    assert [(e.seq, e.kind, e.payload) for e in grew] == told
     assert (done, quiet) == (False, [])
 
 
 def test_the_order_stream_tells_of_a_message_that_came_after_the_page_was_read(
-    store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
     """A page opened from a copy read ahead of time opens its stream well after that read, and
     a message isn't in the log ``Last-Event-ID`` replays."""
-    _order(store)
-    transitions.cancelled(store, RECEIPT, at=NOW)
-    _message(store, "buyer", "First")
-    page = client.get(f"/api/orders/{RECEIPT}").json()
-    opened = {"Last-Event-ID": str(len(page["timeline"]))}
-    heard = {"heard": page["conversation_entries"]}
+    _walk(order)
+    transitions.cancelled(order.store, RECEIPT, at=NOW)
+    _said(order, "buyer", "First")
+    page = api.get()
+    read = {"after": len(page["timeline"]), "heard": page["conversation_entries"]}
 
-    before = client.get(f"/api/orders/{RECEIPT}/events", headers=opened, params=heard)
-    _message(store, "buyer", "Second", message_id="130220")
-    after = client.get(f"/api/orders/{RECEIPT}/events", headers=opened, params=heard)
-
-    assert before.text == ""
-    assert [f["event"] for f in _frames(after.text)] == ["changed"]
+    assert _stream(api, **read) == []
+    _said(order, "buyer", "Second", message_id="130220")
+    assert [f["event"] for f in _stream(api, **read)] == ["changed"]
 
 
-def test_a_regular_order_s_stream_tells_its_page_of_a_new_fact(store: OrderStore) -> None:
+def test_a_regular_order_s_stream_tells_its_page_of_a_new_fact(order: BoughtOrder) -> None:
     """Every order has a log (ADR-0070): a regular order's page hears its delivery."""
-    follow_ups = FollowUps(store.workspace)
+    follow_ups = FollowUps(order.workspace)
     follow_ups.save(FollowUp(receipt=RECEIPT, ordered_at=NOW, shipped_at=NOW))
-    seen = len(store.events(RECEIPT))
-    log = OrderEventLog(store, RECEIPT)
+    seen = len(order.store.events(RECEIPT))
+    log = OrderEventLog(order.store, RECEIPT)
     delivered = NOW + timedelta(days=3)
     follow_ups.update(RECEIPT, lambda f: f.model_copy(update={"delivered_at": delivered}))
 
@@ -721,35 +479,30 @@ def test_a_regular_order_s_stream_tells_its_page_of_a_new_fact(store: OrderStore
     assert done is False
 
 
-def test_a_cancelled_regular_order_s_stream_replays_its_log_and_ends(
-    store: OrderStore, client: TestClient
-) -> None:
-    FollowUps(store.workspace).save(
-        FollowUp(receipt=RECEIPT, ordered_at=NOW, cancelled_at=NOW + timedelta(hours=1))
-    )
+def test_a_cancelled_order_s_stream_replays_its_log_and_ends(order: BoughtOrder, api: Api) -> None:
+    cancelled = FollowUp(receipt=RECEIPT, ordered_at=NOW, cancelled_at=NOW + timedelta(hours=1))
+    FollowUps(order.workspace).save(cancelled)
+    heard = [f["data"]["id"] for f in _stream(api)]
+    assert heard == ["follow-up-ordered", "follow-up-cancelled"]
 
-    response = client.get(f"/api/orders/{RECEIPT}/events")
-
-    assert response.status_code == 200
-    assert [f["data"]["id"] for f in _frames(response.text)] == [
-        "follow-up-ordered",
-        "follow-up-cancelled",
-    ]
+    _walk(order, "proof_sent", receipt=OTHER, picked="v1")
+    transitions.cancelled(order.store, OTHER, at=NOW)
+    assert api.of(OTHER).get()["ended"] is True
 
 
 def test_a_delivered_custom_order_s_page_keeps_hearing_its_follow_up(
-    store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
     """Delivery closes the custom part, but the follow-up carries on: the check-in reply's
     reading still reaches the page."""
-    _order(store, "shipped", picked="v1")
+    _walk(order, "shipped", picked="v1")
     delivered = NOW + timedelta(days=3)
-    store.update(RECEIPT, lambda o: o.model_copy(update={"delivered_at": delivered}))
-    close_delivered(store, RECEIPT, at=delivered)
-    assert store.require_custom(RECEIPT).status == "closed"
-    seen = len(store.events(RECEIPT))
-    log = OrderEventLog(store, RECEIPT)
-    ConversationStore(store.workspace).append(
+    order.change(shared={"delivered_at": delivered})
+    close_delivered(order.store, RECEIPT, at=delivered)
+    assert order.status == "closed"
+    seen = len(order.store.events(RECEIPT))
+    log = OrderEventLog(order.store, RECEIPT)
+    ConversationStore(order.workspace).append(
         RECEIPT,
         Message(message_id="m1", sender="buyer", text="Love it!", at=delivered, recorded_at=NOW),
         FollowUpRead(at=delivered, recorded_at=NOW, messages=["m1"], by="ai", value="happy"),
@@ -757,262 +510,142 @@ def test_a_delivered_custom_order_s_page_keeps_hearing_its_follow_up(
 
     told, done = log.wait_for_events(seen, timeout=1)
 
-    assert client.get(f"/api/orders/{RECEIPT}").json()["ended"] is False
-    assert [(e.seq, e.kind) for e in told] == [(seen, "changed")]
-    assert done is False
+    assert api.get()["ended"] is False
+    assert ([(e.seq, e.kind) for e in told], done) == ([(seen, "changed")], False)
 
 
-def test_a_cancelled_custom_order_s_page_has_ended(store: OrderStore, client: TestClient) -> None:
-    _order(store, "proof_sent", picked="v1")
-    transitions.cancelled(store, RECEIPT, at=NOW)
-
-    assert client.get(f"/api/orders/{RECEIPT}").json()["ended"] is True
-
-
-def _picture(store: OrderStore, path: str) -> bytes:
-    image = key_design(size=(64, 64))
-    target = store.workspace.order_dir(RECEIPT) / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(image)
-    return image
+# ----------------------------------------------------------- pictures and the print file
 
 
 def test_a_cleared_order_answers_404_for_each_deleted_picture_and_lists_no_photo(
-    store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
     """Technical design, *Retention and backups*: 90 days after delivery the photo and the
     versions are deleted. A page or a tab left open asks for them; each answer is a clean 404."""
-    _order(store, "awaiting_review")
-    paths = ("photo/1.jpg", "photo/crop.png", "versions/v1.png")
-    for path in paths:
-        _picture(store, path)
-    folder = store.workspace.order_dir(RECEIPT)
-    for name in ("photo", "versions"):
-        shutil.rmtree(folder / name)
-    store.update_custom(RECEIPT, lambda o: o.model_copy(update={"buyer_data_deleted_at": NOW}))
+    _walk(order, "awaiting_review")
+    order.change(buyer_data_deleted_at=NOW)
 
-    for path in paths:
-        for params in ({}, {"thumbnail": 1}):
-            url = f"/api/files/orders/{RECEIPT}/{quote(path, safe='')}"
-            assert client.get(url, params=params).status_code == 404
+    for path in ("photo/1.jpg", "photo/crop.png", "versions/v1.png"):
+        for thumbnail in ({}, {"thumbnail": 1}):
+            api.get(f"/api/files/orders/{RECEIPT}/{quote(path, safe='')}", 404, **thumbnail)
     design = f"orders/{RECEIPT}/versions/v1.png"
-    preview = client.get("/api/mockup-preview", params={"design": design, "template": "x"})
-    assert preview.status_code == 404
-    [row] = client.get("/api/orders").json()["orders"]
-    assert row["photo"] is None
-    assert client.get(f"/api/orders/{RECEIPT}").json()["custom"]["order"]["buyer_data_deleted_at"]
+    api.get("/api/mockup-preview", 404, design=design, template="x")
+    assert api.rows()[RECEIPT]["photo"] is None
+    assert api.get()["custom"]["order"]["buyer_data_deleted_at"]
 
 
-def test_a_row_shows_the_photo_check_s_crop_once_there_is_one(
-    store: OrderStore, client: TestClient
-) -> None:
-    _order(store)
-    _picture(store, "photo/crop.png")
+def test_a_row_shows_the_photo_check_s_crop_once_there_is_one(order: BoughtOrder, api: Api) -> None:
+    _walk(order)
+    (order.folder / "photo").mkdir(parents=True)
+    (order.folder / "photo" / "crop.png").write_bytes(key_design(size=(64, 64)))
 
-    [row] = client.get("/api/orders").json()["orders"]
-
-    assert row["photo"] == "photo/crop.png"
-
-
-def _blocked_on_its_print_file(store: OrderStore) -> None:
-    approved_order(store, RECEIPT, print_key_design())
-    transitions.blocked(
-        store,
-        RECEIPT,
-        cause="print_file",
-        detail="The print file failed its checks: 3.1% of it is semi-transparent.",
-        problems=["3.1% of it is semi-transparent."],
-        at=NOW,
-    )
-
-
-def _print_png() -> bytes:
-    art = Image.new("RGBA", (4500, 5400), (0, 0, 0, 0))
-    ImageDraw.Draw(art).ellipse((400, 400, 4000, 5000), fill=(30, 90, 160, 255))
-    buffer = io.BytesIO()
-    art.save(buffer, "PNG")
-    return buffer.getvalue()
-
-
-def test_the_blocked_card_offers_the_three_print_file_fixes(
-    store: OrderStore, client: TestClient
-) -> None:
-    _blocked_on_its_print_file(store)
-
-    card = client.get(f"/api/orders/{RECEIPT}").json()["custom"]["presentation"]["next"]
-
-    assert card["title"] == "The print file needs fixing"
-    assert card["print_file"] == {"problems": ["3.1% of it is semi-transparent."]}
+    assert api.rows()[RECEIPT]["photo"] == "photo/crop.png"
 
 
 def test_fix_with_an_agent_queues_a_print_file_job_whose_file_is_checked_at_once(
-    workspace: Workspace, store: OrderStore, client: TestClient
+    order: BoughtOrder, api: Api
 ) -> None:
-    _blocked_on_its_print_file(store)
+    workspace = order.workspace
+    blocked_on_its_print_file(order.store, RECEIPT, at=NOW)
+    card = api.get()["custom"]["presentation"]["next"]
+    assert card["title"] == "The print file needs fixing"
+    assert card["print_file"] == {"problems": ["3.1% of it is semi-transparent."]}
 
-    response = client.post(f"/api/orders/{RECEIPT}/print-file-run")
+    run = api.post("/print-file-run", status=201)["custom"]["runs"][-1]
 
-    assert response.status_code == 201
-    run = response.json()["custom"]["runs"][-1]
     assert (run["job"], run["state"]) == ("print-file", "queued")
     brief = (run_dir(workspace, run["id"]) / "brief.txt").read_text(encoding="utf-8")
-    assert "Job: print-file" in brief
-    assert "approved design (v1)" in brief
-    assert "semi-transparent" in brief
+    for part in ("Job: print-file", "approved design (v1)", "semi-transparent"):
+        assert part in brief
     save_run(workspace, load_run(workspace, run["id"]).model_copy(update={"state": "running"}))
+    said = agent_api.AgentVersion(MODEL, "")
     with pytest.raises(ConflictError, match="it makes no designs"):
-        agent_api.add_version(
-            workspace, run["id"], key_design(), agent_api.AgentVersion(MODEL, ""), FakeUpscaler()
-        )
-
-    agent_api.print_file(workspace, run["id"], _print_png())
-
-    assert store.require_custom(RECEIPT).status == "finishing"
+        agent_api.add_version(workspace, run["id"], key_design(), said, FakeUpscaler())
+    agent_api.print_file(workspace, run["id"], print_png())
+    assert order.status == "finishing"
 
 
-def test_supply_a_print_file_and_print_anyway_over_http(
-    store: OrderStore, client: TestClient
+def test_a_supplied_print_file_that_passes_leaves_nothing_to_print_anyway(
+    order: BoughtOrder, api: Api
 ) -> None:
-    _blocked_on_its_print_file(store)
+    blocked_on_its_print_file(order.store, RECEIPT, at=NOW)
 
-    supplied = client.post(
-        f"/api/orders/{RECEIPT}/print-file",
-        files={"image": ("print.png", _print_png(), "image/png")},
-    )
+    image = {"image": ("print.png", print_png(), "image/png")}
+    supplied = api.ask("POST", "/print-file", files=image)
 
-    assert supplied.status_code == 200
-    assert supplied.json()["custom"]["order"]["status"] == "finishing"
-    assert client.post(f"/api/orders/{RECEIPT}/print-anyway").status_code == 409
+    assert supplied["custom"]["order"]["status"] == "finishing"
+    api.post("/print-anyway", status=409)
 
 
-def test_the_order_list_carries_the_intake_alert(store: OrderStore, client: TestClient) -> None:
-    with state_db(store.workspace).write() as conn:
+def test_the_order_list_carries_the_intake_alert(workspace: Workspace, api: Api) -> None:
+    with state_db(workspace).write() as conn:
         kv_set(conn, KV_INTAKE_HEALTH, json.dumps({"failures": 3, "error": "Etsy is down"}))
 
-    alert = client.get("/api/orders").json()["intake_alert"]
+    alert = api.get("/api/orders")["intake_alert"]
 
     assert "last 3 order syncs" in alert
     assert "Etsy is down" in alert
-    assert not store.workspace.intake_health_file().exists()
 
 
-def _versions(workspace: Workspace, store: OrderStore) -> dict[str, str]:
-    _order(store, "awaiting_review")
-    return {}
-
-
-def _approval(workspace: Workspace, store: OrderStore) -> dict[str, str]:
-    _order(store, "approved", picked="v1")
-    return {}
-
-
-def _ordered(workspace: Workspace, store: OrderStore) -> dict[str, str]:
-    _order(store)
-    return {}
-
-
-def _nothing(workspace: Workspace, store: OrderStore) -> dict[str, str]:
-    return {}
-
-
-def _seller_said(workspace: Workspace, store: OrderStore) -> dict[str, str]:
-    _order(store, "proof_sent", picked="v1")
-    return {"message": _message(store, "seller", "Here is your proof!")}
-
-
-def _state(store: OrderStore) -> tuple[object, ...]:
-    """What a refusal must leave as it was: the order, its runs and its log."""
-    order = store.load(RECEIPT)
-    runs = [r.model_dump(mode="json") for r in order_runs(store.workspace, RECEIPT)]
-    return (order.model_dump(mode="json") if order else None, runs, store.events(RECEIPT))
+# ------------------------------------------------------------------------- refusals
 
 
 class _Refusal(NamedTuple):
-    setup: Callable[[Workspace, OrderStore], dict[str, str]]
-    method: str
-    path: str
+    at: Stage | None
+    """How far the order has come; ``None`` is no order at all."""
+    route: str
     body: dict[str, Any] | None
     status: int
-    detail: str | None
+    detail: str = ""
 
 
-_REFUSALS: list[Any] = [
-    pytest.param(_Refusal(_nothing, "GET", "", None, 404, str(RECEIPT)), id="unknown-order"),
-    pytest.param(_Refusal(_nothing, "GET", "/events", None, 404, None), id="stream-unknown-order"),
-    pytest.param(
-        _Refusal(_approval, "POST", "/current-version", {"version": "v2"}, 409, "approved"),
-        id="pick-once-approved",
+READ_AS_APPROVAL = {"classification": "approval"}
+_REFUSALS = {
+    "unknown-order": _Refusal(None, "GET ", None, 404, str(RECEIPT)),
+    "stream-unknown-order": _Refusal(None, "GET /events", None, 404),
+    "pick-once-approved": _Refusal(
+        "approved", "POST /current-version", {"version": "v2"}, 409, "approved"
     ),
-    pytest.param(
-        _Refusal(_versions, "POST", "/current-version", {"version": "v9"}, 409, None),
-        id="pick-unknown",
+    "pick-unknown": _Refusal("awaiting_review", "POST /current-version", {"version": "v9"}, 409),
+    "mockup-unknown-template": _Refusal(
+        "awaiting_review", "PUT /mockup", {"template": "no-such-template"}, 422
     ),
-    pytest.param(
-        _Refusal(_versions, "PUT", "/mockup", {"template": "no-such-template"}, 422, None),
-        id="mockup-unknown-template",
+    "mockup-locked": _Refusal("approved", "PUT /mockup", {"template": "flat-lay-01"}, 409),
+    "mockup-reset-locked": _Refusal("approved", "DELETE /mockup", None, 409),
+    "reclassify-seller-message": _Refusal(
+        "proof_sent", "POST /messages/130219/classification", READ_AS_APPROVAL, 409
     ),
-    pytest.param(
-        _Refusal(_approval, "PUT", "/mockup", {"template": "flat-lay-01"}, 409, None),
-        id="mockup-locked",
+    "reclassify-unknown-message": _Refusal(
+        "proof_sent", "POST /messages/nope/classification", READ_AS_APPROVAL, 404
     ),
-    pytest.param(
-        _Refusal(_approval, "DELETE", "/mockup", None, 409, None), id="mockup-reset-locked"
+    "run-model-not-allowed": _Refusal(
+        "awaiting_review",
+        "POST /runs",
+        {"job": "edit", "models": ["gpt-image-2"]},
+        422,
+        "gpt-image-2",
     ),
-    pytest.param(
-        _Refusal(
-            _seller_said,
-            "POST",
-            "/messages/{message}/classification",
-            {"classification": "approval"},
-            409,
-            None,
-        ),
-        id="reclassify-seller-message",
-    ),
-    pytest.param(
-        _Refusal(
-            _seller_said,
-            "POST",
-            "/messages/nope/classification",
-            {"classification": "approval"},
-            404,
-            None,
-        ),
-        id="reclassify-unknown-message",
-    ),
-    pytest.param(
-        _Refusal(
-            _versions,
-            "POST",
-            "/runs",
-            {"job": "edit", "models": ["gpt-image-2"]},
-            422,
-            "gpt-image-2",
-        ),
-        id="run-model-not-allowed",
-    ),
-    pytest.param(
-        _Refusal(_approval, "POST", "/runs", {"job": "generate", "notes": "x"}, 409, None),
-        id="run-once-approved",
-    ),
-    pytest.param(_Refusal(_versions, "POST", "/retry", None, 409, None), id="retry-not-blocked"),
-    pytest.param(
-        _Refusal(_ordered, "POST", "/print-file-run", None, 409, None), id="print-job-not-blocked"
-    ),
-]
+    "run-once-approved": _Refusal("approved", "POST /runs", {"job": "generate", "notes": "x"}, 409),
+    "retry-not-blocked": _Refusal("awaiting_review", "POST /retry", None, 409),
+    "print-job-not-blocked": _Refusal("paid", "POST /print-file-run", None, 409),
+}
 
 
-@pytest.mark.parametrize("case", _REFUSALS)
+@pytest.mark.parametrize("case", _REFUSALS.values(), ids=_REFUSALS)
 def test_a_refused_request_answers_its_status_and_changes_nothing(
-    workspace: Workspace, store: OrderStore, client: TestClient, case: _Refusal
+    order: BoughtOrder, api: Api, case: _Refusal
 ) -> None:
-    names = case.setup(workspace, store)
-    before = _state(store)
+    if case.at is not None:
+        _walk(order, case.at, picked="v1" if case.at in ("approved", "proof_sent") else None)
+        _said(order, "seller", "Here is your proof!")
 
-    path = f"/api/orders/{RECEIPT}{case.path.format(**names)}"
-    response = client.request(case.method, path, json=case.body)
+    def stored() -> tuple[object, ...]:
+        return order.store.load(RECEIPT), order.runs, order.store.events(RECEIPT)
 
-    assert response.status_code == case.status, response.text
-    if case.detail is not None:
-        assert case.detail in response.json()["detail"]
-    assert _state(store) == before
+    before = stored()
+
+    method, path = case.route.split(" ")
+    refused = api.ask(method, path, case.status, json=case.body)
+
+    assert case.detail in str(refused["detail"])
+    assert stored() == before

@@ -25,7 +25,6 @@ from etsy_listings.core.application.orders.agent_api import AgentVersion, add_ve
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.models import ProductionPartner, ReturnPolicy, ShippingProfile
 from etsy_listings.core.clients.etsy.receipts import ShipmentRequest
-from etsy_listings.core.clients.printify import ShippingAddress
 from etsy_listings.core.clients.printify.fakes import FakePrintifyClient, FakePrintifyOrderClient
 from etsy_listings.core.clients.printify.models import Shop
 from etsy_listings.core.clients.printify.orders import STANDARD_SHIPPING
@@ -53,7 +52,15 @@ from tests.support.custom_journey import (
     jpeg,
 )
 from tests.support.pipeline import FULL_PRINT_AREA, SIZES, a_catalog
-from tests.support.t3 import LINK, THREAD, DesignAgent, Turn, key_design, turn_finished
+from tests.support.t3 import (
+    LINK,
+    THREAD,
+    DesignAgent,
+    Turn,
+    key_design,
+    name_t3_project,
+    turn_finished,
+)
 
 LISTING = "western-pet-portrait"
 RECEIPT = 4259189703
@@ -116,8 +123,7 @@ def workspace(workspace_root: Path) -> Workspace:
         production_partner="Printify",
     )
     write_design(workspace_root, (4050, 4860), name="western-sample")
-    settings = {"custom_designs": {"design_runs": {"t3_project": "shop-workspace"}}}
-    (workspace_root / "settings.yaml").write_bytes(yaml.safe_dump(settings).encode())
+    name_t3_project(workspace_root)
     return Workspace.discover(root_override=workspace_root)
 
 
@@ -125,20 +131,22 @@ def _hex(colour: tuple[int, int, int]) -> str:
     return "#{:02x}{:02x}{:02x}".format(*colour)
 
 
-def _record_calls(client: object, calls: list[str]) -> None:
-    """Every public method called on ``client`` lands in ``calls`` by name, in order."""
+def _record_calls(client: object) -> list[str]:
+    """Every public method called on ``client`` lands in the list by name, in order."""
+    calls: list[str] = []
+
+    def recording(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            calls.append(name)
+            return method(*args, **kwargs)
+
+        return call
+
     for name in dir(client):
         method = getattr(client, name)
         if not name.startswith(("_", "seed_")) and callable(method):
-            setattr(client, name, _recording(method, name, calls))
-
-
-def _recording(method: Callable[..., Any], name: str, calls: list[str]) -> Callable[..., Any]:
-    def call(*args: Any, **kwargs: Any) -> Any:
-        calls.append(name)
-        return method(*args, **kwargs)
-
-    return call
+            setattr(client, name, recording(name, method))
+    return calls
 
 
 class Loop(CustomOrderApp):
@@ -148,83 +156,49 @@ class Loop(CustomOrderApp):
     def __init__(self, workspace: Workspace, extension_dir: Path) -> None:
         self.classification = "changes"
         self.edits = [REFINED, REVISED]
-        self.upscaler = Upscaler()
-        clients = self._fakes(workspace)
-        self.agent = DesignAgent(
-            workspace,
-            {
-                "photo-check": self._photo_check,
-                "generate": self._generate,
-                "edit": self._edit,
-            },
-            reading=self._read,
-        )
-        clients.cli_host = self.agent.host(managed={(): self.upscaler})
         self.running_runs: list[dict[str, Any]] = []
-        etsy = clients.etsy_listing
-        assert isinstance(etsy, FakeEtsyListingClient)
-        super().__init__(workspace, clients, etsy, receipt=RECEIPT, extension_dir=extension_dir)
-
-    def _fakes(self, workspace: Workspace) -> FakeClients:
-        del workspace
-        etsy = FakeEtsyListingClient(
+        self.upscaler = Upscaler()
+        jobs = {"photo-check": self._photo_check, "generate": self._generate, "edit": self._edit}
+        self.agent = DesignAgent(workspace, jobs, reading=self._read)
+        returns = ReturnPolicy(
+            return_policy_id=99, accepts_returns=True, accepts_exchanges=True, return_deadline=30
+        )
+        self.etsy = FakeEtsyListingClient(
             shipping_profiles=[ShippingProfile(shipping_profile_id=1, title="US tees")],
-            policies=[
-                ReturnPolicy(
-                    return_policy_id=99,
-                    accepts_returns=True,
-                    accepts_exchanges=True,
-                    return_deadline=30,
-                )
-            ],
+            policies=[returns],
             production_partners=[MONSTER_DIGITAL],
         )
-        printify = FakePrintifyClient([Shop(id=PRINTIFY_SHOP_ID, title="My new store")])
+        self.printify = FakePrintifyClient([Shop(id=PRINTIFY_SHOP_ID, title="My new store")])
+        self.printify_orders = FakePrintifyOrderClient(products=self.printify)
         clients = FakeClients(
-            etsy_listing=etsy,
-            printify=printify,
-            printify_orders=FakePrintifyOrderClient(products=printify),
+            etsy_listing=self.etsy,
+            printify=self.printify,
+            printify_orders=self.printify_orders,
             catalog=a_catalog(FULL_PRINT_AREA),
+            cli_host=self.agent.host(managed={(): self.upscaler}),
         )
-        self.etsy_calls: list[str] = []
-        self.receipt_calls: list[str] = []
-        self.printify_calls: list[str] = []
-        self.order_calls: list[str] = []
-        _record_calls(etsy, self.etsy_calls)
-        _record_calls(clients.etsy_receipts, self.receipt_calls)
-        _record_calls(printify, self.printify_calls)
-        _record_calls(clients.printify_orders, self.order_calls)
-        return clients
+        self.etsy_calls = _record_calls(self.etsy)
+        self.receipt_calls = _record_calls(clients.etsy_receipts)
+        self.printify_calls = _record_calls(self.printify)
+        self.order_calls = _record_calls(self.printify_orders)
+        super().__init__(
+            workspace, clients, self.etsy, receipt=RECEIPT, extension_dir=extension_dir
+        )
 
-    @property
-    def etsy(self) -> FakeEtsyListingClient:
-        etsy = self.clients.etsy_listing
-        assert isinstance(etsy, FakeEtsyListingClient)
-        return etsy
-
-    @property
-    def printify(self) -> FakePrintifyClient:
-        printify = self.clients.printify
-        assert isinstance(printify, FakePrintifyClient)
-        return printify
+    def page(self) -> dict[str, Any]:
+        """The custom part of the order page."""
+        page: dict[str, Any] = self.api.get(f"/api/orders/{RECEIPT}").json()["custom"]
+        return page
 
     def etsy_writes(self) -> list[str]:
-        return [
-            name
-            for name in self.etsy_calls
-            if not name.startswith("get_") and name not in ETSY_READS
-        ]
+        calls = self.etsy_calls
+        return [c for c in calls if not c.startswith("get_") and c not in ETSY_READS]
 
     def _version(self, verdict: str, art: tuple[int, int, int]) -> Callable[[str], Turn]:
         def save(run: str) -> Turn:
-            design = key_design(art=_hex(art))
-            add_version(
-                self.workspace,
-                run,
-                design,
-                AgentVersion(MODEL, verdict),
-                app_upscaler(self.clients.cli_host),
-            )
+            upscaler = app_upscaler(self.clients.cli_host)
+            made = AgentVersion(MODEL, verdict)
+            add_version(self.workspace, run, key_design(art=_hex(art)), made, upscaler)
             return turn_finished({"summary": f"One version: {verdict.lower()}."})
 
         return save
@@ -233,11 +207,7 @@ class Loop(CustomOrderApp):
         """Notes the order page's run while it works: it names the order's T3 thread, which
         the seller can open while it goes."""
         for _ in range(600):
-            [shown] = [
-                r
-                for r in self.api.get(f"/api/orders/{RECEIPT}").json()["custom"]["runs"]
-                if r["id"] == run
-            ]
+            [shown] = [r for r in self.page()["runs"] if r["id"] == run]
             if shown["link"]:
                 break
             time.sleep(0.05)
@@ -315,19 +285,11 @@ def _assert_questions(loop: Loop, listing_id: int) -> None:
     """Questions written with ``updateListingPersonalization``, and their text recorded per
     Etsy id in ``generated.yaml``, which intake matches answers by."""
     photo, name = loop.etsy.get_personalization(listing_id)
-    assert (photo.question_type, photo.question_text, photo.required) == (
-        "unlabeled_upload",
-        "Main photo",
-        True,
-    )
-    assert (name.question_type, name.max_allowed_characters, name.required) == (
-        "text_input",
-        12,
-        False,
-    )
-    generated = yaml.safe_load(
-        (loop.workspace.listing_dir(LISTING) / "generated.yaml").read_bytes()
-    )
+    assert (photo.question_type, photo.question_text) == ("unlabeled_upload", "Main photo")
+    assert (name.question_type, name.max_allowed_characters) == ("text_input", 12)
+    assert (photo.required, name.required) == (True, False)
+    file = loop.workspace.listing_dir(LISTING) / "generated.yaml"
+    generated = yaml.safe_load(file.read_bytes())
     assert generated["personalization"] == {
         photo.question_id: {"question": "photo", "text": "Main photo"},
         name.question_id: {"question": "name", "text": "Name to add (optional)"},
@@ -343,12 +305,9 @@ def test_a_custom_listing_goes_from_the_editor_to_tracking_on_etsy(loop: Loop) -
     sync = loop.api.post("/api/orders/sync")
     assert sync.status_code == 200, sync.text
     order = loop.store.require_custom(RECEIPT)
-    assert (order.listing, order.variant.colour, order.variant.size, order.quantity) == (
-        LISTING,
-        "Black",
-        "S",
-        2,
-    )
+    variant = order.variant
+    assert (order.listing, order.quantity) == (LISTING, 2)
+    assert (variant.colour, variant.size) == ("Black", "S")
     assert order.answers == {"photo": "photo/1.jpg", "name": "Biscuit"}
     assert loop.shown() == ("photo_check", "Generating")
 
@@ -368,24 +327,18 @@ def _design(loop: Loop) -> str:
     loop.design_runs()
     assert loop.shown() == ("awaiting_review", "Pick a proof")
     order = loop.store.require_custom(RECEIPT)
-    assert [v.id for v in order.versions] == ["v1"]
-    assert order.current_version == "v1"
+    assert ([v.id for v in order.versions], order.current_version) == (["v1"], "v1")
     [running] = loop.running_runs
-    assert (running["job"], running["state"], running["thread_id"], running["link"]) == (
-        "generate",
-        "running",
-        THREAD,
-        LINK,
-    )
+    assert (running["job"], running["state"]) == ("generate", "running")
+    assert (running["thread_id"], running["link"]) == (THREAD, LINK)
     return "v1"
 
 
 def _refine(loop: Loop, generated: str) -> str:
     """Step 5, the design editor's **Run design agent** with *Edit* and a note: the new version
     is current, and no revision is used before the first proof."""
-    started = loop.api.post(
-        f"/api/orders/{RECEIPT}/runs", json={"job": "edit", "notes": SELLER_NOTES}
-    )
+    edit = {"job": "edit", "notes": SELLER_NOTES}
+    started = loop.api.post(f"/api/orders/{RECEIPT}/runs", json=edit)
     assert started.status_code == 201, started.text
     assert loop.shown() == ("generating", "Generating")
     loop.design_runs()
@@ -427,7 +380,7 @@ def _proofs(loop: Loop, refined: str) -> str:
     assert (order.status, order.current_version, order.revisions_used) == ("approved", revised, 1)
     assert [p.version for p in order.proofs_sent] == [refined, revised]
     assert loop.shown() == ("approved", "Preparing print")
-    card = loop.api.get(f"/api/orders/{RECEIPT}").json()["custom"]["presentation"]["next"]
+    card = loop.page()["presentation"]["next"]
     assert (card["title"], card["primary"]) == (
         "Approved: making the print file",
         {"label": "Preparing print…", "does": "wait", "message": None, "url": None},
@@ -443,7 +396,7 @@ def _finish(loop: Loop, approved: str) -> None:
     assert order.status == "on_hold_in_printify"
     assert loop.store.require(RECEIPT).printify_order_id == "fake-order-1"
     assert loop.shown() == ("on_hold_in_printify", "Approve in Printify")
-    card = loop.api.get(f"/api/orders/{RECEIPT}").json()["custom"]["presentation"]["next"]
+    card = loop.page()["presentation"]["next"]
     assert card["primary"]["url"] == (
         "https://printify.com/app/store/28877318/orders/1?sort=-created_at&searchKey=28877318.1"
     )
@@ -459,30 +412,35 @@ def _assert_printify_order(loop: Loop, printed: bytes) -> None:
     assert uploaded == printed
     assert CANVAS == FULL_PRINT_AREA, "the garment profile's front print area"
     assert_print_file(printed, REVISED)
-    [spec] = loop.clients.printify_orders.created
-    [item] = spec.line_items
-    assert spec.external_id == str(RECEIPT)
-    assert (item.blueprint_id, item.print_provider_id) == (706, 29), "the profile's provider"
-    assert (item.variant_id, item.quantity) == (BLACK_S, 2)
-    assert item.print_areas == {"front": f"https://images.printify.test/{upload_id}.png"}
-    assert spec.address_to == ShippingAddress(
-        first_name="Test",
-        last_name="Buyer",
-        country="US",
-        region="NJ",
-        address1="1 Example Street",
-        address2="Apt 2",
-        city="Springfield",
-        zip="07000-0001",
-    )
-    body = spec.body()
-    assert "email" not in body["address_to"], "Etsy gives no buyer email"
-    assert "phone" not in body["address_to"], "nor a phone number"
-    assert body["label"] == str(RECEIPT)
-    assert body["shipping_method"] == STANDARD_SHIPPING
-    assert (body["is_printify_express"], body["is_economy_shipping"]) == (False, False)
-    assert body["send_shipping_notification"] is False, "Etsy tells the buyer, once"
-    live = loop.clients.printify_orders.get_order(PRINTIFY_SHOP_ID, "fake-order-1")
+    [spec] = loop.printify_orders.created
+    assert spec.body() == {
+        "external_id": str(RECEIPT),
+        "label": str(RECEIPT),
+        "line_items": [
+            {
+                "blueprint_id": 706,
+                "print_provider_id": 29,
+                "variant_id": BLACK_S,
+                "quantity": 2,
+                "print_areas": {"front": f"https://images.printify.test/{upload_id}.png"},
+            }
+        ],
+        "shipping_method": STANDARD_SHIPPING,
+        "is_printify_express": False,
+        "is_economy_shipping": False,
+        "send_shipping_notification": False,
+        "address_to": {
+            "first_name": "Test",
+            "last_name": "Buyer",
+            "country": "US",
+            "region": "NJ",
+            "address1": "1 Example Street",
+            "address2": "Apt 2",
+            "city": "Springfield",
+            "zip": "07000-0001",
+        },
+    }, "the profile's provider; no buyer email or phone, which Etsy doesn't give; Etsy tells them"
+    live = loop.printify_orders.get_order(PRINTIFY_SHOP_ID, "fake-order-1")
     assert live is not None
     assert (live.status, live.sent_to_production_at) == ("on-hold", None)
     assert [p.title for p in loop.printify.products.values()] == ["API 4259189703 - Test Buyer"]
@@ -496,8 +454,8 @@ def _ship(loop: Loop) -> None:
     and pushes the tracking to Etsy once."""
     loop.jobs["printify_orders"].run()
     assert loop.shown() == ("on_hold_in_printify", "Approve in Printify")
-    loop.clients.printify_orders.submit(PRINTIFY_SHOP_ID, "fake-order-1")
-    loop.clients.printify_orders.ship(
+    loop.printify_orders.submit(PRINTIFY_SHOP_ID, "fake-order-1")
+    loop.printify_orders.ship(
         PRINTIFY_SHOP_ID, "fake-order-1", carrier="UPS_MAIL_INNOVATIONS", number=UPS_MI
     )
     loop.jobs["printify_orders"].run()
@@ -558,10 +516,7 @@ def _assert_history(events: list[Event]) -> None:
         ("agent_run", ("edit", "completed", THREAD)),
         ("app", "Saved version v3 with nano-banana-2.1."),
         ("agent_run", ("edit", "completed", THREAD)),
-        (
-            "app",
-            "The approved design is the print file; it passed its checks.",
-        ),
+        ("app", "The approved design is the print file; it passed its checks."),
         ("app", "Uploaded the print file and created Printify order 28877318.1 on hold."),
         ("app", f"Sent tracking {UPS_MI} (UPS) to Etsy, which emailed the buyer."),
     ]
