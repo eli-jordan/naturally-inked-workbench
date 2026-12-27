@@ -12,6 +12,7 @@ CLI spelling gets one test through the Typer app.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,8 @@ DEFAULTS = {
     BRIEF: default_brief_prompt_text(),
     QUERIES: default_market_queries_prompt_text(),
 }
-
+SEEDED = {name: text.replace("\n", os.linesep).encode() for name, text in DEFAULTS.items()}
+"""As `setup` writes them, with the platform's line endings."""
 
 PROMPTS = layout.PROMPTS_DIR
 
@@ -58,7 +60,7 @@ def test_a_fresh_workspace_gets_all_three_packaged_prompts_and_a_re_run_is_quiet
 ) -> None:
     wizard.run()
 
-    assert {name: data.decode() for name, data in _prompts(wizard).items()} == DEFAULTS
+    assert _prompts(wizard) == SEEDED
     queries = Workspace.discover(root_override=wizard.root).market_queries_prompt_file()
     assert queries == wizard.root / PROMPTS / QUERIES
     assert f"seeded {PROMPTS}/seo.md with the default AI SEO prompt" in capsys.readouterr().out
@@ -81,7 +83,7 @@ def test_an_existing_workspace_keeps_every_prompt_byte_for_byte(
 
     wizard.run()
 
-    assert _prompts(wizard) == {**edited, QUERIES: DEFAULTS[QUERIES].encode()}
+    assert _prompts(wizard) == {**SEEDED, **edited}
     assert _warnings(capsys.readouterr().out) == [
         f"warning: {PROMPTS}/{name} differs from the packaged default; "
         f"`etsy-listings setup --replace-prompts` replaces it and keeps yours as "
@@ -123,7 +125,8 @@ def test_replacing_keeps_only_a_differing_prompt_as_its_bak(
     wizard.run(replace_prompts=True)
 
     assert _prompts(wizard) == {
-        **{name: text.encode() for name, text in DEFAULTS.items()},
+        **SEEDED,
+        BRIEF: DEFAULTS[BRIEF].encode(),
         "seo.md.bak": b"the last edit\r\n",
         "brief.md.bak": b"an edit worth keeping",
         "house-notes.md": b"not a packaged prompt",
