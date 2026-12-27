@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.follow_ups.model import FollowUp
 from etsy_listings.core.follow_ups.progress import Progress, Step
@@ -22,9 +22,7 @@ class _Detail(TypedDict, total=False):
     at: datetime | None
 
 
-class Stage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class Stage(BaseModel, extra="forbid", frozen=True):
     name: str
     state: StageState
     note: str | None = None

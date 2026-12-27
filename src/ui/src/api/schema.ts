@@ -5241,7 +5241,7 @@ export interface components {
     /**
      * BackupConnectRequest
      * @description Connect an existing repository, such as a destination copy restored
-     *     onto a new machine, by copying it to local disk first.
+     *     onto a new machine, by copying it to ``repository`` first.
      */
     BackupConnectRequest: {
       /**
@@ -5251,10 +5251,13 @@ export interface components {
       password?: string | null;
       /**
        * Repository
-       * @description The local folder to copy into: new or empty.
+       * @description The folder the seller confirmed: new or empty.
        */
       repository: string;
-      /** Revision */
+      /**
+       * Revision
+       * @description ``settings.yaml``'s revision from ``GET /api/admin/settings``.
+       */
       revision: string;
       /**
        * Source
@@ -5343,21 +5346,6 @@ export interface components {
        * @default []
        */
       warnings: components["schemas"]["BackupWarning"][];
-    };
-    /**
-     * BackupRefusal
-     * @description A backup set-up's, create's or connect's refusal: a save's, plus a
-     *     ``409`` for a folder that holds files or a repository's copy.
-     */
-    BackupRefusal: {
-      /** Connect From */
-      connect_from?: string | null;
-      /** Detail */
-      detail: string;
-      /** Field Errors */
-      field_errors?: {
-        [key: string]: string;
-      };
     };
     /** BackupRepairRequest */
     BackupRepairRequest: {
@@ -6321,12 +6309,7 @@ export interface components {
       /** Filename */
       filename: string;
     };
-    /**
-     * ColourMatrixPreviewRequest
-     * @description A colour-matrix template's preview body. All three preview shapes take
-     *     ``labels``: an editor preview names the labels of its
-     *     ``calibration_revision`` with them. None draws them.
-     */
+    /** ColourMatrixPreviewRequest */
     ColourMatrixPreviewRequest: {
       /** Bounding Box */
       bounding_box: [
@@ -6352,6 +6335,7 @@ export interface components {
       kind: "colour-matrix";
       /**
        * Labels
+       * @description Those of the ``calibration_revision`` an editor preview names; never drawn.
        * @default []
        */
       labels: string[];
@@ -8094,6 +8078,16 @@ export interface components {
        */
       image: string;
     };
+    /** FlaggedImage */
+    FlaggedImage: {
+      /**
+       * Changed
+       * @description Its picture is another than the one flagged, so the flag holds nothing back.
+       */
+      changed: boolean;
+      /** Image */
+      image: string;
+    };
     /** FollowUpItem */
     FollowUpItem: {
       /** Listing */
@@ -8398,6 +8392,18 @@ export interface components {
       /** Url */
       url?: string | null;
     };
+    /** Gap */
+    Gap: {
+      /**
+       * Fixable
+       * @description Set up can write it; otherwise the seller has to.
+       */
+      fixable: boolean;
+      /** Key */
+      key: string;
+      /** Message */
+      message: string;
+    };
     /** GarmentProfileSummary */
     GarmentProfileSummary: {
       /**
@@ -8542,7 +8548,10 @@ export interface components {
       /** Where */
       where: string;
     };
-    /** IssueCounts */
+    /**
+     * IssueCounts
+     * @description The two severities a seller has to act on; ``info`` is counted nowhere.
+     */
     IssueCounts: {
       /** Block */
       block: number;
@@ -8550,8 +8559,8 @@ export interface components {
       warn: number;
     };
     JsonValue: unknown;
-    /** KittlBalance */
-    KittlBalance: {
+    /** KittlSeen */
+    KittlSeen: {
       /**
        * Expires
        * @description When they renew.
@@ -8616,6 +8625,19 @@ export interface components {
         | string;
       /** @description Its scene/layered cache tokens when ``entry`` is a template mockup. */
       versions?: components["schemas"]["PictureVersions"] | null;
+    };
+    /**
+     * LimitsImpact
+     * @description What saving the candidate limits would change; nothing is written.
+     */
+    LimitsImpact: {
+      /** Outside */
+      outside: components["schemas"]["ListingOutside"][];
+      /**
+       * Templates Needing Inference
+       * @description Marigold template names, sorted; empty unless the limits widen.
+       */
+      templates_needing_inference: string[];
     };
     /** ListChangeDTO */
     ListChangeDTO: {
@@ -8931,13 +8953,13 @@ export interface components {
       /** Text */
       text: string | null;
     };
-    /** ListingOutsideBody */
-    ListingOutsideBody: {
+    /** ListingOutside */
+    ListingOutside: {
       /** Listing */
       listing: string;
       /**
        * Positions
-       * @description Dotted ``template_positions`` keys the candidate limits would refuse.
+       * @description Dotted ``template_positions`` keys, placements included.
        */
       positions: string[];
     };
@@ -9200,7 +9222,7 @@ export interface components {
        * @default []
        */
       resolved_prices: components["schemas"]["ResolvedPrice"][];
-      source?: components["schemas"]["ListingTemplateSource"] | null;
+      source?: components["schemas"]["TemplateSource"] | null;
     };
     /**
      * ListingTemplateSaveResult
@@ -9221,16 +9243,6 @@ export interface components {
       /** Saved */
       saved: boolean;
       template?: components["schemas"]["ListingTemplateDetail"] | null;
-    };
-    /** ListingTemplateSource */
-    ListingTemplateSource: {
-      /**
-       * Kind
-       * @enum {string}
-       */
-      kind: "listing" | "listing-template";
-      /** Name */
-      name: string;
     };
     /**
      * ListingTemplateSummary
@@ -9753,6 +9765,7 @@ export interface components {
       kind: "multiple";
       /**
        * Labels
+       * @description Those of the ``calibration_revision`` an editor preview names; never drawn.
        * @default []
        */
       labels: string[];
@@ -9791,22 +9804,6 @@ export interface components {
       /** Renderer */
       renderer:
         components["schemas"]["PhotoWarpRenderer"] | components["schemas"]["MarigoldRenderer"];
-    };
-    /**
-     * NameTaken
-     * @description A ``409`` from uploading a shared picture whose name already holds another file.
-     */
-    NameTaken: {
-      /** Components */
-      components: string[];
-      /** Detail */
-      detail: string;
-      /** Name */
-      name: string;
-      /** Suggestion */
-      suggestion: string;
-      /** Used By */
-      used_by: string[];
     };
     /**
      * NeedsYouOrder
@@ -10900,6 +10897,27 @@ export interface components {
       /** Url */
       url?: string | null;
     };
+    /** PartChoice */
+    PartChoice: {
+      /**
+       * About
+       * @description The one fact worth checking about it: for prices, the lowest and the highest.
+       */
+      about: string | null;
+      /**
+       * Facts
+       * @description What is in it, to tell it from another: a price for each size, say.
+       * @default []
+       */
+      facts: components["schemas"]["SetupFact"][];
+      /**
+       * File
+       * @description Its path in the workspace. ``None`` for what a listing has of its own.
+       */
+      file: string | null;
+      /** Name */
+      name: string;
+    };
     /** PhotoCheckSaved */
     PhotoCheckSaved: {
       /** Crop */
@@ -10975,12 +10993,12 @@ export interface components {
     PictureVersions: {
       /**
        * Layered
-       * @description The mockup's with its layers; ``None`` for an image without layers.
+       * @description The mockup's with its layers drawn over it; ``None`` for an image without layers.
        */
       layered?: string | null;
       /**
        * Scene
-       * @description The bare mockup's.
+       * @description The bare mockup's, or a canvas's blank picture's.
        */
       scene: string;
     };
@@ -11534,15 +11552,17 @@ export interface components {
       min: number;
     };
     /**
-     * PositionedListingResponse
-     * @description A listing holding its own position for a template, which a
-     *     recalibration may put outside the limits. ``placements`` lists the
-     *     ``multiple`` placement IDs it positions; empty for one box.
+     * PositionedListing
+     * @description A listing holding its own position for a template, which a recalibration may put outside
+     *     the limits.
      */
-    PositionedListingResponse: {
+    PositionedListing: {
       /** Listing */
       listing: string;
-      /** Placements */
+      /**
+       * Placements
+       * @description The ``multiple`` placement IDs it positions; empty for one box.
+       */
       placements: string[];
     };
     /** PostingSettings */
@@ -11789,20 +11809,14 @@ export interface components {
     };
     /**
      * PrintSpot
-     * @description Where the artwork is on a mockup's photo, in per cent of the photo.
+     * @description Where the artwork is: the centre and width of its box, in per cent of the photo.
      */
     PrintSpot: {
       /** Width */
       width: number;
-      /**
-       * X
-       * @description The centre, from the left.
-       */
+      /** X */
       x: number;
-      /**
-       * Y
-       * @description The centre, from the top.
-       */
+      /** Y */
       y: number;
     };
     /** PrintifyLookups */
@@ -11979,10 +11993,8 @@ export interface components {
     };
     /**
      * ProposalResolutionPatch
-     * @description ``PATCH /api/listings/{name}/proposal/resolution``: the sections to
-     *     record, on the proposal generated at ``generated_at`` -- a regeneration
-     *     that landed meanwhile is a different proposal, and is a 412. ``pending``
-     *     reopens a section.
+     * @description Sections to record on the proposal generated at ``generated_at``:
+     *     each resolved, reopened (``pending``), or ``None`` to leave it as it is.
      */
     ProposalResolutionPatch: {
       /**
@@ -12021,7 +12033,7 @@ export interface components {
        * @description Whether the workspace's ``.env`` (or the app's environment) has ``KIE_API_KEY``.
        */
       kie_key_set: boolean;
-      kittl?: components["schemas"]["KittlBalance"] | null;
+      kittl?: components["schemas"]["KittlSeen"] | null;
       /** Seen At */
       seen_at?: string | null;
     };
@@ -12197,14 +12209,6 @@ export interface components {
        * @enum {string}
        */
       vocabulary: "custom" | "follow_up" | "sent";
-    };
-    /**
-     * Refusal
-     * @description A refusal :data:`REFUSAL_STATUS` answers: ``detail`` is its message.
-     */
-    Refusal: {
-      /** Detail */
-      detail: string;
     };
     /** RelinkRequest */
     RelinkRequest: {
@@ -12513,10 +12517,7 @@ export interface components {
       /** @description What ``etsy.listing_defaults.return_policy`` stores. */
       terms: components["schemas"]["EtsyReturnPolicyDefaults-Output"];
     };
-    /**
-     * ReviewBlocker
-     * @description Something that keeps the listing from Etsy.
-     */
+    /** ReviewBlocker */
     ReviewBlocker: {
       /** Message */
       message: string;
@@ -12529,19 +12530,6 @@ export interface components {
       /** Where */
       where: string;
     };
-    /** ReviewFlag */
-    ReviewFlag: {
-      /**
-       * Changed
-       * @description The image was changed after it was flagged, so its flag holds nothing back.
-       */
-      changed: boolean;
-      /**
-       * Image
-       * @description The flagged image's ``id``.
-       */
-      image: string;
-    };
     /** ReviewImage */
     ReviewImage: {
       /** Colour */
@@ -12549,6 +12537,7 @@ export interface components {
       /**
        * Editable
        * @description A mockup or a canvas, which the editor's image page opens.
+       * @default false
        */
       editable: boolean;
       /** Entry */
@@ -12558,7 +12547,7 @@ export interface components {
         | string;
       /**
        * Id
-       * @description The gallery entry's id, or a file's ref.
+       * @description The gallery entry's, or a file's ref.
        */
       id: string;
       /**
@@ -12592,7 +12581,7 @@ export interface components {
        * Flags
        * @description In the order they were put on.
        */
-      flags: components["schemas"]["ReviewFlag"][];
+      flags: components["schemas"]["FlaggedImage"][];
       /**
        * Images
        * @description The whole gallery in its order: the first that isn't a video is what buyers see first.
@@ -12725,26 +12714,23 @@ export interface components {
     };
     /** ReviewSetup */
     ReviewSetup: {
-      description: components["schemas"]["SetupChoice"];
-      garment: components["schemas"]["SetupChoice"];
-      pricing: components["schemas"]["SetupChoice"];
+      description: components["schemas"]["PartChoice"];
+      garment: components["schemas"]["PartChoice"];
+      pricing: components["schemas"]["PartChoice"];
     };
-    /** ReviewSetupLine */
+    /**
+     * ReviewSetupLine
+     * @description One setup part of a listing beside the batch's.
+     */
     ReviewSetupLine: {
-      /**
-       * About
-       * @description The one fact worth checking about it: for prices, the lowest and the highest.
-       */
+      /** About */
       about: string | null;
       /**
        * Facts
-       * @description What is in it, to tell it from another: a price for each size, say.
+       * @default []
        */
       facts: components["schemas"]["SetupFact"][];
-      /**
-       * File
-       * @description Its path in the workspace, ``null`` for what a listing has of its own.
-       */
+      /** File */
       file: string | null;
       /** Name */
       name: string;
@@ -12830,17 +12816,6 @@ export interface components {
       suggestion: string | null;
       /** Typed */
       typed: boolean;
-    };
-    /**
-     * RunConflict
-     * @description A ``409`` from starting a run: ``active_run`` already holds what it
-     *     asked for, so the client reattaches to it rather than retrying.
-     */
-    RunConflict: {
-      /** Active Run */
-      active_run: string;
-      /** Detail */
-      detail: string;
     };
     /**
      * RunContext
@@ -13202,19 +13177,6 @@ export interface components {
        *     exists.
        */
       thread: components["schemas"]["AgentThread"] | null;
-    };
-    /**
-     * SaveRefusal
-     * @description Why a document save wrote nothing: a ``412`` when the file changed since
-     *     the page read it (reload), a ``422`` for an edit it refuses.
-     */
-    SaveRefusal: {
-      /** Detail */
-      detail: string;
-      /** Field Errors */
-      field_errors?: {
-        [key: string]: string;
-      };
     };
     /**
      * SceneCheckResponse
@@ -13688,26 +13650,6 @@ export interface components {
       /** Message */
       message: string;
     };
-    /** SetupChoice */
-    SetupChoice: {
-      /**
-       * About
-       * @description The one fact worth checking about it: for prices, the lowest and the highest.
-       */
-      about: string | null;
-      /**
-       * Facts
-       * @description What is in it, to tell it from another: a price for each size, say.
-       */
-      facts: components["schemas"]["SetupFact"][];
-      /**
-       * File
-       * @description Its path in the workspace, ``null`` for what a listing has of its own.
-       */
-      file: string | null;
-      /** Name */
-      name: string;
-    };
     /** SetupFact */
     SetupFact: {
       /** Label */
@@ -14005,6 +13947,7 @@ export interface components {
       kind: "single";
       /**
        * Labels
+       * @description Those of the ``calibration_revision`` an editor preview names; never drawn.
        * @default []
        */
       labels: string[];
@@ -14133,18 +14076,12 @@ export interface components {
        */
       template_saved_at: string;
     };
-    /**
-     * StagingPatch
-     * @description Every staging edit, applied in order: label, names, removals.
-     */
-    StagingPatch: {
+    /** StagingEdit */
+    StagingEdit: {
       /** Label */
       label?: string | null;
-      /**
-       * Names
-       * @default {}
-       */
-      names: {
+      /** Names */
+      names?: {
         [key: string]: string;
       };
       /**
@@ -14152,17 +14089,6 @@ export interface components {
        * @default []
        */
       remove: string[];
-    };
-    /**
-     * StagingRefusal
-     * @description A ``422`` for an upload refused before staging: ``detail`` says what was
-     *     wrong, ``remedy`` what to do about it.
-     */
-    StagingRefusal: {
-      /** Detail */
-      detail: string;
-      /** Remedy */
-      remedy: string;
     };
     /** StaleBuild */
     StaleBuild: {
@@ -14353,25 +14279,13 @@ export interface components {
       /** Hex */
       hex: string;
     };
-    /** T3ProjectGap */
-    T3ProjectGap: {
-      /**
-       * Fixable
-       * @description Set up can write it; otherwise the seller has to.
-       */
-      fixable: boolean;
-      /** Key */
-      key: string;
-      /** Message */
-      message: string;
-    };
     /**
      * T3ProjectStatus
      * @description What the design runs' T3 project, rooted at the workspace, still needs.
      */
     T3ProjectStatus: {
       /** Gaps */
-      gaps: components["schemas"]["T3ProjectGap"][];
+      gaps: components["schemas"]["Gap"][];
       /**
        * Project
        * @description ``design_runs.t3_project`` when settings.yaml names one; otherwise ``root`` is the
@@ -14428,24 +14342,18 @@ export interface components {
       /** Template */
       template: string;
     };
-    /**
-     * TemplatePhoto
-     * @description One scene photo in a template's directory: which colour it is, and where
-     *     it actually is.
-     *
-     *     ``file`` is workspace-relative and forward-slashed, resolved through
-     *     ``Workspace.scene_photo`` -- the same rule the renderer uses, including the
-     *     trailing-segment fallback for a vendor pack delivered as
-     *     ``{template}-{colour}.png``. The listings editor shows it under its preview
-     *     so the user knows which file to go and edit.
-     *
-     *     ``colour`` is ``None`` for a ``multiple``/``single`` template's fixed
-     *     ``scene.png``: there is no per-colour name to derive one from.
-     */
+    /** TemplatePhoto */
     TemplatePhoto: {
-      /** Colour */
+      /**
+       * Colour
+       * @description ``None`` for a ``multiple`` or ``single`` template's fixed ``scene.png``.
+       */
       colour: string | null;
-      /** File */
+      /**
+       * File
+       * @description Workspace-relative and forward-slashed, resolved through ``Workspace.scene_photo``, the
+       *     renderer's own rule.
+       */
       file: string;
     };
     /** TemplatePositionImpactRequest */
@@ -14457,20 +14365,6 @@ export interface components {
       limits: {
         [key: string]: unknown;
       };
-    };
-    /**
-     * TemplatePositionImpactResponse
-     * @description What saving the candidate limits would change; nothing is written.
-     */
-    TemplatePositionImpactResponse: {
-      /** Outside */
-      outside: components["schemas"]["ListingOutsideBody"][];
-      /**
-       * Templates Needing Inference
-       * @description Marigold templates whose preparation evidence would need model inference
-       *     to cover the wider limits.
-       */
-      templates_needing_inference: string[];
     };
     /**
      * TemplatePositionLimits
@@ -14502,6 +14396,16 @@ export interface components {
       unresolved: string[];
       /** Updated */
       updated: string[];
+    };
+    /** TemplateSource */
+    TemplateSource: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "listing" | "listing-template";
+      /** Name */
+      name: string;
     };
     /** TemplateSummary */
     TemplateSummary: {
@@ -14784,10 +14688,10 @@ export interface components {
       slot: number;
     };
     /**
-     * WordsRequest
-     * @description Only what is given is written.
+     * Words
+     * @description ``None`` leaves what the listing has.
      */
-    WordsRequest: {
+    Words: {
       /** Lead */
       lead?: string | null;
       /** Tags */
@@ -15076,22 +14980,13 @@ export interface operations {
           "application/json": components["schemas"]["WorkspaceSettingsResponse"];
         };
       };
-      /** @description The file changed since the `If-Match` revision */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SaveRefusal"];
-        };
-      };
-      /** @description An edit it refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -15175,16 +15070,16 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["TemplatePositionImpactResponse"];
+          "application/json": components["schemas"]["LimitsImpact"];
         };
       };
-      /** @description An edit it refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -15233,22 +15128,13 @@ export interface operations {
           "application/json": components["schemas"]["ShopSettingsResponse"];
         };
       };
-      /** @description The file changed since the `If-Match` revision */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SaveRefusal"];
-        };
-      };
-      /** @description An edit it refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -15313,15 +15199,6 @@ export interface operations {
           "application/json": components["schemas"]["AiRunSummary"];
         };
       };
-      /** @description No run for this listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -15355,25 +15232,6 @@ export interface operations {
           "application/json": components["schemas"]["AiRunSummary"];
         };
       };
-      /** @description No such listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The active run to reattach to, or the readiness rule that failed */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json":
-            components["schemas"]["RunConflict"] | components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -15403,15 +15261,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AiRunDetail"];
-        };
-      };
-      /** @description No such run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -15445,24 +15294,6 @@ export interface operations {
           "application/json": components["schemas"]["AiRunSummary"];
         };
       };
-      /** @description No such run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run has already finished */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -15492,15 +15323,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description No such run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -15576,31 +15398,13 @@ export interface operations {
           "application/json": components["schemas"]["BackupOverview"];
         };
       };
-      /** @description What the workspace holds now forbids it */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["BackupRefusal"];
-        };
-      };
-      /** @description settings.yaml changed since the page read it */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["BackupRefusal"];
-        };
-      };
-      /** @description A wrong password or a folder that is not a repository */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["BackupRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -15680,31 +15484,13 @@ export interface operations {
           "application/json": components["schemas"]["BackupOverview"];
         };
       };
-      /** @description A folder that holds files */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["BackupRefusal"];
-        };
-      };
-      /** @description settings.yaml changed since the page read it */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["BackupRefusal"];
-        };
-      };
-      /** @description A missing or short password */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["BackupRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -15729,15 +15515,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["BackupOverview"];
-        };
-      };
-      /** @description The target is the live workspace or holds files, or a restore is running */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -15789,15 +15566,6 @@ export interface operations {
           "application/json": components["schemas"]["BackupOverview"];
         };
       };
-      /** @description Another backup operation is running */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
     };
   };
   set_up_api_backup_setup_post: {
@@ -15822,31 +15590,13 @@ export interface operations {
           "application/json": components["schemas"]["BackupSetUpResponse"];
         };
       };
-      /** @description A folder that holds files */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["BackupRefusal"];
-        };
-      };
-      /** @description settings.yaml changed since the page read it */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["BackupRefusal"];
-        };
-      };
-      /** @description A short password, a destination whose parent is missing, or a destination that holds part of a backup, another repository, or one the password does not open (field `password`) */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["BackupRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16135,31 +15885,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewListing"];
         };
       };
-      /** @description No such batch, row or image */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The row has no listing to review, or this can't be done to it */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing can't be read, or not be so written */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16184,13 +15916,6 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["BatchDetail"];
         };
-      };
-      /** @description The row has nothing to retry */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -16228,13 +15953,6 @@ export interface operations {
           "application/json": components["schemas"]["BatchDetail"];
         };
       };
-      /** @description The row is still queued or drafting, deleted, or never created */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -16271,31 +15989,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewListing"];
         };
       };
-      /** @description No such batch, row or image */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The row has no listing to review, or this can't be done to it */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing can't be read, or not be so written */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16312,7 +16012,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["WordsRequest"];
+        "application/json": components["schemas"]["Words"];
       };
     };
     responses: {
@@ -16325,31 +16025,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewListing"];
         };
       };
-      /** @description No such batch, row or image */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The row has no listing to review, or this can't be done to it */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing can't be read, or not be so written */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16377,13 +16059,6 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["BatchDetail"];
         };
-      };
-      /** @description A listing refused the section; the others moved */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -16420,20 +16095,13 @@ export interface operations {
           "application/json": components["schemas"]["StagingDetail"];
         };
       };
-      /** @description The batch already has an unfinished add */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Unprocessable Entity */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["StagingRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16502,31 +16170,13 @@ export interface operations {
           "application/json": components["schemas"]["MediaFileSummary"];
         };
       };
-      /** @description Not a name the workspace takes */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The name holds another file */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["NameTaken"];
-        };
-      };
-      /** @description Not a picture or a video */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16551,24 +16201,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DesignSessionOpened"];
-        };
-      };
-      /** @description No such order or listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order is settled, or the listing isn't custom or has no samples */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -16606,22 +16238,13 @@ export interface operations {
           "application/json": components["schemas"]["DesignCheck"];
         };
       };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file is not an image the app can read */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16644,15 +16267,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["RunContext"];
-        };
-      };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -16690,24 +16304,6 @@ export interface operations {
           "application/json": components["schemas"]["DesignRunQueued"];
         };
       };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run isn't an open seller session, or the order's status forbids the action */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -16741,31 +16337,13 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run has ended already, or is a seller session */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No summary (or question) */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16792,24 +16370,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DesignRunQueued"];
-        };
-      };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run isn't an open seller session, or the order's status forbids the action */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -16847,24 +16407,6 @@ export interface operations {
           "application/json": components["schemas"]["RunLogLine"];
         };
       };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run has ended: it is neither running nor stopped to ask */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -16900,31 +16442,13 @@ export interface operations {
           "application/json": components["schemas"]["PhotoCheckSaved"];
         };
       };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run has ended, or is neither a photo check nor a seller session on an order that needs a photo */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Neither a crop nor a problem was sent, or the crop isn't an image */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -16951,24 +16475,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DesignOrderState"];
-        };
-      };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run isn't an open seller session, or the order's status forbids the action */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -17006,31 +16512,13 @@ export interface operations {
           "application/json": components["schemas"]["PrintFileSaved"];
         };
       };
-      /** @description No such design run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run has ended: it is neither running nor stopped to ask */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file is not an image the app can read */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -17057,24 +16545,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DesignOrderState"];
-        };
-      };
-      /** @description No such design run, or no such buyer message */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run isn't an open seller session, or the order's status forbids the action */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -17112,31 +16582,13 @@ export interface operations {
           "application/json": components["schemas"]["Version"];
         };
       };
-      /** @description No such design run, or no such sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run has ended, or has added the versions its budget allows */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The model isn't one the listing allows, the file isn't a design the app can upscale and cut out, or the sample is missing or not wanted */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -17302,15 +16754,6 @@ export interface operations {
           "application/json": components["schemas"]["AttachmentSaved"];
         };
       };
-      /** @description No custom order with that receipt, or no buyer message with that attachment */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description The request came from another build */
       409: {
         headers: {
@@ -17320,13 +16763,13 @@ export interface operations {
           "application/json": components["schemas"]["StaleExtension"];
         };
       };
-      /** @description Not an image the app can read */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -17397,15 +16840,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Captured"];
-        };
-      };
-      /** @description No custom order or follow-up with that receipt */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description The request came from another build */
@@ -17503,15 +16937,6 @@ export interface operations {
           "application/json": components["schemas"]["ExtensionOrder"];
         };
       };
-      /** @description No custom order or follow-up with that receipt */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description The request came from another build */
       409: {
         headers: {
@@ -17554,15 +16979,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ExtensionShipBy"];
-        };
-      };
-      /** @description No custom order or follow-up with that receipt */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description The request came from another build */
@@ -17611,15 +17027,6 @@ export interface operations {
           "application/json": components["schemas"]["ShipByMoved"];
         };
       };
-      /** @description No custom order or follow-up with that receipt */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description The request came from another build */
       409: {
         headers: {
@@ -17629,13 +17036,13 @@ export interface operations {
           "application/json": components["schemas"]["StaleExtension"];
         };
       };
-      /** @description Etsy wouldn't take that date */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -17662,13 +17069,13 @@ export interface operations {
           "application/json": components["schemas"]["OutboxClaim"];
         };
       };
-      /** @description The order has no approved message waiting, or it wasn't claimed */
+      /** @description The request came from another build */
       409: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["StaleExtension"];
         };
       };
       /** @description Validation Error */
@@ -17704,15 +17111,6 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description The order has no approved message waiting, or it wasn't claimed */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -17745,15 +17143,6 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
-      };
-      /** @description The order has no approved message waiting, or it wasn't claimed */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
       };
       /** @description Validation Error */
       422: {
@@ -17830,15 +17219,6 @@ export interface operations {
           "application/json": components["schemas"]["Sent"];
         };
       };
-      /** @description No custom order or follow-up with that receipt */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description The request came from another build */
       409: {
         headers: {
@@ -17906,33 +17286,6 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description A path that is not a media file inside its folder, or leaves it */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No such owner or file */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A thumbnail of a video */
-      415: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -17986,13 +17339,13 @@ export interface operations {
           "application/json": components["schemas"]["MessagePreview"];
         };
       };
-      /** @description A placeholder no follow-up fills */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18017,22 +17370,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description The app doesn't follow up that order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Refused, with the reason */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18061,22 +17405,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description The app doesn't follow up that order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Refused, with the reason */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18103,15 +17438,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description The app doesn't follow up that order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -18149,22 +17475,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description The app doesn't follow up that order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Refused, with the reason */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18191,15 +17508,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description The app doesn't follow up that order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -18231,15 +17539,6 @@ export interface operations {
           "application/json": components["schemas"]["FontFamily"][];
         };
       };
-      /** @description Google Fonts couldn't be reached and nothing is cached */
-      502: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
     };
   };
   get_font_file_api_fonts_file_get: {
@@ -18263,31 +17562,13 @@ export interface operations {
           "font/ttf": unknown;
         };
       };
-      /** @description Google Fonts has no such family */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Not 400 or 700 */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Google Fonts couldn't be reached and nothing is cached */
-      502: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18383,22 +17664,13 @@ export interface operations {
           "application/json": components["schemas"]["ComponentBody"];
         };
       };
-      /** @description No such graphic component */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file can't be read */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18427,31 +17699,13 @@ export interface operations {
           "application/json": components["schemas"]["ComponentBody"];
         };
       };
-      /** @description No such graphic component */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file changed since `version`; nothing was written */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A component the schema refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18478,40 +17732,13 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No such graphic component */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Another image uses the component now; nothing was written */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A layer file changed since the client read it; nothing was written */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A rewritten file still uses the component, an image that may use it can't be read, or the schema refuses a layer; nothing was written */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -18596,31 +17823,6 @@ export interface operations {
         };
         content: {
           "image/*": unknown;
-        };
-      };
-      /** @description The browser's copy is current */
-      304: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Not a listing's name */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No picture layers can draw */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -18793,15 +17995,6 @@ export interface operations {
           "application/json": components["schemas"]["ListingTemplateSaveResult"];
         };
       };
-      /** @description An unusable name, refused before any source is read */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -18966,15 +18159,6 @@ export interface operations {
           "application/json": components["schemas"]["ListingTemplateDetail"];
         };
       };
-      /** @description A taken name; it is never suffixed */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19059,24 +18243,6 @@ export interface operations {
           "application/json": components["schemas"]["ListingDetail"];
         };
       };
-      /** @description Not a single path segment */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A listing directory of that name exists */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19106,15 +18272,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["MediaFileSummary"][];
-        };
-      };
-      /** @description No such listing (an empty list is a listing with no files) */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -19186,15 +18343,6 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Published: retire it instead */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19232,15 +18380,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ListingDetail"];
-        };
-      };
-      /** @description The gallery changed since `media_version`; nothing was written */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -19336,15 +18475,6 @@ export interface operations {
           "application/json": components["schemas"]["ListingBuyerMessages"];
         };
       };
-      /** @description No such listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19380,22 +18510,13 @@ export interface operations {
           "application/json": components["schemas"]["MessagePreview"];
         };
       };
-      /** @description No such listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A placeholder this listing doesn't have */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -19425,22 +18546,13 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description No such canvas image */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The canvas's layers can't be drawn */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -19467,15 +18579,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ListingDetail"];
-        };
-      };
-      /** @description Etsy still has the listing, or the listing has no Etsy id */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -19513,15 +18616,6 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description No layer preview rendered yet for this image */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19554,22 +18648,13 @@ export interface operations {
           "application/json": components["schemas"]["LayerFileBody"];
         };
       };
-      /** @description No such listing, or no gallery image with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The layer file on disk can't be read */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -19599,31 +18684,13 @@ export interface operations {
           "application/json": components["schemas"]["LayerFileBody"];
         };
       };
-      /** @description No such listing, or no gallery image with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The layer file changed since `version`; nothing was written */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A layer the schema refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -19647,15 +18714,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["LayerContextBody"];
-        };
-      };
-      /** @description No such listing, or no gallery image with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -19688,13 +18746,6 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["MarketSnapshot"];
         };
-      };
-      /** @description No such listing, no market search for it yet, or a snapshot that no longer reads, which the next run replaces */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -19798,13 +18849,6 @@ export interface operations {
           "application/json": components["schemas"]["ListingProposal"];
         };
       };
-      /** @description No such listing, or no proposal cached for it */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19839,20 +18883,6 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["ListingProposal"];
         };
-      };
-      /** @description No such listing, or no proposal cached for it */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description The proposal was regenerated since the page read it */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -19920,15 +18950,6 @@ export interface operations {
           "application/json": components["schemas"]["SamplesPage"];
         };
       };
-      /** @description No such listing or sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -19964,31 +18985,13 @@ export interface operations {
           "application/json": components["schemas"]["SamplesPage"];
         };
       };
-      /** @description No such listing or sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing isn't a custom listing */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A required answer is missing, or an answer isn't allowed */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20015,24 +19018,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SamplesPage"];
-        };
-      };
-      /** @description No such listing or sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Not a custom listing, no samples yet, or a samples run is in hand */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -20071,31 +19056,13 @@ export interface operations {
           "application/json": components["schemas"]["SamplesPage"];
         };
       };
-      /** @description No such listing or sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing isn't a custom listing */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A required answer is missing, or an answer isn't allowed */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20119,24 +19086,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SamplesPage"];
-        };
-      };
-      /** @description No such listing or sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing isn't a custom listing */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -20175,24 +19124,6 @@ export interface operations {
           "application/json": components["schemas"]["SamplesPage"];
         };
       };
-      /** @description No such listing or sample */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The listing isn't a custom listing */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -20227,15 +19158,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description No such listing, or a layer that prints nothing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -20276,13 +19198,13 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description The entry's layers, asked for, can't be drawn */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20349,22 +19271,13 @@ export interface operations {
           "application/json": components["schemas"]["StyleReferenceSaved"];
         };
       };
-      /** @description No such listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Not a PNG or JPEG */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20415,31 +19328,13 @@ export interface operations {
           "application/json": components["schemas"]["MessageFileBody"];
         };
       };
-      /** @description No such listing or file */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file changed on disk since the `If-Match` revision; nothing was overwritten */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A placeholder the messages don't have, or a file or kind the family doesn't hold */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20472,31 +19367,13 @@ export interface operations {
           "application/json": components["schemas"]["MessageFileBody"];
         };
       };
-      /** @description No such listing or file */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file changed on disk since the `If-Match` revision; nothing was overwritten */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A placeholder the messages don't have, or a file or kind the family doesn't hold */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20526,22 +19403,13 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description No such design file, template or colour photo */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A design that is not an order's picture or a listing's image, or a malformed position */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20566,22 +19434,13 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description No such design file, template or colour photo */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A design that is not an order's picture or a listing's image, or a malformed position */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20606,15 +19465,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description No such template or colour photo */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -20666,24 +19516,6 @@ export interface operations {
           "application/json": components["schemas"]["OrderList"];
         };
       };
-      /** @description Reading orders from Etsy failed; the server log says why */
-      502: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description This server doesn't read orders */
-      503: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
     };
   };
   get_order_api_orders__receipt__get: {
@@ -20704,15 +19536,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -20750,24 +19573,6 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order's status forbids it */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -20801,15 +19606,6 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -20839,24 +19635,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No extra revision request is waiting */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -20895,24 +19673,6 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such custom order, or no such message on it */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Not a buyer message */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -20947,22 +19707,13 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No such order, or no seller message with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A kind the message couldn't be */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -20992,22 +19743,13 @@ export interface operations {
           "application/json": components["schemas"]["RecordedReading"];
         };
       };
-      /** @description No such order, or no reply being read with that message id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Read already, or a value outside the reply's vocabulary */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21036,31 +19778,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The mockup is locked: approved or blocked */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No such mockup template */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21083,24 +19807,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The mockup is locked: approved or blocked */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21138,31 +19844,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The extension is sending the order's message */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order has no such message to send now */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21185,24 +19873,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The extension is sending the order's message */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21234,24 +19904,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order isn't blocked on its print file, or no file failed its checks to print */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21289,31 +19941,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order isn't blocked on its print file */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Not an image the app can read */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21336,24 +19970,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order isn't blocked on its print file */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21388,24 +20004,6 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description Not a picture in the order's photo/ or versions/ folder */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No such picture */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -21435,24 +20033,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order isn't blocked */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21490,31 +20070,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such custom order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The order's status forbids a design run, or has nothing to edit */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A model the listing doesn't allow */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21538,24 +20100,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such custom order, or no such design run on it */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run hasn't stopped to ask, hasn't resumed, or saved nothing to finish on */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21586,15 +20130,6 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
-      };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
       };
       /** @description Validation Error */
       422: {
@@ -21631,22 +20166,13 @@ export interface operations {
           "application/json": components["schemas"]["OrderPage"];
         };
       };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Etsy wouldn't take that date */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21669,15 +20195,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OrderPage"];
-        };
-      };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21713,15 +20230,6 @@ export interface operations {
           "application/json": components["schemas"]["ShipByNote"];
         };
       };
-      /** @description No such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -21755,15 +20263,6 @@ export interface operations {
           "application/json": unknown;
         };
       };
-      /** @description Not one of the listing's mockups */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -21793,15 +20292,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description No gallery image */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21866,15 +20356,6 @@ export interface operations {
           "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
-      /** @description The T3 turn failed or answered nonsense */
-      502: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
     };
   };
   read_occasion_api_pinterest_occasions__occasion_id__get: {
@@ -21895,15 +20376,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OccasionRow"];
-        };
-      };
-      /** @description No occasion with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -21943,22 +20415,13 @@ export interface operations {
           "application/json": components["schemas"]["OccasionsResponse"];
         };
       };
-      /** @description The file changed since the `If-Match` revision */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SaveRefusal"];
-        };
-      };
-      /** @description An edit it refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -21985,31 +20448,13 @@ export interface operations {
           "application/json": components["schemas"]["OccasionsResponse"];
         };
       };
-      /** @description No occasion with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The file changed since the `If-Match` revision */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SaveRefusal"];
-        };
-      };
-      /** @description An edit it refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22032,15 +20477,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["OccasionListings"];
-        };
-      };
-      /** @description No occasion with that id */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22072,15 +20508,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PinOptionsView"];
-        };
-      };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22118,22 +20545,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewPin"];
         };
       };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The pin can't change that way now */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22156,15 +20574,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description No such pin, or no cover */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22202,22 +20611,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewPin"];
         };
       };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The pin can't change that way now */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22240,15 +20640,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description No such pin, or no image yet */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22286,22 +20677,13 @@ export interface operations {
           "application/json": components["schemas"]["PinWeekView"];
         };
       };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The pin can't change that way now */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22330,22 +20712,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewPin"];
         };
       };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The pin can't change that way now */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22372,15 +20745,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentAnswer"];
-        };
-      };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22414,22 +20778,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewPin"];
         };
       };
-      /** @description No such pin */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The pin can't change that way now */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22452,15 +20807,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SeoAnswer"];
-        };
-      };
-      /** @description No such listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22496,24 +20842,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SeoAnswer"];
-        };
-      };
-      /** @description No such listing */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A pin not yet uploaded holds one of its variants */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22571,22 +20899,13 @@ export interface operations {
           "application/json": components["schemas"]["PinterestSettingsResponse"];
         };
       };
-      /** @description The file changed since the `If-Match` revision */
-      412: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["SaveRefusal"];
-        };
-      };
-      /** @description An edit it refuses */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SaveRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22663,15 +20982,6 @@ export interface operations {
           "application/json": components["schemas"]["PinWeekView"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -22707,22 +21017,13 @@ export interface operations {
           "application/json": components["schemas"]["ReviewPin"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Refused: the slot is taken, or similar */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -22747,15 +21048,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FillListing"][];
-        };
-      };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22793,15 +21085,6 @@ export interface operations {
           "application/json": components["schemas"]["AgentAnswer"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -22837,15 +21120,6 @@ export interface operations {
           "application/json": components["schemas"]["ReadbackAnswer"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -22877,15 +21151,6 @@ export interface operations {
           "application/json": components["schemas"]["AgentAnswer"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -22915,15 +21180,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PinWeekView"];
-        };
-      };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -22961,15 +21217,6 @@ export interface operations {
           "application/json": components["schemas"]["SceneStored"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -23003,15 +21250,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentAnswer"];
-        };
-      };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23049,15 +21287,6 @@ export interface operations {
           "application/json": components["schemas"]["AgentAnswer"];
         };
       };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -23091,15 +21320,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentAnswer"];
-        };
-      };
-      /** @description No such pin week */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23412,15 +21632,6 @@ export interface operations {
           "application/json": components["schemas"]["PushDevice"];
         };
       };
-      /** @description The request didn't come from an HTTPS origin */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -23454,15 +21665,6 @@ export interface operations {
           "application/json": components["schemas"]["PushDevice"];
         };
       };
-      /** @description No device with that id has notifications on */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -23492,15 +21694,6 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description No device with that id has notifications on */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -23519,22 +21712,22 @@ export interface operations {
       path: {
         device_id: string;
         kind:
-          | "printify_approval"
-          | "on_hold_in_printify"
-          | "shipped"
-          | "delivered"
-          | "review-request"
+          | "send_failed"
+          | "ship_by_risk"
           | "question"
-          | "awaiting_seller"
           | "needs_photo"
           | "awaiting_review"
           | "proof_ready"
+          | "awaiting_seller"
           | "extra_revision_requested"
+          | "on_hold_in_printify"
+          | "blocked"
+          | "printify_approval"
           | "reply_to_read"
           | "asking"
-          | "send_failed"
-          | "ship_by_risk"
-          | "blocked"
+          | "shipped"
+          | "delivered"
+          | "review-request"
           | "summary"
           | "rollup"
           | "alert"
@@ -23551,15 +21744,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PushDelivery"];
-        };
-      };
-      /** @description No device with that id has notifications on, or this server isn't a buyer simulator */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23591,15 +21775,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PushDelivery"];
-        };
-      };
-      /** @description No device with that id has notifications on */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23677,25 +21852,6 @@ export interface operations {
             components["schemas"]["PlanRunSummary"] | components["schemas"]["ApplyRunSummary"];
         };
       };
-      /** @description No such batch */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The run already holding one of these listings, to reattach to; or an apply that is not exactly its review, or a batch plan with nothing to deploy */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json":
-            components["schemas"]["RunConflict"] | components["schemas"]["Refusal"];
-        };
-      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -23758,24 +21914,6 @@ export interface operations {
         content: {
           "application/json":
             components["schemas"]["PlanRunSummary"] | components["schemas"]["ApplyRunSummary"];
-        };
-      };
-      /** @description No such run */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description An apply, or a finished run */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23870,15 +22008,6 @@ export interface operations {
           "application/json": components["schemas"]["SimulatorOverview"];
         };
       };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
     };
   };
   mark_api_simulator_conversations_mark_post: {
@@ -23901,15 +22030,6 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
-        };
-      };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23941,15 +22061,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ConversationDetail"];
-        };
-      };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -23987,22 +22098,13 @@ export interface operations {
           "application/json": components["schemas"]["SimMessageOut"];
         };
       };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A message needs words or a file */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24029,15 +22131,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SimMessageOut"];
-        };
-      };
-      /** @description No such receipt or conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */
@@ -24071,22 +22164,13 @@ export interface operations {
           "application/json": components["schemas"]["DeadlineSkipped"];
         };
       };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No reply deadline is running */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24107,15 +22191,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SimListing"][];
-        };
-      };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
     };
@@ -24140,22 +22215,13 @@ export interface operations {
           "application/json": components["schemas"]["SimOrderControls"];
         };
       };
-      /** @description Not a simulator, or no such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Refused, with the reason */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24185,22 +22251,13 @@ export interface operations {
           "application/json": components["schemas"]["ActionDone"];
         };
       };
-      /** @description Not a simulator, or no such order */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Refused, with the reason */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24227,22 +22284,13 @@ export interface operations {
           "application/json": components["schemas"]["Purchased"];
         };
       };
-      /** @description Not a simulator, or no such conversation */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description Not a purchase */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24269,13 +22317,13 @@ export interface operations {
           "application/json": components["schemas"]["StagingDetail"];
         };
       };
-      /** @description Unprocessable Entity */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["StagingRefusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24351,7 +22399,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["StagingPatch"];
+        "application/json": components["schemas"]["StagingEdit"];
       };
     };
     responses: {
@@ -24394,13 +22442,6 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["BatchDetail"];
         };
-      };
-      /** @description The session cannot be confirmed yet */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -24457,31 +22498,13 @@ export interface operations {
           "application/json": components["schemas"]["StickerBody"];
         };
       };
-      /** @description Not a name the workspace takes */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description The name holds another file */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["NameTaken"];
-        };
-      };
-      /** @description Not a PNG */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24767,22 +22790,13 @@ export interface operations {
             | components["schemas"]["SingleTemplate"];
         };
       };
-      /** @description The template already has a kind; changing it would discard its calibration */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description No photos, or a photo count the kind does not take */
+      /** @description Validation Error */
       422: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Refusal"];
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };
@@ -24934,7 +22948,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["PositionedListingResponse"][];
+          "application/json": components["schemas"]["PositionedListing"][];
         };
       };
       /** @description Validation Error */
@@ -25041,24 +23055,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TemplateRenameResponse"];
-        };
-      };
-      /** @description An unusable name */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
-        };
-      };
-      /** @description A taken name, a running deploy, or a template still preparing */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["Refusal"];
         };
       };
       /** @description Validation Error */

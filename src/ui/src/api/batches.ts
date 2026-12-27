@@ -13,7 +13,7 @@ import type { components } from "./schema";
 
 export type StagingDetail = components["schemas"]["StagingDetail"];
 export type StagingRow = components["schemas"]["RowReview"];
-export type StagingPatch = components["schemas"]["StagingPatch"];
+export type StagingPatch = components["schemas"]["StagingEdit"];
 export type BatchDetail = components["schemas"]["BatchDetail"];
 export type BatchRow = components["schemas"]["BatchRowDetail"];
 export type BatchIndexEntry = components["schemas"]["BatchIndexEntry"];

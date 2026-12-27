@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.printify.models import Product
 from etsy_listings.core.clients.printify.protocol import PrintifyClient
@@ -88,9 +88,7 @@ class PublishWithoutProductError(UserFacingError, RuntimeError):
         )
 
 
-class PublishApplied(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class PublishApplied(BaseModel, frozen=True, extra="ignore"):
     sync_flags: dict[str, bool]
     variants: tuple[AppliedVariant, ...]
 
@@ -122,12 +120,10 @@ class PublishDesired:
         )
 
 
-class BelowCostRow(BaseModel):
+class BelowCostRow(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One variant priced under what Printify charges to make it -- the
     row `plan()` already refuses over, named for the before/after review
     rather than left as a bare variant id."""
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     size: str
     colour: str
@@ -137,12 +133,10 @@ class BelowCostRow(BaseModel):
     never converted."""
 
 
-class PublishSnapshot(BaseModel):
+class PublishSnapshot(BaseModel, frozen=True):
     """Domain facts for the review: only the rows the stage's own
     ``plan()`` would refuse over, so the price table's red marker is never a
     second copy of the below-cost rule."""
-
-    model_config = ConfigDict(frozen=True)
 
     below_cost: tuple[BelowCostRow, ...] = ()
 

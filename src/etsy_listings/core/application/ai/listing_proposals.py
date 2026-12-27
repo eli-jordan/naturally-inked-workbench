@@ -30,7 +30,7 @@ def read_proposal(workspace: Workspace, proposals: ProposalStore, name: str) -> 
 
 
 @dataclass(frozen=True)
-class ProposalResolution:
+class ProposalResolutionPatch:
     """Sections to record on the proposal generated at ``generated_at``:
     each resolved, reopened (``pending``), or ``None`` to leave it as it is."""
 
@@ -44,7 +44,7 @@ def resolve_proposal(
     workspace: Workspace,
     proposals: ProposalStore,
     name: str,
-    resolution: ProposalResolution,
+    resolution: ProposalResolutionPatch,
 ) -> ListingProposal:
     """The listing is checked again under its write lock, so a delete or
     rename landing in between leaves no record for a listing that is gone."""
@@ -60,7 +60,7 @@ def resolve_proposal(
                 lead=resolution.lead,
             )
         except CachedProposalReplacedError as exc:
-            raise ProposalReplacedError(name) from exc
+            raise ProposalReplacedError from exc
     if record is None:
         raise MissingError(f"no proposal for {name!r}")
     return ListingAiInputs.read(workspace, name).judge(record)

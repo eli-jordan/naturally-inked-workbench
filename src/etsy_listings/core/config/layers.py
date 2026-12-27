@@ -15,7 +15,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from etsy_listings.core.config.slug import allocate, slugify
 
@@ -130,10 +130,8 @@ def _lock() -> Any:
     return Field(default=False, exclude_if=lambda locked: not locked)
 
 
-class Element(BaseModel):
+class Element(BaseModel, extra="allow", frozen=True):
     """A text, image, art (sticker) or shape. Its drawing attributes are the extra keys."""
-
-    model_config = ConfigDict(extra="allow", frozen=True)
 
     id: str = Field(pattern=_ID_PATTERN)
     type: ElementType
@@ -159,11 +157,9 @@ class Element(BaseModel):
         return {"id": self.id, "type": self.type, **attributes, **group, **lock}
 
 
-class ComponentCopy(BaseModel):
+class ComponentCopy(BaseModel, extra="forbid", frozen=True):
     """A graphic component placed on an image: the prototype's ``instance``. It holds only the
     variable values that differ from the component's defaults."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=_ID_PATTERN)
     type: Literal["component"]
@@ -193,10 +189,8 @@ def _unique_ids(layers: Iterable[Element | ComponentCopy]) -> None:
         seen.add(layer.id)
 
 
-class LayerFile(BaseModel):
+class LayerFile(BaseModel, extra="forbid", frozen=True):
     """``listings/<name>/layers/<entry id>.yaml``: an image's layers, bottom first."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     layers: list[Layer] = []
 
@@ -214,19 +208,15 @@ def layer_file_document(layer_file: LayerFile) -> dict[str, Any]:
     return {"layers": [layer.document() for layer in layer_file.layers]}
 
 
-class Variable(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class Variable(BaseModel, extra="forbid", frozen=True):
     name: str = Field(pattern=NAME_PATTERN)
     label: str
     kind: Kind
     default: LayerValue = None
 
 
-class GraphicComponent(BaseModel):
+class GraphicComponent(BaseModel, extra="forbid", frozen=True):
     """``graphic-components/<id>.yaml``; the id is the file's stem and never changes."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=COMPONENT_ID_PATTERN)
     name: str
@@ -274,10 +264,8 @@ def new_component_id(taken: Iterable[str], name: str) -> str:
     return allocate(slugify(name) or "component", taken)
 
 
-class ListingField(BaseModel):
+class ListingField(BaseModel, extra="forbid", frozen=True):
     """One of ``listing.yaml``'s ``fields:``, keyed there by its name."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     label: str
     kind: Kind

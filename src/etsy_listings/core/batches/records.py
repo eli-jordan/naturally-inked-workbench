@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from etsy_listings.core.config.template_refs import rename_template_refs
 from etsy_listings.core.workspace.atomic import read_model, write_model
@@ -24,9 +24,7 @@ STAGING_LIFETIME = timedelta(days=7)
 """staging expiry: a staging session expires seven days after its last edit."""
 
 
-class _Record(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class _Record(BaseModel, populate_by_name=True):
     schema_version: int = Field(SCHEMA, alias="schema")
     id: str
     listing_template: str

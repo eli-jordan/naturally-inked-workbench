@@ -9,7 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import Final, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.listings import DraftListing, EtsyDeployClient
 from etsy_listings.core.clients.etsy.models import Listing as EtsyListing
@@ -45,9 +45,7 @@ UNSET_PROCESSING_PROFILE: Final = 0
 the 3 to 7 day one: ``apply`` creates it, and only ``apply`` writes."""
 
 
-class AppliedEtsyDraft(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedEtsyDraft(BaseModel, frozen=True, extra="ignore"):
     listing_id: int
 
 

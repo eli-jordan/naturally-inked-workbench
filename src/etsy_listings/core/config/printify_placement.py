@@ -5,18 +5,16 @@ from __future__ import annotations
 import math
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 __all__ = ["CENTRED", "PrintifyPlacement"]
 
 
-class PrintifyPlacement(BaseModel):
+class PrintifyPlacement(BaseModel, extra="forbid", frozen=True):
     """Printify's own image coordinates: ``x``/``y`` place the design's centre
     as a fraction of the print area's width and height, ``scale`` is the
     design's width as a fraction of the print area's width, ``angle`` is in
     whole degrees, the only angle Printify accepts."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     x: float
     y: float

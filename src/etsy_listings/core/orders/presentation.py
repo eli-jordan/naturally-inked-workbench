@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Final, Literal
 from urllib.parse import urlencode
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.config.custom_designs import (
     BuyerMessageKind,
@@ -106,8 +106,8 @@ _TONE: Final[dict[Status, Tone]] = {
 }
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class _Frozen(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
 class NextAction(_Frozen):

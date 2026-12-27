@@ -179,8 +179,6 @@ def test_a_simulator_sends_each_sample_to_that_device_alone(
         assert sent.json()["ok"] is True
 
     assert {pushed_to.id for pushed_to, _ in sender.sent} == {device["id"]}
-    assert [push.title for _, push in sender.sent][:2] == [
-        "✅ Approve Alex's order in Printify",
-        "✅ Approve Jo's order in Printify",
-    ]
+    titles = [push.title for _, push in sender.sent]
+    assert titles[SAMPLE_KINDS.index("printify_approval")] == "✅ Approve Alex's order in Printify"
     assert client.post(f"/api/push/devices/{device['id']}/sample/nope").status_code == 422

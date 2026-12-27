@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.config.printify_placement import CENTRED, PrintifyPlacement
@@ -25,9 +25,7 @@ __all__ = [
 ]
 
 
-class AppliedVariant(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedVariant(BaseModel, frozen=True, extra="ignore"):
     id: int
     price: int
     colour_slug: str
@@ -46,10 +44,8 @@ class ArtworkGroup:
     """The ``printify_placement`` keys that pin it."""
 
 
-class AppliedPrintArea(BaseModel):
+class AppliedPrintArea(BaseModel, frozen=True, extra="ignore"):
     """ADR-0053."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
 
     design_hash: str
     variant_ids: list[int]
@@ -57,9 +53,7 @@ class AppliedPrintArea(BaseModel):
     """What was sent; a lockfile from before placements were recorded sent ``CENTRED``."""
 
 
-class AppliedProduct(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedProduct(BaseModel, frozen=True, extra="ignore"):
     title: str
     description: str
     blueprint_id: int

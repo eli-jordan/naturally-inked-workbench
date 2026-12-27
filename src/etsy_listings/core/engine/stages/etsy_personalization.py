@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Final, override
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.personalization import (
     PersonalizationOption,
@@ -50,9 +50,7 @@ real custom deploy measured on 2026-12-03."""
 GENERATED_KEY: Final = "personalization"
 
 
-class AppliedQuestion(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedQuestion(BaseModel, frozen=True, extra="ignore"):
     id: str
     type: str
     """Etsy's question type."""
@@ -63,9 +61,7 @@ class AppliedQuestion(BaseModel):
     options: tuple[str, ...] = ()
 
 
-class AppliedPersonalization(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedPersonalization(BaseModel, frozen=True, extra="ignore"):
     questions: tuple[AppliedQuestion, ...]
 
 

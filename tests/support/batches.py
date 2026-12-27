@@ -107,4 +107,4 @@ class Staging:
         """The session's review rows by first source."""
         session = self.store.load(session_id)
         assert session is not None
-        return {row.sources[0]: row.__dict__ for row in review(self.workspace, session).rows}
+        return {row.sources[0]: row.__dict__ for row in review(self.workspace, session)}

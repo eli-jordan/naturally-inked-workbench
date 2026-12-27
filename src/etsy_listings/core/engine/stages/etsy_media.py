@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.listings import ImageUpload
 from etsy_listings.core.config.listing import Listing, TemplateMediaEntry
@@ -39,21 +39,17 @@ yet. Never a real hash's value -- ``hash_file`` always returns a
 NO_SHOP_CONSEQUENCE = "this listing's images will not be uploaded to Etsy"
 
 
-class DesiredImageSnapshot(BaseModel):
+class DesiredImageSnapshot(BaseModel, frozen=True):
     """One manifest entry, as this run wants to send it."""
-
-    model_config = ConfigDict(frozen=True)
 
     rank: int
     ref: str
     file: str
 
 
-class LiveImageSnapshot(BaseModel):
+class LiveImageSnapshot(BaseModel, frozen=True):
     """One image Etsy actually has, projected back to a ref where possible
     -- ``ref`` is ``None`` for an image this tool never uploaded."""
-
-    model_config = ConfigDict(frozen=True)
 
     rank: int | None
     ref: str | None = None
@@ -61,29 +57,23 @@ class LiveImageSnapshot(BaseModel):
     url: str | None = None
 
 
-class EtsyMediaSnapshot(BaseModel):
+class EtsyMediaSnapshot(BaseModel, frozen=True):
     """Domain facts for the review: both manifests in full, so the
     frontend can lay out thumbnails and compute *New* / moved / *Removed*
     badges from ``ref`` identity, guided by the per-rank ``MediaChange``s
     ``plan()`` already emits."""
 
-    model_config = ConfigDict(frozen=True)
-
     desired: tuple[DesiredImageSnapshot, ...]
     live: tuple[LiveImageSnapshot, ...]
 
 
-class AppliedMediaEntry(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedMediaEntry(BaseModel, frozen=True, extra="ignore"):
     ref: str
     hash: str
     alt_text: str = ""
 
 
-class AppliedEtsyMedia(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedEtsyMedia(BaseModel, frozen=True, extra="ignore"):
     manifest: tuple[AppliedMediaEntry, ...]
     variation_images: dict[str, str] = {}
     """colour slug -> manifest ref, only when `variation_images:` names a

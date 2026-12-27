@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.config.secrets import Secrets
 from etsy_listings.core.orders.runs import SAMPLES_RUNS_DIR
@@ -21,24 +21,18 @@ PROVIDERS_FILE: Final = "providers.json"
 """What ``kie_designs.py order`` writes in the run folder."""
 
 
-class KittlSeen(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class KittlSeen(BaseModel, frozen=True, use_attribute_docstrings=True):
     remaining: float
     """Monthly credits left."""
     expires: datetime | None = None
     """When they renew."""
 
 
-class KieSeen(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class KieSeen(BaseModel, frozen=True):
     credits: float
 
 
-class ProvidersSeen(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class ProvidersSeen(BaseModel, frozen=True):
     seen_at: datetime
     kittl: KittlSeen | None = None
     kie: KieSeen | None = None

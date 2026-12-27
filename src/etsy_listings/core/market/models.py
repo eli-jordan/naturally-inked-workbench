@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 
-class ScoredListing(BaseModel):
+class ScoredListing(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One scored comparable listing, as the top listings panel shows it."""
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     listing_id: int
     rank: int
@@ -37,19 +35,15 @@ class ScoredListing(BaseModel):
     """The description's first sentence -- all of it the model sees."""
 
 
-class PhraseScore(BaseModel):
+class PhraseScore(BaseModel, frozen=True):
     """One tag the scored listings use, with its normalised score."""
-
-    model_config = ConfigDict(frozen=True)
 
     phrase: str
     listings: int
     score: float
 
 
-class MarketResult(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class MarketResult(BaseModel, frozen=True):
     queries: tuple[str, ...]
     found: int
     scored: int

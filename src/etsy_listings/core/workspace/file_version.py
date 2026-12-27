@@ -192,8 +192,9 @@ def _leads_above(link: str) -> bool:
     return here == target or target in here.parents
 
 
-def file_version(path: Path) -> tuple[int | str, ...]:
-    stat = path.stat()
+def file_version(path: Path, stat: os.stat_result | None = None) -> tuple[int | str, ...]:
+    """``stat``: already taken, for a caller that needed it first."""
+    stat = stat or path.stat()
     stamp: tuple[int | str, ...] = (
         stat.st_dev,
         stat.st_ino,

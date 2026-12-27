@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -20,7 +21,6 @@ from PIL import Image
 
 from etsy_listings.core.application.mockup_templates import (
     CalibrationSave,
-    LazyMaps,
     PositionedListing,
     PreviewGeometry,
     assign_kind,
@@ -35,11 +35,8 @@ from etsy_listings.core.application.mockup_templates import (
     template_photo,
     unsaved_preview,
 )
-from etsy_listings.core.application.refusals import (
-    TemplateAlreadyCalibratedError,
-)
 from etsy_listings.core.config.slug import SlugCollisionError
-from etsy_listings.core.errors import MissingError, RefusedError
+from etsy_listings.core.errors import ConflictError, MissingError, RefusedError
 from etsy_listings.core.render.config import (
     DisplaceConfig,
     MultipleTemplate,
@@ -109,6 +106,14 @@ class TestOverview:
             "mockup-templates/flat-lay-01/black.png",
         )
         assert (flat.width, flat.height) == (480, 576)
+
+    def test_a_photo_that_kept_an_older_template_s_name_is_listed_by_all_of_it(
+        self, workspace: Workspace
+    ) -> None:
+        photo = workspace.template_dir("flat-lay-01") / "moss.png"
+        photo.rename(photo.with_name("folded-hat-moss.png"))
+
+        assert "folded-hat-moss" in _overview(workspace, "flat-lay-01").colours
 
     def test_a_fixed_scene_has_one_uncoloured_photo(self, workspace: Workspace) -> None:
         chart = _overview(workspace, "colour-chart-01")
@@ -209,7 +214,7 @@ class TestAssignKind:
 
     def test_a_configured_template_keeps_its_kind(self, workspace: Workspace) -> None:
         before = workspace.template_config_file("flat-lay-01").read_bytes()
-        with pytest.raises(TemplateAlreadyCalibratedError, match="delete it to change kind"):
+        with pytest.raises(ConflictError, match="delete it to change kind"):
             assign_kind(workspace, "flat-lay-01", "single")
         assert workspace.template_config_file("flat-lay-01").read_bytes() == before
 
@@ -403,7 +408,7 @@ class TestPreviewScene:
             base=half,
             scale=0.5,
             design=load_design,
-            maps=LazyMaps(height=never("height"), luminance=never("luminance")),
+            maps=SimpleNamespace(height=never("height"), luminance=never("luminance")),
         )
         assert image.size == (half.shape[1], half.shape[0])
         assert asked == []

@@ -21,7 +21,7 @@ export function saveSettings(revision: string, changes: SettingsChanges): Promis
 }
 
 export type TemplatePositionLimits = WorkspaceSettings["template_positions"];
-export type TemplatePositionImpact = components["schemas"]["TemplatePositionImpactResponse"];
+export type TemplatePositionImpact = components["schemas"]["LimitsImpact"];
 
 export function getTemplatePositionImpact(
   limits: TemplatePositionLimits,

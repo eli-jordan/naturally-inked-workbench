@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from etsy_listings.core.errors import RefusedError
+
 # ADR-0051: safety limits, not settings. Module attributes so a test can lower them.
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
@@ -28,11 +30,13 @@ corrupt deflate data, a truncated entry, a compression method it lacks, or a
 password it was not given."""
 
 
-class ArchiveRefusedError(ValueError):
-    def __init__(self, message: str, remedy: str) -> None:
+class StagingRefusedError(RefusedError):
+    def __init__(
+        self, message: str, remedy: str, undone: str = "Nothing was uploaded or changed."
+    ) -> None:
         self.message = message
-        self.remedy = remedy
-        super().__init__(f"{message} {remedy}")
+        self.remedy = f"{remedy} {undone}".strip()
+        super().__init__(f"{message} {self.remedy}")
 
 
 def receive(chunks: Iterable[bytes], path: Path) -> None:
@@ -41,7 +45,7 @@ def receive(chunks: Iterable[bytes], path: Path) -> None:
         for chunk in chunks:
             size += len(chunk)
             if size > MAX_ARCHIVE_BYTES:
-                raise ArchiveRefusedError(
+                raise StagingRefusedError(
                     f"It is larger than {MAX_ARCHIVE_BYTES // 2**20} MiB.", _SPLIT
                 )
             out.write(chunk)
@@ -64,7 +68,7 @@ class Archive:
                 while chunk := entry.read(_CHUNK):
                     yield chunk
         except _UNREADABLE as exc:
-            raise ArchiveRefusedError(f"{name} inside it cannot be read.", _REEXPORT) from exc
+            raise StagingRefusedError(f"{name} inside it cannot be read.", _REEXPORT) from exc
 
 
 def _unsafe_name(name: str) -> str | None:
@@ -93,7 +97,7 @@ def _unsafe_type(info: zipfile.ZipInfo) -> str | None:
 
 def _check(infos: list[zipfile.ZipInfo]) -> None:
     if len(infos) > MAX_ENTRIES:
-        raise ArchiveRefusedError(
+        raise StagingRefusedError(
             f"It holds {len(infos)} entries, and a ZIP can hold at most {MAX_ENTRIES}.",
             "Unzip it and drop the PNGs, or split it into smaller ZIPs.",
         )
@@ -102,15 +106,15 @@ def _check(infos: list[zipfile.ZipInfo]) -> None:
         name = info.filename
         problem = _unsafe_name(name) or _unsafe_type(info)
         if problem:
-            raise ArchiveRefusedError(f"{name} inside it {problem}.", _REEXPORT)
+            raise StagingRefusedError(f"{name} inside it {problem}.", _REEXPORT)
         if info.flag_bits & _ENCRYPTED:
-            raise ArchiveRefusedError(
+            raise StagingRefusedError(
                 f"{name} inside it is encrypted.",
                 "Export it again without a password, or unzip it and drop the PNGs themselves.",
             )
         normalised = _normalised(name)
         if normalised in seen:
-            raise ArchiveRefusedError(f"{name} appears in it twice.", _REEXPORT)
+            raise StagingRefusedError(f"{name} appears in it twice.", _REEXPORT)
         seen.add(normalised)
 
 
@@ -120,14 +124,14 @@ def _check_sizes(pngs: list[zipfile.ZipInfo]) -> None:
     total = 0
     for info in pngs:
         if info.file_size > MAX_RATIO * max(info.compress_size, 1):
-            raise ArchiveRefusedError(
+            raise StagingRefusedError(
                 f"{info.filename} inside it unpacks to more than {MAX_RATIO} times its "
                 "packed size.",
                 _REEXPORT,
             )
         total += info.file_size
     if total > MAX_EXPANDED_BYTES:
-        raise ArchiveRefusedError(
+        raise StagingRefusedError(
             f"It unpacks to more than {MAX_EXPANDED_BYTES // 2**20} MiB.", _SPLIT
         )
 
@@ -144,7 +148,7 @@ def _survey(archive: zipfile.ZipFile) -> Archive:
             with archive.open(info) as entry:
                 head = entry.read(len(PNG_MAGIC))
         except _UNREADABLE as exc:
-            raise ArchiveRefusedError(
+            raise StagingRefusedError(
                 f"{info.filename} inside it cannot be read.", _REEXPORT
             ) from exc
         if head == PNG_MAGIC:
@@ -152,7 +156,7 @@ def _survey(archive: zipfile.ZipFile) -> Archive:
         else:
             ignored.append(info.filename)
     if not pngs:
-        raise ArchiveRefusedError("It holds no PNG files.", "Check it is the export you meant.")
+        raise StagingRefusedError("It holds no PNG files.", "Check it is the export you meant.")
     _check_sizes(list(pngs.values()))
     return Archive(archive, pngs, ignored)
 
@@ -162,6 +166,6 @@ def open_archive(path: Path) -> Iterator[Archive]:
     try:
         archive = zipfile.ZipFile(path)
     except _UNREADABLE as exc:
-        raise ArchiveRefusedError("It is not a ZIP that can be read.", _REEXPORT) from exc
+        raise StagingRefusedError("It is not a ZIP that can be read.", _REEXPORT) from exc
     with archive:
         yield _survey(archive)

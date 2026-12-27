@@ -42,8 +42,8 @@ def _hashable_context(context: dict[str, Any]) -> tuple[tuple[str, Any], ...] | 
     return items
 
 
-def _parse_model[Model: BaseModel](
-    model: type[Model], path: Path, data: bytes, context: dict[str, Any]
+def parse_model[Model: BaseModel](
+    model: type[Model], path: Path, data: bytes, context: dict[str, Any] | None = None
 ) -> Model:
     raw = parse_yaml(path, data.decode("utf-8")) or {}
     try:
@@ -56,19 +56,19 @@ def load_model[Model: BaseModel](
     model: type[Model],
     path: Path,
     *,
-    context: dict[str, Any],
-    read: Callable[[Path], bytes],
+    context: dict[str, Any] | None = None,
+    read: Callable[[Path], bytes] = Path.read_bytes,
     missing: str,
 ) -> Model:
     if not path.is_file():
         raise ConfigLoadError(path, missing)
     data = read(path)
-    context_key = _hashable_context(context) if len(data) <= _MAX_CACHED_BYTES else None
+    context_key = _hashable_context(context or {}) if len(data) <= _MAX_CACHED_BYTES else None
     if context_key is None:
-        return _parse_model(model, path, data, context)
+        return parse_model(model, path, data, context)
     cached = _MODEL_CACHE.get_or_compute(
         (model, context_key, data),
-        lambda: _parse_model(model, path, data, context),
+        lambda: parse_model(model, path, data, context),
     )
     # Deep copy: validated models can hold mutable lists or dicts.
     return cached.model_copy(deep=True)  # type: ignore[return-value]  # -- cache key includes the exact model type

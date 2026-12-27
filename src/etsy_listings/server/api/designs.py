@@ -43,7 +43,7 @@ def resolve_design(workspace: Workspace, design: str) -> Path:
     return uploaded_design(workspace, design)
 
 
-@router.get("", response_model=list[DesignSummary])
+@router.get("")
 def list_designs(request: Request) -> list[DesignSummary]:
     workspace = app_state.workspace(request)
     bundled = [
@@ -57,7 +57,7 @@ def list_designs(request: Request) -> list[DesignSummary]:
     return bundled + uploads
 
 
-@router.post("", response_model=DesignSummary)
+@router.post("")
 async def upload_design(request: Request, file: UploadFile) -> DesignSummary:
     payload = await file.read()
     design = save_uploaded_design(app_state.workspace(request), file.filename or "", payload)

@@ -20,28 +20,7 @@ from etsy_listings.core.push.wording import (
     turned_on,
 )
 
-SampleKind = Literal[
-    "printify_approval",
-    "on_hold_in_printify",
-    "shipped",
-    "delivered",
-    "review-request",
-    "question",
-    "awaiting_seller",
-    "needs_photo",
-    "awaiting_review",
-    "proof_ready",
-    "extra_revision_requested",
-    "reply_to_read",
-    "asking",
-    "send_failed",
-    "ship_by_risk",
-    "blocked",
-    "summary",
-    "rollup",
-    "alert",
-    "test",
-]
+SampleKind = Literal[Reason, "summary", "rollup", "alert", "test"]
 """A needs-you reason by its own name, then the pushes that aren't about one order."""
 SAMPLE_KINDS: Final[tuple[SampleKind, ...]] = get_args(SampleKind)
 _RECEIPT: Final = 4270000901

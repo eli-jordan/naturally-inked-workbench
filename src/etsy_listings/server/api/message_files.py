@@ -20,16 +20,12 @@ from etsy_listings.core.config.follow_ups import FollowUpKind
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.server.api import app_state
 from etsy_listings.server.api.listings import target
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import from_object
 
 router = APIRouter(prefix="/api/message-files", tags=["message-files"])
 
 FamilyName = Literal["follow-ups", "buyer-messages"]
 MessageKind = FollowUpKind | BuyerMessageKind
-
-
-class MessageKindRefusedError(RefusedError): ...
 
 
 class MessageFileBody(BaseModel):
@@ -104,22 +100,13 @@ def _create[K: str](
 ) -> MessageFile[K]:
     kinds = {kind: kind for kind in messages.kinds}
     if body.kind not in kinds:
-        raise MessageKindRefusedError(f"{body.kind!r} is not a {messages.name} kind")
+        raise RefusedError(f"{body.kind!r} is not a {messages.name} kind")
     return message_files.create_file(
         messages, app_state.workspace(request), kinds[body.kind], body=body.body
     )
 
 
-_REFUSALS = refusals(
-    {
-        404: "No such listing or file",
-        412: "The file changed on disk since the `If-Match` revision; nothing was overwritten",
-        422: "A placeholder the messages don't have, or a file or kind the family doesn't hold",
-    }
-)
-
-
-@router.patch("/{family}", responses=_REFUSALS)
+@router.patch("/{family}")
 def save_message_file(
     request: Request,
     family: FamilyName,
@@ -135,7 +122,7 @@ def save_message_file(
     return file_body(saved, usage(saved.ref))
 
 
-@router.post("/{family}", responses=_REFUSALS)
+@router.post("/{family}")
 def create_message_file(
     request: Request, family: FamilyName, body: MessageFileCreate, listing: str | None = None
 ) -> MessageFileBody:

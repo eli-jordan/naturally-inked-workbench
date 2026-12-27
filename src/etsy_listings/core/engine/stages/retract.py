@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.engine.change import Action, Verdict
 from etsy_listings.core.engine.context import RunContext
@@ -30,9 +30,7 @@ already happened, not an in-progress job like `publish`'s. A listing genuinely
 left behind should fail promptly, not after minutes of retrying."""
 
 
-class AppliedRetract(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedRetract(BaseModel, frozen=True, extra="ignore"):
     retracted: bool = True
 
 

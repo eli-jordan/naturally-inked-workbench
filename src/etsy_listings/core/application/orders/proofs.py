@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.config.custom_designs import BuyerMessageKind
 from etsy_listings.core.config.custom_listing import ProofMockup
@@ -27,9 +27,7 @@ PROOF_KINDS: frozenset[BuyerMessageKind] = frozenset(
 )
 
 
-class SentMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class SentMessage(BaseModel, extra="forbid", frozen=True):
     receipt: int
     message_id: str = Field(min_length=1)
     """Etsy's id for the sent message: the same message is applied once."""

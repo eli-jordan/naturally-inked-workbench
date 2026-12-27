@@ -18,7 +18,6 @@ import numpy as np
 from pydantic import (
     BaseModel,
     BeforeValidator,
-    ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
     ValidationError,
@@ -101,8 +100,8 @@ class IncompatibleDimensionsError(ArtifactError):
     reason: ClassVar[ReadinessReason] = "incompatible_dimensions"
 
 
-class Record(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class Record(BaseModel, frozen=True, extra="forbid"):
+    pass
 
 
 class PhotoIdentity(Record):
@@ -211,10 +210,9 @@ class MapPointer(Record):
     manifest_checksum: str
 
 
-class Provenance(BaseModel):
+class Provenance(BaseModel, frozen=True, extra="ignore"):
     """Diagnostics only; unknown keys are ignored so one cannot invalidate sound maps."""
 
-    model_config = ConfigDict(frozen=True, extra="ignore")
     job_id: str | None = None
     engine_version: str | None = None
     installation_id: str | None = None

@@ -13,7 +13,6 @@ from typing import Any, Protocol
 import yaml
 
 from etsy_listings.core.application.mockup_templates import require_template
-from etsy_listings.core.application.refusals import TemplateNameTakenError
 from etsy_listings.core.batches.records import BatchRecords
 from etsy_listings.core.config.template_refs import rename_template_refs
 from etsy_listings.core.errors import ConflictError
@@ -82,7 +81,8 @@ def _move_locked(workspace: Workspace, old: str, new: str, destination: Path) ->
     """A name Windows refuses surfaces only here, as a non-permission ``OSError``."""
     require_template(workspace, old)
     if destination.exists():
-        raise TemplateNameTakenError(new)
+        # On Windows a name differing only in case is the same directory, so it is taken.
+        raise ConflictError(f"a template already exists named {new!r}")
     try:
         _rename_waiting_out_readers(workspace.template_dir(old), destination)
     except PermissionError as exc:

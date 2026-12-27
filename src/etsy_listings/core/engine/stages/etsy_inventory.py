@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.models import Inventory
 from etsy_listings.core.config.money import Money
@@ -30,9 +30,7 @@ from etsy_listings.core.garment_shape.offerings import Offer, inventory_prices, 
 NO_SHOP_CONSEQUENCE = "this custom listing's sizes and colours will not be set on Etsy"
 
 
-class AppliedOffer(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedOffer(BaseModel, frozen=True, extra="ignore"):
     size: str
     colour: str
     """Printify's name, as Etsy shows it."""
@@ -40,9 +38,7 @@ class AppliedOffer(BaseModel):
     """Minor units of the shop's currency."""
 
 
-class AppliedEtsyInventory(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedEtsyInventory(BaseModel, frozen=True, extra="ignore"):
     currency: str
     offers: tuple[AppliedOffer, ...]
 

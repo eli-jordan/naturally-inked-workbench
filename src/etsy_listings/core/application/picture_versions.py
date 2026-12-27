@@ -26,9 +26,12 @@ Printed = Callable[[TemplateMediaEntry, str | None], Path | None]
 
 @dataclass(frozen=True)
 class PictureVersions:
+    """Tokens for a gallery mockup's picture addresses; each changes with anything its picture
+    shows, and with nothing else."""
+
     scene: str
     """The bare mockup's, or a canvas's blank picture's."""
-    layered: str | None
+    layered: str | None = None
     """The mockup's with its layers drawn over it; ``None`` for an image without layers."""
 
 

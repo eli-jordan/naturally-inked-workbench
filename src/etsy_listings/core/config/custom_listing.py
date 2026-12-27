@@ -15,7 +15,7 @@ import re
 from decimal import Decimal
 from typing import Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from etsy_listings.core.config.custom_designs import BuyerMessageKind
 from etsy_listings.core.config.template_positions import BoxPosition, PlacementPositions
@@ -48,10 +48,8 @@ TEXT_LIMIT: Final = 256
 """A text question's limit when it sets none; Etsy requires one."""
 
 
-class CustomQuestion(BaseModel):
+class CustomQuestion(BaseModel, extra="forbid", frozen=True):
     """One Etsy personalization question and the brief variable it fills."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(min_length=1)
     type: QuestionType
@@ -92,31 +90,25 @@ class CustomQuestion(BaseModel):
         return self
 
 
-class ProofSlot(BaseModel):
+class ProofSlot(BaseModel, extra="forbid", frozen=True):
     """One proof each order gets, made by ``model``. The same model may
     appear twice."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model: str
 
 
-class ProofMockup(BaseModel):
+class ProofMockup(BaseModel, extra="forbid", frozen=True):
     """The mockup template, and the position on it, every proof starts from.
     ``position`` has the shape of ``template_positions`` entries; absent means
     the template's own geometry."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     template: str = Field(min_length=1)
     position: BoxPosition | PlacementPositions | None = None
 
 
-class MessageSource(BaseModel):
+class MessageSource(BaseModel, extra="forbid", frozen=True):
     """Where one buyer message's text comes from: a ``common-copy/`` file, or text written for
     this listing alone."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     ref: str | None = None
     text: str | None = None
@@ -130,9 +122,7 @@ class MessageSource(BaseModel):
         return self
 
 
-class CustomListing(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
-
+class CustomListing(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     brief: str = ""
     """How the style looks, with ``{placeholders}`` the questions fill. Rules
     every design needs live in the design skill, not here."""

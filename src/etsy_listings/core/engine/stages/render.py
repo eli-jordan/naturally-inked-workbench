@@ -12,7 +12,7 @@ from functools import cached_property, partial
 from pathlib import Path
 from typing import ClassVar, Literal, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.listing import Listing, TemplateMediaEntry
@@ -420,7 +420,7 @@ def _hashes(images: Sequence[ImageWork]) -> dict[str, str]:
 RenderSceneState = Literal["cached", "stale", "missing"]
 
 
-class RenderSceneSnapshot(BaseModel):
+class RenderSceneSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One scene's domain facts for the before/after review.
 
     ``state`` answers "would this scene's rendered output change, and is it
@@ -432,8 +432,6 @@ class RenderSceneSnapshot(BaseModel):
     *current* state, which is what tells a caller whether ``preview()`` has
     anything left to do for this scene.
     """
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     scene: str
     template: str
@@ -447,10 +445,8 @@ class RenderSceneSnapshot(BaseModel):
     name of this plan's preview file."""
 
 
-class RenderLayerSnapshot(BaseModel):
+class RenderLayerSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One entry's layers, with a scene's ``state`` and ``preview`` meanings."""
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     entry: str
     scene: str
@@ -461,19 +457,15 @@ class RenderLayerSnapshot(BaseModel):
     """Without its ``sha256:`` prefix: the name of this plan's preview file."""
 
 
-class RenderSnapshot(BaseModel):
+class RenderSnapshot(BaseModel, frozen=True):
     """Every referenced scene, in media order -- what the before/after review
     needs and a ``Plan`` (changes only) cannot supply."""
-
-    model_config = ConfigDict(frozen=True)
 
     scenes: tuple[RenderSceneSnapshot, ...]
     layers: tuple[RenderLayerSnapshot, ...] = ()
 
 
-class RenderApplied(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class RenderApplied(BaseModel, frozen=True, extra="ignore"):
     input_hash: str
     scenes: tuple[str, ...]
     scene_hashes: dict[str, str] = {}

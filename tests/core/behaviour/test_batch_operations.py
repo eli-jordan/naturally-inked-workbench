@@ -56,7 +56,6 @@ from etsy_listings.core.application.batch_workflow import (
 from etsy_listings.core.application.refusals import (
     AiDraftingBlockedError,
     BatchRowNotReviewableError,
-    NothingToRetryError,
 )
 from etsy_listings.core.batches import (
     Batch,
@@ -69,7 +68,7 @@ from etsy_listings.core.batches import (
     Upload,
 )
 from etsy_listings.core.batches import staging as staging_module
-from etsy_listings.core.errors import MissingError
+from etsy_listings.core.errors import ConflictError, MissingError
 from etsy_listings.core.workspace import locks
 from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.workspace import InvalidNameError, Workspace
@@ -471,7 +470,7 @@ class TestRetry:
         batch.rows[0] = batch.rows[0].model_copy(update={"ai": ai, "deleted": deleted})
         batches.save(batch)
 
-        with pytest.raises(NothingToRetryError, match="a has nothing to retry"):
+        with pytest.raises(ConflictError, match="a has nothing to retry"):
             retry_batch_row(
                 workspace, BatchRecords(staging, batches), batch.id, batch.rows[0].id, queue=queue
             )

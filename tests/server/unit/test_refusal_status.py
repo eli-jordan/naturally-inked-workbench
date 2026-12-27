@@ -37,7 +37,7 @@ CATEGORIES = [
 REFUSALS = [
     (ReservedListingTemplateNameError("draft"), 400),
     (ConfirmRefusedError("name every row first"), 409),
-    (ProposalReplacedError("example"), 412),
+    (ProposalReplacedError(), 412),
 ]
 
 

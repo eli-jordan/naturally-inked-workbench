@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from etsy_listings.core.ai.models import RationaleField, RationaleIntent, SeoProposal, WarningKind
 from etsy_listings.core.workspace.listing_documents import ListingDocuments
@@ -93,9 +93,7 @@ class ProposalResolution(BaseModel):
     lead: Resolution = "pending"
 
 
-class ProposalRecord(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class ProposalRecord(BaseModel, populate_by_name=True):
     schema_version: int = Field(SCHEMA, alias="schema")
     listing: str
     """The listing that wrote it. On a case-insensitive filesystem another
@@ -220,9 +218,7 @@ class ProposalStore:
             conn.execute("DELETE FROM proposals WHERE listing_name = ?", (listing,))
 
 
-class ProposalStaleness(BaseModel):
-    model_config = ConfigDict(use_attribute_docstrings=True)
-
+class ProposalStaleness(BaseModel, use_attribute_docstrings=True):
     is_stale: bool
     reasons: list[str]
     """One per input that moved, in a fixed order, each finishing the

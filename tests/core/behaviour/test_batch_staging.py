@@ -69,7 +69,7 @@ class TestLimits:
         session = staging.stage(*files)
 
         assert len(session.rows) == 25
-        merged = review(staging.workspace, session).rows[0]
+        merged = review(staging.workspace, session)[0]
         assert merged.sources == ["design-0.png", "exports/design-0 copy.png"]
         assert (
             merged.note == "2 identical files, staged once: design-0.png, exports/design-0 copy.png"

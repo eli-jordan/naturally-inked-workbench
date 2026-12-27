@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from fastapi.responses import Response
 
 from etsy_listings.core.application import listing_template_library as library
@@ -16,18 +16,13 @@ from etsy_listings.core.application.listing_template_library import (
     TemplateSave,
 )
 from etsy_listings.core.batches import BatchRecords
-from etsy_listings.core.config.listing_validation import Issue as ValidationIssue
 from etsy_listings.core.workspace.workspace import Workspace
-from etsy_listings.server.api import app_state
-from etsy_listings.server.api.editor_projections import garment_fields, wire_prices
-from etsy_listings.server.api.refusal_status import refusals
+from etsy_listings.server.api.app_state import App, Shop
+from etsy_listings.server.api.editor_projections import editor_detail
 from etsy_listings.server.api.schemas import (
     CreateListingTemplateRequest,
-    Issue,
-    ListingTemplateAsset,
     ListingTemplateDetail,
     ListingTemplateSaveResult,
-    ListingTemplateSource,
     ListingTemplateSummary,
     PixelSize,
     RenameListingRequest,
@@ -37,53 +32,21 @@ from etsy_listings.server.api.schemas import (
 router = APIRouter(prefix="/api/listing-templates", tags=["listing-templates"])
 
 
-def _wire(issues: list[ValidationIssue]) -> list[Issue]:
-    return [from_object(Issue, i) for i in issues]
-
-
 def _detail(workspace: Workspace, view: ListingTemplateView) -> ListingTemplateDetail:
-    profile = view.garment_profile
-    return ListingTemplateDetail.model_validate(
-        {
-            **view.template.model_dump(mode="json"),
-            "issues": [i.model_dump() for i in _wire(view.issues)],
-            "garment": view.garment,
-            "pricing_plan_name": view.pricing_plan_name,
-            "resolved_prices": [p.model_dump() for p in wire_prices(view.resolved_prices)],
-            **garment_fields(profile),
-            "description_composed": view.description_composed,
-            "name": view.name,
-            "modified_at": view.modified_at,
-            "layered_images": view.layered_images,
-            **(
-                {
-                    "source": ListingTemplateSource(
-                        kind=view.source.kind, name=view.source.name
-                    ).model_dump(),
-                    "assets": [
-                        ListingTemplateAsset(ref=a.ref, source_ref=a.source_ref).model_dump()
-                        for a in view.assets
-                    ],
-                }
-                if view.source is not None
-                else {}
-            ),
-        },
-        context={"currency": workspace.defaults.etsy.currency},
-    )
+    return editor_detail(ListingTemplateDetail, workspace, view.template, view)
 
 
 def _save_result(workspace: Workspace, outcome: TemplateSave) -> ListingTemplateSaveResult:
     return ListingTemplateSaveResult(
         saved=outcome.saved,
-        issues=_wire(outcome.issues),
+        issues=outcome.issues,
         field_errors=outcome.field_errors,
         template=_detail(workspace, outcome.template) if outcome.template is not None else None,
     )
 
 
-@router.get("", response_model=list[ListingTemplateSummary])
-def list_listing_templates(request: Request) -> list[ListingTemplateSummary]:
+@router.get("")
+def list_listing_templates(workspace: Shop, services: App) -> list[ListingTemplateSummary]:
     """Every listing template, as its card on the Listing templates page shows
     it (UI doc §2)."""
     return [
@@ -96,36 +59,28 @@ def list_listing_templates(request: Request) -> list[ListingTemplateSummary]:
             if card.design_minimum is not None
             else None,
         )
-        for card in library.list_listing_templates(
-            app_state.workspace(request), batches=app_state.services(request).batch_store
-        )
+        for card in library.list_listing_templates(workspace, batches=services.batch_store)
     ]
 
 
-@router.get("/draft", response_model=ListingTemplateDetail)
+@router.get("/draft")
 def listing_template_draft(
-    request: Request, from_listing: str | None = None, from_template: str | None = None
+    workspace: Shop, from_listing: str | None = None, from_template: str | None = None
 ) -> ListingTemplateDetail:
     """The template Save as listing template or Clone would write, written
     nowhere: what the *name it* page shows before the seller commits a name
     (UI doc §1)."""
-    workspace = app_state.workspace(request)
     view = library.draft_listing_template(
         workspace, library.DraftOrigin(listing=from_listing, template=from_template)
     )
     return _detail(workspace, view)
 
 
-@router.post(
-    "",
-    response_model=ListingTemplateSaveResult,
-    responses=refusals({400: "An unusable name, refused before any source is read"}),
-)
+@router.post("")
 def create_listing_template(
-    request: Request, body: CreateListingTemplateRequest
+    workspace: Shop, body: CreateListingTemplateRequest
 ) -> ListingTemplateSaveResult:
     """Naming the draft is what writes it."""
-    workspace = app_state.workspace(request)
     outcome = library.create_listing_template(
         workspace,
         body.name,
@@ -135,52 +90,43 @@ def create_listing_template(
     return _save_result(workspace, outcome)
 
 
-@router.get("/{name}", response_model=ListingTemplateDetail)
-def get_listing_template(request: Request, name: str) -> ListingTemplateDetail:
-    workspace = app_state.workspace(request)
+@router.get("/{name}")
+def get_listing_template(workspace: Shop, name: str) -> ListingTemplateDetail:
     view = library.read_listing_template(workspace, name)
     return _detail(workspace, view)
 
 
-@router.put("/{name}", response_model=ListingTemplateSaveResult)
+@router.put("/{name}")
 def put_listing_template(
-    request: Request, name: str, body: dict[str, Any]
+    workspace: Shop, name: str, body: dict[str, Any]
 ) -> ListingTemplateSaveResult:
     """Write the whole document only if it is complete. A malformed or
     incomplete one leaves ``template.yaml`` byte-for-byte as it was, so the
     server always holds the last complete version; the listing-template editor
     keeps the unsaved values on its side."""
-    workspace = app_state.workspace(request)
     outcome = library.edit_listing_template(workspace, name, body)
     return _save_result(workspace, outcome)
 
 
-@router.post(
-    "/{name}/rename",
-    response_model=ListingTemplateDetail,
-    responses=refusals({409: "A taken name; it is never suffixed"}),
-)
+@router.post("/{name}/rename")
 def rename_listing_template(
-    request: Request, name: str, body: RenameListingRequest
+    workspace: Shop, services: App, name: str, body: RenameListingRequest
 ) -> ListingTemplateDetail:
     """Move a listing template, whole, to a new name. The staging sessions
     and batches made from it follow it."""
-    workspace = app_state.workspace(request)
     library.rename_listing_template(
         workspace,
         name,
         body.new_name,
-        records=BatchRecords(
-            app_state.services(request).staging_store, app_state.services(request).batch_store
-        ),
+        records=BatchRecords(services.staging_store, services.batch_store),
     )
     view = library.read_listing_template(workspace, body.new_name)
     return _detail(workspace, view)
 
 
 @router.delete("/{name}", status_code=204)
-def delete_listing_template(request: Request, name: str) -> Response:
+def delete_listing_template(workspace: Shop, name: str) -> Response:
     """Allowed whatever was made from it: batches keep their own frozen copy,
     and a listing never had a link to it (spec, *Completeness and editing*)."""
-    library.delete_listing_template(app_state.workspace(request), name)
+    library.delete_listing_template(workspace, name)
     return Response(status_code=204)

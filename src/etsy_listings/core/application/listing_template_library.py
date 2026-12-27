@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -143,22 +143,17 @@ class DraftOrigin:
 def draft_listing_template(workspace: Workspace, origin: DraftOrigin) -> ListingTemplateView:
     source, draft = _draft(workspace, origin)
     facts = WorkspaceFacts.gather(workspace)
-    return _view(
+    view = _view(
         workspace,
         facts,
         draft.template,
-        draft_issues(workspace, draft, facts=facts),
-        _TemplateContext(
-            name="",
-            resolve=lambda ref: (
-                draft.source(ref)
-                or workspace.resolve_ref(ref, listing_dir=workspace.draft_listing_dir())
-            ),
-            source=source,
-            assets=draft.assets,
-            layered_images=draft.layered_images,
+        issues=draft_issues(workspace, draft, facts=facts),
+        resolve=lambda ref: (
+            draft.source(ref)
+            or workspace.resolve_ref(ref, listing_dir=workspace.draft_listing_dir())
         ),
     )
+    return replace(view, source=source, assets=draft.assets, layered_images=draft.layered_images)
 
 
 def create_listing_template(
@@ -293,48 +288,33 @@ def _edited(
 def _saved_view(workspace: Workspace, facts: WorkspaceFacts, name: str) -> ListingTemplateView:
     template = workspace.load_listing_template(name)
     modified = workspace.listing_template_file(name).stat().st_mtime
-    return _view(
+    view = _view(
         workspace,
         facts,
         template,
-        template_issues(workspace, name, template, facts=facts),
-        _TemplateContext(
-            name=name,
-            resolve=lambda ref: workspace.resolve_template_ref(ref, template=name),
-            modified_at=datetime.fromtimestamp(modified, tz=UTC),
-        ),
+        issues=template_issues(workspace, name, template, facts=facts),
+        resolve=lambda ref: workspace.resolve_template_ref(ref, template=name),
     )
-
-
-@dataclass(frozen=True)
-class _TemplateContext:
-    name: str
-    resolve: Callable[[str], Path]
-    modified_at: datetime | None = None
-    source: TemplateSource | None = None
-    assets: tuple[AssetCopy, ...] = ()
-    layered_images: int = 0
+    return replace(view, name=name, modified_at=datetime.fromtimestamp(modified, tz=UTC))
 
 
 def _view(
     workspace: Workspace,
     facts: WorkspaceFacts,
     template: ListingTemplate,
+    *,
     issues: list[Issue],
-    context: _TemplateContext,
+    resolve: Callable[[str], Path],
 ) -> ListingTemplateView:
-    _, resolved_prices = pricing_summary(workspace, facts, template, resolve=context.resolve)
+    """The view of a template not saved yet, so nameless."""
+    _, resolved_prices = pricing_summary(workspace, facts, template, resolve=resolve)
     body = template.etsy.description
     described = workspace.resolve_description(DescriptionConfig(text=body.text, ref=body.ref))
     return ListingTemplateView(
-        name=context.name,
+        name="",
         template=template,
         issues=issues,
         garment_profile=facts.garment_profile(template.garment_profile),
         resolved_prices=resolved_prices,
         description_composed=described.composed,
-        modified_at=context.modified_at,
-        source=context.source,
-        assets=context.assets,
-        layered_images=context.layered_images,
     )

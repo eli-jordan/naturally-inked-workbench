@@ -22,7 +22,6 @@ from etsy_listings.core.imaging.realesrgan import app_upscaler
 from etsy_listings.core.orders.model import Version
 from etsy_listings.core.orders.runs import RunLogLine
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import (
     DesignOrderState,
     DesignPickRequest,
@@ -42,16 +41,7 @@ _UNREADABLE = {422: "The file is not an image the app can read"}
 _ENDED = {409: "The run has ended: it is neither running nor stopped to ask"}
 
 
-@router.post(
-    "/sessions",
-    status_code=201,
-    responses=refusals(
-        {
-            404: "No such order or listing",
-            409: "The order is settled, or the listing isn't custom or has no samples",
-        }
-    ),
-)
+@router.post("/sessions", status_code=201)
 def open_session(request: Request, body: DesignSessionRequest) -> DesignSessionOpened:
     """``design session``: the owner's open seller session, or a new one."""
     record = agent_api.open_session(app_state.workspace(request), body.owner.strip())
@@ -63,14 +53,14 @@ _SESSION_ACTION = {
 }
 
 
-@router.post("/{run}/generate", status_code=201, responses=refusals(_MISSING | _SESSION_ACTION))
+@router.post("/{run}/generate", status_code=201)
 def queue_generate(request: Request, run: str, body: DesignRunRequest) -> DesignRunQueued:
     """``design generate``: a seller session queues a generate run, as *Generate anyway* does."""
     record = agent_api.request_generate(app_state.workspace(request), run, body.notes)
     return DesignRunQueued(run=record.id)
 
 
-@router.post("/{run}/edit", status_code=201, responses=refusals(_MISSING | _SESSION_ACTION))
+@router.post("/{run}/edit", status_code=201)
 def queue_edit(request: Request, run: str, body: DesignRunRequest) -> DesignRunQueued:
     """``design edit``: a seller session queues an edit run on the current version; with no
     notes on an extra revision request, it is *Make it anyway*."""
@@ -78,17 +68,14 @@ def queue_edit(request: Request, run: str, body: DesignRunRequest) -> DesignRunQ
     return DesignRunQueued(run=record.id)
 
 
-@router.post("/{run}/pick", responses=refusals(_MISSING | _SESSION_ACTION))
+@router.post("/{run}/pick")
 def pick(request: Request, run: str, body: DesignPickRequest) -> DesignOrderState:
     """``design pick``: a seller session picks the version the next proof sends."""
     order = agent_api.pick_version(app_state.workspace(request), run, body.version)
     return DesignOrderState(status=order.status, current_version=order.current_version)
 
 
-@router.post(
-    "/{run}/reclassify",
-    responses=refusals({404: "No such design run, or no such buyer message"} | _SESSION_ACTION),
-)
+@router.post("/{run}/reclassify")
 def reclassify(request: Request, run: str, body: DesignReclassifyRequest) -> DesignOrderState:
     """``design reclassify``: a seller session's *Not right?* on a misread buyer message."""
     order = agent_api.reclassify(
@@ -97,31 +84,19 @@ def reclassify(request: Request, run: str, body: DesignReclassifyRequest) -> Des
     return DesignOrderState(status=order.status, current_version=order.current_version)
 
 
-@router.get("/{run}/context", responses=refusals(_MISSING))
+@router.get("/{run}/context")
 def run_context(request: Request, run: str) -> RunContext:
     """The run's order, answers, notes, brief, allowed models, budget and paths."""
     return agent_api.context(app_state.workspace(request), run)
 
 
-@router.post("/{run}/check", responses=refusals(_MISSING | _UNREADABLE))
+@router.post("/{run}/check")
 def check_design(request: Request, run: str, image: UploadFile) -> DesignCheck:
     """The app's mechanical checks, so the app and the agent agree on them."""
     return agent_api.check(app_state.workspace(request), run, image.file.read())
 
 
-@router.post(
-    "/{run}/versions",
-    status_code=201,
-    responses=refusals(
-        _MISSING
-        | {
-            409: "The run has ended, or has added the versions its budget allows",
-            404: "No such design run, or no such sample",
-            422: "The model isn't one the listing allows, the file isn't a design the app can "
-            "upscale and cut out, or the sample is missing or not wanted",
-        }
-    ),
-)
+@router.post("/{run}/versions", status_code=201)
 def add_version(  # noqa: PLR0913 -- the form's fields
     request: Request,
     run: str,
@@ -140,31 +115,18 @@ def add_version(  # noqa: PLR0913 -- the form's fields
     return agent_api.add_version(workspace, run, image.file.read(), said, upscaler, sample=sample)
 
 
-@router.post("/{run}/log", status_code=201, responses=refusals(_MISSING | _ENDED))
+@router.post("/{run}/log", status_code=201)
 def add_log_line(request: Request, run: str, body: DesignRunLogRequest) -> RunLogLine:
     return agent_api.log(app_state.workspace(request), run, body.text)
 
 
-@router.post(
-    "/{run}/print-file", status_code=201, responses=refusals(_MISSING | _ENDED | _UNREADABLE)
-)
+@router.post("/{run}/print-file", status_code=201)
 def supply_print_file(request: Request, run: str, image: UploadFile) -> PrintFileSaved:
     """Override: a hand-made print file instead of the approved version."""
     return agent_api.print_file(app_state.workspace(request), run, image.file.read())
 
 
-@router.post(
-    "/{run}/photo-crop",
-    status_code=201,
-    responses=refusals(
-        _MISSING
-        | {
-            409: "The run has ended, or is neither a photo check nor a seller session on an "
-            "order that needs a photo",
-            422: "Neither a crop nor a problem was sent, or the crop isn't an image",
-        }
-    ),
-)
+@router.post("/{run}/photo-crop", status_code=201)
 def save_photo_check(
     request: Request,
     run: str,
@@ -178,17 +140,7 @@ def save_photo_check(
     return agent_api.photo_crop(app_state.workspace(request), run, data, problem)
 
 
-@router.post(
-    "/{run}/finish",
-    status_code=204,
-    responses=refusals(
-        _MISSING
-        | {
-            409: "The run has ended already, or is a seller session",
-            422: "No summary (or question)",
-        }
-    ),
-)
+@router.post("/{run}/finish", status_code=204)
 def finish_turn(request: Request, run: str, body: DesignRunFinishRequest) -> None:
     """End the app's turn: the run's end, its timeline entry and the order's next step, or
     with ``asking``, a question that waits on the seller's answer in the thread."""

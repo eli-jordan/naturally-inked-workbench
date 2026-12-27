@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.application.backup_repository import ConfiguredBackup, configured_backup
 from etsy_listings.core.backup.binary import ResticBinaries
@@ -26,10 +26,8 @@ from etsy_listings.core.workspace.workspace import Workspace
 RestoreOutcome = Literal["running", "succeeded", "failed", "stopped"]
 
 
-class RestoreStatus(BaseModel):
+class RestoreStatus(BaseModel, frozen=True, use_attribute_docstrings=True):
     """A restore, for the dialog and the status panel's strip."""
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     snapshot_id: str
     snapshot_time: datetime

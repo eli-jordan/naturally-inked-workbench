@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.application.follow_ups.messages import product_name
 from etsy_listings.core.application.follow_ups.sync import sync_state
@@ -63,11 +63,9 @@ from etsy_listings.server.api.proof_attachments import approved_with, proof_atta
 from etsy_listings.server.api.schemas import ExtensionAttachment, from_object
 
 
-class OrderRun(BaseModel):
+class OrderRun(BaseModel, extra="forbid", frozen=True):
     """A design run on the order page: its state, its T3 thread (*Open agent session*) and
     the lines it logged. Named apart from the backup's ``RunRecord`` in the contract."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str
     """``<receipt>-<n>``, so a run id names its order."""

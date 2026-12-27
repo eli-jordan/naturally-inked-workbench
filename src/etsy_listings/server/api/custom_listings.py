@@ -13,7 +13,6 @@ from pydantic import BaseModel
 from etsy_listings.core.application.style_references import save_style_reference
 from etsy_listings.core.config.custom_listing import PROOF_MODEL_COSTS, PROOF_MODELS
 from etsy_listings.server.api.listings import Target, target
-from etsy_listings.server.api.refusal_status import refusals
 
 router = APIRouter(tags=["custom-listings"])
 
@@ -29,17 +28,13 @@ class StyleReferenceSaved(BaseModel):
     """What ``custom.style_reference`` takes: the file beside ``listing.yaml``."""
 
 
-@router.get("/api/proof-models", response_model=list[ProofModel])
+@router.get("/api/proof-models")
 def proof_models() -> list[ProofModel]:
     """Every model a proof row may name, in the app's order, for the cost per order."""
     return [ProofModel(id=model, cost=PROOF_MODEL_COSTS.get(model)) for model in PROOF_MODELS]
 
 
-@router.put(
-    "/api/listings/{name}/style-reference",
-    response_model=StyleReferenceSaved,
-    responses=refusals({404: "No such listing", 422: "Not a PNG or JPEG"}),
-)
+@router.put("/api/listings/{name}/style-reference")
 async def upload_style_reference(
     target: Annotated[Target, Depends(target)], file: UploadFile
 ) -> StyleReferenceSaved:

@@ -30,14 +30,11 @@ from etsy_listings.core.pinterest.model import Pattern, Pin, PinWeek, SeoVariant
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.files import serve_file, thumbnail_response
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/pinterest", tags=["pinterest"])
-
-_PIN = refusals({404: "No such pin", 422: "The pin can't change that way now"})
-_WEEK = refusals({404: "No such pin week", 422: "Refused: the slot is taken, or similar"})
 
 
 class ReviewPin(Pin):
@@ -146,79 +143,74 @@ def _view_week(request: Request, week: PinWeek) -> PinWeekView:
 
 
 @router.get("/weeks")
-def active_weeks(request: Request) -> list[PinWeekView]:
+def active_weeks(request: Request, workspace: Shop) -> list[PinWeekView]:
     """Every week building, ready for review or posting, the earliest first."""
-    weeks = review.active_weeks(app_state.workspace(request))
-    return [_view_week(request, week) for week in weeks]
+    return [_view_week(request, week) for week in review.active_weeks(workspace)]
 
 
-@router.get("/weeks/{week}", responses=refusals({404: "No such pin week"}))
-def read_week(request: Request, week: date) -> PinWeekView:
-    return _view_week(request, review.read_week(app_state.workspace(request), week))
+@router.get("/weeks/{week}")
+def read_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
+    return _view_week(request, review.read_week(workspace, week))
 
 
-@router.patch("/pins/{pin}", responses=_PIN)
-def edit_pin(request: Request, pin: str, body: PinChanges) -> ReviewPin:
+@router.patch("/pins/{pin}")
+def edit_pin(request: Request, workspace: Shop, pin: str, body: PinChanges) -> ReviewPin:
     """Approve, Skip, Undo, Remove; the wording, a variant's wording, the board."""
     now = datetime.now(UTC)
-    changed = review.edit_pin(app_state.workspace(request), pin, body, now=now)
+    changed = review.edit_pin(workspace, pin, body, now=now)
     return _view_pin(changed, _titles(request))
 
 
-@router.post("/pins/{pin}/move", responses=_PIN)
-def move_pin(request: Request, pin: str, body: MoveRequest) -> PinWeekView:
+@router.post("/pins/{pin}/move")
+def move_pin(request: Request, workspace: Shop, pin: str, body: MoveRequest) -> PinWeekView:
     """To an empty slot, or swapping with the slot's pin."""
-    return _view_week(request, review.move_pin(app_state.workspace(request), pin, body.slot))
+    return _view_week(request, review.move_pin(workspace, pin, body.slot))
 
 
-@router.post("/pins/{pin}/image", responses=_PIN)
-def change_image(request: Request, pin: str, body: ImageChange) -> ReviewPin:
+@router.post("/pins/{pin}/image")
+def change_image(request: Request, services: App, pin: str, body: ImageChange) -> ReviewPin:
     """Another mockup, or artwork alone on a colour; the pin re-renders and waits for review."""
-    services = app_state.services(request)
     changed = review.change_image(services.workspace, services.pin_renders, pin, body)
     return _view_pin(changed, _titles(request))
 
 
-@router.post("/pins/{pin}/remake", responses=_PIN)
-def remake_pin(request: Request, pin: str, body: RemakeRequest) -> ReviewPin:
+@router.post("/pins/{pin}/remake")
+def remake_pin(request: Request, services: App, pin: str, body: RemakeRequest) -> ReviewPin:
     """A new AI model shot or flat lay: a ``remake`` turn to the week's agent; the pin shows
     Remaking… and waits for review again."""
-    services = app_state.services(request)
     made = remakes.remake(services.workspace, services.pin_t3, pin, body, now=datetime.now(UTC))
     return _view_pin(made, _titles(request))
 
 
-@router.get("/pins/{pin}/media", responses=refusals({404: "No such pin, or no image yet"}))
-def pin_media(request: Request, pin: str) -> Response:
-    found = review.media_file(app_state.workspace(request), pin)
+@router.get("/pins/{pin}/media")
+def pin_media(request: Request, workspace: Shop, pin: str) -> Response:
+    found = review.media_file(workspace, pin)
     return serve_file(found, if_none_match=request.headers.get("if-none-match"))
 
 
-@router.get("/pins/{pin}/cover", responses=refusals({404: "No such pin, or no cover"}))
-def pin_cover(request: Request, pin: str) -> Response:
+@router.get("/pins/{pin}/cover")
+def pin_cover(request: Request, workspace: Shop, pin: str) -> Response:
     """A slideshow's cover."""
-    found = review.media_file(app_state.workspace(request), pin, cover=True)
+    found = review.media_file(workspace, pin, cover=True)
     return serve_file(found, if_none_match=request.headers.get("if-none-match"))
 
 
-@router.post("/weeks/{week}/fill", responses=_WEEK)
-def fill(request: Request, week: date, body: Fill) -> ReviewPin:
+@router.post("/weeks/{week}/fill")
+def fill(request: Request, services: App, week: date, body: Fill) -> ReviewPin:
     """An app-made pin for an empty slot, from any eligible listing."""
-    services = app_state.services(request)
     made = review.fill(services.workspace, services.pin_renders, week, body, now=datetime.now(UTC))
     return _view_pin(made, _titles(request))
 
 
-@router.get("/weeks/{week}/listings", responses=refusals({404: "No such pin week"}))
-def fill_listings(request: Request, week: date, q: str = "") -> list[FillListing]:
+@router.get("/weeks/{week}/listings")
+def fill_listings(workspace: Shop, week: date, q: str = "") -> list[FillListing]:
     """The listings Fill may use in the week, its shortlist first."""
-    return review.fill_listings(app_state.workspace(request), week, q, now=datetime.now(UTC))
+    return review.fill_listings(workspace, week, q, now=datetime.now(UTC))
 
 
-@router.get("/options/{pin}", responses=refusals({404: "No such pin"}))
-def pin_options(request: Request, pin: str) -> PinOptionsView:
+@router.get("/options/{pin}")
+def pin_options(workspace: Shop, pin: str) -> PinOptionsView:
     """The pin's listing's mockups, colours and variants, for Change image and the wording."""
-    workspace = app_state.workspace(request)
     found = review.options(workspace, pin)
     listing = found.listing
     monthly = read_pinterest(workspace).model.scenes.monthly_budget
@@ -240,9 +232,7 @@ def pin_options(request: Request, pin: str) -> PinOptionsView:
     )
 
 
-@router.get(
-    "/listings/{listing}/mockup", responses=refusals({404: "Not one of the listing's mockups"})
-)
+@router.get("/listings/{listing}/mockup")
 def listing_mockup(request: Request, listing: str, path: str) -> Response:
     """A thumbnail of one of the listing's gallery images."""
     workspace = app_state.workspace(request)
@@ -253,7 +243,7 @@ def listing_mockup(request: Request, listing: str, path: str) -> Response:
     )
 
 
-@router.get("/listings/{listing}/thumbnail", responses=refusals({404: "No gallery image"}))
+@router.get("/listings/{listing}/thumbnail")
 def listing_thumbnail(request: Request, listing: str) -> Response:
     """A thumbnail of the listing's first gallery image."""
     workspace = app_state.workspace(request)
@@ -264,16 +254,16 @@ def listing_thumbnail(request: Request, listing: str) -> Response:
     )
 
 
-@router.post("/weeks/{week}/retry", responses=refusals({404: "No such pin week"}))
-def retry_week(request: Request, week: date) -> PinWeekView:
+@router.post("/weeks/{week}/retry")
+def retry_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
     """The posting-needs-you banner's Try again: the turn goes again on the job's next run."""
-    return _view_week(request, posting.retry_week(app_state.workspace(request), week))
+    return _view_week(request, posting.retry_week(workspace, week))
 
 
-@router.post("/pins/{pin}/retry", responses=_PIN)
-def retry_pin(request: Request, pin: str) -> ReviewPin:
+@router.post("/pins/{pin}/retry")
+def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
     """Try again on a pin that didn't post: approved again, for the next post turn."""
-    return _view_pin(posting.retry_pin(app_state.workspace(request), pin), _titles(request))
+    return _view_pin(posting.retry_pin(workspace, pin), _titles(request))
 
 
 class WeekClicksView(ApiModel):
@@ -310,12 +300,12 @@ class PinStatsView(ApiModel):
 
 @router.get("/stats")
 def pin_stats(
-    request: Request,
+    workspace: Shop,
     start: Annotated[date, Query(alias="from")],
     end: Annotated[date, Query(alias="to")],
 ) -> PinStatsView:
     """Pin stats for whole weeks, from the read-backs' weekly snapshots."""
-    store = PinterestStore(app_state.workspace(request))
+    store = PinterestStore(workspace)
     found = stats.pin_stats(store.pins_with(PINNED), min(start, end), max(start, end))
     top = []
     for pin, clicks in found.top:

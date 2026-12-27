@@ -21,7 +21,7 @@ import pytest
 
 from etsy_listings.core.ai.proposals import ProposalRecord, ProposalStore
 from etsy_listings.core.application.ai.listing_proposals import (
-    ProposalResolution,
+    ProposalResolutionPatch,
     read_proposal,
     resolve_proposal,
 )
@@ -55,7 +55,7 @@ def _resolve(workspace: Workspace, proposals: ProposalStore, **sections: object)
         workspace,
         proposals,
         LISTING,
-        ProposalResolution(
+        ProposalResolutionPatch(
             generated_at=sections.pop("generated_at", TODAY),
             **sections,  # type: ignore[arg-type]  # -- sections arrive as object through **kwargs
         ),
@@ -159,7 +159,7 @@ def test_resolving_refuses_a_missing_listing_or_proposal(
             workspace,
             proposals,
             "never-saved",
-            ProposalResolution(generated_at=TODAY, title="accepted"),
+            ProposalResolutionPatch(generated_at=TODAY, title="accepted"),
         )
 
 
@@ -176,7 +176,7 @@ def test_a_listing_deleted_while_resolving_waits_is_refused_and_leaves_no_record
     def resolve() -> None:
         try:
             resolve_proposal(
-                workspace, proposals, LISTING, ProposalResolution(TODAY, title="accepted")
+                workspace, proposals, LISTING, ProposalResolutionPatch(TODAY, title="accepted")
             )
         except ListingMissingError as exc:
             refused.append(exc)

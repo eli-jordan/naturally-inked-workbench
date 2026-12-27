@@ -26,16 +26,9 @@ from etsy_listings.core.orders.runs import (
 )
 from etsy_listings.core.orders.samples import Sample
 from etsy_listings.server.api.listings import Target, target
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/listings/{name}/samples", tags=["samples"])
-
-_MISSING = {404: "No such listing or sample"}
-_NOT_CUSTOM = {409: "The listing isn't a custom listing"}
-_SAVE = refusals(
-    _MISSING | _NOT_CUSTOM | {422: "A required answer is missing, or an answer isn't allowed"}
-)
 
 
 SamplesJob = Literal["samples"]
@@ -113,12 +106,12 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-@router.get("", responses=refusals(_MISSING))
+@router.get("")
 def list_samples(target: Annotated[Target, Depends(target)]) -> SamplesPage:
     return _page(target)
 
 
-@router.post("", status_code=201, responses=_SAVE)
+@router.post("", status_code=201)
 def add_sample(
     target: Annotated[Target, Depends(target)],
     label: Annotated[str, Form()],
@@ -140,7 +133,7 @@ def add_sample(
     return _page(target)
 
 
-@router.put("/{sample}", responses=_SAVE)
+@router.put("/{sample}")
 def edit_sample(
     target: Annotated[Target, Depends(target)],
     sample: str,
@@ -163,13 +156,13 @@ def edit_sample(
     return _page(target)
 
 
-@router.delete("/{sample}", responses=refusals(_MISSING | _NOT_CUSTOM))
+@router.delete("/{sample}")
 def remove_sample(target: Annotated[Target, Depends(target)], sample: str) -> SamplesPage:
     samples.remove_sample(target.workspace, target.name, sample)
     return _page(target)
 
 
-@router.put("/{sample}/preferred", responses=refusals(_MISSING | _NOT_CUSTOM))
+@router.put("/{sample}/preferred")
 def prefer_proof(
     target: Annotated[Target, Depends(target)], sample: str, body: PreferProofRequest
 ) -> SamplesPage:
@@ -180,13 +173,7 @@ def prefer_proof(
     return _page(target)
 
 
-@router.post(
-    "/runs",
-    status_code=201,
-    responses=refusals(
-        _MISSING | {409: "Not a custom listing, no samples yet, or a samples run is in hand"}
-    ),
-)
+@router.post("/runs", status_code=201)
 def generate(
     target: Annotated[Target, Depends(target)], body: StartSamplesRunRequest
 ) -> SamplesPage:

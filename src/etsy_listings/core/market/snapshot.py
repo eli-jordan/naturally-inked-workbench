@@ -7,7 +7,7 @@ import logging
 import sqlite3
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from etsy_listings.core.market.block import market_block
 from etsy_listings.core.market.models import MarketResult, PhraseScore, ScoredListing
@@ -20,10 +20,8 @@ _log = logging.getLogger(__name__)
 _ADOPTED_SUFFIX = "-imported"
 
 
-class MarketSnapshot(BaseModel):
+class MarketSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     """One listing's latest market research, as the top listings panel reads it back."""
-
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
 
     queries: tuple[str, ...]
     found: int

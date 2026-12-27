@@ -35,10 +35,10 @@ from etsy_listings.core.application.refusals import (
     InvalidListing,
     ListingMissingError,
     ListingNameTakenError,
-    PublishedListingDeletionError,
 )
 from etsy_listings.core.batches import BatchStore
 from etsy_listings.core.config.listing import EMPTY_DRAFT
+from etsy_listings.core.errors import ConflictError
 from etsy_listings.core.market import snapshot as market_snapshot
 from etsy_listings.core.workspace.listing_documents import ListingDocuments
 from etsy_listings.core.workspace.workspace import InvalidNameError, Workspace
@@ -322,8 +322,6 @@ class TestRenameListing:
         assert not workspace.preview_dir(NAME).exists()
         assert market_snapshot.load(workspace, "hike-away") is not None
         assert market_snapshot.load(workspace, NAME) is None
-        assert not workspace.market_snapshot_file("hike-away").exists()
-        assert not workspace.market_snapshot_file(NAME).exists()
         assert has_proposal(workspace.root, "hike-away")
         assert not has_proposal(workspace.root, NAME)
         assert [row.name for row in batch_rows(store, "b1")] == ["hike-away", "someone-else"]
@@ -380,7 +378,6 @@ class TestDeleteListing:
         assert deletion.wiped
         assert not workspace.listing_dir(NAME).exists()
         assert market_snapshot.load(workspace, NAME) is None
-        assert not workspace.market_snapshot_file(NAME).exists()
         assert not has_proposal(workspace.root, NAME)
 
     def test_a_listing_with_remotes_is_marked_pending_delete(self, workspace: Workspace) -> None:
@@ -395,7 +392,6 @@ class TestDeleteListing:
         assert not deletion.wiped
         assert _document(workspace)["lifecycle"] == "deleted"
         assert market_snapshot.load(workspace, NAME) is None
-        assert not workspace.market_snapshot_file(NAME).exists()
         assert not has_proposal(workspace.root, NAME)
 
     def test_a_published_listing_is_refused_and_nothing_changes(self, workspace: Workspace) -> None:
@@ -406,7 +402,7 @@ class TestDeleteListing:
         runs, run = ai_run(NAME)
         before = workspace.listing_file(NAME).read_bytes()
 
-        with pytest.raises(PublishedListingDeletionError) as refused:
+        with pytest.raises(ConflictError) as refused:
             _delete(workspace, ai_runs=runs, etsy_states=etsy_reports({555: "active"}))
 
         assert "published" in str(refused.value)

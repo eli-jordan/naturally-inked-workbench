@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.review import EDITABLE, PinRefusedError
@@ -46,11 +46,9 @@ _FAILED: Final = "A Pinterest remake needs you"
 _LATE: Final = "The new AI scene didn't arrive in time. The pin keeps its image."
 
 
-class ScenePrompt(BaseModel):
+class ScenePrompt(BaseModel, extra="forbid", frozen=True):
     """Edit prompt's fields (interactions, *Pin details*); the print is placed by Kittl from the
     listing's print file, so it isn't one of them."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     setting: str = ""
     person: str = ""
@@ -59,9 +57,7 @@ class ScenePrompt(BaseModel):
     mood: str = ""
 
 
-class RemakeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class RemakeRequest(BaseModel, extra="forbid", frozen=True):
     pattern: ScenePattern
     prompt: ScenePrompt | None = None
     """Left out, the agent starts from the pin's last prompt, or writes one."""

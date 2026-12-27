@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.config.listing_validation import SampleFacts
 from etsy_listings.core.config.media import SampleChoice
@@ -20,9 +20,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 PROOFS_DIR: Final = "proofs"
 
 
-class Sample(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class Sample(BaseModel, extra="forbid", frozen=True):
     id: str
     label: str
     answers: dict[str, str] = {}

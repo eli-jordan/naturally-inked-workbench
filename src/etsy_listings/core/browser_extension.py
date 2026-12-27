@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.user_directory import user_directory
 from etsy_listings.core.workspace.sqlite import KV_EXTENSION_HEALTH
@@ -44,10 +44,8 @@ def built_version(folder: Path) -> str | None:
     return None
 
 
-class CaptureReport(BaseModel):
+class CaptureReport(BaseModel, extra="forbid", frozen=True):
     """What one capture saw: the conversation page's messages, or the inbox's rows."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     page: Literal["conversation", "inbox"]
     messages: int = Field(ge=0)

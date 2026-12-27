@@ -6,23 +6,24 @@ listing's document lock (``core/workspace/listing_documents.py``).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi.responses import Response
 
 from etsy_listings.core.application import batch_review, batch_staging, batch_workflow
 from etsy_listings.core.application.ai.batch_queue import BatchQueue
+from etsy_listings.core.application.ai.events import WorkflowStep
+from etsy_listings.core.application.batch_review import BatchReview, ReviewListing
 from etsy_listings.core.application.batch_review_edits import ReviewedRow, Words
+from etsy_listings.core.application.batch_staging import StagingEdit
 from etsy_listings.core.application.batch_workflow import RecentBatch
 from etsy_listings.core.application.dependencies import EtsyStates
 from etsy_listings.core.application.design_backdrops import Backdrop, design_backdrop
 from etsy_listings.core.application.listing_reads import design_file_version, listing_lead_picture
-from etsy_listings.core.application.refusals import InvalidDocumentEditError
 from etsy_listings.core.batches import (
     Batch,
     BatchRecords,
@@ -35,35 +36,24 @@ from etsy_listings.core.batches import (
     reviewable,
     standing,
 )
-from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.etsystate import CachedStates, remembered_states
-from etsy_listings.server.api.refusal_status import (
-    SaveRefusal,
-    StagingRefusal,
-    refusals,
-    save_refused,
-)
+from etsy_listings.server.api.refusal_status import loading_config
 from etsy_listings.server.api.schemas import (
     BatchDetail,
     BatchIndexEntry,
     BatchPatch,
-    BatchReview,
     BatchRowDetail,
     BatchSectionRequest,
     FlagRequest,
     LeadPicture,
     ListingBatch,
-    PictureVersions,
     ReviewedRequest,
-    ReviewListing,
     SetupRequest,
     StagingDetail,
-    StagingPatch,
-    WordsRequest,
-    WorkflowStep,
     from_object,
 )
 
@@ -87,7 +77,7 @@ def _staging_detail(request: Request, session: StagingSession) -> StagingDetail:
         session,
         batch_label=batch.label if batch is not None else None,
         ai_blocked=_queue(request).blocked(),
-        rows=reviewed.rows,
+        rows=reviewed,
     )
 
 
@@ -104,14 +94,7 @@ def _lead_picture(workspace: Workspace, facts: WorkspaceFacts, row: BatchRow) ->
     if row.creation != "created" or row.deleted:
         return None
     lead = listing_lead_picture(workspace, facts, row.name)
-    if lead is None:
-        return None
-    versions = (
-        PictureVersions(scene=lead.versions.scene, layered=lead.versions.layered)
-        if lead.versions is not None
-        else None
-    )
-    return LeadPicture(entry=lead.entry, versions=versions)
+    return from_object(LeadPicture, lead) if lead is not None else None
 
 
 def _row_design_meta(workspace: Workspace, row: BatchRow) -> tuple[Backdrop | None, str | None]:
@@ -167,42 +150,30 @@ def _pending_add(request: Request, batch_id: str) -> str | None:
     return pending.id if pending is not None else None
 
 
-@router.post(
-    "/api/staging",
-    response_model=StagingDetail,
-    responses={422: {"model": StagingRefusal}},
-)
+@router.post("/api/staging")
 def create_staging(
     request: Request,
+    services: App,
     listing_template: Annotated[str, Form()],
     files: list[UploadFile] | None = None,
 ) -> StagingDetail:
     """Stage one ZIP or loose PNGs (spec, *Accepted input*)."""
-    with _refusals():
+    with loading_config():
         session = batch_staging.stage_upload(
-            app_state.services(request).staging_store, listing_template, _uploads(files)
+            services.staging_store, listing_template, _uploads(files)
         )
     return _staging_detail(request, session)
 
 
-@router.post(
-    "/api/batches/{batch_id}/staging",
-    response_model=StagingDetail,
-    responses={
-        409: {"description": "The batch already has an unfinished add"},
-        422: {"model": StagingRefusal},
-    },
-)
+@router.post("/api/batches/{batch_id}/staging")
 def add_to_batch(
-    request: Request, batch_id: str, files: list[UploadFile] | None = None
+    request: Request, services: App, batch_id: str, files: list[UploadFile] | None = None
 ) -> StagingDetail:
     """Stage designs to add to the batch, against its frozen template. Refused
     while the batch has an unfinished add, which ``pending_add`` names."""
-    with _refusals():
+    with loading_config():
         session = batch_staging.stage_batch_upload(
-            BatchRecords(
-                app_state.services(request).staging_store, app_state.services(request).batch_store
-            ),
+            BatchRecords(services.staging_store, services.batch_store),
             batch_id,
             _uploads(files),
         )
@@ -213,60 +184,46 @@ def _uploads(files: list[UploadFile] | None) -> list[Upload]:
     return [Upload(filename=f.filename or "unnamed.png", stream=f.file) for f in files or []]
 
 
-@contextmanager
-def _refusals() -> Iterator[None]:
-    try:
-        yield
-    except ConfigLoadError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.get("/api/staging/{session_id}", response_model=StagingDetail)
-def get_staging(request: Request, session_id: str) -> StagingDetail:
+@router.get("/api/staging/{session_id}")
+def get_staging(request: Request, workspace: Shop, services: App, session_id: str) -> StagingDetail:
     """A reload reattaches here (spec, *Frozen staging*)."""
-    session = batch_staging.read_staging(
-        app_state.workspace(request), app_state.services(request).staging_store, session_id
-    )
+    session = batch_staging.read_staging(workspace, services.staging_store, session_id)
     return _staging_detail(request, session)
 
 
-@router.patch("/api/staging/{session_id}", response_model=StagingDetail)
-def patch_staging(request: Request, session_id: str, body: StagingPatch) -> StagingDetail:
+@router.patch("/api/staging/{session_id}")
+def patch_staging(
+    request: Request, workspace: Shop, services: App, session_id: str, body: StagingEdit
+) -> StagingDetail:
     """Edit the label, type names, remove rows. Every edit moves the
     session's expiry to seven days from now. An add's label is refused."""
     session = batch_staging.edit_staging(
-        app_state.workspace(request),
-        app_state.services(request).staging_store,
+        workspace,
+        services.staging_store,
         session_id,
-        batch_staging.StagingEdit(label=body.label, names=body.names, remove=body.remove),
+        body,
     )
     return _staging_detail(request, session)
 
 
 @router.delete("/api/staging/{session_id}", status_code=204)
-def cancel_staging(request: Request, session_id: str) -> Response:
+def cancel_staging(workspace: Shop, services: App, session_id: str) -> Response:
     """Cancel staging: the uploads go at once. The seller's own files
     were never touched."""
-    batch_staging.cancel_staging(
-        app_state.workspace(request), app_state.services(request).staging_store, session_id
-    )
+    batch_staging.cancel_staging(workspace, services.staging_store, session_id)
     return Response(status_code=204)
 
 
-@router.post(
-    "/api/staging/{session_id}/confirm",
-    response_model=BatchDetail,
-    responses={409: {"description": "The session cannot be confirmed yet"}},
-)
-def confirm_staging(request: Request, session_id: str) -> BatchDetail:
+@router.post("/api/staging/{session_id}/confirm")
+def confirm_staging(
+    request: Request, workspace: Shop, services: App, session_id: str
+) -> BatchDetail:
     """Create N listings (UI doc §6). Repeating it -- a double click, a retry
     after a dropped response -- finishes the same batch rather than making a
     second one."""
     batch = batch_workflow.confirm_batch(
-        app_state.workspace(request),
-        BatchRecords(
-            app_state.services(request).staging_store, app_state.services(request).batch_store
-        ),
+        workspace,
+        BatchRecords(services.staging_store, services.batch_store),
         session_id,
         queue=_queue(request),
     )
@@ -280,41 +237,35 @@ def _warm_scenes(request: Request, rows: Iterable[BatchRow]) -> None:
         warmer.request(row.name)
 
 
-@router.get("/api/batches/{batch_id}", response_model=BatchDetail)
-def get_batch(request: Request, batch_id: str) -> BatchDetail:
-    batch = batch_workflow.read_batch(
-        app_state.workspace(request), app_state.services(request).batch_store, batch_id
-    )
+@router.get("/api/batches/{batch_id}")
+def get_batch(request: Request, workspace: Shop, services: App, batch_id: str) -> BatchDetail:
+    batch = batch_workflow.read_batch(workspace, services.batch_store, batch_id)
     return _batch_detail(request, batch)
 
 
-@router.get("/api/batches/{batch_id}/review", response_model=BatchReview)
-def review_batch(request: Request, batch_id: str) -> BatchReview:
+@router.get("/api/batches/{batch_id}/review")
+def review_batch(request: Request, workspace: Shop, services: App, batch_id: str) -> BatchReview:
     """The whole batch, for going from listing to listing without another read. Etsy is never
     asked: a state nobody has read yet counts as not published."""
     review = batch_review.review_batch(
-        app_state.workspace(request),
+        workspace,
         _batch_store(request),
         batch_id,
         etsy_states=_known_states(request),
     )
     # sorted() keeps the batch's order: the listings still waiting, then the approved ones.
     shown = sorted(review.listings, key=lambda listing: listing.reviewed)
-    warmer = app_state.services(request).scene_warmer
+    warmer = services.scene_warmer
     warmer.request_ahead({listing.name: listing.scenes_state() for listing in shown})
-    return from_object(BatchReview, review)
+    return review
 
 
-@router.post(
-    "/api/batches/{batch_id}/rows/{row}/retry",
-    response_model=BatchDetail,
-    responses={409: {"description": "The row has nothing to retry"}},
-)
-def retry_batch_row(request: Request, batch_id: str, row: str) -> BatchDetail:
+@router.post("/api/batches/{batch_id}/rows/{row}/retry")
+def retry_batch_row(request: Request, workspace: Shop, batch_id: str, row: str) -> BatchDetail:
     """Retry one row (UI doc §7): its creation, if that failed -- which
     queues it once it exists -- else its AI, keeping the saved brief."""
     batch = batch_workflow.retry_batch_row(
-        app_state.workspace(request),
+        workspace,
         _records(request),
         batch_id,
         row,
@@ -379,16 +330,16 @@ for _action, (_act, _store, _summary) in _BATCH_ACTIONS.items():
     )(_batch_action(_act, _store))
 
 
-@router.get("/api/batches", response_model=list[BatchIndexEntry])
-def list_batches(request: Request) -> list[BatchIndexEntry]:
+@router.get("/api/batches")
+def list_batches(workspace: Shop, services: App) -> list[BatchIndexEntry]:
     """The Batches page: every batch, and every staging session not confirmed
     yet except an add, newest first, each with its derived status."""
     return [
         _index_entry(entry)
         for entry in batch_workflow.recent_batches(
-            app_state.workspace(request),
-            app_state.services(request).staging_store,
-            app_state.services(request).batch_store,
+            workspace,
+            services.staging_store,
+            services.batch_store,
             now=datetime.now(UTC),
         )
     ]
@@ -400,58 +351,50 @@ def _index_entry(entry: RecentBatch) -> BatchIndexEntry:
     return BatchIndexEntry(**fields)
 
 
-@router.patch("/api/batches/{batch_id}", response_model=BatchDetail)
-def rename_batch(request: Request, batch_id: str, body: BatchPatch) -> BatchDetail:
+@router.patch("/api/batches/{batch_id}")
+def rename_batch(
+    request: Request, workspace: Shop, services: App, batch_id: str, body: BatchPatch
+) -> BatchDetail:
     """Rename the batch (UI doc §7): the label only, so its id -- and every
     link to it -- stays. A blank label keeps the one it had, as staging's
     does."""
-    batch = batch_workflow.rename_batch(
-        app_state.workspace(request), app_state.services(request).batch_store, batch_id, body.label
-    )
+    batch = batch_workflow.rename_batch(workspace, services.batch_store, batch_id, body.label)
     return _batch_detail(request, batch)
 
 
 @router.delete("/api/batches/{batch_id}", status_code=204)
-def delete_batch(request: Request, batch_id: str) -> Response:
+def delete_batch(request: Request, workspace: Shop, services: App, batch_id: str) -> Response:
     """Delete batch record (spec, *Cancellation and deletion*): its queued
     and running work is cancelled first, then only the record goes."""
     batch_workflow.delete_batch(
-        app_state.workspace(request),
-        BatchRecords(
-            app_state.services(request).staging_store, app_state.services(request).batch_store
-        ),
+        workspace,
+        BatchRecords(services.staging_store, services.batch_store),
         batch_id,
         queue=_queue(request),
     )
     return Response(status_code=204)
 
 
-@router.put(
-    "/api/batches/{batch_id}/section",
-    response_model=BatchDetail,
-    responses={409: {"description": "A listing refused the section; the others moved"}},
-)
-def set_batch_section(request: Request, batch_id: str, body: BatchSectionRequest) -> BatchDetail:
+@router.put("/api/batches/{batch_id}/section")
+def set_batch_section(
+    request: Request, workspace: Shop, batch_id: str, body: BatchSectionRequest
+) -> BatchDetail:
     """Move every listing the batch made into one shop section, in their ``listing.yaml``
     only: Etsy hears of it on the next deploy."""
     batch = batch_workflow.set_batch_section(
-        app_state.workspace(request), _batch_store(request), batch_id, body.section
+        workspace, _batch_store(request), batch_id, body.section
     )
     return _batch_detail(request, batch)
 
 
-@router.put(
-    "/api/batches/{batch_id}/rows/{row}/reviewed",
-    response_model=BatchDetail,
-    responses={
-        409: {"description": "The row is still queued or drafting, deleted, or never created"}
-    },
-)
-def set_reviewed(request: Request, batch_id: str, row: str, body: ReviewedRequest) -> BatchDetail:
+@router.put("/api/batches/{batch_id}/rows/{row}/reviewed")
+def set_reviewed(
+    request: Request, workspace: Shop, batch_id: str, row: str, body: ReviewedRequest
+) -> BatchDetail:
     """Approve, or take the approval back."""
     batch = batch_workflow.mark_reviewed(
-        app_state.workspace(request),
-        app_state.services(request).batch_store,
+        workspace,
+        _batch_store(request),
         batch_id,
         row,
         reviewed=body.reviewed,
@@ -459,39 +402,18 @@ def set_reviewed(request: Request, batch_id: str, row: str, body: ReviewedReques
     return _batch_detail(request, batch)
 
 
-_REVIEW_WRITE: dict[int | str, dict[str, Any]] = {
-    **refusals(
-        {
-            404: "No such batch, row or image",
-            409: "The row has no listing to review, or this can't be done to it",
-        }
-    ),
-    422: {"model": SaveRefusal, "description": "The listing can't be read, or not be so written"},
-}
-
-
 def _review_write(
     request: Request, batch_id: str, row: str, write: Callable[[ReviewedRow], None]
-) -> ReviewListing | JSONResponse:
+) -> ReviewListing:
     workspace, batches = app_state.workspace(request), _batch_store(request)
-    try:
-        write(ReviewedRow(workspace, batches, batch_id, row))
-    except InvalidDocumentEditError as exc:
-        return save_refused(exc, {})
-    listing = batch_review.review_row(
+    write(ReviewedRow(workspace, batches, batch_id, row))
+    return batch_review.review_row(
         workspace, batches, batch_id, row, etsy_states=_known_states(request)
     )
-    return from_object(ReviewListing, listing)
 
 
-@router.put(
-    "/api/batches/{batch_id}/rows/{row}/flags",
-    response_model=ReviewListing,
-    responses=_REVIEW_WRITE,
-)
-def flag_image(
-    request: Request, batch_id: str, row: str, body: FlagRequest
-) -> ReviewListing | JSONResponse:
+@router.put("/api/batches/{batch_id}/rows/{row}/flags")
+def flag_image(request: Request, batch_id: str, row: str, body: FlagRequest) -> ReviewListing:
     """Mark an image as wrong, or take the mark off. A flag takes the listing's approval away, and
     approving it takes its flags off."""
 
@@ -502,14 +424,8 @@ def flag_image(
     return _review_write(request, batch_id, row, write)
 
 
-@router.put(
-    "/api/batches/{batch_id}/rows/{row}/setup",
-    response_model=ReviewListing,
-    responses=_REVIEW_WRITE,
-)
-def answer_setup(
-    request: Request, batch_id: str, row: str, body: SetupRequest
-) -> ReviewListing | JSONResponse:
+@router.put("/api/batches/{batch_id}/rows/{row}/setup")
+def answer_setup(request: Request, batch_id: str, row: str, body: SetupRequest) -> ReviewListing:
     """Settle a part of the setup that isn't the batch's. ``batch`` is refused for a garment, and
     for prices while the garment is another."""
     return _review_write(
@@ -517,27 +433,18 @@ def answer_setup(
     )
 
 
-@router.put(
-    "/api/batches/{batch_id}/rows/{row}/words",
-    response_model=ReviewListing,
-    responses=_REVIEW_WRITE,
-)
-def write_words(
-    request: Request, batch_id: str, row: str, body: WordsRequest
-) -> ReviewListing | JSONResponse:
+@router.put("/api/batches/{batch_id}/rows/{row}/words")
+def write_words(request: Request, batch_id: str, row: str, body: Words) -> ReviewListing:
     """The title, the description's lead and the tags. The rest of the description stays, and so
     does an approval. Words Etsy wouldn't take are a 422 with the editor's ``field_errors``."""
-    words = Words(**body.model_dump())
-    return _review_write(request, batch_id, row, lambda reviewed: reviewed.write_words(words))
+    return _review_write(request, batch_id, row, lambda reviewed: reviewed.write_words(body))
 
 
-@router.get("/api/listings/{name}/batch", response_model=ListingBatch | None)
-def listing_batch(request: Request, name: str) -> ListingBatch | None:
+@router.get("/api/listings/{name}/batch")
+def listing_batch(workspace: Shop, services: App, name: str) -> ListingBatch | None:
     """The batch that made ``name``, for the editor's row above the head
     (UI doc §8), or ``null``."""
-    found = batch_workflow.listing_batch(
-        app_state.workspace(request), app_state.services(request).batch_store, name
-    )
+    found = batch_workflow.listing_batch(workspace, services.batch_store, name)
     if found is None:
         return None
     return ListingBatch(

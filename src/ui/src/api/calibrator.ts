@@ -113,7 +113,7 @@ export function templateDesignPreviewUrl(
   return `/api/templates/${encodeURIComponent(name)}/design-preview?${params.toString()}`;
 }
 
-export type PositionedListing = components["schemas"]["PositionedListingResponse"];
+export type PositionedListing = components["schemas"]["PositionedListing"];
 
 type PreviewBody = {
   calibration_revision?: string;

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy import models as etsy_models
 from etsy_listings.core.engine.change import Verdict
@@ -21,9 +21,7 @@ if TYPE_CHECKING:
 STAGE_NAME = "etsy_activate"
 
 
-class EtsyActivateApplied(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class EtsyActivateApplied(BaseModel, frozen=True, extra="ignore"):
     state: str = "active"
 
 

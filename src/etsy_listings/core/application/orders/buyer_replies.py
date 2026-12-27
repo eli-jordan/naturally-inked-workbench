@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.config.custom_designs import CustomDesignsSettings
 from etsy_listings.core.conversations.conversation import Conversation
@@ -39,10 +39,8 @@ class ReplyRuns(Protocol):
     def edit(self, receipt: int, *, notes: str, at: datetime) -> None: ...
 
 
-class CapturedMessage(BaseModel):
+class CapturedMessage(BaseModel, extra="forbid", frozen=True):
     """One message the extension read from the buyer's Etsy conversation."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(min_length=1)
     """Etsy's message id: the key a capture is deduplicated by."""

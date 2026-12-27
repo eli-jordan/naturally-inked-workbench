@@ -15,9 +15,6 @@ from etsy_listings.core.application.listing_edits import edit_listing
 from etsy_listings.core.application.refusals import (
     AiDraftingBlockedError,
     BatchRowNotReviewableError,
-    BatchSectionRefusedError,
-    NothingToDeployError,
-    NothingToRetryError,
 )
 from etsy_listings.core.batches import (
     RETRYABLE,
@@ -36,7 +33,7 @@ from etsy_listings.core.batches import (
     standing,
 )
 from etsy_listings.core.engine.status import has_undeployed_changes
-from etsy_listings.core.errors import MissingError, UserFacingError
+from etsy_listings.core.errors import ConflictError, MissingError, UserFacingError
 from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -78,7 +75,7 @@ def retry_batch_row(
     elif target.ai in RETRYABLE and not target.deleted:
         queue.retry(batch_id, row_id)
     else:
-        raise NothingToRetryError(target.name)
+        raise ConflictError(f"{target.name} has nothing to retry")
     return read_batch(workspace, records.batches, batch_id)
 
 
@@ -161,7 +158,10 @@ def set_batch_section(
     patch = {"etsy": {"section": section}}
     refused = [name for name in names if edit_listing(workspace, name, patch, batches=batches)]
     if refused:
-        raise BatchSectionRefusedError(refused)
+        raise ConflictError(
+            f"Couldn't move {', '.join(refused)} to the section: fix the errors in "
+            f"{'its' if len(refused) == 1 else 'their'} editor first."
+        )
     return batch
 
 
@@ -211,7 +211,7 @@ def batch_deploy_listings(
     batch = read_batch(workspace, batches, batch_id)
     names = tuple(dict.fromkeys(row.name for row in batch.rows if deployable(workspace, row)))
     if not names:
-        raise NothingToDeployError(batch.label)
+        raise ConflictError(f"{batch.label} has no approved listings with changes to deploy")
     return names
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.config.custom_listing import ListingKind
 from etsy_listings.core.config.slug import allocate, slugify
@@ -27,32 +27,25 @@ MAX_IMAGES: Final = 20
 Etsy counts the two apart -- a listing may hold 20 images *and* 2 videos."""
 MAX_VIDEOS: Final = 2
 """Etsy's video cap per listing, with ``is_multi_video=true``."""
-FEATURED_VIDEO_POSITION: Final = 2
-"""Where Etsy pins the featured video, behind the thumbnail; 1-based, as a
-buyer counts the gallery."""
 
 
 _SAMPLE_PART = r"^[A-Za-z0-9_-]+$"
 """A folder or file name under ``samples/``, never a path."""
 
 
-class SampleChoice(BaseModel):
+class SampleChoice(BaseModel, extra="forbid", frozen=True):
     """One proof of one of a custom listing's samples: ``samples/<id>/proofs/<proof>.png``."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(pattern=_SAMPLE_PART)
     proof: str = Field(pattern=_SAMPLE_PART)
 
 
-class MockupChoice(BaseModel):
+class MockupChoice(BaseModel, extra="forbid"):
     """Always-explicit template reference -- there is no bare-colour
     shorthand. ``colour`` is required when the referenced template is
     ``colour-matrix`` kind (which colour's photo) and must be omitted for
     ``multiple``/``single`` kind (exactly one output each, nothing to
     disambiguate)."""
-
-    model_config = ConfigDict(extra="forbid")
 
     template: str
     colour: str | None = None
@@ -77,11 +70,9 @@ CANVAS_BACKGROUND: Final = (255, 255, 255)
 """What a canvas shows before its layers: opaque white, as Etsy wants no transparency."""
 
 
-class CanvasMediaEntry(BaseModel):
+class CanvasMediaEntry(BaseModel, extra="forbid"):
     """A gallery image drawn entirely by its layers on a blank canvas: it shows no template,
     colour or sample of its own, so no colour's photo and no sample choice depend on it."""
-
-    model_config = ConfigDict(extra="forbid")
 
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
     canvas: CanvasShape = "square"

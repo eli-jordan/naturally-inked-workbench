@@ -314,5 +314,5 @@ def test_a_custom_listing_with_nothing_to_look_at_is_refused_with_the_rule(
     with pytest.raises(AiNotReadyError) as refused:
         coordinator.start_run(LISTING, draft_brief=True)
 
-    assert refused.value.reason == NO_SAMPLE_OR_REFERENCE
+    assert str(refused.value) == NO_SAMPLE_OR_REFERENCE
     assert provider.calls == []

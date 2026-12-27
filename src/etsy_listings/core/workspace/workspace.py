@@ -18,6 +18,7 @@ from typing import Literal, NamedTuple
 import yaml
 from pydantic import TypeAdapter
 
+from etsy_listings.core.config.custom_listing import CustomListing
 from etsy_listings.core.config.defaults import Defaults
 from etsy_listings.core.config.description import DescriptionConfig, compose_description
 from etsy_listings.core.config.errors import ConfigLoadError
@@ -305,6 +306,13 @@ class Workspace:
         """``listing_dir``, not a name: the editor's unnamed draft resolves against a stand-in
         directory at the same depth."""
         return self._resolve_owned_ref(ref, listing_dir, layout.LISTING_FILE)
+
+    def find_ref(self, ref: str | None, *, listing_dir: Path) -> Path | None:
+        """:meth:`resolve_ref`, or ``None`` for no ref or one it refuses."""
+        try:
+            return None if ref is None else self.resolve_ref(ref, listing_dir=listing_dir)
+        except InvalidRefError:
+            return None
 
     def resolve_template_ref(self, ref: str, *, template: str) -> Path:
         return self._resolve_owned_ref(
@@ -993,6 +1001,17 @@ class Workspace:
             currency=self.defaults.etsy.currency,
             read=read_bytes_retrying,
         )
+
+    def listing_if_readable(self, listing: str) -> Listing | None:
+        try:
+            return self.load_listing(listing)
+        except (OSError, ValueError):
+            return None
+
+    def custom_if_readable(self, listing: str) -> CustomListing | None:
+        """A custom listing's own settings; ``None`` for a stock or unreadable listing."""
+        found = self.listing_if_readable(listing)
+        return found.custom if found else None
 
     def load_garment_profile(self, garment_profile: str) -> GarmentProfile:
         return GarmentProfile.load(self.garment_profile_file(garment_profile))

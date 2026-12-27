@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, model_validator
 
 
-class DescriptionConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", use_attribute_docstrings=True)
-
+class DescriptionConfig(BaseModel, extra="forbid", use_attribute_docstrings=True):
     lead: str = ""
     text: str | None = None
     ref: str | None = None

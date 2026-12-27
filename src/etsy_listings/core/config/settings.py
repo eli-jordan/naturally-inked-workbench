@@ -7,7 +7,6 @@ from typing import Final, Literal
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     ValidationError,
     ValidationInfo,
@@ -16,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from etsy_listings.core.blank import section_or_empty
 from etsy_listings.core.config.custom_designs import CustomDesignsSettings
 from etsy_listings.core.config.errors import ConfigLoadError, format_validation_error, parse_yaml
 from etsy_listings.core.config.follow_ups import FollowUpsSettings
@@ -28,21 +28,13 @@ Enforced here, not only by the slider, so a hand edit cannot set a limit
 the page could not show."""
 
 
-def _absent_is_empty(value: object) -> object:
-    return {} if value is None else value
-
-
-class MarketSeoSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class MarketSeoSettings(BaseModel, extra="forbid", frozen=True):
     weights: MarketWeights = Field(default_factory=MarketWeights)
 
-    _weights_absent = field_validator("weights", mode="before")(_absent_is_empty)
+    _blank = field_validator("weights", mode="before")(section_or_empty)
 
 
-class BatchAiSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class BatchAiSettings(BaseModel, extra="forbid", frozen=True):
     concurrency: int = Field(1, ge=1, le=MAX_BATCH_CONCURRENCY)
     """Batch rows drafting at once, across every batch; editor runs do not count. One by default, as
     a seller's provider CLI is usually rate-limited."""
@@ -100,11 +92,9 @@ def provider_cli_shaped(row: object) -> bool:
     return from_provider_cli(row) is not row
 
 
-class AiProviderSettings(BaseModel):
+class AiProviderSettings(BaseModel, extra="forbid", frozen=True):
     """One fallback entry for every task: a T3 Code provider instance, its model and the
     model's options."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str = Field(min_length=1)
     """The T3 provider instance id, such as ``claudeAgent`` or ``codex``."""
@@ -121,9 +111,7 @@ DEFAULT_PROVIDERS: Final = tuple(
 )
 
 
-class AiSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class AiSettings(BaseModel, extra="forbid", frozen=True):
     providers: tuple[AiProviderSettings, ...] = DEFAULT_PROVIDERS
 
     step_limit_minutes: int = Field(
@@ -179,19 +167,15 @@ def run_floor_minutes(providers: tuple[AiProviderSettings, ...], step_minutes: i
     return max(MIN_RUN_LIMIT_MINUTES, enabled * step_minutes)
 
 
-class PositionScaleLimits(BaseModel):
+class PositionScaleLimits(BaseModel, extra="forbid", frozen=True):
     """Interactions' slider ranges guarantee min <= identity <= max (ADR-0058)."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     min: float = Field(0.80, ge=0.50, le=1.0, allow_inf_nan=False)
     max: float = Field(1.10, ge=1.0, le=1.50, allow_inf_nan=False)
 
 
-class TemplatePositionLimits(BaseModel):
+class TemplatePositionLimits(BaseModel, extra="forbid", frozen=True):
     """Mockup-only similarity limits; offsets are fractions of the box's rectified W and H."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     scale: PositionScaleLimits = Field(default_factory=PositionScaleLimits)
     offset: float = Field(0.10, ge=0, le=0.25, allow_inf_nan=False)
@@ -213,26 +197,22 @@ Enforced here so a hand edit cannot set one the page could not show."""
 BackupIntervalHours = Literal[4, 6, 12, 24, 48]
 
 
-class RetentionSettings(BaseModel):
+class RetentionSettings(BaseModel, extra="forbid", frozen=True):
     """What ``restic forget`` keeps: every snapshot from the last
     ``keep_within_days``, then the latest of each of the last ``weekly`` weeks
     and ``monthly`` months (spec, *Backup run* step 5). At least one of each,
     because zero would let a forget remove the snapshot it just made."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     keep_within_days: int = Field(7, ge=1)
     weekly: int = Field(4, ge=1)
     monthly: int = Field(3, ge=1)
 
 
-class BackupSettings(BaseModel):
+class BackupSettings(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     """The ``backup:`` block. Paths are this machine's, and the block travels
     with the workspace, so a path that no longer exists is not refused here:
     the backup reports a missing repository instead, and the rest of the app
     keeps loading its settings."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
 
     repository: Path
     """The backup storage folder: the local restic repository."""
@@ -247,7 +227,7 @@ class BackupSettings(BaseModel):
     retention groups this workspace's snapshots by it, so a renamed PC or a
     moved workspace keeps one schedule. Not shown in Setup."""
 
-    _retention_absent = field_validator("retention", mode="before")(_absent_is_empty)
+    _blank = field_validator("retention", mode="before")(section_or_empty)
 
     @field_validator("repository", "restic_binary", mode="before")
     @classmethod
@@ -290,9 +270,7 @@ class SettingsProblem:
     message: str
 
 
-class Settings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class Settings(BaseModel, extra="forbid", frozen=True):
     market_seo: MarketSeoSettings = Field(default_factory=MarketSeoSettings)
     batch_ai: BatchAiSettings = Field(default_factory=BatchAiSettings)
     ai: AiSettings = Field(default_factory=AiSettings)
@@ -302,16 +280,19 @@ class Settings(BaseModel):
     notifications: NotificationsSettings = Field(default_factory=NotificationsSettings)
     backup: BackupSettings | None = None
     """Off when absent, and also when written empty (``backup:``): unlike the
-    sections above it gets no ``_absent_is_empty``, because there is no
+    sections above it gets no ``section_or_empty``, because there is no
     default repository to turn an empty block into."""
 
-    _market_seo_absent = field_validator("market_seo", mode="before")(_absent_is_empty)
-    _batch_ai_absent = field_validator("batch_ai", mode="before")(_absent_is_empty)
-    _ai_absent = field_validator("ai", mode="before")(_absent_is_empty)
-    _positions_absent = field_validator("template_positions", mode="before")(_absent_is_empty)
-    _custom_designs_absent = field_validator("custom_designs", mode="before")(_absent_is_empty)
-    _follow_ups_absent = field_validator("follow_ups", mode="before")(_absent_is_empty)
-    _notifications_absent = field_validator("notifications", mode="before")(_absent_is_empty)
+    _blank = field_validator(
+        "market_seo",
+        "batch_ai",
+        "ai",
+        "template_positions",
+        "custom_designs",
+        "follow_ups",
+        "notifications",
+        mode="before",
+    )(section_or_empty)
 
     @classmethod
     def load(cls, path: Path) -> Settings:

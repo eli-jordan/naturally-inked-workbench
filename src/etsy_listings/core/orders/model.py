@@ -16,7 +16,6 @@ from typing import Final, Literal, Self, get_args, overload
 
 from pydantic import (
     BaseModel,
-    ConfigDict,
     Field,
     JsonValue,
     SerializationInfo,
@@ -66,8 +65,8 @@ or auth), a design run failed or passed its time limit (plan PR 8), the print fi
 a step (plan PR 16), or Printify refused the upload or the order (plan PR 17)."""
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class _Frozen(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
 class Variant(_Frozen):
@@ -117,13 +116,11 @@ class BlockedReason(_Frozen):
     before it sends the file to Printify as it is."""
 
 
-class CustomPart(BaseModel):
+class CustomPart(BaseModel, extra="forbid", frozen=True):
     """A custom order's design state (ADR-0063), the ``custom`` part of its ``Order``.
 
     ``receipt`` is the order's, filled in when the order is read and not written twice. The
     buyer, dates, parcels and Printify's order are the order's own fields (plan P2)."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     receipt: int
     listing: str
@@ -265,11 +262,9 @@ class ShipByChange(_Frozen):
     at: datetime
 
 
-class ReceiptFields(BaseModel):
+class ReceiptFields(BaseModel, extra="forbid", frozen=True, populate_by_name=True):
     """What every order has, whatever it sold: the order's own fields, which the follow-ups
     read too (``core/follow_ups/model.py`` ``FollowUp``)."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
     receipt: int
     ordered_at: datetime

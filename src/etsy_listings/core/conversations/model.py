@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 
 from etsy_listings.core.config.custom_designs import BuyerMessageKind
 from etsy_listings.core.config.follow_ups import FollowUpKind
@@ -47,9 +47,7 @@ def aware(at: datetime) -> datetime:
     return at.replace(tzinfo=UTC) if at.tzinfo is None else at
 
 
-class _Entry(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
-
+class _Entry(BaseModel, extra="forbid", frozen=True, populate_by_name=True):
     schema_version: int = Field(SCHEMA, alias="schema")
     id: str = Field(default_factory=new_entry_id)
     at: datetime

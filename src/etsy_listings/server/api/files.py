@@ -32,7 +32,6 @@ from etsy_listings.server.api import app_state
 from etsy_listings.server.api.designs import resolve_design
 from etsy_listings.server.api.imagecache import EDITOR_MAX_EDGE
 from etsy_listings.server.api.order_page import custom_listing
-from etsy_listings.server.api.refusal_status import refusals
 
 router = APIRouter(tags=["files"])
 
@@ -152,16 +151,7 @@ _SCOPES: Mapping[FileScope, Resolver] = {
 }
 
 
-@router.get(
-    "/api/files/{scope}/{owner}/{path:path}",
-    responses=refusals(
-        {
-            400: "A path that is not a media file inside its folder, or leaves it",
-            404: "No such owner or file",
-            415: "A thumbnail of a video",
-        }
-    ),
-)
+@router.get("/api/files/{scope}/{owner}/{path:path}")
 def workspace_file(  # noqa: PLR0913 -- the path's three parts, three preview sizes and cache token
     request: Request,
     scope: FileScope,

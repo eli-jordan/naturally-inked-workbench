@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from etsy_listings.core.errors import RefusedError
 
@@ -44,11 +44,11 @@ class IllegalPinMoveError(RefusedError):
         super().__init__(f"pin {pin_id} can't move from {start} to {end}")
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class PinModel(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
-class SeasonalOccasion(_Model):
+class SeasonalOccasion(PinModel):
     id: str
     name: str
     day: date
@@ -57,7 +57,7 @@ class SeasonalOccasion(_Model):
     """From the pin week's Monday; 0 once the occasion has begun."""
 
 
-class ShortlistReasons(_Model):
+class ShortlistReasons(PinModel):
     """Why a listing may be pinned: shown as "Why this pin"."""
 
     seasonal: tuple[SeasonalOccasion, ...] = ()
@@ -77,7 +77,7 @@ class ShortlistReasons(_Model):
         return tuple(kind for kind in REASON_ORDER if held[kind])
 
 
-class SeoVariant(_Model):
+class SeoVariant(PinModel):
     id: str
     title: str = Field(max_length=100)
     description: str = Field(max_length=500)
@@ -86,7 +86,7 @@ class SeoVariant(_Model):
     used_at: datetime | None = None
 
 
-class ShortlistEntry(_Model):
+class ShortlistEntry(PinModel):
     listing_name: str
     etsy_id: int
     title: str
@@ -106,37 +106,37 @@ class ShortlistEntry(_Model):
     before pinning it (plan, PR 12)."""
 
 
-class Shortlist(_Model):
+class Shortlist(PinModel):
     quotas: dict[ReasonKind, int] = Field(default_factory=dict)
     """Slots per reason after spill-over."""
     entries: tuple[ShortlistEntry, ...] = ()
     """By reason in :data:`REASON_ORDER`, each in its ranking."""
 
 
-class MockupSource(_Model):
+class MockupSource(PinModel):
     mockup: str
     """A gallery image of the listing, workspace-relative."""
 
 
-class ArtworkSource(_Model):
+class ArtworkSource(PinModel):
     artwork: str
     """The listing's design file, workspace-relative."""
     colour: str
 
 
-class SceneSource(_Model):
+class SceneSource(PinModel):
     scene: str
     prompt: str
 
 
-class SlidesSource(_Model):
+class SlidesSource(PinModel):
     slides: tuple[str, ...]
 
 
 PinSource = MockupSource | ArtworkSource | SceneSource | SlidesSource
 
 
-class PinMedia(_Model):
+class PinMedia(PinModel):
     file: str | None = None
     """Under ``.state/pinterest/<week>/media/``."""
     cover: str | None = None
@@ -145,7 +145,7 @@ class PinMedia(_Model):
     render_error: str | None = None
 
 
-class Remaking(_Model):
+class Remaking(PinModel):
     """The seller asked for a new AI scene and its remake turn went to the week's thread; the
     pin shows "Remaking…" until the agent's ``pin replace`` or ``turn failed``."""
 
@@ -156,7 +156,7 @@ class Remaking(_Model):
     deadline: datetime | None = None
 
 
-class PinStats(_Model):
+class PinStats(PinModel):
     """One read-back's snapshot."""
 
     read_at: datetime
@@ -166,7 +166,7 @@ class PinStats(_Model):
     outbound_clicks: int
 
 
-class Pin(_Model):
+class Pin(PinModel):
     id: str
     """``<week>-<n>``."""
     week_id: date
@@ -205,7 +205,7 @@ def moved(pin: Pin, status: PinStatus) -> Pin:
     return pin.model_copy(update={"status": status})
 
 
-class Turn(_Model):
+class Turn(PinModel):
     """The message in flight in the week's thread."""
 
     kind: TurnKind
@@ -213,7 +213,7 @@ class Turn(_Model):
     deadline: datetime | None = None
 
 
-class Upload(_Model):
+class Upload(PinModel):
     """One post turn's CSV, from the turn that sends it to the check after Pinterest took it."""
 
     csv: str
@@ -229,14 +229,14 @@ class Upload(_Model):
     verified_at: datetime | None = None
 
 
-class NeedsYou(_Model):
+class NeedsYou(PinModel):
     """A post or verify turn that failed: shown on the week until a turn ends well."""
 
     reason: str
     at: datetime
 
 
-class Readback(_Model):
+class Readback(PinModel):
     """Monday's read-back turn, sent into this week's thread (technical design, *Read-back and
     stats*): once each Monday, so it is kept until next Monday's."""
 
@@ -252,7 +252,7 @@ class Readback(_Model):
         return self.done_at is None and self.error is None
 
 
-class PinWeek(_Model):
+class PinWeek(PinModel):
     id: date
     """The week's Monday."""
     status: WeekStatus
@@ -270,7 +270,7 @@ class PinWeek(_Model):
     readback: Readback | None = None
 
 
-class Board(_Model):
+class Board(PinModel):
     name: str
     url: str | None = None
     pin_count: int | None = None

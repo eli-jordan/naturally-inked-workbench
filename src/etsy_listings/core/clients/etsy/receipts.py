@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, field_validator
 
 from etsy_listings.core.clients.etsy.models import InventoryPropertyValue
 from etsy_listings.core.clients.etsy.transport import Transport, results_of
@@ -27,12 +27,10 @@ CANCELLED_STATUSES = frozenset({"canceled", "fully refunded"})
 is."""
 
 
-class TransactionVariation(BaseModel):
+class TransactionVariation(BaseModel, extra="ignore", frozen=True):
     """One choice on a transaction: a variation (size, colour) or a
     personalization answer. A photo answer is one variation per upload slot,
     labelled by ``formatted_name``, all carrying the question's id."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     property_id: int
     value_id: int | None = None
@@ -63,9 +61,7 @@ def _null_is_empty(value: object) -> object:
     return () if value is None else value
 
 
-class Transaction(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class Transaction(BaseModel, extra="ignore", frozen=True):
     transaction_id: int
     title: str = ""
     listing_id: int | None = None
@@ -89,20 +85,16 @@ class Transaction(BaseModel):
         return tuple(v for v in self.variations if v.photo_url is not None)
 
 
-class ReceiptShipment(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class ReceiptShipment(BaseModel, extra="ignore", frozen=True):
     receipt_shipping_id: int | None = None
     carrier_name: str | None = None
     tracking_code: str | None = None
     shipment_notification_timestamp: int | None = None
 
 
-class Receipt(BaseModel):
+class Receipt(BaseModel, extra="ignore", frozen=True):
     """A purchase. ``status`` is as Etsy capitalises it (``Paid``,
     ``Completed``), not as its reference lists the enum."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     receipt_id: int
     status: str

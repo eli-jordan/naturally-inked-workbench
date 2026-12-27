@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.engine.change import Plan, StagePlan, StageWork, Verdict
 from etsy_listings.core.engine.context import RunContext
@@ -18,9 +18,7 @@ from etsy_listings.core.errors import UserFacingError
 from tests.support.builders import FIXTURE_LISTING
 
 
-class ScriptedApplied(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
+class ScriptedApplied(BaseModel, extra="ignore"):
     ok: bool = True
 
 

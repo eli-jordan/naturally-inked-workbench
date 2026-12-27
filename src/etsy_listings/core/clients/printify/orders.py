@@ -19,7 +19,7 @@ from itertools import takewhile
 from typing import Any, Final, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from etsy_listings.core.clients.printify.carriers import etsy_carrier_name
 from etsy_listings.core.clients.printify.transport import (
@@ -37,11 +37,9 @@ RECENT_ORDERS_PAGE_SIZE = 50
 """Printify's ceiling on ``limit`` for the orders list."""
 
 
-class ShippingAddress(BaseModel):
+class ShippingAddress(BaseModel, extra="ignore", frozen=True):
     """Where the order goes. ``country`` is an ISO code when sent and comes
     back as the country's name."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     first_name: str
     last_name: str
@@ -56,9 +54,7 @@ class ShippingAddress(BaseModel):
     company: str | None = None
 
 
-class OrderLineItem(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class OrderLineItem(BaseModel, extra="ignore", frozen=True):
     id: str
     product_id: str | None = None
     """The product Printify created for this order, unpublished in the shop
@@ -76,12 +72,10 @@ class OrderLineItem(BaseModel):
     fulfilled_at: str | None = None
 
 
-class Shipment(BaseModel):
+class Shipment(BaseModel, extra="ignore", frozen=True):
     """A package Printify reports. ``carrier`` is Printify's code, not
     normalised (``UPS_MAIL_INNOVATIONS`` on real orders, ``usps`` in the
     docs)."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     carrier: str
     number: str
@@ -95,20 +89,16 @@ class Shipment(BaseModel):
         return etsy_carrier_name(self.carrier)
 
 
-class OrderMetadata(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class OrderMetadata(BaseModel, extra="ignore", frozen=True):
     order_type: str | None = None
     """``api`` on synced Etsy orders too, so it tells nothing apart (spike 3)."""
     shop_order_id: str | None = None
 
 
-class Order(BaseModel):
+class Order(BaseModel, extra="ignore", frozen=True):
     """A Printify order. ``status`` is Printify's: ``pending``, ``on-hold``,
     ``in-production``, ``fulfilled``, ``canceled`` and others. Money is in the
     shop's currency's cents."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     id: str
     app_order_id: str | None = None

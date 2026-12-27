@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.application.backup_repository import MIN_PASSWORD_LENGTH, seller_today
 from etsy_listings.core.application.backup_restore import RestoreStatus
@@ -27,8 +27,8 @@ WarningKind = Literal["off", "repository_missing", "stale", "failed", "behind", 
 KeptAs = Literal["recent", "weekly", "monthly"]
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
+class _Model(BaseModel, frozen=True, use_attribute_docstrings=True):
+    pass
 
 
 class BackupWarning(_Model):

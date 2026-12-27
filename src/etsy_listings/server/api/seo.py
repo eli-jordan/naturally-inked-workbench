@@ -4,9 +4,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from etsy_listings.core.ai.proposals import ProposalStore
+from etsy_listings.core.ai.proposals import ListingProposal, ProposalStore
 from etsy_listings.core.application.ai.listing_proposals import (
-    ProposalResolution,
+    ProposalResolutionPatch,
     read_proposal,
     resolve_proposal,
 )
@@ -17,13 +17,10 @@ from etsy_listings.core.application.refusals import (
 from etsy_listings.core.market import snapshot as market_snapshot
 from etsy_listings.core.market.snapshot import MarketSnapshot
 from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App
 from etsy_listings.server.api.listings import Target
 from etsy_listings.server.api.listings import target as listing_target
-from etsy_listings.server.api.schemas import (
-    ListingProposal,
-    ProposalResolutionPatch,
-    SeoReadinessResponse,
-)
+from etsy_listings.server.api.schemas import SeoReadinessResponse
 
 router = APIRouter(prefix="/api/listings", tags=["ai-seo"])
 
@@ -32,9 +29,9 @@ def _proposals(request: Request) -> ProposalStore:
     return app_state.services(request).proposal_store
 
 
-@router.get("/{name}/ai-seo/readiness", response_model=SeoReadinessResponse)
+@router.get("/{name}/ai-seo/readiness")
 def get_seo_readiness(
-    target: Annotated[Target, Depends(listing_target)], request: Request
+    target: Annotated[Target, Depends(listing_target)], services: App
 ) -> SeoReadinessResponse:
     """Whether the **AI Mode** button may start a run for this saved listing
     right now -- the call the frontend makes to decide whether to enable the
@@ -42,7 +39,7 @@ def get_seo_readiness(
     empty, so this is ``POST /api/ai/runs`` with ``draft_brief=true``. A lit
     button is one the server will not refuse. Read-only.
     """
-    ai = app_state.services(request).ai
+    ai = services.ai
     refused = ai.blocked(target.name)
     has_design = ai.design_ready(target.name)
     if refused is None:
@@ -56,16 +53,7 @@ def get_seo_readiness(
     )
 
 
-@router.get(
-    "/{name}/market",
-    response_model=MarketSnapshot,
-    responses={
-        404: {
-            "description": "No such listing, no market search for it yet, or a snapshot that "
-            "no longer reads, which the next run replaces"
-        }
-    },
-)
+@router.get("/{name}/market")
 def get_market_snapshot(target: Annotated[Target, Depends(listing_target)]) -> MarketSnapshot:
     """The listing's latest market research, as the top listings panel shows
     it after a reload. Written only by an AI run whose search succeeded, so a
@@ -76,11 +64,7 @@ def get_market_snapshot(target: Annotated[Target, Depends(listing_target)]) -> M
     return snapshot
 
 
-@router.get(
-    "/{name}/proposal",
-    response_model=ListingProposal,
-    responses={404: {"description": "No such listing, or no proposal cached for it"}},
-)
+@router.get("/{name}/proposal")
 def get_listing_proposal(
     target: Annotated[Target, Depends(listing_target)], request: Request
 ) -> ListingProposal:
@@ -91,14 +75,7 @@ def get_listing_proposal(
     return read_proposal(target.workspace, _proposals(request), target.name)
 
 
-@router.patch(
-    "/{name}/proposal/resolution",
-    response_model=ListingProposal,
-    responses={
-        404: {"description": "No such listing, or no proposal cached for it"},
-        412: {"description": "The proposal was regenerated since the page read it"},
-    },
-)
+@router.patch("/{name}/proposal/resolution")
 def resolve_listing_proposal(
     target: Annotated[Target, Depends(listing_target)],
     body: ProposalResolutionPatch,
@@ -114,7 +91,5 @@ def resolve_listing_proposal(
         target.workspace,
         _proposals(request),
         target.name,
-        ProposalResolution(
-            generated_at=body.generated_at, title=body.title, tags=body.tags, lead=body.lead
-        ),
+        body,
     )

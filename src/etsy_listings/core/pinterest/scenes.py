@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.sqlite import KV_PINTEREST_SCENES
@@ -18,9 +18,7 @@ from etsy_listings.core.workspace.state_kv import KvStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 
-class SceneUse(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class SceneUse(BaseModel, extra="forbid", frozen=True):
     month: str
     """``2026-12``."""
     used: int = 0

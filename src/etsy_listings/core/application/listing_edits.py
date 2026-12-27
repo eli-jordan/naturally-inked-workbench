@@ -7,10 +7,10 @@ from pydantic import ValidationError
 
 from etsy_listings.core.application.refusals import InvalidListing
 from etsy_listings.core.batches import BatchStore
+from etsy_listings.core.errors import StaleError
 from etsy_listings.core.workspace.listing_documents import (
     Document,
     ListingDocuments,
-    StaleGalleryError,
     gallery_version,
 )
 from etsy_listings.core.workspace.workspace import Workspace
@@ -30,7 +30,7 @@ def edit_listing(
     def merge(raw: Document) -> Document:
         edited = "media" in patch and media_from is not None
         if edited and media_from != gallery_version(workspace.load_listing(name)):
-            raise StaleGalleryError(name)
+            raise StaleError(f"the gallery of {name} changed since it was loaded; reload it first")
         return _merge(raw, patch)
 
     return change_listing(workspace, name, merge, batches=batches)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.printify.models import (
     PlacedImage,
@@ -53,22 +53,18 @@ content, not on artwork name, because uploads are content-addressed and a
 renamed file is the same upload."""
 
 
-class ProductVariantSnapshot(BaseModel):
+class ProductVariantSnapshot(BaseModel, frozen=True):
     """One cell of the variant matrix, named rather than left as an id."""
-
-    model_config = ConfigDict(frozen=True)
 
     size: str
     colour: str
     price: Money
 
 
-class ProductSnapshot(BaseModel):
+class ProductSnapshot(BaseModel, frozen=True):
     """Domain facts for the before/after review: every variant on each
     side, unchanged ones included -- a ``Plan`` carries only what changed, and
     the comparison needs the whole matrix to draw a price table from."""
-
-    model_config = ConfigDict(frozen=True)
 
     desired: tuple[ProductVariantSnapshot, ...]
     live: tuple[ProductVariantSnapshot, ...]

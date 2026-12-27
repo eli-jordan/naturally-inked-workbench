@@ -27,7 +27,6 @@ from etsy_listings.core.render.config import LayerBoxes
 from etsy_listings.core.workspace.workspace import InvalidNameError, Workspace
 from etsy_listings.server.api import app_state
 from etsy_listings.server.api.imagecache import LIVE_ARTWORK_EDGE, PREVIEW_IMAGES
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.scene_responses import (
     ScenePreviewScale,
     scene_response,
@@ -89,7 +88,7 @@ def _boxes(position: str | None, template: str) -> LayerBoxes:
     return layer_boxes({template: parsed}, template)
 
 
-@router.get("", responses=refusals(_DESIGN_REFUSALS))
+@router.get("")
 def mockup_preview(
     request: Request,
     design: Annotated[Path, Depends(_design_file)],
@@ -127,7 +126,7 @@ class PrintAreaQuery:
     scale: ScenePreviewScale = "full"
 
 
-@router.get("/print-area", responses=refusals({404: "No such template or colour photo"}))
+@router.get("/print-area")
 def mockup_print_area(
     request: Request, template: str, query: Annotated[PrintAreaQuery, Depends()]
 ) -> Response:
@@ -187,7 +186,7 @@ def _draw_outline(path: Path) -> None:
     image.save(path, format="PNG")
 
 
-@router.get("/artwork", responses=refusals(_DESIGN_REFUSALS))
+@router.get("/artwork")
 def mockup_preview_artwork(design: Annotated[Path, Depends(_design_file)]) -> Response:
     """``design`` as Position mode draws it under a drag: downscaled, with its
     transparency, like a listing's ``scene-artwork``."""

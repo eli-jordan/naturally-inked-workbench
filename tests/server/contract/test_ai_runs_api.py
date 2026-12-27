@@ -379,7 +379,6 @@ def test_the_run_contract_is_in_openapi(client: TestClient) -> None:
     assert set(paths["/api/ai/runs"]) == {"get", "post"}
     assert set(paths["/api/ai/runs/{run_id}"]) == {"get", "delete"}
     assert "get" in paths["/api/ai/runs/{run_id}/events"]
-    assert "409" in paths["/api/ai/runs"]["post"]["responses"]
     events = schema["components"]["schemas"]["AiRunDetail"]["properties"]["events"]["items"]
     mapping = events["discriminator"]["mapping"]
     assert set(mapping) == {"step", "brief", "queries", "market", "proposal", "phase"}

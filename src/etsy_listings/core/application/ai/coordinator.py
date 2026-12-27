@@ -90,7 +90,7 @@ class AiCoordinator:
         forget_found_projects()
         reason = self._unready(listing, draft_brief=draft_brief)
         if reason is not None:
-            raise AiNotReadyError(listing, reason)
+            raise AiNotReadyError(reason)
         return self._create(listing, draft_brief=draft_brief)
 
     def _create(self, listing: str, *, draft_brief: bool) -> AiRun | Conflict:
@@ -102,7 +102,7 @@ class AiCoordinator:
             listing, draft_brief=draft_brief, queued=ticket is None, ticket=ticket
         )
         if isinstance(run, Deploying):
-            raise ListingDeployingError(listing)
+            raise ListingDeployingError
         if isinstance(run, Conflict):
             return run
         if ticket is None:
@@ -123,13 +123,13 @@ class AiCoordinator:
         if refused is not None:
             return refused
         reason = self._unready(listing, draft_brief=True)
-        return AiNotReadyError(listing, reason) if reason is not None else None
+        return AiNotReadyError(reason) if reason is not None else None
 
     def _claimed(self, listing: str) -> AiRunRefusedError | None:
         if self._registry.deploying(listing):
-            return ListingDeployingError(listing)
+            return ListingDeployingError()
         if self._queue.pending(listing):
-            return ListingDraftingInBatchError(listing)
+            return ListingDraftingInBatchError()
         return None
 
     def _unready(self, listing: str, *, draft_brief: bool) -> str | None:

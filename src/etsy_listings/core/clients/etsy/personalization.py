@@ -16,7 +16,7 @@ import json
 from collections.abc import Sequence
 from typing import Any, NamedTuple, Protocol
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, field_validator
 
 from etsy_listings.core.clients.etsy.transport import EtsyApiError, Transport
 
@@ -31,11 +31,9 @@ def _unescape(value: object) -> object:
     return html.unescape(value) if isinstance(value, str) else value
 
 
-class PersonalizationOption(BaseModel):
+class PersonalizationOption(BaseModel, extra="ignore", frozen=True):
     """One upload slot of a ``labeled_upload`` question; its label is the
     ``formatted_name`` the receipt's answer carries."""
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
 
     option_id: int | None = None
     label: str
@@ -43,9 +41,7 @@ class PersonalizationOption(BaseModel):
     _label = field_validator("label", mode="before")(_unescape)
 
 
-class PersonalizationQuestion(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class PersonalizationQuestion(BaseModel, extra="ignore", frozen=True):
     question_id: int | None = None
     """Etsy's, new on every write; ``None`` on a question still to be written."""
     question_type: str

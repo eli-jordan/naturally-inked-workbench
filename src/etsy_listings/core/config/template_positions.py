@@ -1,19 +1,15 @@
 """Absolute mockup-only positions; geometry reuses template.yaml's schema."""
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.render.config import BoundingBox, LayerBoxes
 
 
-class BoxPosition(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class BoxPosition(BaseModel, extra="forbid", frozen=True):
     bounding_box: BoundingBox
 
 
-class PlacementPositions(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class PlacementPositions(BaseModel, extra="forbid", frozen=True):
     placements: dict[str, BoxPosition]
 
 

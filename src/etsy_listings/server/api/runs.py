@@ -26,7 +26,7 @@ from etsy_listings.core.application.deploy.registry import (
 )
 from etsy_listings.core.application.deploy.run_view import RunDelta
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import Refusal, RunConflict, refusals, run_conflict
+from etsy_listings.server.api.refusal_status import run_conflict
 from etsy_listings.server.api.schemas import (
     ApplyRunDetail,
     ApplyRunSummary,
@@ -101,19 +101,7 @@ def _detail(run: Run, deployments: Deployments) -> RunDetail:
     return ApplyRunDetail(**summary.model_dump(), view=run.view)
 
 
-@router.post(
-    "",
-    status_code=202,
-    response_model=RunSummary,
-    responses={
-        **refusals({404: "No such batch"}),
-        409: {
-            "model": RunConflict | Refusal,
-            "description": "The run already holding one of these listings, to reattach to; or "
-            "an apply that is not exactly its review, or a batch plan with nothing to deploy",
-        },
-    },
-)
+@router.post("", status_code=202, response_model=RunSummary)
 def create_run(request: Request, body: CreateRunRequest) -> RunSummary | JSONResponse:
     """Queue a plan or apply run."""
     deployments = _deployments(request)
@@ -153,7 +141,7 @@ def _run_command(request: Request, body: CreateRunRequest) -> RunCommand:
             assert_never(body)
 
 
-@router.get("", response_model=list[RunSummary])
+@router.get("")
 def list_runs(
     request: Request,
     listing: str | None = None,
@@ -168,16 +156,12 @@ def list_runs(
     return [_summary(run, deployments) for run in runs]
 
 
-@router.get("/{run_id}", response_model=RunDetail)
+@router.get("/{run_id}")
 def get_run(target: Annotated[Target, Depends(target)]) -> RunDetail:
     return _detail(target.run, target.deployments)
 
 
-@router.delete(
-    "/{run_id}",
-    response_model=RunSummary,
-    responses=refusals({404: "No such run", 409: "An apply, or a finished run"}),
-)
+@router.delete("/{run_id}")
 def cancel_run(target: Annotated[Target, Depends(target)]) -> RunSummary:
     """Cancel a queued or running plan. Leaving the page never cancels an
     apply."""
@@ -187,7 +171,7 @@ def cancel_run(target: Annotated[Target, Depends(target)]) -> RunSummary:
     return _summary(target.run, target.deployments)
 
 
-@router.post("/{run_id}/seen", response_model=RunSummary)
+@router.post("/{run_id}/seen")
 def mark_seen(target: Annotated[Target, Depends(target)]) -> RunSummary:
     target.run.mark_seen()
     return _summary(target.run, target.deployments)

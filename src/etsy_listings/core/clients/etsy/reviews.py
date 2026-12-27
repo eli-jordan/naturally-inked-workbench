@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.clients.etsy.transport import Transport, results_of
 
@@ -13,9 +13,7 @@ REVIEWS_PAGE_SIZE = 100
 """Etsy's ceiling on ``limit``."""
 
 
-class ShopReview(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
+class ShopReview(BaseModel, extra="ignore", frozen=True):
     transaction_id: int
     listing_id: int | None = None
     rating: int

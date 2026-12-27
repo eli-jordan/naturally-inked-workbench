@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.conversations.model import FollowUpReading
 from etsy_listings.core.orders.events import (
@@ -36,8 +36,8 @@ EntryKind = Literal[
 """An order log line's kind, or a message either way."""
 
 
-class _Frozen(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class _Frozen(BaseModel, extra="forbid", frozen=True):
+    pass
 
 
 class BuyerReading(_Frozen):

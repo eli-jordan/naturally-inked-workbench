@@ -37,6 +37,10 @@ from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.application.preparation.coordinator import Preparations
 from etsy_listings.core.application.preparation.dependencies import PreparationRuntime
 from etsy_listings.core.application.push_jobs import push_jobs
+from etsy_listings.core.application.refusals import (
+    DocumentRevisionConflictError,
+    InvalidDocumentEditError,
+)
 from etsy_listings.core.application.scene_warming import SceneWarmer, warm_scene
 from etsy_listings.core.application.scheduler import Scheduler, TimedJob
 from etsy_listings.core.application.simulator.pin_week import RecordingT3, seed_pin_week
@@ -80,7 +84,13 @@ from etsy_listings.server.api.pinterest_review import router as pinterest_review
 from etsy_listings.server.api.pinterest_weeks import router as pinterest_weeks_router
 from etsy_listings.server.api.preparation import router as preparation_router
 from etsy_listings.server.api.push import router as push_router
-from etsy_listings.server.api.refusal_status import REFUSAL_STATUS, NameTaken, StagingRefusal
+from etsy_listings.server.api.refusal_status import (
+    REFUSAL_STATUS,
+    NameTaken,
+    SaveRefusal,
+    StagingRefusal,
+    refusal_status,
+)
 from etsy_listings.server.api.request_timing import EVENT_STREAM, RequestTiming, UnclaimedRequests
 from etsy_listings.server.api.runs import router as runs_router
 from etsy_listings.server.api.samples import router as samples_router
@@ -328,6 +338,8 @@ API_ROUTERS = (
 def register_refusals(app: FastAPI) -> None:
     for category, status in REFUSAL_STATUS.items():
         app.add_exception_handler(category, _refusal_handler(status))
+    app.add_exception_handler(DocumentRevisionConflictError, _save_refusal)
+    app.add_exception_handler(InvalidDocumentEditError, _save_refusal)
     app.add_exception_handler(StagingRefusedError, _staging_refusal)
     app.add_exception_handler(SharedNameTakenError, _name_taken)
 
@@ -337,6 +349,12 @@ def _refusal_handler(status: int) -> Callable[[Request, Exception], Awaitable[Re
         return JSONResponse(status_code=status, content={"detail": str(exc)})
 
     return answer
+
+
+async def _save_refusal(_request: Request, exc: Exception) -> Response:
+    errors = exc.field_errors if isinstance(exc, InvalidDocumentEditError) else {}
+    refusal = SaveRefusal(detail=str(exc), field_errors=errors)
+    return JSONResponse(status_code=refusal_status(exc), content=refusal.model_dump())
 
 
 async def _staging_refusal(_request: Request, exc: Exception) -> Response:

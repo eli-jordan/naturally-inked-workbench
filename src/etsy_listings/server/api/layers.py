@@ -12,12 +12,9 @@ from etsy_listings.core.layers.files import GalleryImage, LayerFiles, LayerSave
 from etsy_listings.core.layers.versioned import Versioned
 from etsy_listings.core.workspace.template_swatch import swatches
 from etsy_listings.server.api.listings import Target, target
-from etsy_listings.server.api.refusal_status import refusals
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/listings/{name}/layers", tags=["layers"])
-
-_MISSING = {404: "No such listing, or no gallery image with that id"}
 
 
 class LayerFileBody(ApiModel):
@@ -38,24 +35,12 @@ def _body(saved: Versioned[LayerFile]) -> LayerFileBody:
     return LayerFileBody(layers=saved.value.layers, version=saved.version)
 
 
-@router.get(
-    "/{entry}",
-    responses=refusals(_MISSING | {422: "The layer file on disk can't be read"}),
-)
+@router.get("/{entry}")
 def get_layers(listing: Annotated[Target, Depends(target)], entry: str) -> LayerFileBody:
     return _body(LayerFiles(listing.workspace).read(GalleryImage(listing.name, entry)))
 
 
-@router.put(
-    "/{entry}",
-    responses=refusals(
-        _MISSING
-        | {
-            412: "The layer file changed since `version`; nothing was written",
-            422: "A layer the schema refuses",
-        }
-    ),
-)
+@router.put("/{entry}")
 def put_layers(
     listing: Annotated[Target, Depends(target)], entry: str, body: LayerFileSave
 ) -> LayerFileBody:
@@ -72,7 +57,7 @@ class LayerContextBody(ApiModel):
     ``GET /api/layer-picture`` takes."""
 
 
-@router.get("/{entry}/context", responses=refusals(_MISSING))
+@router.get("/{entry}/context")
 def get_layer_context(listing: Annotated[Target, Depends(target)], entry: str) -> LayerContextBody:
     """The data the image's references read, as the editor feeds it to the core."""
     workspace = listing.workspace

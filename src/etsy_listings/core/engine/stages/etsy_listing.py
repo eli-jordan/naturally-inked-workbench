@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 # jscpd:ignore-start -- S05/S07: the Etsy stages import the same engine names; a shared
 # re-export would hide each stage's dependencies.
@@ -37,9 +37,7 @@ from etsy_listings.core.engine.stages.gates import (
 NO_SHOP_CONSEQUENCE = "this listing's copy and settings cannot be patched on Etsy"
 
 
-class ReturnPolicyApplied(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class ReturnPolicyApplied(BaseModel, frozen=True, extra="ignore"):
     accepts_returns: bool
     accepts_exchanges: bool
     within_days: int | None = None
@@ -61,9 +59,7 @@ class ReturnPolicyApplied(BaseModel):
         return f"{' and '.join(accepted)}{within}"
 
 
-class AppliedEtsyListing(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedEtsyListing(BaseModel, frozen=True, extra="ignore"):
     title: str
     description: str
     tags: tuple[str, ...]
@@ -133,10 +129,8 @@ class EtsyListingDesired:
         return body
 
 
-class EtsyListingFacts(BaseModel):
+class EtsyListingFacts(BaseModel, frozen=True):
     """One side of the review, its section and shipping profile named rather than left as ids."""
-
-    model_config = ConfigDict(frozen=True)
 
     title: str | None = None
     description: str | None = None
@@ -146,9 +140,7 @@ class EtsyListingFacts(BaseModel):
     shipping_profile: str | None = None
 
 
-class EtsyListingSnapshot(BaseModel):
-    model_config = ConfigDict(frozen=True, use_attribute_docstrings=True)
-
+class EtsyListingSnapshot(BaseModel, frozen=True, use_attribute_docstrings=True):
     desired: EtsyListingFacts
     live: EtsyListingFacts | None
     """``None`` for a listing with no Etsy id at all, not an empty one."""

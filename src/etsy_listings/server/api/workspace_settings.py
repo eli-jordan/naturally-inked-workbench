@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Header, Request
 from fastapi.responses import JSONResponse
 
 from etsy_listings.core.application import (
@@ -9,10 +9,7 @@ from etsy_listings.core.application import (
     workspace_settings,
 )
 from etsy_listings.core.application.orders import provider_balances, t3_project
-from etsy_listings.core.application.refusals import (
-    DocumentRevisionConflictError,
-    InvalidDocumentEditError,
-)
+from etsy_listings.core.application.template_position_impact import LimitsImpact
 from etsy_listings.core.application.yaml_documents import DocumentView
 from etsy_listings.core.clients.etsy.listings import CUSTOM_PROCESSING_DAYS
 from etsy_listings.core.config.errors import ConfigLoadError
@@ -22,16 +19,13 @@ from etsy_listings.core.config.settings import (
     SettingsProblem,
 )
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import SAVE_REFUSALS, SaveRefusal, save_refused
+from etsy_listings.server.api.app_state import App, Shop
+from etsy_listings.server.api.refusal_status import SaveRefusal, loading_config, patching
 from etsy_listings.server.api.schemas import (
-    KittlBalance,
-    ListingOutsideBody,
     ProcessingTime,
     ProviderBalances,
-    T3ProjectGap,
     T3ProjectStatus,
     TemplatePositionImpactRequest,
-    TemplatePositionImpactResponse,
     WorkspaceSettingsChanges,
     WorkspaceSettingsResponse,
     from_object,
@@ -42,9 +36,10 @@ router = APIRouter(prefix="/api/admin/settings", tags=["admin"])
 
 def _response(view: DocumentView[Settings]) -> WorkspaceSettingsResponse:
     """Every section the Admin page edits, defaults included."""
-    return WorkspaceSettingsResponse(
+    return from_object(
+        WorkspaceSettingsResponse,
+        view.model,
         revision=view.revision,
-        template_positions=view.model.template_positions,
         concurrency=view.model.batch_ai.concurrency,
         weights=view.model.market_seo.weights.model_dump(),
         default_weights=workspace_settings.default_weights(),
@@ -56,10 +51,6 @@ def _response(view: DocumentView[Settings]) -> WorkspaceSettingsResponse:
         ],
         step_limit_minutes=view.model.ai.step_limit_minutes,
         run_limit_minutes=view.model.ai.run_limit_minutes,
-        backup=view.model.backup,
-        custom_designs=view.model.custom_designs,
-        follow_ups=view.model.follow_ups,
-        notifications=view.model.notifications,
         custom_processing=ProcessingTime(
             min_days=CUSTOM_PROCESSING_DAYS[0], max_days=CUSTOM_PROCESSING_DAYS[1]
         ),
@@ -67,11 +58,9 @@ def _response(view: DocumentView[Settings]) -> WorkspaceSettingsResponse:
 
 
 @router.get("")
-def read_settings(request: Request) -> WorkspaceSettingsResponse:
-    try:
-        return _response(workspace_settings.read_settings(app_state.services(request).workspace))
-    except ConfigLoadError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
+def read_settings(services: App) -> WorkspaceSettingsResponse:
+    with loading_config():
+        return _response(workspace_settings.read_settings(services.workspace))
 
 
 _PATHS = {
@@ -91,63 +80,47 @@ _PATHS = {
 """Each patch field to the settings.yaml key it writes."""
 
 
-@router.patch("", response_model=WorkspaceSettingsResponse, responses=SAVE_REFUSALS)
+@router.patch("")
 def edit_settings(
     request: Request,
+    services: App,
     body: WorkspaceSettingsChanges,
     if_match: Annotated[str, Header()],
     background: BackgroundTasks,
-) -> WorkspaceSettingsResponse | JSONResponse:
+) -> WorkspaceSettingsResponse:
     """Merge the fields sent into settings.yaml against the ``If-Match`` revision (``absent``
     while there is no file). Coverage jobs the save queues run after the response."""
     changes = {_PATHS[key]: value for key, value in body.model_dump(exclude_unset=True).items()}
     coordinators = settings_save.SettingsCoordinators(
-        ai_queue=app_state.services(request).ai.queue,
-        backups=app_state.services(request).backups,
+        ai_queue=services.ai.queue,
+        backups=services.backups,
         coverage=app_state.after_response(request, background),
     )
-    try:
+    with patching(_PATHS):
         view = settings_save.save_settings(
-            app_state.services(request).workspace,
+            services.workspace,
             expected_revision=if_match,
             changes=changes,
             coordinators=coordinators,
         )
-    except (DocumentRevisionConflictError, InvalidDocumentEditError) as exc:
-        return save_refused(exc, _PATHS)
     return _response(view)
 
 
-@router.post(
-    "/template-positions/impact",
-    response_model=TemplatePositionImpactResponse,
-    responses={422: SAVE_REFUSALS[422]},
-)
+@router.post("/template-positions/impact", response_model=LimitsImpact)
 def template_positions_impact(
-    request: Request, body: TemplatePositionImpactRequest
-) -> TemplatePositionImpactResponse | JSONResponse:
+    services: App, body: TemplatePositionImpactRequest
+) -> LimitsImpact | JSONResponse:
     """A read for Settings' confirmation: who the
     candidate limits would block, and which Marigold templates would need
     model inference to cover them."""
-    try:
-        limits = template_position_impact.candidate_limits(body.limits)
-    except InvalidDocumentEditError as exc:
-        return save_refused(exc, {})
-    impact = template_position_impact.template_position_impact(
-        app_state.services(request).workspace, limits
-    )
+    limits = template_position_impact.candidate_limits(body.limits)
+    impact = template_position_impact.template_position_impact(services.workspace, limits)
     if isinstance(impact, SettingsProblem):
         return JSONResponse(
             status_code=422,
             content=SaveRefusal(detail=impact.message).model_dump(),
         )
-    return TemplatePositionImpactResponse(
-        outside=[
-            ListingOutsideBody(listing=row.listing, positions=list(row.positions))
-            for row in impact.outside
-        ],
-        templates_needing_inference=list(impact.templates_needing_inference),
-    )
+    return impact
 
 
 def _status(request: Request, *, write: bool) -> T3ProjectStatus:
@@ -168,7 +141,7 @@ def _status(request: Request, *, write: bool) -> T3ProjectStatus:
         project=project,
         title=workspace.defaults.etsy.shop_name or root.name,
         ready=state.ready,
-        gaps=[from_object(T3ProjectGap, g) for g in state.gaps],
+        gaps=list(state.gaps),
     )
 
 
@@ -189,20 +162,16 @@ def set_up_t3_project(request: Request) -> T3ProjectStatus:
 
 
 @router.get("/provider-balances")
-def read_provider_balances(request: Request) -> ProviderBalances:
+def read_provider_balances(workspace: Shop) -> ProviderBalances:
     """Kittl's and Kie's balances as the newest design run recorded them; the app can't read
     Kittl itself."""
-    workspace = app_state.workspace(request)
     seen = provider_balances.last_seen(workspace)
     key_set = provider_balances.kie_key_set(workspace)
     if seen is None:
         return ProviderBalances(kie_key_set=key_set)
-    kittl = seen.kittl
-    return ProviderBalances(
-        seen_at=seen.seen_at,
-        kittl=None
-        if kittl is None
-        else KittlBalance(remaining=kittl.remaining, expires=kittl.expires),
+    return from_object(
+        ProviderBalances,
+        seen,
         kie_credits=None if seen.kie is None else seen.kie.credits,
         kie_key_set=key_set,
     )

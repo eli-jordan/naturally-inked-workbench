@@ -8,7 +8,9 @@ from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from etsy_listings.core.blank import section_or_empty
 
 BuyerMessageKind = Literal[
     "proof",
@@ -37,13 +39,7 @@ DEFAULT_MESSAGE_REFS: Final[dict[BuyerMessageKind, str]] = {
 a custom listing that names none of its own uses."""
 
 
-def _absent_is_empty(value: object) -> object:
-    return {} if value is None else value
-
-
-class DesignRunSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
-
+class DesignRunSettings(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     max_concurrent: int = Field(10, ge=1)
     """Design agent runs at once (plan P9: the technical design's default)."""
     timeout_minutes: int = Field(20, ge=1)
@@ -62,9 +58,7 @@ UNANSWERED_QUESTION_LIMIT: Final = timedelta(hours=4)
 T3 thread before the ``design_runs`` job stops it, beside ``timeout_minutes``."""
 
 
-class DesignBudgetSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class DesignBudgetSettings(BaseModel, extra="forbid", frozen=True):
     max_generations: int = Field(8, ge=1)
     max_spend: Decimal = Field(Decimal("0.60"), ge=0, decimal_places=2)
     """US dollars, as Kie and Kittl bill."""
@@ -123,9 +117,7 @@ DEFAULT_PROVIDERS: Final[tuple[DesignProvider, ...]] = ("kittl", "kie")
 the seller's decision of 2026-12-03)."""
 
 
-class CustomDesignsSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
-
+class CustomDesignsSettings(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     reply_within_hours: int = Field(24, ge=1)
     """Stated to the buyer in each proof; the reminder is drafted after it (P5)."""
     print_anyway_after_hours: int = Field(48, ge=1)
@@ -152,8 +144,7 @@ class CustomDesignsSettings(BaseModel):
     and its monthly credits left, shared over the days until they renew, fall below this, the
     skill tries Kie first. 0 turns the check off."""
 
-    _design_runs_absent = field_validator("design_runs", mode="before")(_absent_is_empty)
-    _budget_absent = field_validator("budget", mode="before")(_absent_is_empty)
+    _blank = field_validator("design_runs", "budget", mode="before")(section_or_empty)
 
     @model_validator(mode="before")
     @classmethod

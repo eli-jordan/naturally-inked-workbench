@@ -8,7 +8,9 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Final, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from etsy_listings.core.blank import section_or_empty
 
 FollowUpKind = Literal["ship-by-extended", "shipped", "delivered", "review-request"]
 """In the order a buyer meets them: Etsy's note when the ship-by date moves, the parcel is on its
@@ -54,13 +56,7 @@ FOLLOW_UP_PLACEHOLDERS: Final[dict[str, str]] = {
 """Every placeholder a follow-up may use, with the label the Messages tab shows."""
 
 
-def _absent_is_empty(value: object) -> object:
-    return {} if value is None else value
-
-
-class FollowUpMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
-
+class FollowUpMessage(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     send: bool = True
     """Off, the message is never offered."""
     ref: str | None = None
@@ -80,9 +76,7 @@ class DeliveredMessage(FollowUpMessage):
     """Days after delivery before the check-in is offered, so the buyer has tried it on."""
 
 
-class FollowUpsSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
-
+class FollowUpsSettings(BaseModel, extra="forbid", frozen=True, use_attribute_docstrings=True):
     ship_by_extended: FollowUpMessage = Field(default_factory=FollowUpMessage)
     """Off, Etsy's own note goes out with the new date."""
     shipped: FollowUpMessage = Field(default_factory=FollowUpMessage)
@@ -91,10 +85,9 @@ class FollowUpsSettings(BaseModel):
     signature: str | None = None
     """``{signature}``: the name the messages are signed with. Empty, its line is left out."""
 
-    _ship_by_absent = field_validator("ship_by_extended", mode="before")(_absent_is_empty)
-    _shipped_absent = field_validator("shipped", mode="before")(_absent_is_empty)
-    _delivered_absent = field_validator("delivered", mode="before")(_absent_is_empty)
-    _review_absent = field_validator("review_request", mode="before")(_absent_is_empty)
+    _blank = field_validator(
+        "ship_by_extended", "shipped", "delivered", "review_request", mode="before"
+    )(section_or_empty)
 
     def message(self, kind: FollowUpKind) -> FollowUpMessage:
         messages: dict[FollowUpKind, FollowUpMessage] = {

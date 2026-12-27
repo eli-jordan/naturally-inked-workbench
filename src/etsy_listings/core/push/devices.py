@@ -8,7 +8,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -16,25 +16,19 @@ from etsy_listings.core.workspace.workspace import Workspace
 DEVICES_FILE = "devices.json"
 
 
-class SubscriptionKeys(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class SubscriptionKeys(BaseModel, frozen=True):
     p256dh: str
     auth: str
 
 
-class Subscription(BaseModel):
+class Subscription(BaseModel, frozen=True):
     """``PushSubscription.toJSON()``'s endpoint and keys."""
-
-    model_config = ConfigDict(frozen=True)
 
     endpoint: str
     keys: SubscriptionKeys
 
 
-class Device(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class Device(BaseModel, frozen=True):
     id: str
     subscription: Subscription
     name: str

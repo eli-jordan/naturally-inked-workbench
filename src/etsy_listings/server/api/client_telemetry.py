@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from etsy_listings.core.telemetry import Device, Event, Recorder, active
-from etsy_listings.server.api import app_state
+from etsy_listings.server.api.app_state import App
 from etsy_listings.server.api.request_timing import (
     REPORT_PATH,
     UnclaimedRequests,
@@ -52,13 +52,13 @@ class ClientReport(BaseModel):
 
 
 @router.post(REPORT_PATH, status_code=204)
-async def report(request: Request, body: ClientReport) -> None:
+async def report(request: Request, services: App, body: ClientReport) -> None:
     """Records a browser's timings. Does nothing while the server records none."""
     recorder = active()
     if recorder is None:
         return
     device = device_of(request.headers)
-    unclaimed = app_state.services(request).unclaimed_requests
+    unclaimed = services.unclaimed_requests
     for event in body.events:
         if event.address is None or _find_request(event, event.address, unclaimed, device):
             recorder.put(_event(event, recorder, device))

@@ -10,9 +10,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from etsy_listings.core.application.refusals import (
-    TemplateNameTakenError,
-)
 from etsy_listings.core.application.template_rename import (
     RenameHosts,
     TemplateRename,
@@ -235,7 +232,7 @@ def test_a_taken_name_is_refused_with_nothing_changed(
 ) -> None:
     before = listing_file(workspace.root).read_bytes()
 
-    with pytest.raises(TemplateNameTakenError):
+    with pytest.raises(ConflictError, match="already exists named 'colour-chart-01'"):
         _rename(workspace, records, "colour-chart-01")
 
     assert workspace.has_template(OLD)

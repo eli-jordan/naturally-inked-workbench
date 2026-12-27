@@ -44,14 +44,18 @@ class _Ranked:
 
 
 def quotas(slots: int, shares: Shares) -> dict[ReasonKind, int]:
-    """Slots per reason: ``slots`` × each share, floored, with the slots left over going to the
-    largest remainders; a tied remainder goes to the earlier reason in :data:`REASON_ORDER`."""
-    exact = {kind: slots * getattr(shares, kind) for kind in REASON_ORDER}
-    found: dict[ReasonKind, int] = {kind: share // 100 for kind, share in exact.items()}
-    left = slots - sum(found.values())
-    by_remainder = sorted(REASON_ORDER, key=lambda kind: -(exact[kind] % 100))
-    for kind in by_remainder[:left]:
-        found[kind] += 1
+    """Slots per reason; a tied remainder goes to the earlier reason in :data:`REASON_ORDER`."""
+    return largest_remainder({kind: getattr(shares, kind) for kind in REASON_ORDER}, 100, slots)
+
+
+def largest_remainder[K](parts: Mapping[K, int], whole: int, into: int) -> dict[K, int]:
+    """``into`` shared out as ``parts`` are of ``whole``: each floored, with what is left over
+    going to the largest remainders, the earlier part first on a tie."""
+    exact = {k: v * into for k, v in parts.items()}
+    found = {k: v // whole for k, v in exact.items()}
+    by_remainder = sorted(parts, key=lambda k: -(exact[k] % whole))
+    for key in by_remainder[: into - sum(found.values())]:
+        found[key] += 1
     return found
 
 

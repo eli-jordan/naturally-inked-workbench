@@ -81,7 +81,7 @@ export type MediaEntry = LayeredEntry | string;
 
 export type ListingTemplateSummary = components["schemas"]["ListingTemplateSummary"];
 export type ListingTemplateDetail = components["schemas"]["ListingTemplateDetail"];
-export type ListingTemplateSource = components["schemas"]["ListingTemplateSource"];
+export type ListingTemplateSource = components["schemas"]["TemplateSource"];
 export type ListingTemplateSaveResult = components["schemas"]["ListingTemplateSaveResult"];
 
 export type RunSummary =

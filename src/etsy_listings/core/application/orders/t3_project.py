@@ -69,6 +69,7 @@ class Gap:
     key: str
     message: str
     fixable: bool
+    """Set up can write it; otherwise the seller has to."""
 
 
 @dataclass(frozen=True)

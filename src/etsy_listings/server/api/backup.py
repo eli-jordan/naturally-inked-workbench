@@ -19,7 +19,7 @@ from etsy_listings.core.application.refusals import InvalidDocumentEditError
 from etsy_listings.core.errors import ConflictError, RefusedError, StaleError
 from etsy_listings.core.workspace.userpath import to_native_path
 from etsy_listings.server.api import app_state
-from etsy_listings.server.api.refusal_status import BackupRefusal, refusal_status, refusals
+from etsy_listings.server.api.refusal_status import BackupRefusal, refusal_status
 from etsy_listings.server.api.schemas import (
     BackupConnected,
     BackupConnectRequest,
@@ -63,13 +63,7 @@ def backup_snapshots(request: Request) -> BackupSnapshotsResponse:
     )
 
 
-@router.post(
-    "/restore",
-    status_code=202,
-    responses=refusals(
-        {409: "The target is the live workspace or holds files, or a restore is running"}
-    ),
-)
+@router.post("/restore", status_code=202)
 def start_restore(request: Request, body: BackupRestoreRequest) -> BackupOverview:
     """Restore a snapshot into a new folder."""
     backups = app_state.services(request).backups
@@ -85,9 +79,7 @@ def stop_restore(request: Request) -> BackupOverview:
     return backups.overview()
 
 
-@router.post(
-    "/run", status_code=202, responses=refusals({409: "Another backup operation is running"})
-)
+@router.post("/run", status_code=202)
 def back_up_now(request: Request) -> BackupOverview:
     """Start a backup."""
     backups = app_state.services(request).backups
@@ -105,19 +97,7 @@ def _backup_refusals(described: dict[int, str]) -> dict[int | str, dict[str, Any
     }
 
 
-@router.post(
-    "/setup",
-    status_code=202,
-    response_model=BackupSetUpResponse,
-    responses=_backup_refusals(
-        {
-            409: "A folder that holds files",
-            422: "A short password, a destination whose parent is missing, or a destination "
-            "that holds part of a backup, another repository, or one the password does not "
-            "open (field `password`)",
-        }
-    ),
-)
+@router.post("/setup", status_code=202, response_model=BackupSetUpResponse)
 def set_up(request: Request, body: BackupSetUpRequest) -> BackupSetUpResponse | JSONResponse:
     """Write the ``backup:`` block and the password, create the repository
     and the destination folders, then start the first backup. A refusal
@@ -154,14 +134,7 @@ def set_up(request: Request, body: BackupSetUpRequest) -> BackupSetUpResponse | 
     return BackupSetUpResponse.model_validate(answer.model_dump() | {"connected": found})
 
 
-@router.post(
-    "/repository",
-    status_code=202,
-    response_model=BackupOverview,
-    responses=_backup_refusals(
-        {409: "A folder that holds files", 422: "A missing or short password"}
-    ),
-)
+@router.post("/repository", status_code=202, response_model=BackupOverview)
 def create_repository(
     request: Request, body: BackupNewRepositoryRequest
 ) -> BackupOverview | JSONResponse:
@@ -172,16 +145,7 @@ def create_repository(
     return _answer(backups, lambda: backups.create_repository(answers))
 
 
-@router.post(
-    "/connect",
-    response_model=BackupOverview,
-    responses=_backup_refusals(
-        {
-            409: "What the workspace holds now forbids it",
-            422: "A wrong password or a folder that is not a repository",
-        }
-    ),
-)
+@router.post("/connect", response_model=BackupOverview)
 def connect_repository(
     request: Request, body: BackupConnectRequest
 ) -> BackupOverview | JSONResponse:

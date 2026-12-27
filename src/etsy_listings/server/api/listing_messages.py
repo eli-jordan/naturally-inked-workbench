@@ -24,12 +24,11 @@ from etsy_listings.core.config.custom_designs import (
     CustomDesignsSettings,
 )
 from etsy_listings.core.config.custom_listing import CustomListing
-from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.server.api.listings import Target, target
 from etsy_listings.server.api.message_files import MessageFileBody, file_body
 from etsy_listings.server.api.message_previews import MessagePreview, message_preview
-from etsy_listings.server.api.refusal_status import refusals
+from etsy_listings.server.api.refusal_status import loading_config
 
 router = APIRouter(tags=["listing-messages"])
 
@@ -87,10 +86,8 @@ class PreviewBody(BaseModel):
 
 
 def _settings(target: Target) -> CustomDesignsSettings:
-    try:
+    with loading_config():
         return workspace_settings.read_settings(target.workspace).model.custom_designs
-    except ConfigLoadError as exc:
-        raise HTTPException(422, detail=str(exc)) from exc
 
 
 def _custom(target: Target) -> CustomListing | None:
@@ -115,11 +112,7 @@ def _message(
     return ListingMessage(kind=kind, source=text.source, ref=text.ref, text=text.body)
 
 
-@router.get(
-    "/api/listings/{name}/buyer-messages",
-    response_model=ListingBuyerMessages,
-    responses=refusals({404: "No such listing"}),
-)
+@router.get("/api/listings/{name}/buyer-messages")
 def read_listing_messages(target: Annotated[Target, Depends(target)]) -> ListingBuyerMessages:
     """The listing's seven messages and where each takes its text from, the files they may
     use, the placeholders they may name, and the samples the preview fills them from."""
@@ -145,11 +138,7 @@ def read_listing_messages(target: Annotated[Target, Depends(target)]) -> Listing
     )
 
 
-@router.post(
-    "/api/listings/{name}/buyer-messages/preview",
-    response_model=MessagePreview,
-    responses=refusals({404: "No such listing", 422: "A placeholder this listing doesn't have"}),
-)
+@router.post("/api/listings/{name}/buyer-messages/preview")
 def preview_listing_message(
     target: Annotated[Target, Depends(target)], body: PreviewBody
 ) -> MessagePreview:

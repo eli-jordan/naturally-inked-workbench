@@ -4,26 +4,17 @@ import re
 from pathlib import Path
 from typing import Any, Self
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    ValidationError,
-    field_serializer,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, field_serializer, field_validator, model_validator
 
 from etsy_listings.core.config.artwork import Tone
-from etsy_listings.core.config.errors import ConfigLoadError, format_validation_error, parse_yaml
+from etsy_listings.core.config.errors import load_model
 
 _HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
-class GarmentColour(BaseModel):
+class GarmentColour(BaseModel, extra="forbid", frozen=True):
     """One of the garment's colours: ``light`` or ``dark`` alone, or with its dye as
     ``{tone: light, hex: "#e1d0a6"}``."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     tone: Tone
     """Picks the light or dark ink design for a listing with more than one design file."""
@@ -41,18 +32,14 @@ class GarmentColour(BaseModel):
         return value.lower()
 
 
-class PrintArea(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class PrintArea(BaseModel, extra="forbid"):
     width: int
     height: int
 
 
-class BlueprintRef(BaseModel):
+class BlueprintRef(BaseModel, extra="forbid", frozen=True):
     """``brand`` and ``model`` identify the blank. Printify's titles are
     generic and rewritten over time, so ``title`` takes no part in matching."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     brand: str
     model: str
@@ -67,11 +54,9 @@ class BlueprintRef(BaseModel):
         return self.title or str(self)
 
 
-class EtsyAttribute(BaseModel):
+class EtsyAttribute(BaseModel, extra="forbid", frozen=True):
     """One of Etsy's listing attributes on the T-shirts category, written with
     ``updateListingProperty``: the taxonomy's value ids beside their names."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     property_id: int
     name: str
@@ -85,9 +70,7 @@ class EtsyAttribute(BaseModel):
         return self
 
 
-class GarmentProfile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class GarmentProfile(BaseModel, extra="forbid"):
     blueprint: BlueprintRef
     print_provider: str
     placeholder: str
@@ -140,10 +123,4 @@ class GarmentProfile(BaseModel):
 
     @classmethod
     def load(cls, path: Path) -> GarmentProfile:
-        if not path.is_file():
-            raise ConfigLoadError(path, "garment profile file not found")
-        raw = parse_yaml(path, path.read_text(encoding="utf-8")) or {}
-        try:
-            return cls.model_validate(raw)
-        except ValidationError as exc:
-            raise format_validation_error(path, exc) from exc
+        return load_model(cls, path, missing="garment profile file not found")

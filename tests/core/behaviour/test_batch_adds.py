@@ -38,10 +38,7 @@ from etsy_listings.core.application.listing_template_library import (
     delete_listing_template,
     rename_listing_template,
 )
-from etsy_listings.core.application.refusals import (
-    AddLabelRefusedError,
-    AiDraftingBlockedError,
-)
+from etsy_listings.core.application.refusals import AiDraftingBlockedError
 from etsy_listings.core.batches import (
     AddPendingError,
     Batch,
@@ -54,7 +51,7 @@ from etsy_listings.core.batches import (
     Upload,
     review,
 )
-from etsy_listings.core.errors import MissingError
+from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.ai_runs import ChainProvider, seed_prompts, seeded_market
@@ -293,7 +290,7 @@ class TestDesignsAlreadyInTheBatch:
             records, batch.id, uploads(("a copy.png", png(1)), ("b.png", png(2)))
         )
 
-        rows = review(workspace, session).rows
+        rows = review(workspace, session)
         assert [(row.state, row.message) for row in rows] == [
             ("invalid", "Already in this batch as a."),
             ("ready", None),
@@ -315,7 +312,7 @@ class TestDesignsAlreadyInTheBatch:
         records.batches.mark_deleted("a")
         session = stage_batch_upload(records, batch.id, uploads(("again.png", png(1))))
 
-        (row,) = review(workspace, session).rows
+        (row,) = review(workspace, session)
         assert (row.state, row.reuse) == ("ready", "a")
         added = confirm_batch(workspace, records, session.id, queue=queue)
 
@@ -348,7 +345,7 @@ class TestDesignsAlreadyInTheBatch:
             workspace, records.staging, session.id, StagingEdit(names={session.rows[1].id: "a"})
         )
 
-        generated, clash = review(workspace, typed).rows
+        generated, clash = review(workspace, typed)
         assert (generated.name, generated.note) == (
             "a-2",
             "Taken by a listing in this batch; it will be saved as a-2",
@@ -454,7 +451,7 @@ class TestTheAddSession:
         assert (session.batch, session.label) == (batch.id, batch.label)
         assert session.id != batch.id
 
-        with pytest.raises(AddLabelRefusedError):
+        with pytest.raises(RefusedError, match="renamed from its own page"):
             edit_staging(
                 workspace,
                 records.staging,

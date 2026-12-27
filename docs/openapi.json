@@ -1200,7 +1200,7 @@
         "type": "object"
       },
       "BackupConnectRequest": {
-        "description": "Connect an existing repository, such as a destination copy restored\nonto a new machine, by copying it to local disk first.",
+        "description": "Connect an existing repository, such as a destination copy restored\nonto a new machine, by copying it to ``repository`` first.",
         "properties": {
           "password": {
             "anyOf": [
@@ -1215,11 +1215,12 @@
             "title": "Password"
           },
           "repository": {
-            "description": "The local folder to copy into: new or empty.",
+            "description": "The folder the seller confirmed: new or empty.",
             "title": "Repository",
             "type": "string"
           },
           "revision": {
+            "description": "``settings.yaml``'s revision from ``GET /api/admin/settings``.",
             "title": "Revision",
             "type": "string"
           },
@@ -1231,8 +1232,8 @@
         },
         "required": [
           "revision",
-          "source",
-          "repository"
+          "repository",
+          "source"
         ],
         "title": "BackupConnectRequest",
         "type": "object"
@@ -1419,38 +1420,6 @@
           "enabled"
         ],
         "title": "BackupOverview",
-        "type": "object"
-      },
-      "BackupRefusal": {
-        "description": "A backup set-up's, create's or connect's refusal: a save's, plus a\n``409`` for a folder that holds files or a repository's copy.",
-        "properties": {
-          "connect_from": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Connect From"
-          },
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "field_errors": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Field Errors",
-            "type": "object"
-          }
-        },
-        "required": [
-          "detail"
-        ],
-        "title": "BackupRefusal",
         "type": "object"
       },
       "BackupRepairRequest": {
@@ -3542,7 +3511,6 @@
       },
       "ColourMatrixPreviewRequest": {
         "additionalProperties": false,
-        "description": "A colour-matrix template's preview body. All three preview shapes take\n``labels``: an editor preview names the labels of its\n``calibration_revision`` with them. None draws them.",
         "properties": {
           "bounding_box": {
             "maxItems": 4,
@@ -3592,6 +3560,7 @@
           },
           "labels": {
             "default": [],
+            "description": "Those of the ``calibration_revision`` an editor preview names; never drawn.",
             "items": {
               "type": "string"
             },
@@ -3626,9 +3595,9 @@
           }
         },
         "required": [
+          "renderer",
           "colour",
-          "bounding_box",
-          "renderer"
+          "bounding_box"
         ],
         "title": "ColourMatrixPreviewRequest",
         "type": "object"
@@ -7449,6 +7418,25 @@
         "title": "FlagRequest",
         "type": "object"
       },
+      "FlaggedImage": {
+        "properties": {
+          "changed": {
+            "description": "Its picture is another than the one flagged, so the flag holds nothing back.",
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "image": {
+            "title": "Image",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image",
+          "changed"
+        ],
+        "title": "FlaggedImage",
+        "type": "object"
+      },
       "FollowUpItem": {
         "properties": {
           "listing": {
@@ -8291,6 +8279,30 @@
         "title": "FoundPin",
         "type": "object"
       },
+      "Gap": {
+        "properties": {
+          "fixable": {
+            "description": "Set up can write it; otherwise the seller has to.",
+            "title": "Fixable",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "message",
+          "fixable"
+        ],
+        "title": "Gap",
+        "type": "object"
+      },
       "GarmentProfileSummary": {
         "properties": {
           "color_hex": {
@@ -8629,6 +8641,7 @@
         "type": "object"
       },
       "IssueCounts": {
+        "description": "The two severities a seller has to act on; ``info`` is counted nowhere.",
         "properties": {
           "block": {
             "title": "Block",
@@ -8647,7 +8660,7 @@
         "type": "object"
       },
       "JsonValue": {},
-      "KittlBalance": {
+      "KittlSeen": {
         "properties": {
           "expires": {
             "anyOf": [
@@ -8671,7 +8684,7 @@
         "required": [
           "remaining"
         ],
-        "title": "KittlBalance",
+        "title": "KittlSeen",
         "type": "object"
       },
       "LayerContextBody": {
@@ -8803,6 +8816,32 @@
           "entry"
         ],
         "title": "LeadPicture",
+        "type": "object"
+      },
+      "LimitsImpact": {
+        "description": "What saving the candidate limits would change; nothing is written.",
+        "properties": {
+          "outside": {
+            "items": {
+              "$ref": "#/components/schemas/ListingOutside"
+            },
+            "title": "Outside",
+            "type": "array"
+          },
+          "templates_needing_inference": {
+            "description": "Marigold template names, sorted; empty unless the limits widen.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Templates Needing Inference",
+            "type": "array"
+          }
+        },
+        "required": [
+          "outside",
+          "templates_needing_inference"
+        ],
+        "title": "LimitsImpact",
         "type": "object"
       },
       "ListChangeDTO": {
@@ -9486,14 +9525,14 @@
         "title": "ListingMessage",
         "type": "object"
       },
-      "ListingOutsideBody": {
+      "ListingOutside": {
         "properties": {
           "listing": {
             "title": "Listing",
             "type": "string"
           },
           "positions": {
-            "description": "Dotted ``template_positions`` keys the candidate limits would refuse.",
+            "description": "Dotted ``template_positions`` keys, placements included.",
             "items": {
               "type": "string"
             },
@@ -9505,7 +9544,7 @@
           "listing",
           "positions"
         ],
-        "title": "ListingOutsideBody",
+        "title": "ListingOutside",
         "type": "object"
       },
       "ListingPlanRequest": {
@@ -10109,7 +10148,7 @@
           "source": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ListingTemplateSource"
+                "$ref": "#/components/schemas/TemplateSource"
               },
               {
                 "type": "null"
@@ -10166,28 +10205,6 @@
           "issues"
         ],
         "title": "ListingTemplateSaveResult",
-        "type": "object"
-      },
-      "ListingTemplateSource": {
-        "properties": {
-          "kind": {
-            "enum": [
-              "listing",
-              "listing-template"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "kind",
-          "name"
-        ],
-        "title": "ListingTemplateSource",
         "type": "object"
       },
       "ListingTemplateSummary": {
@@ -11332,6 +11349,7 @@
           },
           "labels": {
             "default": [],
+            "description": "Those of the ``calibration_revision`` an editor preview names; never drawn.",
             "items": {
               "type": "string"
             },
@@ -11373,8 +11391,8 @@
           }
         },
         "required": [
-          "placements",
-          "renderer"
+          "renderer",
+          "placements"
         ],
         "title": "MultiplePreviewRequest",
         "type": "object"
@@ -11437,46 +11455,6 @@
           "renderer"
         ],
         "title": "MultipleTemplate",
-        "type": "object"
-      },
-      "NameTaken": {
-        "description": "A ``409`` from uploading a shared picture whose name already holds another file.",
-        "properties": {
-          "components": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Components",
-            "type": "array"
-          },
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "suggestion": {
-            "title": "Suggestion",
-            "type": "string"
-          },
-          "used_by": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Used By",
-            "type": "array"
-          }
-        },
-        "required": [
-          "detail",
-          "name",
-          "suggestion",
-          "used_by",
-          "components"
-        ],
-        "title": "NameTaken",
         "type": "object"
       },
       "NeedsYouOrder": {
@@ -14169,6 +14147,55 @@
         "title": "Parcel",
         "type": "object"
       },
+      "PartChoice": {
+        "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one fact worth checking about it: for prices, the lowest and the highest.",
+            "title": "About"
+          },
+          "facts": {
+            "default": [],
+            "description": "What is in it, to tell it from another: a price for each size, say.",
+            "items": {
+              "$ref": "#/components/schemas/SetupFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its path in the workspace. ``None`` for what a listing has of its own.",
+            "title": "File"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "about",
+          "file",
+          "facts"
+        ],
+        "title": "PartChoice",
+        "type": "object"
+      },
       "PhotoCheckSaved": {
         "properties": {
           "crop": {
@@ -14303,11 +14330,11 @@
                 "type": "null"
               }
             ],
-            "description": "The mockup's with its layers; ``None`` for an image without layers.",
+            "description": "The mockup's with its layers drawn over it; ``None`` for an image without layers.",
             "title": "Layered"
           },
           "scene": {
-            "description": "The bare mockup's.",
+            "description": "The bare mockup's, or a canvas's blank picture's.",
             "title": "Scene",
             "type": "string"
           }
@@ -15653,14 +15680,15 @@
         "title": "PositionScaleLimits",
         "type": "object"
       },
-      "PositionedListingResponse": {
-        "description": "A listing holding its own position for a template, which a\nrecalibration may put outside the limits. ``placements`` lists the\n``multiple`` placement IDs it positions; empty for one box.",
+      "PositionedListing": {
+        "description": "A listing holding its own position for a template, which a recalibration may put outside\nthe limits.",
         "properties": {
           "listing": {
             "title": "Listing",
             "type": "string"
           },
           "placements": {
+            "description": "The ``multiple`` placement IDs it positions; empty for one box.",
             "items": {
               "type": "string"
             },
@@ -15672,7 +15700,7 @@
           "listing",
           "placements"
         ],
-        "title": "PositionedListingResponse",
+        "title": "PositionedListing",
         "type": "object"
       },
       "PostingSettings": {
@@ -16185,19 +16213,17 @@
         "type": "object"
       },
       "PrintSpot": {
-        "description": "Where the artwork is on a mockup's photo, in per cent of the photo.",
+        "description": "Where the artwork is: the centre and width of its box, in per cent of the photo.",
         "properties": {
           "width": {
             "title": "Width",
             "type": "number"
           },
           "x": {
-            "description": "The centre, from the left.",
             "title": "X",
             "type": "number"
           },
           "y": {
-            "description": "The centre, from the top.",
             "title": "Y",
             "type": "number"
           }
@@ -16597,7 +16623,7 @@
         "type": "object"
       },
       "ProposalResolutionPatch": {
-        "description": "``PATCH /api/listings/{name}/proposal/resolution``: the sections to\nrecord, on the proposal generated at ``generated_at`` -- a regeneration\nthat landed meanwhile is a different proposal, and is a 412. ``pending``\nreopens a section.",
+        "description": "Sections to record on the proposal generated at ``generated_at``:\neach resolved, reopened (``pending``), or ``None`` to leave it as it is.",
         "properties": {
           "generated_at": {
             "format": "date-time",
@@ -16703,7 +16729,7 @@
           "kittl": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/KittlBalance"
+                "$ref": "#/components/schemas/KittlSeen"
               },
               {
                 "type": "null"
@@ -17090,20 +17116,6 @@
           "value"
         ],
         "title": "RecordedReading",
-        "type": "object"
-      },
-      "Refusal": {
-        "description": "A refusal :data:`REFUSAL_STATUS` answers: ``detail`` is its message.",
-        "properties": {
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          }
-        },
-        "required": [
-          "detail"
-        ],
-        "title": "Refusal",
         "type": "object"
       },
       "RelinkRequest": {
@@ -17752,7 +17764,6 @@
         "type": "object"
       },
       "ReviewBlocker": {
-        "description": "Something that keeps the listing from Etsy.",
         "properties": {
           "message": {
             "title": "Message",
@@ -17781,26 +17792,6 @@
         "title": "ReviewBlocker",
         "type": "object"
       },
-      "ReviewFlag": {
-        "properties": {
-          "changed": {
-            "description": "The image was changed after it was flagged, so its flag holds nothing back.",
-            "title": "Changed",
-            "type": "boolean"
-          },
-          "image": {
-            "description": "The flagged image's ``id``.",
-            "title": "Image",
-            "type": "string"
-          }
-        },
-        "required": [
-          "image",
-          "changed"
-        ],
-        "title": "ReviewFlag",
-        "type": "object"
-      },
       "ReviewImage": {
         "properties": {
           "colour": {
@@ -17815,6 +17806,7 @@
             "title": "Colour"
           },
           "editable": {
+            "default": false,
             "description": "A mockup or a canvas, which the editor's image page opens.",
             "title": "Editable",
             "type": "boolean"
@@ -17834,7 +17826,7 @@
             "title": "Entry"
           },
           "id": {
-            "description": "The gallery entry's id, or a file's ref.",
+            "description": "The gallery entry's, or a file's ref.",
             "title": "Id",
             "type": "string"
           },
@@ -17870,8 +17862,8 @@
           "entry",
           "kind",
           "label",
-          "colour",
           "editable",
+          "colour",
           "print"
         ],
         "title": "ReviewImage",
@@ -17895,7 +17887,7 @@
           "flags": {
             "description": "In the order they were put on.",
             "items": {
-              "$ref": "#/components/schemas/ReviewFlag"
+              "$ref": "#/components/schemas/FlaggedImage"
             },
             "title": "Flags",
             "type": "array"
@@ -18233,13 +18225,13 @@
       "ReviewSetup": {
         "properties": {
           "description": {
-            "$ref": "#/components/schemas/SetupChoice"
+            "$ref": "#/components/schemas/PartChoice"
           },
           "garment": {
-            "$ref": "#/components/schemas/SetupChoice"
+            "$ref": "#/components/schemas/PartChoice"
           },
           "pricing": {
-            "$ref": "#/components/schemas/SetupChoice"
+            "$ref": "#/components/schemas/PartChoice"
           }
         },
         "required": [
@@ -18251,6 +18243,7 @@
         "type": "object"
       },
       "ReviewSetupLine": {
+        "description": "One setup part of a listing beside the batch's.",
         "properties": {
           "about": {
             "anyOf": [
@@ -18261,11 +18254,10 @@
                 "type": "null"
               }
             ],
-            "description": "The one fact worth checking about it: for prices, the lowest and the highest.",
             "title": "About"
           },
           "facts": {
-            "description": "What is in it, to tell it from another: a price for each size, say.",
+            "default": [],
             "items": {
               "$ref": "#/components/schemas/SetupFact"
             },
@@ -18281,7 +18273,6 @@
                 "type": "null"
               }
             ],
-            "description": "Its path in the workspace, ``null`` for what a listing has of its own.",
             "title": "File"
           },
           "name": {
@@ -18492,25 +18483,6 @@
           "in_batch"
         ],
         "title": "RowReview",
-        "type": "object"
-      },
-      "RunConflict": {
-        "description": "A ``409`` from starting a run: ``active_run`` already holds what it\nasked for, so the client reattaches to it rather than retrying.",
-        "properties": {
-          "active_run": {
-            "title": "Active Run",
-            "type": "string"
-          },
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          }
-        },
-        "required": [
-          "detail",
-          "active_run"
-        ],
-        "title": "RunConflict",
         "type": "object"
       },
       "RunContext": {
@@ -19345,27 +19317,6 @@
           "max_spend"
         ],
         "title": "SamplesPage",
-        "type": "object"
-      },
-      "SaveRefusal": {
-        "description": "Why a document save wrote nothing: a ``412`` when the file changed since\nthe page read it (reload), a ``422`` for an edit it refuses.",
-        "properties": {
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "field_errors": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Field Errors",
-            "type": "object"
-          }
-        },
-        "required": [
-          "detail"
-        ],
-        "title": "SaveRefusal",
         "type": "object"
       },
       "SceneCheckResponse": {
@@ -20317,54 +20268,6 @@
         "title": "SeoWarningEntry",
         "type": "object"
       },
-      "SetupChoice": {
-        "properties": {
-          "about": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The one fact worth checking about it: for prices, the lowest and the highest.",
-            "title": "About"
-          },
-          "facts": {
-            "description": "What is in it, to tell it from another: a price for each size, say.",
-            "items": {
-              "$ref": "#/components/schemas/SetupFact"
-            },
-            "title": "Facts",
-            "type": "array"
-          },
-          "file": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Its path in the workspace, ``null`` for what a listing has of its own.",
-            "title": "File"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "about",
-          "file",
-          "facts"
-        ],
-        "title": "SetupChoice",
-        "type": "object"
-      },
       "SetupFact": {
         "properties": {
           "label": {
@@ -21123,6 +21026,7 @@
           },
           "labels": {
             "default": [],
+            "description": "Those of the ``calibration_revision`` an editor preview names; never drawn.",
             "items": {
               "type": "string"
             },
@@ -21157,8 +21061,8 @@
           }
         },
         "required": [
-          "bounding_box",
-          "renderer"
+          "renderer",
+          "bounding_box"
         ],
         "title": "SinglePreviewRequest",
         "type": "object"
@@ -21453,8 +21357,7 @@
         "title": "StagingDetail",
         "type": "object"
       },
-      "StagingPatch": {
-        "description": "Every staging edit, applied in order: label, names, removals.",
+      "StagingEdit": {
         "properties": {
           "label": {
             "anyOf": [
@@ -21471,7 +21374,6 @@
             "additionalProperties": {
               "type": "string"
             },
-            "default": {},
             "title": "Names",
             "type": "object"
           },
@@ -21484,26 +21386,7 @@
             "type": "array"
           }
         },
-        "title": "StagingPatch",
-        "type": "object"
-      },
-      "StagingRefusal": {
-        "description": "A ``422`` for an upload refused before staging: ``detail`` says what was\nwrong, ``remedy`` what to do about it.",
-        "properties": {
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "remedy": {
-            "title": "Remedy",
-            "type": "string"
-          }
-        },
-        "required": [
-          "detail",
-          "remedy"
-        ],
-        "title": "StagingRefusal",
+        "title": "StagingEdit",
         "type": "object"
       },
       "StaleBuild": {
@@ -21915,36 +21798,12 @@
         "title": "SwatchResponse",
         "type": "object"
       },
-      "T3ProjectGap": {
-        "properties": {
-          "fixable": {
-            "description": "Set up can write it; otherwise the seller has to.",
-            "title": "Fixable",
-            "type": "boolean"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key",
-          "message",
-          "fixable"
-        ],
-        "title": "T3ProjectGap",
-        "type": "object"
-      },
       "T3ProjectStatus": {
         "description": "What the design runs' T3 project, rooted at the workspace, still needs.",
         "properties": {
           "gaps": {
             "items": {
-              "$ref": "#/components/schemas/T3ProjectGap"
+              "$ref": "#/components/schemas/Gap"
             },
             "title": "Gaps",
             "type": "array"
@@ -22127,7 +21986,6 @@
         "type": "object"
       },
       "TemplatePhoto": {
-        "description": "One scene photo in a template's directory: which colour it is, and where\nit actually is.\n\n``file`` is workspace-relative and forward-slashed, resolved through\n``Workspace.scene_photo`` -- the same rule the renderer uses, including the\ntrailing-segment fallback for a vendor pack delivered as\n``{template}-{colour}.png``. The listings editor shows it under its preview\nso the user knows which file to go and edit.\n\n``colour`` is ``None`` for a ``multiple``/``single`` template's fixed\n``scene.png``: there is no per-colour name to derive one from.",
         "properties": {
           "colour": {
             "anyOf": [
@@ -22138,9 +21996,11 @@
                 "type": "null"
               }
             ],
+            "description": "``None`` for a ``multiple`` or ``single`` template's fixed ``scene.png``.",
             "title": "Colour"
           },
           "file": {
+            "description": "Workspace-relative and forward-slashed, resolved through ``Workspace.scene_photo``, the\nrenderer's own rule.",
             "title": "File",
             "type": "string"
           }
@@ -22165,32 +22025,6 @@
           "limits"
         ],
         "title": "TemplatePositionImpactRequest",
-        "type": "object"
-      },
-      "TemplatePositionImpactResponse": {
-        "description": "What saving the candidate limits would change; nothing is written.",
-        "properties": {
-          "outside": {
-            "items": {
-              "$ref": "#/components/schemas/ListingOutsideBody"
-            },
-            "title": "Outside",
-            "type": "array"
-          },
-          "templates_needing_inference": {
-            "description": "Marigold templates whose preparation evidence would need model inference\nto cover the wider limits.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Templates Needing Inference",
-            "type": "array"
-          }
-        },
-        "required": [
-          "outside",
-          "templates_needing_inference"
-        ],
-        "title": "TemplatePositionImpactResponse",
         "type": "object"
       },
       "TemplatePositionLimits": {
@@ -22246,6 +22080,28 @@
           "unresolved"
         ],
         "title": "TemplateRenameResponse",
+        "type": "object"
+      },
+      "TemplateSource": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "listing",
+              "listing-template"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "TemplateSource",
         "type": "object"
       },
       "TemplateSummary": {
@@ -22953,8 +22809,8 @@
         "title": "WeekSlot",
         "type": "object"
       },
-      "WordsRequest": {
-        "description": "Only what is given is written.",
+      "Words": {
+        "description": "``None`` leaves what the listing has.",
         "properties": {
           "lead": {
             "anyOf": [
@@ -22993,7 +22849,7 @@
             "title": "Title"
           }
         },
-        "title": "WordsRequest",
+        "title": "Words",
         "type": "object"
       },
       "Work": {
@@ -23549,25 +23405,15 @@
             },
             "description": "Successful Response"
           },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
-                }
-              }
-            },
-            "description": "The file changed since the `If-Match` revision"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "An edit it refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Edit Settings",
@@ -23661,7 +23507,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TemplatePositionImpactResponse"
+                  "$ref": "#/components/schemas/LimitsImpact"
                 }
               }
             },
@@ -23671,11 +23517,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "An edit it refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Template Positions Impact",
@@ -23739,25 +23585,15 @@
             },
             "description": "Successful Response"
           },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
-                }
-              }
-            },
-            "description": "The file changed since the `If-Match` revision"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "An edit it refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Edit Shop",
@@ -23835,16 +23671,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No run for this listing"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -23884,34 +23710,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/RunConflict"
-                    },
-                    {
-                      "$ref": "#/components/schemas/Refusal"
-                    }
-                  ],
-                  "title": "Response 409 Create Ai Run Api Ai Runs Post"
-                }
-              }
-            },
-            "description": "The active run to reattach to, or the readiness rule that failed"
           },
           "422": {
             "content": {
@@ -23956,26 +23754,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run has already finished"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -24016,16 +23794,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such run"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -24065,16 +23833,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such run"
           },
           "422": {
             "content": {
@@ -24161,35 +23919,15 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
-                }
-              }
-            },
-            "description": "What the workspace holds now forbids it"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
-                }
-              }
-            },
-            "description": "settings.yaml changed since the page read it"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A wrong password or a folder that is not a repository"
+            "description": "Validation Error"
           }
         },
         "summary": "Connect Repository",
@@ -24286,35 +24024,15 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
-                }
-              }
-            },
-            "description": "A folder that holds files"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
-                }
-              }
-            },
-            "description": "settings.yaml changed since the page read it"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A missing or short password"
+            "description": "Validation Error"
           }
         },
         "summary": "Create Repository",
@@ -24347,16 +24065,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The target is the live workspace or holds files, or a restore is running"
           },
           "422": {
             "content": {
@@ -24411,16 +24119,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Another backup operation is running"
           }
         },
         "summary": "Back Up Now",
@@ -24454,35 +24152,15 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
-                }
-              }
-            },
-            "description": "A folder that holds files"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
-                }
-              }
-            },
-            "description": "settings.yaml changed since the page read it"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BackupRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A short password, a destination whose parent is missing, or a destination that holds part of a backup, another repository, or one the password does not open (field `password`)"
+            "description": "Validation Error"
           }
         },
         "summary": "Set Up",
@@ -24883,35 +24561,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such batch, row or image"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The row has no listing to review, or this can't be done to it"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The listing can't be read, or not be so written"
+            "description": "Validation Error"
           }
         },
         "summary": "Flag Image",
@@ -24954,9 +24612,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "description": "The row has nothing to retry"
           },
           "422": {
             "content": {
@@ -25020,9 +24675,6 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "description": "The row is still queued or drafting, deleted, or never created"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -25085,35 +24737,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such batch, row or image"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The row has no listing to review, or this can't be done to it"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The listing can't be read, or not be so written"
+            "description": "Validation Error"
           }
         },
         "summary": "Answer Setup",
@@ -25150,7 +24782,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WordsRequest"
+                "$ref": "#/components/schemas/Words"
               }
             }
           },
@@ -25167,35 +24799,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such batch, row or image"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The row has no listing to review, or this can't be done to it"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The listing can't be read, or not be so written"
+            "description": "Validation Error"
           }
         },
         "summary": "Write Words",
@@ -25239,9 +24851,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "description": "A listing refused the section; the others moved"
           },
           "422": {
             "content": {
@@ -25295,18 +24904,15 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "description": "The batch already has an unfinished add"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StagingRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Validation Error"
           }
         },
         "summary": "Add To Batch",
@@ -25402,35 +25008,15 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a name the workspace takes"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NameTaken"
-                }
-              }
-            },
-            "description": "The name holds another file"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not a picture or a video"
+            "description": "Validation Error"
           }
         },
         "summary": "Upload Common Media",
@@ -25463,26 +25049,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order or listing"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order is settled, or the listing isn't custom or has no samples"
           },
           "422": {
             "content": {
@@ -25537,25 +25103,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The file is not an image the app can read"
+            "description": "Validation Error"
           }
         },
         "summary": "Check Design",
@@ -25589,16 +25145,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
           },
           "422": {
             "content": {
@@ -25653,26 +25199,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run isn't an open seller session, or the order's status forbids the action"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -25719,35 +25245,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run has ended already, or is a seller session"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "No summary (or question)"
+            "description": "Validation Error"
           }
         },
         "summary": "Finish Turn",
@@ -25791,26 +25297,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run isn't an open seller session, or the order's status forbids the action"
           },
           "422": {
             "content": {
@@ -25864,26 +25350,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run has ended: it is neither running nor stopped to ask"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -25936,35 +25402,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run has ended, or is neither a photo check nor a seller session on an order that needs a photo"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Neither a crop nor a problem was sent, or the crop isn't an image"
+            "description": "Validation Error"
           }
         },
         "summary": "Save Photo Check",
@@ -26008,26 +25454,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run isn't an open seller session, or the order's status forbids the action"
           },
           "422": {
             "content": {
@@ -26082,35 +25508,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run has ended: it is neither running nor stopped to ask"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The file is not an image the app can read"
+            "description": "Validation Error"
           }
         },
         "summary": "Supply Print File",
@@ -26154,26 +25560,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run, or no such buyer message"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run isn't an open seller session, or the order's status forbids the action"
           },
           "422": {
             "content": {
@@ -26228,35 +25614,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design run, or no such sample"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run has ended, or has added the versions its budget allows"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The model isn't one the listing allows, the file isn't a design the app can upscale and cut out, or the sample is missing or not wanted"
+            "description": "Validation Error"
           }
         },
         "summary": "Add Version",
@@ -26475,16 +25841,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No custom order with that receipt, or no buyer message with that attachment"
-          },
           "409": {
             "content": {
               "application/json": {
@@ -26499,11 +25855,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not an image the app can read"
+            "description": "Validation Error"
           }
         },
         "summary": "Save Attachment",
@@ -26624,16 +25980,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No custom order or follow-up with that receipt"
           },
           "409": {
             "content": {
@@ -26798,16 +26144,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No custom order or follow-up with that receipt"
-          },
           "409": {
             "content": {
               "application/json": {
@@ -26886,16 +26222,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No custom order or follow-up with that receipt"
-          },
           "409": {
             "content": {
               "application/json": {
@@ -26973,16 +26299,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No custom order or follow-up with that receipt"
-          },
           "409": {
             "content": {
               "application/json": {
@@ -26997,11 +26313,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Etsy wouldn't take that date"
+            "description": "Validation Error"
           }
         },
         "summary": "Extension Ship By Moved",
@@ -27056,11 +26372,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/StaleExtension"
                 }
               }
             },
-            "description": "The order has no approved message waiting, or it wasn't claimed"
+            "description": "The request came from another build"
           },
           "422": {
             "content": {
@@ -27108,16 +26424,6 @@
           "204": {
             "description": "Successful Response"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order has no approved message waiting, or it wasn't claimed"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -27163,16 +26469,6 @@
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order has no approved message waiting, or it wasn't claimed"
           },
           "422": {
             "content": {
@@ -27293,16 +26589,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No custom order or follow-up with that receipt"
           },
           "409": {
             "content": {
@@ -27440,36 +26726,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A path that is not a media file inside its folder, or leaves it"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such owner or file"
-          },
-          "415": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A thumbnail of a video"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -27537,11 +26793,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A placeholder no follow-up fills"
+            "description": "Validation Error"
           }
         },
         "summary": "Preview Follow Up Message",
@@ -27576,25 +26832,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The app doesn't follow up that order"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Refused, with the reason"
+            "description": "Validation Error"
           }
         },
         "summary": "Prepare Review Request",
@@ -27639,25 +26885,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The app doesn't follow up that order"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Refused, with the reason"
+            "description": "Validation Error"
           }
         },
         "summary": "Read As",
@@ -27701,16 +26937,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The app doesn't follow up that order"
           },
           "422": {
             "content": {
@@ -27764,25 +26990,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The app doesn't follow up that order"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Refused, with the reason"
+            "description": "Validation Error"
           }
         },
         "summary": "Skip",
@@ -27827,16 +27043,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The app doesn't follow up that order"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -27872,16 +27078,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Google Fonts couldn't be reached and nothing is cached"
           }
         },
         "summary": "Get Font Catalogue",
@@ -27921,35 +27117,15 @@
             },
             "description": "The TrueType file"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Google Fonts has no such family"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not 400 or 700"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Google Fonts couldn't be reached and nothing is cached"
+            "description": "Validation Error"
           }
         },
         "summary": "Get Font File",
@@ -28076,25 +27252,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such graphic component"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The file can't be read"
+            "description": "Validation Error"
           }
         },
         "summary": "Get Graphic Component",
@@ -28136,35 +27302,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such graphic component"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The file changed since `version`; nothing was written"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A component the schema refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Put Graphic Component",
@@ -28202,45 +27348,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such graphic component"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Another image uses the component now; nothing was written"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A layer file changed since the client read it; nothing was written"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A rewritten file still uses the component, an image that may use it can't be read, or the schema refuses a layer; nothing was written"
+            "description": "Validation Error"
           }
         },
         "summary": "Delete Graphic Component",
@@ -28400,29 +27516,6 @@
               "image/*": {}
             },
             "description": "The picture file"
-          },
-          "304": {
-            "description": "The browser's copy is current"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a listing's name"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No picture layers can draw"
           },
           "422": {
             "content": {
@@ -28642,16 +27735,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "An unusable name, refused before any source is read"
           },
           "422": {
             "content": {
@@ -28901,16 +27984,6 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A taken name; it is never suffixed"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -29024,26 +28097,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a single path segment"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A listing directory of that name exists"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -29091,16 +28144,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing (an empty list is a listing with no files)"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -29146,16 +28189,6 @@
           },
           "204": {
             "description": "No remote copies: wiped"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Published: retire it instead"
           },
           "422": {
             "content": {
@@ -29265,16 +28298,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The gallery changed since `media_version`; nothing was written"
           },
           "422": {
             "content": {
@@ -29413,16 +28436,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -29476,25 +28489,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A placeholder this listing doesn't have"
+            "description": "Validation Error"
           }
         },
         "summary": "Preview Listing Message",
@@ -29577,25 +28580,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such canvas image"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The canvas's layers can't be drawn"
+            "description": "Validation Error"
           }
         },
         "summary": "Canvas Preview",
@@ -29639,16 +28632,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Etsy still has the listing, or the listing has no Etsy id"
           },
           "422": {
             "content": {
@@ -29724,16 +28707,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No layer preview rendered yet for this image"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -29785,25 +28758,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing, or no gallery image with that id"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The layer file on disk can't be read"
+            "description": "Validation Error"
           }
         },
         "summary": "Get Layers",
@@ -29854,35 +28817,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing, or no gallery image with that id"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The layer file changed since `version`; nothing was written"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A layer the schema refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Put Layers",
@@ -29926,16 +28869,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing, or no gallery image with that id"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -29978,9 +28911,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "description": "No such listing, no market search for it yet, or a snapshot that no longer reads, which the next run replaces"
           },
           "422": {
             "content": {
@@ -30196,9 +29126,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "description": "No such listing, or no proposal cached for it"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -30251,12 +29178,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "description": "No such listing, or no proposal cached for it"
-          },
-          "412": {
-            "description": "The proposal was regenerated since the page read it"
           },
           "422": {
             "content": {
@@ -30353,16 +29274,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or sample"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -30414,35 +29325,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or sample"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The listing isn't a custom listing"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A required answer is missing, or an answer isn't allowed"
+            "description": "Validation Error"
           }
         },
         "summary": "Add Sample",
@@ -30486,26 +29377,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or sample"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a custom listing, no samples yet, or a samples run is in hand"
           },
           "422": {
             "content": {
@@ -30557,26 +29428,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or sample"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The listing isn't a custom listing"
           },
           "422": {
             "content": {
@@ -30638,35 +29489,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or sample"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The listing isn't a custom listing"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A required answer is missing, or an answer isn't allowed"
+            "description": "Validation Error"
           }
         },
         "summary": "Edit Sample",
@@ -30719,26 +29550,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or sample"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The listing isn't a custom listing"
           },
           "422": {
             "content": {
@@ -30837,16 +29648,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing, or a layer that prints nothing"
           },
           "422": {
             "content": {
@@ -30975,11 +29776,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The entry's layers, asked for, can't be drawn"
+            "description": "Validation Error"
           }
         },
         "summary": "Scene Preview",
@@ -31149,25 +29950,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not a PNG or JPEG"
+            "description": "Validation Error"
           }
         },
         "summary": "Upload Style Reference",
@@ -31262,35 +30053,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or file"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The file changed on disk since the `If-Match` revision; nothing was overwritten"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A placeholder the messages don't have, or a file or kind the family doesn't hold"
+            "description": "Validation Error"
           }
         },
         "summary": "Save Message File",
@@ -31353,35 +30124,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing or file"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The file changed on disk since the `If-Match` revision; nothing was overwritten"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A placeholder the messages don't have, or a file or kind the family doesn't hold"
+            "description": "Validation Error"
           }
         },
         "summary": "Create Message File",
@@ -31486,25 +30237,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design file, template or colour photo"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A design that is not an order's picture or a listing's image, or a malformed position"
+            "description": "Validation Error"
           }
         },
         "summary": "Mockup Preview",
@@ -31537,25 +30278,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such design file, template or colour photo"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A design that is not an order's picture or a listing's image, or a malformed position"
+            "description": "Validation Error"
           }
         },
         "summary": "Mockup Preview Artwork",
@@ -31619,16 +30350,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such template or colour photo"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -31681,26 +30402,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Reading orders from Etsy failed; the server log says why"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "This server doesn't read orders"
           }
         },
         "summary": "Sync Orders",
@@ -31733,16 +30434,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
           },
           "422": {
             "content": {
@@ -31796,26 +30487,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order's status forbids it"
           },
           "422": {
             "content": {
@@ -31874,16 +30545,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -31926,26 +30587,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No extra revision request is waiting"
           },
           "422": {
             "content": {
@@ -32009,26 +30650,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order, or no such message on it"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a buyer message"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -32084,25 +30705,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order, or no seller message with that id"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A kind the message couldn't be"
+            "description": "Validation Error"
           }
         },
         "summary": "Set Message Kind",
@@ -32156,25 +30767,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order, or no reply being read with that message id"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Read already, or a value outside the reply's vocabulary"
+            "description": "Validation Error"
           }
         },
         "summary": "Record Reading",
@@ -32208,26 +30809,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The mockup is locked: approved or blocked"
           },
           "422": {
             "content": {
@@ -32280,35 +30861,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The mockup is locked: approved or blocked"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "No such mockup template"
+            "description": "Validation Error"
           }
         },
         "summary": "Set Mockup",
@@ -32342,26 +30903,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The extension is sending the order's message"
           },
           "422": {
             "content": {
@@ -32414,35 +30955,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The extension is sending the order's message"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The order has no such message to send now"
+            "description": "Validation Error"
           }
         },
         "summary": "Approve Message",
@@ -32476,26 +30997,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order isn't blocked on its print file, or no file failed its checks to print"
           },
           "422": {
             "content": {
@@ -32550,35 +31051,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order isn't blocked on its print file"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not an image the app can read"
+            "description": "Validation Error"
           }
         },
         "summary": "Supply Print File",
@@ -32612,26 +31093,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order isn't blocked on its print file"
           },
           "422": {
             "content": {
@@ -32683,26 +31144,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a picture in the order's photo/ or versions/ folder"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such picture"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -32745,26 +31186,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order isn't blocked"
           },
           "422": {
             "content": {
@@ -32819,35 +31240,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The order's status forbids a design run, or has nothing to edit"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A model the listing doesn't allow"
+            "description": "Validation Error"
           }
         },
         "summary": "Start Run",
@@ -32891,26 +31292,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such custom order, or no such design run on it"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The run hasn't stopped to ask, hasn't resumed, or saved nothing to finish on"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -32946,16 +31327,6 @@
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
           },
           "422": {
             "content": {
@@ -33010,25 +31381,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Etsy wouldn't take that date"
+            "description": "Validation Error"
           }
         },
         "summary": "Record Ship By",
@@ -33062,16 +31423,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
           },
           "422": {
             "content": {
@@ -33126,16 +31477,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such order"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -33186,16 +31527,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not one of the listing's mockups"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -33236,16 +31567,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No gallery image"
           },
           "422": {
             "content": {
@@ -33320,16 +31641,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The T3 turn failed or answered nonsense"
           }
         },
         "summary": "Suggest Sections And Keywords",
@@ -33372,35 +31683,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No occasion with that id"
-          },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
-                }
-              }
-            },
-            "description": "The file changed since the `If-Match` revision"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "An edit it refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Delete Occasion",
@@ -33431,16 +31722,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No occasion with that id"
           },
           "422": {
             "content": {
@@ -33502,25 +31783,15 @@
             },
             "description": "Successful Response"
           },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
-                }
-              }
-            },
-            "description": "The file changed since the `If-Match` revision"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "An edit it refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Put Occasion",
@@ -33554,16 +31825,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No occasion with that id"
           },
           "422": {
             "content": {
@@ -33607,16 +31868,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
           },
           "422": {
             "content": {
@@ -33671,25 +31922,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The pin can't change that way now"
+            "description": "Validation Error"
           }
         },
         "summary": "Edit Pin",
@@ -33721,16 +31962,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin, or no cover"
           },
           "422": {
             "content": {
@@ -33785,25 +32016,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The pin can't change that way now"
+            "description": "Validation Error"
           }
         },
         "summary": "Change Image",
@@ -33834,16 +32055,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin, or no image yet"
           },
           "422": {
             "content": {
@@ -33898,25 +32109,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The pin can't change that way now"
+            "description": "Validation Error"
           }
         },
         "summary": "Move Pin",
@@ -33961,25 +32162,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The pin can't change that way now"
+            "description": "Validation Error"
           }
         },
         "summary": "Remake Pin",
@@ -34024,16 +32215,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -34077,25 +32258,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "The pin can't change that way now"
+            "description": "Validation Error"
           }
         },
         "summary": "Retry Pin",
@@ -34129,16 +32300,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing"
           },
           "422": {
             "content": {
@@ -34190,26 +32351,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such listing"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A pin not yet uploaded holds one of its variants"
           },
           "422": {
             "content": {
@@ -34283,25 +32424,15 @@
             },
             "description": "Successful Response"
           },
-          "412": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
-                }
-              }
-            },
-            "description": "The file changed since the `If-Match` revision"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SaveRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "An edit it refuses"
+            "description": "Validation Error"
           }
         },
         "summary": "Edit Settings",
@@ -34416,16 +32547,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -34480,25 +32601,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Refused: the slot is taken, or similar"
+            "description": "Validation Error"
           }
         },
         "summary": "Fill",
@@ -34547,16 +32658,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
           },
           "422": {
             "content": {
@@ -34612,16 +32713,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -34676,16 +32767,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -34730,16 +32811,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -34783,16 +32854,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
           },
           "422": {
             "content": {
@@ -34848,16 +32909,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -34911,16 +32962,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
           },
           "422": {
             "content": {
@@ -34976,16 +33017,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -35039,16 +33070,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such pin week"
           },
           "422": {
             "content": {
@@ -35501,16 +33522,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The request didn't come from an HTTPS origin"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -35553,16 +33564,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No device with that id has notifications on"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -35597,16 +33598,6 @@
         "responses": {
           "204": {
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No device with that id has notifications on"
           },
           "422": {
             "content": {
@@ -35645,22 +33636,22 @@
             "required": true,
             "schema": {
               "enum": [
-                "printify_approval",
-                "on_hold_in_printify",
-                "shipped",
-                "delivered",
-                "review-request",
+                "send_failed",
+                "ship_by_risk",
                 "question",
-                "awaiting_seller",
                 "needs_photo",
                 "awaiting_review",
                 "proof_ready",
+                "awaiting_seller",
                 "extra_revision_requested",
+                "on_hold_in_printify",
+                "blocked",
+                "printify_approval",
                 "reply_to_read",
                 "asking",
-                "send_failed",
-                "ship_by_risk",
-                "blocked",
+                "shipped",
+                "delivered",
+                "review-request",
                 "summary",
                 "rollup",
                 "alert",
@@ -35681,16 +33672,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No device with that id has notifications on, or this server isn't a buyer simulator"
           },
           "422": {
             "content": {
@@ -35734,16 +33715,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No device with that id has notifications on"
           },
           "422": {
             "content": {
@@ -35925,34 +33896,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such batch"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/RunConflict"
-                    },
-                    {
-                      "$ref": "#/components/schemas/Refusal"
-                    }
-                  ],
-                  "title": "Response 409 Create Run Api Runs Post"
-                }
-              }
-            },
-            "description": "The run already holding one of these listings, to reattach to; or an apply that is not exactly its review, or a batch plan with nothing to deploy"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -36010,26 +33953,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such run"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "An apply, or a finished run"
           },
           "422": {
             "content": {
@@ -36215,16 +34138,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
           }
         },
         "summary": "Overview",
@@ -36255,16 +34168,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
           },
           "422": {
             "content": {
@@ -36308,16 +34211,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
           },
           "422": {
             "content": {
@@ -36372,25 +34265,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "A message needs words or a file"
+            "description": "Validation Error"
           }
         },
         "summary": "Send Message",
@@ -36435,16 +34318,6 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "No such receipt or conversation"
-          },
           "422": {
             "content": {
               "application/json": {
@@ -36488,25 +34361,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "No reply deadline is running"
+            "description": "Validation Error"
           }
         },
         "summary": "Skip Deadline",
@@ -36533,16 +34396,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
           }
         },
         "summary": "Listings",
@@ -36577,25 +34430,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such order"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Refused, with the reason"
+            "description": "Validation Error"
           }
         },
         "summary": "Get Controls",
@@ -36663,25 +34506,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such order"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Refused, with the reason"
+            "description": "Validation Error"
           }
         },
         "summary": "Act",
@@ -36715,25 +34548,15 @@
             },
             "description": "Successful Response"
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a simulator, or no such conversation"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not a purchase"
+            "description": "Validation Error"
           }
         },
         "summary": "Purchase",
@@ -36771,11 +34594,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StagingRefusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Validation Error"
           }
         },
         "summary": "Create Staging",
@@ -36878,7 +34701,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/StagingPatch"
+                "$ref": "#/components/schemas/StagingEdit"
               }
             }
           },
@@ -36937,9 +34760,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "409": {
-            "description": "The session cannot be confirmed yet"
           },
           "422": {
             "content": {
@@ -37019,35 +34839,15 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "Not a name the workspace takes"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NameTaken"
-                }
-              }
-            },
-            "description": "The name holds another file"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Not a PNG"
+            "description": "Validation Error"
           }
         },
         "summary": "Upload Sticker",
@@ -37553,25 +35353,15 @@
             },
             "description": "Successful Response"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "The template already has a kind; changing it would discard its calibration"
-          },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Refusal"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "No photos, or a photo count the kind does not take"
+            "description": "Validation Error"
           }
         },
         "summary": "Assign Kind",
@@ -37811,7 +35601,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/PositionedListingResponse"
+                    "$ref": "#/components/schemas/PositionedListing"
                   },
                   "title": "Response Get Positioned Listings Api Templates  Name  Positioned Listings Get",
                   "type": "array"
@@ -37990,26 +35780,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "An unusable name"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            },
-            "description": "A taken name, a running deploy, or a template still preparing"
           },
           "422": {
             "content": {

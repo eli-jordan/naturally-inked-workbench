@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.orders.store import OrderStore
@@ -62,21 +62,17 @@ SAMPLES_PREFIX: Final = "samples-"
 SAMPLES_RUNS_DIR: Final = "runs"
 
 
-class RunLogLine(BaseModel):
+class RunLogLine(BaseModel, extra="forbid", frozen=True):
     """A line ``etsy-listings design log`` added to the run's timeline step."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     at: datetime
     text: str
 
 
-class RunCaps(BaseModel):
+class RunCaps(BaseModel, extra="forbid", frozen=True):
     """The run's budget as the server holds it: ``add-version`` refuses past
     ``max_versions`` or a model outside ``allowed_models``, and a retried run takes the
     rest."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     max_generations: int
     max_spend: float
@@ -90,9 +86,7 @@ class RunCaps(BaseModel):
         return cls.model_validate({key: budget[key] for key in cls.model_fields})
 
 
-class RunRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class RunRecord(BaseModel, extra="forbid", frozen=True):
     id: str
     """``<receipt>-<n>`` for an order's run, ``samples-<listing>-<n>`` for a listing's."""
     job: RunJob
@@ -229,10 +223,8 @@ def all_listing_runs(workspace: Workspace) -> list[RunRecord]:
     ]
 
 
-class AgentThread(BaseModel):
+class AgentThread(BaseModel, extra="forbid", frozen=True):
     """The owner's one T3 thread, which every design run of its is sent into."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
 
     thread_id: str
     link: str | None = None

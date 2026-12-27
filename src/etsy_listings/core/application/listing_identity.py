@@ -4,12 +4,11 @@ from dataclasses import dataclass
 
 from etsy_listings.core.application.ai.registry import AiRunRegistry
 from etsy_listings.core.application.dependencies import EtsyStates
-from etsy_listings.core.application.refusals import (
-    ListingMissingError,
-    PublishedListingDeletionError,
-)
+from etsy_listings.core.application.refusals import ListingMissingError
 from etsy_listings.core.batches import BatchStore
+from etsy_listings.core.config.listing_validation import DELETED_ON_PUBLISHED
 from etsy_listings.core.engine.status import is_live_etsy_state, remote_ids
+from etsy_listings.core.errors import ConflictError
 from etsy_listings.core.listing_artifacts import discard_research, move_listing, remove_listing
 from etsy_listings.core.workspace.listing_documents import Document, ListingDocuments
 from etsy_listings.core.workspace.workspace import Workspace
@@ -60,7 +59,7 @@ def delete_listing(
         etsy_states([etsy_listing_id]).get(etsy_listing_id) if etsy_listing_id is not None else None
     )
     if is_live_etsy_state(etsy_state):
-        raise PublishedListingDeletionError(name)
+        raise ConflictError(DELETED_ON_PUBLISHED)
     # Before the stop, or the queue could start a row between the stop and the delete.
     batches.mark_deleted(name)
     run = ai_runs.latest(name)

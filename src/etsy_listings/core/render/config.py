@@ -5,16 +5,14 @@ import re
 from collections.abc import Mapping
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import AfterValidator, BaseModel, Field, TypeAdapter, model_validator
 
 from etsy_listings.core.errors import ConflictError
 
 UnitInterval = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
-class Point(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class Point(BaseModel, frozen=True, extra="forbid"):
     x: float = Field(allow_inf_nan=False)
     y: float = Field(allow_inf_nan=False)
 
@@ -35,27 +33,21 @@ ordered top-left, top-right, bottom-right, bottom-left (homography to a
 quad, not x/y/w/h, so angled and draped photos are representable)."""
 
 
-class DisplaceConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class DisplaceConfig(BaseModel, frozen=True, extra="forbid"):
     enabled: bool = False
     strength: UnitInterval = 0.0
 
 
-class ShadeConfig(BaseModel):
+class ShadeConfig(BaseModel, frozen=True, extra="forbid"):
     """Blends the base mockup photo's own greyscale lighting over the printed
     design. On by default: almost every mockup needs it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     enabled: bool = True
     opacity: UnitInterval = 0.6
     blend: Literal["multiply", "soft-light", "grey-pivot"] = "soft-light"
 
 
-class RenderConfig(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
+class RenderConfig(BaseModel, frozen=True):
     bounding_box: BoundingBox
     displace: DisplaceConfig = DisplaceConfig()
     shade: ShadeConfig = ShadeConfig()
@@ -64,40 +56,34 @@ class RenderConfig(BaseModel):
         return json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
 
 
-class PhotoWarpConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class PhotoWarpConfig(BaseModel, frozen=True, extra="forbid"):
     displace: DisplaceConfig = DisplaceConfig()
     shade: ShadeConfig = ShadeConfig()
 
 
-class MarigoldInference(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class MarigoldInference(BaseModel, frozen=True, extra="forbid"):
     num_inference_steps: int = Field(default=10, gt=0, strict=True)
     ensemble_size: int = Field(default=3, gt=0, strict=True)
 
 
-class MarigoldAppearance(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class MarigoldAppearance(BaseModel, frozen=True, extra="forbid"):
     lighting_source: Literal["estimated", "photo"] = "estimated"
     lighting_strength: UnitInterval = 1.0
     fabric_texture: UnitInterval = 0.25
     print_shine: UnitInterval = 0.0
 
 
-class MarigoldConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class MarigoldConfig(BaseModel, frozen=True, extra="forbid"):
     inference: MarigoldInference = MarigoldInference()
     appearance: MarigoldAppearance = MarigoldAppearance()
 
 
-class PhotoWarpRenderer(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class PhotoWarpRenderer(BaseModel, frozen=True, extra="forbid"):
     type: Literal["photo-warp"]
     config: PhotoWarpConfig = PhotoWarpConfig()
 
 
-class MarigoldRenderer(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+class MarigoldRenderer(BaseModel, frozen=True, extra="forbid"):
     type: Literal["marigold"]
     config: MarigoldConfig = MarigoldConfig()
 
@@ -140,10 +126,8 @@ def _path_segment_id(value: str) -> str:
 PlacementId = Annotated[str, AfterValidator(_path_segment_id)]
 
 
-class ColourMatrixTemplate(BaseModel):
+class ColourMatrixTemplate(BaseModel, frozen=True, extra="forbid"):
     """One photo per colour, named by colour slug, with the design in the same position."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: Literal["colour-matrix"] = "colour-matrix"
     bounding_box: BoundingBox
@@ -154,17 +138,13 @@ class ColourMatrixTemplate(BaseModel):
         return photo_warp_config(self.renderer, self.bounding_box)
 
 
-class Placement(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
+class Placement(BaseModel, frozen=True, extra="forbid"):
     id: PlacementId
     colour: str
     bounding_box: BoundingBox
 
 
-class MultipleTemplate(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", use_attribute_docstrings=True)
-
+class MultipleTemplate(BaseModel, frozen=True, extra="forbid", use_attribute_docstrings=True):
     kind: Literal["multiple"] = "multiple"
     placements: list[Placement]
     colour_coverage: Literal["exact", "subset"] = "exact"
@@ -186,9 +166,7 @@ class MultipleTemplate(BaseModel):
         return photo_warp_config(self.renderer, placement.bounding_box)
 
 
-class SingleTemplate(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", use_attribute_docstrings=True)
-
+class SingleTemplate(BaseModel, frozen=True, extra="forbid", use_attribute_docstrings=True):
     kind: Literal["single"] = "single"
     colour: str | None = None
     """Which garment colour this photo depicts, which a light/dark listing

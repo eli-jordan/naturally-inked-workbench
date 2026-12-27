@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import override
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.config.media import media_kind
 from etsy_listings.core.engine.change import Action, Drift, FieldChange, Verdict
@@ -39,9 +39,7 @@ is what makes a re-attach by id possible when only the layout changed."""
 NO_SHOP_CONSEQUENCE = "this listing's videos will not be uploaded to Etsy"
 
 
-class AppliedVideo(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="ignore")
-
+class AppliedVideo(BaseModel, frozen=True, extra="ignore"):
     ref: str
     hash: str
     after_images: int | None = None
@@ -49,10 +47,8 @@ class AppliedVideo(BaseModel):
     is fixed at position 2."""
 
 
-class AppliedEtsyVideos(BaseModel):
+class AppliedEtsyVideos(BaseModel, frozen=True, extra="ignore"):
     """The verbatim last-applied document: featured first."""
-
-    model_config = ConfigDict(frozen=True, extra="ignore")
 
     videos: tuple[AppliedVideo, ...] = ()
 
@@ -109,21 +105,17 @@ class EtsyVideosLive:
         return frozenset({*self.missing_refs, *inactive})
 
 
-class DesiredVideoSnapshot(BaseModel):
+class DesiredVideoSnapshot(BaseModel, frozen=True):
     """One video as this run wants to place it."""
-
-    model_config = ConfigDict(frozen=True)
 
     ref: str
     file: str
     after_images: int | None = None
 
 
-class LiveVideoSnapshot(BaseModel):
+class LiveVideoSnapshot(BaseModel, frozen=True):
     """One video Etsy has on the listing; ``ref`` is ``None`` for one
     this tool never uploaded."""
-
-    model_config = ConfigDict(frozen=True)
 
     video_id: int
     state: str | None = None
@@ -131,11 +123,9 @@ class LiveVideoSnapshot(BaseModel):
     thumbnail_url: str | None = None
 
 
-class EtsyVideosSnapshot(BaseModel):
+class EtsyVideosSnapshot(BaseModel, frozen=True):
     """Both sides for the deploy review. The live side comes in Etsy's
     response order, which says nothing about the gallery."""
-
-    model_config = ConfigDict(frozen=True)
 
     desired: tuple[DesiredVideoSnapshot, ...]
     live: tuple[LiveVideoSnapshot, ...]
