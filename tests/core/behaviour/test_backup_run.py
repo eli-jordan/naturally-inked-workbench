@@ -14,11 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.backup_repository import backup_settings
+from etsy_listings.core.application.backup_repository import BackupEnvironment, backup_settings
 from etsy_listings.core.application.backup_run import BackupProgress, BackupRunner
 from etsy_listings.core.application.job_gate import JobGate
-from etsy_listings.core.backup.binary import ResticBinaries
-from etsy_listings.core.backup.repository import RepositoryLockedError, ResticError
+from etsy_listings.core.backup.repository import ResticError
 from etsy_listings.core.backup.state import (
     BackupState,
     BackupStateStore,
@@ -64,14 +63,9 @@ def _restic() -> InMemoryRestic:
 def _runner(
     workspace: Workspace, home: Path, restic: InMemoryRestic, *, now: datetime = NOW
 ) -> BackupRunner:
-    return BackupRunner(
-        workspace,
-        ResticBinaries(home=home),
-        home=home,
-        restic=restic,
-        now=lambda: now,
-        sample=1.0,  # every file, so a check always finds a change
-    )
+    env = BackupEnvironment(home=home, restic=restic, now=lambda: now)
+    # A sample of every file, so a check always finds a change.
+    return BackupRunner(workspace, env, sample=1.0)
 
 
 def _run(
@@ -113,7 +107,7 @@ def test_jobs_are_paused_only_for_the_backup_step(workspace: Workspace, home: Pa
 def test_a_failed_backup_resumes_jobs_and_is_recorded(workspace: Workspace, home: Path) -> None:
     gate = JobGate()
     restic = _restic()
-    restic.fail("back_up", RepositoryLockedError("restic: repository is already locked by PID 7"))
+    restic.fail("back_up", ResticError("restic: repository is already locked by PID 7"))
 
     record = _run(workspace, home, restic, gate=gate)
 
@@ -149,7 +143,7 @@ def test_the_run_waits_for_work_in_flight_and_reports_each_step(
     assert ticket is not None
     restic = _restic()
     heard: list[BackupProgress] = []
-    runner = BackupRunner(workspace, ResticBinaries(home=home), home=home, restic=restic)
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, restic=restic))
     worker = threading.Thread(target=lambda: runner.run(gate=gate, progress=heard.append))
     worker.start()
     deadline = time.monotonic() + 5
@@ -227,7 +221,7 @@ def test_cancelling_part_way_stops_restic_and_resumes_jobs(
     cancel = threading.Event()
     restic = _restic()
     restic.hold("back_up")
-    runner = BackupRunner(workspace, ResticBinaries(home=home), home=home, restic=restic)
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, restic=restic))
 
     def cancel_once_reading(progress: BackupProgress) -> None:
         if progress.files_done is not None:
@@ -312,9 +306,7 @@ def test_each_destination_is_copied_after_jobs_resume(
     workspace = _with_destinations(workspace, icloud, nas)
     gate = JobGate()
     heard: list[BackupProgress] = []
-    runner = BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=_restic(), now=lambda: NOW
-    )
+    runner = _runner(workspace, home, _restic())
 
     record = runner.run(gate=gate, progress=heard.append)
 
@@ -341,9 +333,7 @@ def test_copying_reports_files_copied_out_of_those_the_destination_lacks(
     restic = _restic()
     restic.data_added = 41_000_000
     heard: list[BackupProgress] = []
-    runner = BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
-    )
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW))
 
     record = runner.run(progress=heard.append)
 
@@ -405,7 +395,7 @@ def test_a_change_the_check_found_stops_copying_until_the_destination_is_repaire
     found = _run(workspace, home, _restic(), now=later)
     stopped = _run(workspace, home, _restic(), now=later)
     state = _destination_state(workspace, home, icloud)
-    runner = BackupRunner(workspace, ResticBinaries(home=home), home=home, now=lambda: later)
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, now=lambda: later))
     repair = runner.repair(icloud)
 
     assert found.copies[0].outcome == "copied"
@@ -444,7 +434,7 @@ def test_stopping_while_copying_records_the_run_as_stopped(
     nas.mkdir()
     workspace = _with_destinations(workspace, icloud, nas)
     cancel = threading.Event()
-    runner = BackupRunner(workspace, ResticBinaries(home=home), home=home, restic=_restic())
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, restic=_restic()))
 
     def stop_when_copying(progress: BackupProgress) -> None:
         if progress.step == "copying":

@@ -17,10 +17,10 @@ import yaml
 
 from etsy_listings.core.application import credentials
 from etsy_listings.core.application.backup_repository import (
+    BackupEnvironment,
     configured_backup,
     create_repository,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.backup.repository import OpenRepository
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 from etsy_listings.core.config.settings import RetentionSettings
@@ -72,7 +72,7 @@ def configure_backups(
 def initialise(workspace: Workspace, home: Path, *, restic: OpenRepository | None = None) -> str:
     """Create the configured repository as ``backup init`` does, storing
     :data:`PASSWORD` unless one is stored; its restic id."""
-    backup = configured_backup(workspace, binaries=ResticBinaries(home=home), restic=restic)
+    backup = configured_backup(workspace, env=BackupEnvironment(home=home, restic=restic))
     if backup.password is None:
         credentials.store(workspace.root, credentials.BACKUP_PASSWORD, (PASSWORD,))
     return create_repository(backup, backup.password or PASSWORD)

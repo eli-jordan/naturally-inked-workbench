@@ -15,13 +15,13 @@ import pytest
 from etsy_listings.core.application import workspace_settings
 from etsy_listings.core.application.backup_repository import (
     SEVERAL_WORKSPACES,
+    BackupEnvironment,
     WorkspaceId,
     backup_settings,
     ensure_workspace_id,
 )
 from etsy_listings.core.application.backup_run import BackupRunner
 from etsy_listings.core.application.yaml_documents import DocumentView
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.backup.state import RunRecord
 from etsy_listings.core.config.settings import RetentionSettings, Settings
 from etsy_listings.core.workspace.workspace import Workspace
@@ -60,9 +60,7 @@ def _workspace(root: Path, tmp_path: Path, workspace_id: str | None) -> Workspac
 
 
 def _run(workspace: Workspace, home: Path, restic: InMemoryRestic) -> None:
-    runner = BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
-    )
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW))
     record = runner.run()
     assert record.outcome == "succeeded", record.message
 
@@ -193,9 +191,7 @@ def test_an_id_another_writer_saves_first_is_the_one_both_end_with(
 
 
 def _runner_record(workspace: Workspace, home: Path, restic: InMemoryRestic) -> RunRecord:
-    runner = BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
-    )
+    runner = BackupRunner(workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW))
     record = runner.run()
     assert record.outcome == "succeeded", record.message
     return record

@@ -33,6 +33,7 @@ from etsy_listings.core.application.backup_provisioning import (
 )
 from etsy_listings.core.application.backup_repository import (
     SEVERAL_WORKSPACES,
+    BackupEnvironment,
     backup_settings,
 )
 from etsy_listings.core.application.refusals import (
@@ -40,7 +41,7 @@ from etsy_listings.core.application.refusals import (
     InvalidDocumentEditError,
 )
 from etsy_listings.core.application.workspace_settings import read_settings
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.backup.repository import ResticError
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 from etsy_listings.core.config.settings import RetentionSettings
@@ -94,8 +95,8 @@ def _run(
     asked: Provisioning,
     trying: Callable[[Path | None], None] | None = None,
 ) -> Provisioned:
-    binaries = ResticBinaries(home=workspace.root.parent / "home")
-    return provision(workspace, asked, binaries=binaries, restic=restic, trying=trying)
+    env = BackupEnvironment(home=workspace.root.parent / "home", restic=restic)
+    return provision(workspace, asked, env, trying=trying)
 
 
 def _set_up(

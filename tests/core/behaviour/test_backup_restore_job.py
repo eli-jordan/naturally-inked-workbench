@@ -12,10 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.backup_coordinator import (
-    BackupCoordinator,
-    BackupEnvironment,
-)
+from etsy_listings.core.application.backup_coordinator import BackupCoordinator
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.backup.state import BackupState, BackupStateStore, CheckResult
 from etsy_listings.core.errors import ConflictError, MissingError
 from etsy_listings.core.workspace.workspace import Workspace

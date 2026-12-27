@@ -12,14 +12,13 @@ from pathlib import Path
 
 import pytest
 
+from etsy_listings.core.application.backup_overview import RepositoryReading
 from etsy_listings.core.application.backup_repository import (
+    BackupEnvironment,
     ResticNotInstalledError,
-    backup_status,
     configured_backup,
     create_repository,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
-from etsy_listings.core.backup.repository import WrongPasswordError
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR, MissingCredentialError
 from etsy_listings.core.errors import ConflictError, RefusedError
 from etsy_listings.core.workspace import layout
@@ -47,41 +46,39 @@ def repository(tmp_path: Path, workspace: Workspace) -> Path:
     return path
 
 
-@pytest.fixture
-def binaries(tmp_path: Path) -> ResticBinaries:
-    return ResticBinaries(home=tmp_path / "home")
+def _machine(workspace: Workspace, restic: InMemoryRestic) -> BackupEnvironment:
+    return BackupEnvironment(home=workspace.root.parent / "home", restic=restic)
+
+
+def _reading(workspace: Workspace, restic: InMemoryRestic) -> RepositoryReading:
+    settings = workspace.capture_settings().backup
+    assert settings is not None
+    return RepositoryReading.of(workspace, settings, _machine(workspace, restic))
 
 
 def _env(workspace: Workspace) -> str:
     return (workspace.root / layout.ENV_FILE).read_text(encoding="utf-8")
 
 
-def _create(
-    workspace: Workspace,
-    binaries: ResticBinaries,
-    restic: InMemoryRestic,
-    password: str = PASSWORD,
-) -> str:
-    backup = configured_backup(workspace, binaries=binaries, restic=restic)
+def _create(workspace: Workspace, restic: InMemoryRestic, password: str = PASSWORD) -> str:
+    backup = configured_backup(workspace, env=_machine(workspace, restic))
     return create_repository(backup, password)
 
 
-def test_without_a_backup_block_there_is_nothing_to_create(
-    workspace: Workspace, binaries: ResticBinaries
-) -> None:
+def test_without_a_backup_block_there_is_nothing_to_create(workspace: Workspace) -> None:
     with pytest.raises(ConflictError, match="backup:"):
-        configured_backup(workspace, binaries=binaries, restic=_restic())
+        configured_backup(workspace)
 
 
 def test_creating_initialises_without_storing_the_password(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
+    workspace: Workspace, repository: Path
 ) -> None:
     """Storing it, and taking it back on failure, is provisioning's
     (test_backup_provisioning.py)."""
     restic = _restic()
     restic.password = PASSWORD
 
-    created = _create(workspace, binaries, restic)
+    created = _create(workspace, restic)
 
     assert created == "f00d"
     env = workspace.root / layout.ENV_FILE
@@ -91,84 +88,64 @@ def test_creating_initialises_without_storing_the_password(
 
 
 def test_a_short_password_is_refused_before_anything_is_written(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
+    workspace: Workspace, repository: Path
 ) -> None:
     with pytest.raises(RefusedError, match="12"):
-        _create(workspace, binaries, _restic(), "eleven-char")
+        _create(workspace, _restic(), "eleven-char")
 
     assert not (workspace.root / layout.ENV_FILE).exists()
 
 
-def test_a_folder_holding_files_is_refused(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
+def test_a_folder_holding_files_is_refused(workspace: Workspace, repository: Path) -> None:
     repository.mkdir()
     (repository / "holiday.jpg").write_bytes(b"\xff\xd8")
 
     with pytest.raises(ConflictError, match=str(repository).replace("\\", "\\\\")):
-        _create(workspace, binaries, _restic())
+        _create(workspace, _restic())
 
     assert not (workspace.root / layout.ENV_FILE).exists()
 
 
-def test_an_empty_existing_folder_is_used(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
+def test_an_empty_existing_folder_is_used(workspace: Workspace, repository: Path) -> None:
     repository.mkdir()
 
-    created = _create(workspace, binaries, _restic())
+    created = _create(workspace, _restic())
 
     assert created == "f00d"
 
 
-def test_opening_needs_the_stored_password(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
-) -> None:
+def test_opening_needs_the_stored_password(workspace: Workspace, repository: Path) -> None:
     with pytest.raises(MissingCredentialError) as caught:
-        configured_backup(workspace, binaries=binaries).open()
+        configured_backup(workspace, env=_machine(workspace, _restic())).open()
 
     assert caught.value.variable == BACKUP_PASSWORD_VAR
 
 
-def test_opening_never_downloads_restic(
-    workspace: Workspace, tmp_path: Path, binaries: ResticBinaries
-) -> None:
+def test_opening_never_downloads_restic(workspace: Workspace, tmp_path: Path) -> None:
     configure_backups(workspace.root, tmp_path / "b")
 
     with pytest.raises(ResticNotInstalledError, match="backup init"):
-        configured_backup(workspace, binaries=binaries).open()
+        configured_backup(workspace, env=_machine(workspace, _restic())).open()
 
     assert not (tmp_path / "home").exists()
 
 
-def test_status_of_a_workspace_without_backups_says_they_are_off(
-    workspace: Workspace, binaries: ResticBinaries
-) -> None:
-    status = backup_status(workspace, binaries=binaries, restic=_restic())
-
-    assert status.settings is None
-    assert status.problem is None
-
-
 def test_status_lists_the_snapshots_read_without_a_lock(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
+    workspace: Workspace, repository: Path
 ) -> None:
     configure_backups(workspace.root, repository, restic_binary=repository.parent / "restic")
     restic = _restic()
     restic.snapshots.append(NOW)
 
-    status = backup_status(workspace, binaries=binaries, restic=restic)
+    status = _reading(workspace, restic)
 
     assert status.problem is None
-    assert status.settings is not None
-    assert status.settings.repository == repository
-    assert status.binary == repository.parent / "restic"
     assert [s.id for s in status.snapshots or ()] == [snapshot_id(1)]
     assert (restic.operations, restic.reads_without_lock) == (["snapshots"], 1)
 
 
 def test_status_reports_what_stops_the_repository_opening(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
+    workspace: Workspace, repository: Path
 ) -> None:
     configure_backups(
         workspace.root,
@@ -179,19 +156,18 @@ def test_status_reports_what_stops_the_repository_opening(
     restic = _restic()
     restic.password = PASSWORD
 
-    status = backup_status(workspace, binaries=binaries, restic=restic)
+    status = _reading(workspace, restic)
 
     assert status.snapshots is None
     assert status.problem is not None
     assert "wrong password" in status.problem
-    assert isinstance(status.error, WrongPasswordError)
     assert "not-the-one-at-all" not in status.problem
 
 
 def test_status_reports_a_missing_password_without_running_restic(
-    workspace: Workspace, repository: Path, binaries: ResticBinaries
+    workspace: Workspace, repository: Path
 ) -> None:
-    status = backup_status(workspace, binaries=binaries, restic=_restic())
+    status = _reading(workspace, _restic())
 
     assert status.problem is not None
     assert BACKUP_PASSWORD_VAR in status.problem

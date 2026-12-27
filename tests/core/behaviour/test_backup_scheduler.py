@@ -13,16 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.backup_coordinator import (
-    BackupCoordinator,
-    BackupEnvironment,
-)
-from etsy_listings.core.application.backup_missing import Replacement
+from etsy_listings.core.application.backup_coordinator import BackupCoordinator
 from etsy_listings.core.application.backup_overview import RETRY_AFTER
 from etsy_listings.core.application.backup_provisioning import BackupsSetUpError
-from etsy_listings.core.application.backup_setup import BackupSetUp
+from etsy_listings.core.application.backup_repository import BackupEnvironment
+from etsy_listings.core.application.backup_setup import BackupSetUp, Replacement
 from etsy_listings.core.application.job_gate import JobGate
-from etsy_listings.core.backup.repository import RepositoryLockedError, ResticError
+from etsy_listings.core.backup.repository import ResticError
 from etsy_listings.core.backup.state import BackupState, BackupStateStore
 from etsy_listings.core.config.settings import RetentionSettings
 from etsy_listings.core.errors import ConflictError
@@ -168,7 +165,7 @@ def test_a_changed_interval_takes_effect_on_the_next_check(
 def test_a_failed_run_is_tried_again_an_hour_later_not_at_every_check(
     coordinator: BackupCoordinator, restic: InMemoryRestic, clock: Clock
 ) -> None:
-    restic.fail("back_up", RepositoryLockedError("restic: repository is locked", exit_code=11))
+    restic.fail("back_up", ResticError("restic: repository is locked", exit_code=11))
     assert _ran(coordinator, restic)
 
     clock.now = NOW + RETRY_AFTER - timedelta(minutes=1)
@@ -241,10 +238,11 @@ def test_setting_up_again_is_refused_and_writes_nothing(
         interval_hours=12,
         retention=RetentionSettings(),
         password="correct horse",
+        expected_revision="any",
     )
 
     with pytest.raises(BackupsSetUpError, match="already set up"):
-        coordinator.set_up(answers, expected_revision="any")
+        coordinator.set_up(answers)
 
     assert workspace_root.joinpath("settings.yaml").read_bytes() == before
 

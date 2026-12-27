@@ -29,9 +29,6 @@ import pytest
 from etsy_listings.core.backup.repository import (
     BackupFigures,
     BackupSummary,
-    RepositoryCheck,
-    RepositoryLockedError,
-    RepositoryNotFoundError,
     ResticCancelledError,
     ResticError,
     RestoreProgress,
@@ -125,9 +122,11 @@ class ScriptedRestic:
         return [launch.argv[launch.argv.index("--json") + 1 :] for launch in self.launches]
 
 
-def _restic(*replies: Reply) -> tuple[Restic, ScriptedRestic]:
+def _restic(
+    *replies: Reply, cancel: threading.Event | None = None
+) -> tuple[Restic, ScriptedRestic]:
     launcher = ScriptedRestic(*replies)
-    return Restic(BINARY, REPOSITORY, PASSWORD, launch=launcher), launcher
+    return Restic(BINARY, REPOSITORY, PASSWORD, cancel, launch=launcher), launcher
 
 
 SNAPSHOT_LINE = [
@@ -255,12 +254,12 @@ def test_the_password_never_appears_in_logs_or_errors(caplog: pytest.LogCaptureF
             10,
             "Fatal: repository does not exist: unable to open config file\n"
             "Is there a repository at the following location?\n/srv/backups",
-            RepositoryNotFoundError,
+            ResticError,
         ),
         (
             11,
             "Fatal: unable to create lock in backend: repository is already locked",
-            RepositoryLockedError,
+            ResticError,
         ),
         (
             1,
@@ -302,8 +301,8 @@ def test_a_binary_that_cannot_start_is_reported_by_path() -> None:
 
 def test_cancel_stops_the_process_and_says_so() -> None:
     cancel = threading.Event()
-    restic, launcher = _restic(Reply(stdout=[{"message_type": "status"}], hang=True))
-    lines = restic.stream("backup", "/workspace", cancel=cancel)
+    restic, launcher = _restic(Reply(stdout=[{"message_type": "status"}], hang=True), cancel=cancel)
+    lines = restic.stream("backup", "/workspace")
 
     assert next(lines) == {"message_type": "status"}
     cancel.set()
@@ -316,19 +315,19 @@ def test_cancel_stops_the_process_and_says_so() -> None:
 def test_a_cancelled_command_does_not_launch_restic() -> None:
     cancel = threading.Event()
     cancel.set()
-    restic, launcher = _restic(Reply())
+    restic, launcher = _restic(Reply(), cancel=cancel)
 
     with pytest.raises(ResticCancelledError):
-        restic.prune(cancel=cancel)
+        restic.prune()
 
     assert launcher.launches == []
 
 
 def test_a_cancel_after_the_command_finished_changes_nothing() -> None:
     cancel = threading.Event()
-    restic, _ = _restic(Reply(stdout=[{"message_type": "summary"}]))
+    restic, _ = _restic(Reply(stdout=[{"message_type": "summary"}]), cancel=cancel)
 
-    assert list(restic.stream("check", cancel=cancel)) == [{"message_type": "summary"}]
+    assert list(restic.stream("check")) == [{"message_type": "summary"}]
     cancel.set()
 
 
@@ -357,6 +356,7 @@ def test_snapshots_are_parsed_oldest_first() -> None:
         "time": "2026-11-24T08:00:00Z",
         "id": "f" * 64,
         "short_id": "ffffffff",
+        "tags": ["by-hand", f"workspace:{WORKSPACE_ID}"],
     }
     restic, launcher = _restic(Reply(stdout=[[newer, *SNAPSHOT_LINE]]))
 
@@ -374,6 +374,7 @@ def test_snapshots_are_parsed_oldest_first() -> None:
         size=20480,
     )
     assert snapshots[1].time == datetime(2026, 11, 24, 8, tzinfo=UTC)
+    assert snapshots[1].workspace_id == WORKSPACE_ID
 
 
 def test_snapshots_can_be_read_without_taking_a_lock() -> None:
@@ -483,29 +484,28 @@ def test_prune_runs_restic_prune() -> None:
     assert launcher.commands == [["prune"]]
 
 
-def test_a_check_returns_its_verdict() -> None:
+def test_a_failed_check_says_what_is_wrong() -> None:
     restic, launcher = _restic(
         Reply(stdout=[{"message_type": "summary", "num_errors": 0}]),
         Reply(exit_code=1, stderr=exit_error(1, "pack 5f2b: not referenced in any index")),
         Reply(exit_code=11, stderr=exit_error(11, "repository is already locked")),
     )
 
-    checks = [restic.check(), restic.check(), restic.check()]
+    restic.check()
+    for problem in ("not referenced", "already locked"):
+        with pytest.raises(ResticError, match=problem):
+            restic.check()
 
     assert launcher.commands == [["check"]] * 3
-    assert checks[0] == RepositoryCheck(ok=True)
-    assert [check.ok for check in checks[1:]] == [False, False]
-    assert "not referenced" in (checks[1].message or "")
-    assert "already locked" in (checks[2].message or "")
 
 
 def test_a_stopped_check_is_a_stop_not_a_failed_check() -> None:
     cancel = threading.Event()
     cancel.set()
-    restic, launcher = _restic(Reply())
+    restic, launcher = _restic(Reply(), cancel=cancel)
 
     with pytest.raises(ResticCancelledError):
-        restic.check(cancel=cancel)
+        restic.check()
 
     assert launcher.launches == []
 

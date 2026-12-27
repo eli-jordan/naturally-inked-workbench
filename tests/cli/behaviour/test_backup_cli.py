@@ -129,6 +129,18 @@ def test_status_without_restic_installed_says_how_to_get_it(
     assert not isolated.exists()
 
 
+def test_status_names_the_restic_the_settings_name(
+    workspace_root: Path, repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(RESTIC_BINARY_ENV_VAR, raising=False)
+    binary = repository.with_name("restic")
+    configure_backups(workspace_root, repository, restic_binary=binary, password=None)
+
+    _code, output = _run(workspace_root, "status")
+
+    assert f"restic:       {binary}" in output
+
+
 def test_snapshots_refuses_a_storage_folder_inside_the_workspace(
     workspace_root: Path, tmp_path: Path, isolated: Path
 ) -> None:

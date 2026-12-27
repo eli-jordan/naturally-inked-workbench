@@ -21,7 +21,8 @@ from etsy_listings.core.ai.proposals import ProposalStore
 from etsy_listings.core.application.ai.coordinator import AiCoordinator
 from etsy_listings.core.application.ai.readiness import ProviderFactory
 from etsy_listings.core.application.ai.t3_provider import t3_providers
-from etsy_listings.core.application.backup_coordinator import BackupCoordinator, BackupEnvironment
+from etsy_listings.core.application.backup_coordinator import BackupCoordinator
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.common_media import SharedNameTakenError
 from etsy_listings.core.application.dependencies import (
     DEFAULT_CLIENTS,

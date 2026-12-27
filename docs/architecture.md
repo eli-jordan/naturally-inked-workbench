@@ -2395,7 +2395,7 @@ stops at the first copy, since every copy has the same keys, and a wrong
 password read from `.env` says how to change it there, because it is never
 asked for again.
 
-A missing repository has two ways back, in `core/application/backup_missing.py`,
+A missing repository has two ways back, in `core/application/backup_setup.py`,
 both refused while the configured folder holds restic's `config`.
 `POST /api/backup/repository` creates one in a new or empty folder and starts
 the first backup. `POST /api/backup/connect` copies an existing one, usually a
@@ -2405,7 +2405,7 @@ destination. Connect holds the backup slot while it copies. The status's
 missing while restic files remain (a `ConflictError`). The ordinary copy also
 stops in these cases.
 
-First-time set-up connects too. `backup_setup.prepare_set_up` refuses what
+First-time set-up connects too. `backup_setup.set_up_source` refuses what
 only set-up refuses, and asks `backup_provisioning.source_for` whether the
 destinations hold a repository: copies of one repository share `config`'s
 bytes, and only a copy holding every file the others hold may be the source.

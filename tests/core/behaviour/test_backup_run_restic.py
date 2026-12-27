@@ -9,12 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.backup_repository import backup_settings, configured_backup
+from etsy_listings.core.application.backup_repository import (
+    BackupEnvironment,
+    backup_settings,
+    configured_backup,
+)
 from etsy_listings.core.application.backup_restore import prepare_restore
 from etsy_listings.core.application.backup_run import BackupRunner
-from etsy_listings.core.application.backup_setup import BackupSetUp, prepare_set_up
+from etsy_listings.core.application.backup_setup import BackupSetUp, set_up_backup, set_up_source
 from etsy_listings.core.application.workspace_settings import read_settings
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.backup.restic import Restic
 from etsy_listings.core.config.settings import RetentionSettings
 from etsy_listings.core.workspace import layout
@@ -52,11 +56,11 @@ def test_a_backup_restores_byte_for_byte(workspace: Workspace, tmp_path: Path) -
     designs.mkdir(exist_ok=True)
     (designs / "fox.png").write_bytes(bytes(range(256)) * 512)
     home = tmp_path / "home"
-    binaries = ResticBinaries(home=home)
+    env = BackupEnvironment(home=home)
 
-    record = BackupRunner(workspace, binaries, home=home).run()
+    record = BackupRunner(workspace, env).run()
     target = tmp_path / "restored"
-    repository = configured_backup(workspace, binaries=binaries).open()
+    repository = configured_backup(workspace, env=env).open()
     repository.restore(repository.snapshots()[-1], target)
 
     assert record.outcome == "succeeded", record.message
@@ -69,13 +73,13 @@ def test_state_db_backs_up_via_snapshot_and_promotes_on_restore(
     with state_db(workspace).write() as conn:
         conn.execute("INSERT INTO meta (key, value) VALUES ('roundtrip', 'ok')")
     home = tmp_path / "home"
-    binaries = ResticBinaries(home=home)
+    env = BackupEnvironment(home=home)
 
-    record = BackupRunner(workspace, binaries, home=home).run()
+    record = BackupRunner(workspace, env).run()
     assert record.outcome == "succeeded", record.message
 
     in_app_target = tmp_path / "restored-in-app"
-    prepare_restore(workspace, "latest", in_app_target, binaries=binaries).run()
+    prepare_restore(workspace, "latest", in_app_target, env).run()
     in_app_ws = Workspace.discover(root_override=in_app_target)
     assert in_app_ws.state_db_file().is_file()
     assert not in_app_ws.state_snapshot_file().exists()
@@ -83,7 +87,7 @@ def test_state_db_backs_up_via_snapshot_and_promotes_on_restore(
         assert conn.execute("SELECT value FROM meta WHERE key = 'roundtrip'").fetchone() == ("ok",)
 
     manual_target = tmp_path / "restored-manual"
-    repository = configured_backup(workspace, binaries=binaries).open()
+    repository = configured_backup(workspace, env=env).open()
     repository.restore(repository.snapshots()[-1], manual_target)
     manual_ws = Workspace.discover(root_override=manual_target)
     assert not manual_ws.state_db_file().exists()
@@ -197,14 +201,12 @@ def test_set_up_again_takes_back_the_workspace_id_and_ages_its_old_snapshots_out
     (workspace_root / "settings.yaml").unlink()
     (workspace_root / layout.ENV_FILE).unlink()
     local = tmp_path / "local"
-    binaries = ResticBinaries(home=home)
-    answers = BackupSetUp(local, (cloud,), 12, RetentionSettings(), PASSWORD)
-
+    env = BackupEnvironment(home=home)
     revision = read_settings(workspace).revision
-    connected = prepare_set_up(workspace, answers, binaries=binaries).run(
-        expected_revision=revision
-    )
-    record = BackupRunner(workspace, binaries, home=home).run()
+    answers = BackupSetUp(local, (cloud,), 12, RetentionSettings(), PASSWORD, revision)
+
+    connected = set_up_backup(workspace, answers, set_up_source(workspace, answers), env)
+    record = BackupRunner(workspace, env).run()
 
     assert connected is not None
     assert connected.notice is None

@@ -14,8 +14,9 @@ from pathlib import Path
 import pytest
 
 import etsy_listings
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.backup_run import EXCLUDES, BackupRunner
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.backup.restic import Restic, tree_path
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -139,7 +140,6 @@ def test_the_backup_leaves_out_every_temporary_and_keeps_its_neighbours(
 ) -> None:
     monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(restic_binary))
     workspace = configure_backups(workspace_root, tmp_path / "backups", password=None)
-    binaries = ResticBinaries(home=tmp_path / "home")
     initialise(workspace, tmp_path / "home")
     excluded_samples = sorted({sample for _, sample in WRITERS.values()} | set(SQLITE_CACHE_FILES))
     for relative in excluded_samples + list(KEPT[1:]):
@@ -149,7 +149,7 @@ def test_the_backup_leaves_out_every_temporary_and_keeps_its_neighbours(
     with state_db(workspace).write() as conn:
         conn.execute("INSERT INTO meta (key, value) VALUES ('backed_up', 'yes')")
 
-    record = BackupRunner(workspace, binaries, home=tmp_path / "home").run()
+    record = BackupRunner(workspace, BackupEnvironment(home=tmp_path / "home")).run()
     stored = _snapshot_files(workspace, Restic(restic_binary, tmp_path / "backups", PASSWORD))
 
     assert record.outcome == "succeeded", record.message

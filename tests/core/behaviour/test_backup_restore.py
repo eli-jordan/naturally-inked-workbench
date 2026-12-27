@@ -18,9 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.backup_repository import LIVE_WORKSPACE
+from etsy_listings.core.application.backup_repository import LIVE_WORKSPACE, BackupEnvironment
 from etsy_listings.core.application.backup_restore import PreparedRestore, prepare_restore
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.backup.repository import ResticCancelledError, RestoreProgress
 from etsy_listings.core.errors import MissingError, UserFacingError
 from etsy_listings.core.workspace import layout
@@ -69,9 +68,7 @@ def _prepare(
     workspace: Workspace, restic: InMemoryRestic, target: Path, snapshot: str = SNAPSHOT
 ) -> PreparedRestore:
     home = workspace.root.parent / "home"
-    return prepare_restore(
-        workspace, snapshot, target, binaries=ResticBinaries(home=home), restic=restic
-    )
+    return prepare_restore(workspace, snapshot, target, BackupEnvironment(home=home, restic=restic))
 
 
 def _path(template: str, tmp: Path, workspace: Path) -> Path:

@@ -17,11 +17,11 @@ from pathlib import Path
 import pytest
 
 from etsy_listings.core.application.backup_repository import (
+    BackupEnvironment,
     ConfiguredBackup,
     configured_backup,
     has_repository,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.config.settings import BackupSettings
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.workspace.workspace import Workspace
@@ -45,7 +45,7 @@ def _backup(
         destinations=tuple(_path(path, tmp, workspace_root) for path in destinations),
     )
     workspace = Workspace.discover(root_override=workspace_root)
-    return configured_backup(workspace, settings, binaries=ResticBinaries(home=tmp / "home"))
+    return configured_backup(workspace, settings, BackupEnvironment(home=tmp / "home"))
 
 
 # --------------------------------------------------------------- separation

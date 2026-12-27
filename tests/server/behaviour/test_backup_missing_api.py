@@ -19,9 +19,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.application.backup_coordinator import BackupEnvironment
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.backup_run import BackupRunner
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
@@ -210,7 +210,7 @@ def test_connect_copies_then_opens_a_repository_restic_made(
     workspace = Workspace.discover(root_override=workspace_root)
     home = tmp_path / "home"
     initialise(workspace, home)
-    record = BackupRunner(workspace, ResticBinaries(home=home), home=home).run()
+    record = BackupRunner(workspace, BackupEnvironment(home=home)).run()
     cloud = tmp_path / "cloud"
     old.rename(cloud)
     (workspace_root / layout.ENV_FILE).unlink()

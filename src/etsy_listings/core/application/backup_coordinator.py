@@ -4,16 +4,11 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from etsy_listings.core.application.backup_missing import (
-    Replacement,
-    connect_repository,
-    create_new_repository,
-)
 from etsy_listings.core.application.backup_overview import (
     BackupFacts,
     BackupOverview,
@@ -25,11 +20,16 @@ from etsy_listings.core.application.backup_overview import (
     last_success,
     next_due,
 )
-from etsy_listings.core.application.backup_provisioning import BackupsSetUpError, Connected
+from etsy_listings.core.application.backup_provisioning import (
+    BackupsSetUpError,
+    Connected,
+    DestinationCopy,
+    NewRepository,
+)
 from etsy_listings.core.application.backup_repository import (
-    ConfiguredBackup,
+    THIS_MACHINE,
+    BackupEnvironment,
     backup_settings,
-    configured_backup,
     has_repository,
     stored_password,
 )
@@ -39,18 +39,17 @@ from etsy_listings.core.application.backup_restore import (
     prepare_restore,
 )
 from etsy_listings.core.application.backup_run import BackupProgress, BackupRunner
-from etsy_listings.core.application.backup_setup import BackupSetUp, prepare_set_up
-from etsy_listings.core.application.job_gate import JobGate
-from etsy_listings.core.backup.binary import ResticBinaries
-from etsy_listings.core.backup.destinations import RepairResult
-from etsy_listings.core.backup.repository import (
-    OpenRepository,
-    ResticCancelledError,
-    RestoreProgress,
-    Snapshot,
+from etsy_listings.core.application.backup_setup import (
+    BackupSetUp,
+    Replacement,
+    replace_missing_repository,
+    set_up_backup,
+    set_up_source,
 )
-from etsy_listings.core.backup.state import BackupState, BackupStateStore, RunRecord
-from etsy_listings.core.clock import utc_now
+from etsy_listings.core.application.job_gate import JobGate
+from etsy_listings.core.backup.destinations import RepairResult
+from etsy_listings.core.backup.repository import ResticCancelledError, RestoreProgress, Snapshot
+from etsy_listings.core.backup.state import BackupState, RunRecord
 from etsy_listings.core.config.settings import BackupSettings
 from etsy_listings.core.errors import ConflictError, MissingError, UserFacingError
 from etsy_listings.core.workspace.workspace import Workspace
@@ -60,18 +59,6 @@ logger = logging.getLogger(__name__)
 CHECK_EVERY = 300.0
 """Seconds between the scheduler's checks: each reads the snapshots, so a
 backup starts at most five minutes after it falls due."""
-
-
-class RestoreBusyError(ConflictError):
-    def __init__(self) -> None:
-        super().__init__("A restore is already running; stop it or wait for it to end.")
-
-
-@dataclass(frozen=True)
-class BackupEnvironment:
-    home: Path | None = None
-    restic: OpenRepository | None = None
-    now: Callable[[], datetime] = utc_now
 
 
 class BackupCoordinator:
@@ -85,9 +72,7 @@ class BackupCoordinator:
     ) -> None:
         self._workspace = workspace
         self._gate = gate
-        self._env = environment or BackupEnvironment()
-        self._binaries = ResticBinaries(home=self._env.home)
-        self._store = BackupStateStore(self._env.home)
+        self._env = environment or THIS_MACHINE
         self._check_every = check_every
         self._lock = threading.Lock()
         self._maintenance_lock = threading.Lock()
@@ -165,22 +150,16 @@ class BackupCoordinator:
             raise ConflictError(f"Backup repository not found at {settings.repository}.")
         self._start_backup()
 
-    def set_up(self, answers: BackupSetUp, *, expected_revision: str) -> Connected | None:
+    def set_up(self, answers: BackupSetUp) -> Connected | None:
         if self._settings() is not None:
             raise BackupsSetUpError
-        prepared = prepare_set_up(
-            self._workspace, answers, binaries=self._binaries, restic=self._env.restic
-        )
-        if not prepared.connects:
-            self._prepare_first_backup(lambda: prepared.run(expected_revision=expected_revision))
+        source = set_up_source(self._workspace, answers)
+        run = partial(set_up_backup, self._workspace, answers, source, self._env)
+        if not isinstance(source, DestinationCopy):
+            self._start_backup(run)
             return None
-        self._claim("connect", prepared.copies[0])
-        try:
-            connected = prepared.run(
-                expected_revision=expected_revision, trying=self._connecting_from
-            )
-        finally:
-            self._release()
+        with self._claimed("connect", source.copies[0]):
+            connected = run(trying=self._connecting_from)
         self.wake()
         return connected
 
@@ -190,32 +169,20 @@ class BackupCoordinator:
                 self._running = self._running.model_copy(update={"destination": str(source)})
 
     def create_repository(self, answers: Replacement) -> None:
-        self._prepare_first_backup(
-            lambda: create_new_repository(
-                self._workspace, answers, binaries=self._binaries, restic=self._env.restic
-            )
+        self._start_backup(
+            lambda: replace_missing_repository(self._workspace, NewRepository(), answers, self._env)
         )
 
     def connect(self, source: Path, answers: Replacement) -> None:
-        self._claim("connect", None)
-        try:
-            connect_repository(
-                self._workspace,
-                source,
-                answers,
-                binaries=self._binaries,
-                restic=self._env.restic,
+        with self._claimed("connect", None):
+            replace_missing_repository(
+                self._workspace, DestinationCopy((source,)), answers, self._env
             )
-        finally:
-            self._release()
         self.wake()
 
     def repair(self, destination: Path) -> RepairResult:
-        self._claim("repair", destination)
-        try:
-            return self._runner().repair(destination)
-        finally:
-            self._release()
+        with self._claimed("repair", destination):
+            return BackupRunner(self._workspace, self._env).repair(destination)
 
     @property
     def running(self) -> RunningBackup | None:
@@ -226,23 +193,31 @@ class BackupCoordinator:
         self, operation: Literal["backup", "repair", "connect"], destination: Path | None
     ) -> None:
         with self._lock:
-            self._claim_locked(operation, destination)
+            self._refuse_while_stopping()
+            if self._running is not None:
+                raise ConflictError(
+                    f"A {self._running.operation} is already running; try again when it ends."
+                )
+            self._running = RunningBackup(
+                operation=operation,
+                started_at=self._env.now(),
+                step="starting" if operation == "backup" else "copying",
+                destination=None if destination is None else str(destination),
+            )
 
-    def _claim_locked(
-        self, operation: Literal["backup", "repair", "connect"], destination: Path | None
-    ) -> None:
+    def _refuse_while_stopping(self) -> None:
         if self._stopping.is_set():
             raise ConflictError("The app is shutting down.")
-        if self._running is not None:
-            raise ConflictError(
-                f"A {self._running.operation} is already running; try again when it ends."
-            )
-        self._running = RunningBackup(
-            operation=operation,
-            started_at=self._env.now(),
-            step="copying" if destination is not None or operation == "connect" else "starting",
-            destination=None if destination is None else str(destination),
-        )
+
+    @contextmanager
+    def _claimed(
+        self, operation: Literal["repair", "connect"], destination: Path | None
+    ) -> Iterator[None]:
+        self._claim(operation, destination)
+        try:
+            yield
+        finally:
+            self._release()
 
     def _release(self) -> None:
         try:
@@ -252,35 +227,22 @@ class BackupCoordinator:
             with self._lock:
                 self._running = None
 
-    def _start_backup(self) -> None:
-        with self._lock:
-            self._claim_locked("backup", None)
-            try:
-                self._launch_backup_locked()
-            except BaseException:
-                self._running = None
-                raise
-
-    def _prepare_first_backup(self, prepare: Callable[[], object]) -> None:
+    def _start_backup(self, prepare: Callable[[], object] = lambda: None) -> None:
         self._claim("backup", None)
         try:
             prepare()
             with self._lock:
-                self._launch_backup_locked()
+                self._refuse_while_stopping()
+                worker = threading.Thread(target=self._back_up, name="backup-run", daemon=True)
+                worker.start()
+                self._worker = worker
         except BaseException:
             self._release()
             raise
 
-    def _launch_backup_locked(self) -> None:
-        if self._stopping.is_set():
-            raise ConflictError("The app is shutting down.")
-        worker = threading.Thread(target=self._back_up, name="backup-run", daemon=True)
-        worker.start()
-        self._worker = worker
-
     def _back_up(self) -> None:
         try:
-            self._runner().run(
+            BackupRunner(self._workspace, self._env).run(
                 gate=self._gate,
                 progress=self._heard,
                 cancel=self._cancel,
@@ -296,16 +258,7 @@ class BackupCoordinator:
                 return
             waiting = progress.step == "waiting"
             since = (running.waiting_since or self._env.now()) if waiting else None
-            self._running = running.model_copy(
-                update={
-                    "step": progress.step,
-                    "waiting_for": progress.waiting_for if waiting else None,
-                    "waiting_since": since,
-                    "files_done": progress.files_done,
-                    "files_total": progress.files_total,
-                    "destination": progress.destination,
-                }
-            )
+            self._running = running.model_copy(update=vars(progress) | {"waiting_since": since})
 
     @property
     def restoring(self) -> bool:
@@ -322,14 +275,11 @@ class BackupCoordinator:
                 self._maintenance_lock.release()
 
     def start_restore(self, snapshot: str, target: Path) -> None:
-        prepared = prepare_restore(
-            self._workspace, snapshot, target, binaries=self._binaries, restic=self._env.restic
-        )
+        prepared = prepare_restore(self._workspace, snapshot, target, self._env)
         with self._lock:
-            if self._stopping.is_set():
-                raise ConflictError("The app is shutting down.")
+            self._refuse_while_stopping()
             if self._restore is not None and self._restore.outcome == "running":
-                raise RestoreBusyError
+                raise ConflictError("A restore is already running; stop it or wait for it to end.")
             self._restore = RestoreStatus(
                 snapshot_id=prepared.snapshot.id,
                 snapshot_time=prepared.snapshot.time,
@@ -379,31 +329,13 @@ class BackupCoordinator:
             if self._restore is not None:
                 self._restore = self._restore.model_copy(update=vars(figures))
 
-    def _configured(self, settings: BackupSettings | None = None) -> ConfiguredBackup:
-        return configured_backup(
-            self._workspace,
-            settings,
-            binaries=self._binaries,
-            home=self._env.home,
-            restic=self._env.restic,
-        )
-
-    def _runner(self) -> BackupRunner:
-        return BackupRunner(
-            self._workspace,
-            self._binaries,
-            home=self._env.home,
-            restic=self._env.restic,
-            now=self._env.now,
-        )
-
     def overview(self) -> BackupOverview:
         settings = self._settings()
         state = BackupState(repository="")
         runs: list[RunRecord] = []
         reading = RepositoryReading(missing=False)
         if settings is not None:
-            state = self._store.load(settings.repository)
+            state = self._env.store.load(settings.repository)
             runs = self._runs(settings)
             reading = self._cached(settings, runs)
         facts = BackupFacts(
@@ -439,7 +371,7 @@ class BackupCoordinator:
         return None if settings is None else settings.backup
 
     def _runs(self, settings: BackupSettings) -> list[RunRecord]:
-        return [run for run in self._store.runs() if run.repository == str(settings.repository)]
+        return [run for run in self._env.store.runs() if run.repository == str(settings.repository)]
 
     def _cached(self, settings: BackupSettings, runs: list[RunRecord]) -> RepositoryReading:
         """Stale once a run is recorded: a run's history line lands before
@@ -459,11 +391,7 @@ class BackupCoordinator:
     def _read_repository(self, settings: BackupSettings) -> RepositoryReading:
         if not has_repository(settings.repository):
             return RepositoryReading(missing=True)
-        try:
-            repository = self._configured(settings).open()
-            return RepositoryReading(missing=False, snapshots=repository.snapshots(lock=False))
-        except UserFacingError as exc:
-            return RepositoryReading(missing=False, problem=str(exc))
+        return RepositoryReading.of(self._workspace, settings, self._env)
 
 
 def _known_success(reading: RepositoryReading, runs: list[RunRecord]) -> datetime | None:

@@ -20,7 +20,7 @@ HISTORY_FILE = "backup-history.jsonl"
 RunOutcome = Literal["succeeded", "failed", "stopped"]
 
 
-class _Record(BaseModel, frozen=True, extra="ignore", use_attribute_docstrings=True):
+class _Record(BaseModel, extra="ignore", frozen=True, use_attribute_docstrings=True):
     pass
 
 

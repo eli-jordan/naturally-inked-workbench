@@ -23,13 +23,11 @@ from etsy_listings.core.backup.repository import (
     BackupFigures,
     BackupSummary,
     Repository,
-    RepositoryCheck,
     ResticCancelledError,
     ResticError,
     RestoreProgress,
     Snapshot,
     WrongPasswordError,
-    workspace_tag,
 )
 from etsy_listings.core.config.settings import RetentionSettings
 
@@ -140,12 +138,13 @@ class InMemoryRestic:
         """Snapshots forgotten so far, so a new one never reuses an id."""
         self._lock = threading.Lock()
 
-    def __call__(self, binary: Path, folder: Path, password: str) -> Repository:
-        return _Repository(self, folder, password)
+    def __call__(
+        self, binary: Path, folder: Path, password: str, cancel: threading.Event | None = None
+    ) -> Repository:
+        return _Repository(self, folder, password, cancel)
 
     def fail(self, operation: str, error: ResticError) -> None:
-        """Make ``operation`` fail with ``error``; a failed ``check`` returns
-        it as a failed check, as the real adapter does."""
+        """Make ``operation`` fail with ``error``."""
         self._failing[operation] = error
 
     def hold(self, operation: str) -> threading.Event:
@@ -225,17 +224,19 @@ class InMemoryRestic:
 
 
 class _Repository:
-    def __init__(self, restic: InMemoryRestic, folder: Path, password: str) -> None:
+    def __init__(
+        self, restic: InMemoryRestic, folder: Path, password: str, cancel: threading.Event | None
+    ) -> None:
         self._restic = restic
         self._folder = folder
         self._password = password
+        self._cancel = cancel
 
-    @property
-    def path(self) -> Path:
-        return self._folder
+    def _start(self, operation: str) -> None:
+        self._restic.start(operation, self._password, self._cancel)
 
-    def _start(self, operation: str, cancel: threading.Event | None = None) -> None:
-        self._restic.start(operation, self._password, cancel)
+    def _hold(self, operation: str) -> None:
+        self._restic.wait_if_held(operation, self._cancel)
 
     def init(self) -> str:
         """Writes restic's ``config`` into the folder opened, which may not
@@ -256,40 +257,27 @@ class _Repository:
         workspace_id: str,
         excludes: Sequence[str] = (),
         progress: Callable[[BackupFigures], None] | None = None,
-        cancel: threading.Event | None = None,
     ) -> BackupSummary:
-        self._start("back_up", cancel)
+        self._start("back_up")
         for figures in self._restic.backup_figures:
             if progress is not None:
                 progress(figures)
-        self._restic.wait_if_held("back_up", cancel)
+        self._hold("back_up")
         made = self._restic.add_snapshot(workspace_id)
         return BackupSummary(made, self._restic.data_added, self._restic.warnings)
 
-    def forget(
-        self,
-        retention: RetentionSettings,
-        *,
-        workspace_id: str,
-        cancel: threading.Event | None = None,
-    ) -> None:
-        self._start("forget", cancel)
-        self._restic.wait_if_held("forget", cancel)
+    def forget(self, retention: RetentionSettings, *, workspace_id: str) -> None:
+        self._start("forget")
+        self._hold("forget")
         self._restic.forget_snapshots(retention, workspace_id)
 
-    def prune(self, *, cancel: threading.Event | None = None) -> None:
-        self._start("prune", cancel)
-        self._restic.wait_if_held("prune", cancel)
+    def prune(self) -> None:
+        self._start("prune")
+        self._hold("prune")
 
-    def check(self, *, cancel: threading.Event | None = None) -> RepositoryCheck:
-        try:
-            self._start("check", cancel)
-            self._restic.wait_if_held("check", cancel)
-        except ResticCancelledError:
-            raise
-        except ResticError as exc:
-            return RepositoryCheck(ok=False, message=str(exc))
-        return RepositoryCheck(ok=True)
+    def check(self) -> None:
+        self._start("check")
+        self._hold("check")
 
     def restore(
         self,
@@ -297,14 +285,13 @@ class _Repository:
         target: Path,
         *,
         progress: Callable[[RestoreProgress], None] | None = None,
-        cancel: threading.Event | None = None,
     ) -> RestoreProgress:
-        self._start("restore", cancel)
+        self._start("restore")
         *before, last = self._restic.restore_figures
         for figures in before:
             if progress is not None:
                 progress(figures)
-        self._restic.wait_if_held("restore", cancel)
+        self._hold("restore")
         if self._restic.on_restore is not None:
             self._restic.on_restore(target)
         if progress is not None:
@@ -325,5 +312,5 @@ def _listed(number: int, entry: datetime | MemorySnapshot) -> Snapshot:
         time=entry.time,
         paths=(entry.path,),
         hostname=entry.hostname,
-        tags=() if entry.workspace_id is None else (workspace_tag(entry.workspace_id),),
+        workspace_id=entry.workspace_id,
     )

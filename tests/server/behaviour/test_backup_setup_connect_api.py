@@ -22,13 +22,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from etsy_listings.core.application.backup_coordinator import (
-    BackupCoordinator,
+from etsy_listings.core.application.backup_coordinator import BackupCoordinator
+from etsy_listings.core.application.backup_repository import (
+    SEVERAL_WORKSPACES,
     BackupEnvironment,
+    backup_settings,
 )
-from etsy_listings.core.application.backup_repository import SEVERAL_WORKSPACES, backup_settings
 from etsy_listings.core.application.backup_run import BackupRunner
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
@@ -249,7 +250,7 @@ def test_set_up_connects_a_real_repository_and_the_next_backup_adds_to_it(
     workspace = Workspace.discover(root_override=workspace_root)
     home = tmp_path / "home"
     initialise(workspace, home)
-    BackupRunner(workspace, ResticBinaries(home=home), home=home).run()
+    BackupRunner(workspace, BackupEnvironment(home=home)).run()
     cloud = tmp_path / "icloud"
     old.rename(cloud)
     (workspace_root / "settings.yaml").unlink()

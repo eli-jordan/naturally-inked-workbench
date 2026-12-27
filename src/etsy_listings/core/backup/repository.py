@@ -17,14 +17,6 @@ class ResticError(UserFacingError):
         self.exit_code = exit_code
 
 
-class RepositoryNotFoundError(ResticError):
-    pass
-
-
-class RepositoryLockedError(ResticError):
-    pass
-
-
 class WrongPasswordError(ResticError):
     pass
 
@@ -44,22 +36,8 @@ class Snapshot:
     """Files the backup read, from the snapshot's summary (restic 0.17+)."""
     size: int | None = None
     """Bytes the backup read, from the snapshot's summary."""
-    tags: tuple[str, ...] = ()
-
-    @property
-    def workspace_id(self) -> str | None:
-        for tag in self.tags:
-            if tag.startswith(WORKSPACE_TAG):
-                return tag.removeprefix(WORKSPACE_TAG)
-        return None
-
-
-WORKSPACE_TAG = "workspace:"
-"""Every backup the app makes is tagged ``workspace:<workspace ID>``."""
-
-
-def workspace_tag(workspace_id: str) -> str:
-    return f"{WORKSPACE_TAG}{workspace_id}"
+    workspace_id: str | None = None
+    """Every backup the app makes is tagged with it."""
 
 
 @dataclass(frozen=True)
@@ -89,16 +67,7 @@ class RestoreProgress:
     """Estimated from the rate so far; None until there is one."""
 
 
-@dataclass(frozen=True)
-class RepositoryCheck:
-    ok: bool
-    message: str | None = None
-
-
 class Repository(Protocol):
-    @property
-    def path(self) -> Path: ...
-
     def init(self) -> str: ...
 
     def snapshots(self, *, lock: bool = True) -> tuple[Snapshot, ...]: ...
@@ -110,20 +79,14 @@ class Repository(Protocol):
         workspace_id: str,
         excludes: Sequence[str] = (),
         progress: BackupListener | None = None,
-        cancel: threading.Event | None = None,
     ) -> BackupSummary: ...
 
-    def forget(
-        self,
-        retention: RetentionSettings,
-        *,
-        workspace_id: str,
-        cancel: threading.Event | None = None,
-    ) -> None: ...
+    def forget(self, retention: RetentionSettings, *, workspace_id: str) -> None: ...
 
-    def prune(self, *, cancel: threading.Event | None = None) -> None: ...
+    def prune(self) -> None: ...
 
-    def check(self, *, cancel: threading.Event | None = None) -> RepositoryCheck: ...
+    def check(self) -> None:
+        """Raises a :class:`ResticError` naming what is wrong."""
 
     def restore(
         self,
@@ -131,12 +94,12 @@ class Repository(Protocol):
         target: Path,
         *,
         progress: Callable[[RestoreProgress], None] | None = None,
-        cancel: threading.Event | None = None,
     ) -> RestoreProgress: ...
 
     def verify_password(self) -> None: ...
 
 
-OpenRepository = Callable[[Path, Path, str], Repository]
-"""``(binary, folder, password)``: the repository in ``folder``, run with the
-restic at ``binary``. ``Restic`` is the real one; tests pass an in-memory one."""
+OpenRepository = Callable[[Path, Path, str, threading.Event | None], Repository]
+"""``(binary, folder, password, cancel)``: the repository in ``folder``, run with the
+restic at ``binary``, each command stopped once ``cancel`` is set. ``Restic`` is the real
+one; tests pass an in-memory one."""

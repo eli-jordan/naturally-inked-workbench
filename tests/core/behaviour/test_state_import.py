@@ -26,6 +26,7 @@ from etsy_listings.core.ai.proposals import (
     SeoWarningEntry,
 )
 from etsy_listings.core.application import state_import
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.backup_restore import prepare_restore
 from etsy_listings.core.application.backup_run import BackupRunner
 from etsy_listings.core.application.follow_ups.sync import SyncState, sync_state
@@ -42,7 +43,6 @@ from etsy_listings.core.application.state_import import (
     META_LEGACY_IMPORTED,
     ensure_state_imported,
 )
-from etsy_listings.core.backup.binary import ResticBinaries
 from etsy_listings.core.batches.records import Batch, BatchRow, BatchStore
 from etsy_listings.core.browser_extension import CaptureReport, Health, capture_alert
 from etsy_listings.core.conversations.model import (
@@ -918,14 +918,10 @@ def test_a_backup_from_before_state_db_imports_after_its_restore(
     shutil.copytree(workspace.root, old_backup)
     home = tmp_path / "home"
     restic = InMemoryRestic(lambda: NOW)
-    BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
-    ).run()
+    BackupRunner(workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW)).run()
     restic.on_restore = lambda target: shutil.copytree(old_backup, target, dirs_exist_ok=True)
     target = tmp_path / "restored"
-    prepare_restore(
-        workspace, "latest", target, binaries=ResticBinaries(home=home), restic=restic
-    ).run()
+    prepare_restore(workspace, "latest", target, BackupEnvironment(home=home, restic=restic)).run()
     restored = Workspace.discover(root_override=target)
     assert not restored.state_db_file().exists()
 
@@ -955,7 +951,7 @@ def test_imported_workspace_round_trips_through_backup_and_restore_promotion(
 
     restic.on_start = _capture_snapshot
     record = BackupRunner(
-        workspace, ResticBinaries(home=home), home=home, restic=restic, now=lambda: NOW
+        workspace, BackupEnvironment(home=home, restic=restic, now=lambda: NOW)
     ).run()
     assert record.outcome == "succeeded", record.message
     assert captured_snapshot.is_file()
@@ -971,7 +967,7 @@ def test_imported_workspace_round_trips_through_backup_and_restore_promotion(
     restic.on_restore = _restore_snapshot
     restored_root = tmp_path / "restored-in-app"
     prepare_restore(
-        workspace, "latest", restored_root, binaries=ResticBinaries(home=home), restic=restic
+        workspace, "latest", restored_root, BackupEnvironment(home=home, restic=restic)
     ).run()
 
     assert (restored_root / layout.STATE_DIR / layout.STATE_DB_FILE).is_file()

@@ -12,8 +12,6 @@ from pathlib import Path
 import pytest
 
 from etsy_listings.core.backup.restic import (
-    RepositoryLockedError,
-    RepositoryNotFoundError,
     Restic,
     ResticError,
     WrongPasswordError,
@@ -65,7 +63,7 @@ def test_a_folder_that_is_not_a_repository_is_reported(restic: Restic) -> None:
     restic.repository.mkdir()
     (restic.repository / "notes.txt").write_text("not restic", encoding="utf-8")
 
-    with pytest.raises(RepositoryNotFoundError, match="repository does not exist"):
+    with pytest.raises(ResticError, match="repository does not exist"):
         restic.snapshots()
 
 
@@ -108,7 +106,7 @@ def exclusive_lock(restic: Restic, restic_binary: Path) -> Iterator[None]:
 
 @pytest.mark.usefixtures("exclusive_lock")
 def test_a_repository_locked_elsewhere_is_reported(restic: Restic) -> None:
-    with pytest.raises(RepositoryLockedError, match="locked exclusively") as caught:
+    with pytest.raises(ResticError, match="locked exclusively") as caught:
         restic.snapshots()
 
     assert caught.value.exit_code == 11

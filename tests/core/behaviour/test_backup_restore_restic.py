@@ -8,12 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from etsy_listings.core.application.backup_coordinator import (
-    BackupCoordinator,
-    BackupEnvironment,
-)
+from etsy_listings.core.application.backup_coordinator import BackupCoordinator
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.application.backup_run import BackupRunner
-from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR, ResticBinaries
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 
 from tests.support.backups import configure_backups, initialise
 from tests.support.repository_files import files
@@ -30,7 +28,7 @@ def test_a_restore_writes_the_workspace_back_byte_for_byte(
     (workspace_root / "designs" / "fox.png").write_bytes(bytes(range(256)) * 512)
     home = tmp_path / "home"
     initialise(workspace, home)
-    record = BackupRunner(workspace, ResticBinaries(home=home), home=home).run()
+    record = BackupRunner(workspace, BackupEnvironment(home=home)).run()
     coordinator = BackupCoordinator(workspace, gate=None, environment=BackupEnvironment(home=home))
     target = tmp_path / "restored"
 

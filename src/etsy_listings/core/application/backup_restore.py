@@ -9,15 +9,13 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from etsy_listings.core.application.backup_repository import ConfiguredBackup, configured_backup
-from etsy_listings.core.backup.binary import ResticBinaries
-from etsy_listings.core.backup.repository import (
-    OpenRepository,
-    Repository,
-    ResticCancelledError,
-    RestoreProgress,
-    Snapshot,
+from etsy_listings.core.application.backup_repository import (
+    THIS_MACHINE,
+    BackupEnvironment,
+    ConfiguredBackup,
+    configured_backup,
 )
+from etsy_listings.core.backup.repository import ResticCancelledError, RestoreProgress, Snapshot
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.sqlite import promote_state_snapshot
@@ -58,7 +56,6 @@ class PreparedRestore:
     """Resolved and, when prepared, new or empty."""
     _workspace: Workspace
     _backup: ConfiguredBackup
-    _repository: Repository
 
     def run(
         self,
@@ -74,7 +71,7 @@ class PreparedRestore:
         target = self._backup.check_restore_target(
             self.target, now=None if settings is None else settings.backup
         )
-        result = self._repository.restore(self.snapshot, target, progress=progress, cancel=cancel)
+        result = self._backup.open(cancel=cancel).restore(self.snapshot, target, progress=progress)
         promote_state_snapshot(
             target / layout.STATE_DIR / layout.STATE_DB_FILE,
             target / layout.STATE_DIR / layout.STATE_SNAPSHOT_FILE,
@@ -86,15 +83,12 @@ def prepare_restore(
     workspace: Workspace,
     snapshot: str,
     target: Path,
-    *,
-    binaries: ResticBinaries,
-    restic: OpenRepository | None = None,
+    env: BackupEnvironment = THIS_MACHINE,
 ) -> PreparedRestore:
-    backup = configured_backup(workspace, binaries=binaries, restic=restic)
+    backup = configured_backup(workspace, env=env)
     checked = backup.check_restore_target(target)
-    repository = backup.open()
-    found = find_snapshot(repository.snapshots(lock=False), snapshot)
-    return PreparedRestore(found, checked, workspace, backup, repository)
+    found = find_snapshot(backup.open().snapshots(lock=False), snapshot)
+    return PreparedRestore(found, checked, workspace, backup)
 
 
 def find_snapshot(snapshots: Sequence[Snapshot], ref: str) -> Snapshot:

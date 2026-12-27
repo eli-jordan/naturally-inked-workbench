@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.backup_coordinator import BackupEnvironment
+from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 
 from tests.support.builders import offline_context
