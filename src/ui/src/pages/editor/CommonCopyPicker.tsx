@@ -1,3 +1,5 @@
+import { SearchBox } from "../../components/ui/SearchBox";
+import { Pill } from "../../components/ui/Pill";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
 import { PencilSimpleLineIcon } from "@phosphor-icons/react/dist/csr/PencilSimpleLine";
@@ -10,7 +12,7 @@ import "./buyerMessages/buyerMessages.css";
  * buyerMessages.css widens its trigger and lengthens its list. */
 const PICKER = "bm-picker relative";
 const OPT =
-  "[.bm-picker_&]:items-stretch [.bm-picker_&]:gap-[1px] [.bm-picker_&]:text-left aria-selected:[background:color-mix(in_srgb,var(--color-accent)_10%,transparent)]";
+  "menu__item flex-col gap-0 [.bm-picker_&]:items-stretch [.bm-picker_&]:gap-[1px] aria-selected:[background:color-mix(in_srgb,var(--color-accent)_10%,transparent)]";
 
 /** One `common-copy/*.md` file the picker offers. */
 export interface CopyItem {
@@ -115,11 +117,10 @@ export function CommonCopyPicker({
       </button>
       {open && (
         <div
-          className="description-source-picker__menu phone:max-h-[60dvh] phone:overflow-y-auto phone:scroll-mb-[calc(var(--phone-tabbar-h)+var(--space-2))] phone:[&_[role=option]]:min-h-[44px]"
+          className="menu description-source-picker__menu phone:max-h-[60dvh] phone:overflow-y-auto phone:scroll-mb-[calc(var(--phone-tabbar-h)+var(--space-2))] phone:[&_[role=option]]:min-h-[44px]"
           ref={menu}
         >
-          <input
-            className="input"
+          <SearchBox
             type="search"
             // A phone's keyboard would cover the options it is there to narrow.
             autoFocus={!phone}
@@ -167,7 +168,7 @@ export function CommonCopyPicker({
           {create && (
             <button
               type="button"
-              className="mt-[6px] flex w-full cursor-pointer items-center justify-start gap-[6px] p-[9px] [background:transparent] [border-color:var(--color-divider)_currentColor_currentColor] [border-style:solid_none_none] [border-width:1px_0_0] text-left font-[inherit] text-md leading-[inherit] font-semibold text-accent-700 hover:[background:color-mix(in_srgb,var(--color-accent)_10%,transparent)]"
+              className="menu__item mt-[6px] items-center text-accent-700"
               onClick={() => {
                 create.onCreate();
                 close();
@@ -251,7 +252,7 @@ function Option({
       >
         <span className="flex items-center gap-[8px]">
           <strong>{item.title}</strong>
-          {item.tag && <span className="tag tag-neutral">{item.tag}</span>}
+          {item.tag && <Pill tone="neutral">{item.tag}</Pill>}
           {checked && <CheckIcon size={14} />}
         </span>
         {showSummary && item.summary && (

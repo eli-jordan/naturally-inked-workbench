@@ -1,4 +1,5 @@
 import type { BatchReview, ReviewSetupLine } from "../../../api/batches";
+import { Alert } from "../../../components/ui/Alert";
 import { PART } from "../reviewRules";
 
 const FILE = "m-0 font-mono text-xs text-ink-muted [overflow-wrap:anywhere]";
@@ -44,12 +45,14 @@ export function SetupFacts({
       {state === "same" ? (
         <p className="m-0 text-accent-2-700">The same as the batch&apos;s.</p>
       ) : (
-        <div className="rounded-[8px] bg-[color-mix(in_srgb,var(--color-warning)_22%,var(--color-neutral-100))] px-[10px] py-[7px] text-warning-ink">
-          <p className="m-0">
-            The batch&apos;s {PART[part]} is <b>{priced(batchs)}</b>
-          </p>
-          {batchs.file !== null && <p className={`${FILE} text-warning-ink`}>{batchs.file}</p>}
-        </div>
+        <Alert tone="warn" role="none">
+          <div>
+            <p className="m-0">
+              The batch&apos;s {PART[part]} is <b>{priced(batchs)}</b>
+            </p>
+            {batchs.file !== null && <p className={`${FILE} text-warning-ink`}>{batchs.file}</p>}
+          </div>
+        </Alert>
       )}
     </div>
   );

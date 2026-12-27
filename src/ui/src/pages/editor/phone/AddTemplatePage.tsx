@@ -75,7 +75,7 @@ export function AddTemplatePage({
         )}
         <button
           type="button"
-          className="btn btn-primary min-h-[44px]"
+          className="btn btn-primary"
           disabled={blocked}
           onClick={() => onAdd(colour)}
         >

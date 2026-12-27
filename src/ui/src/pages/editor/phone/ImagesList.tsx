@@ -86,7 +86,7 @@ export function ImagesList({
         {/* At Etsy's limit the line beside it says what to do, so Add steps back. */}
         <button
           type="button"
-          className={`btn ${full ? "btn-quiet" : "btn-primary"} min-h-[44px]`}
+          className={`btn ${full ? "btn-quiet" : "btn-primary"}`}
           disabled={full}
           onClick={onAdd}
         >

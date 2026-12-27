@@ -216,7 +216,7 @@ export function BatchListingDrawer({
         style={height === null ? undefined : { height: `${height}px` }}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="batch-drawer__head flex items-start justify-between gap-3 px-6 pt-6 pb-3 [border-bottom:1px_solid_var(--color-divider)] [&_h2]:[margin:var(--space-1)_0] [&_h2]:text-lg [&_h2]:[overflow-wrap:anywhere] [&_p]:m-0 [&_p]:text-md [&_p]:text-ink-soft phone:px-3 phone:pt-[26px] phone:[&_.btn]:min-h-[40px] phone:[&>div]:min-w-0 phone:[&>div]:[overflow-wrap:anywhere]">
+        <header className="batch-drawer__head flex items-start justify-between gap-3 px-6 pt-6 pb-3 [border-bottom:1px_solid_var(--color-divider)] [&_h2]:[margin:var(--space-1)_0] [&_h2]:text-lg [&_h2]:[overflow-wrap:anywhere] [&_p]:m-0 [&_p]:text-md [&_p]:text-ink-soft phone:px-3 phone:pt-[26px] phone:[&>div]:min-w-0 phone:[&>div]:[overflow-wrap:anywhere]">
           <div>
             <span className="eyebrow">{category}</span>
             <h2 id={titleId}>{name}</h2>

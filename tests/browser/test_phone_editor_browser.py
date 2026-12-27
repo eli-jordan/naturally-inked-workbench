@@ -104,7 +104,7 @@ def test_the_pins_sit_on_one_line_over_the_picture_and_in_every_sections_bar(pho
     deploy = page.get_by_role("button", name="Deploy changes")
     more = page.get_by_role("button", name="More actions")
     pins = [pin.bounding_box() for pin in (back, deploy, more)]
-    assert {(pin["width"], pin["height"], pin["y"]) for pin in pins} == {(40, 40, 12)}
+    assert {(pin["width"], pin["height"], pin["y"]) for pin in pins} == {(44, 44, 12)}
     assert _right(pins[1]) <= pins[2]["x"]
     hero = page.get_by_role("button", name=re.compile("Open the slideshow")).bounding_box()
     title = page.get_by_role("heading", name="take-a-hike").bounding_box()
@@ -409,7 +409,7 @@ def test_an_image_pages_bar_is_a_sections_and_its_picture_swipes(phone_page) -> 
     title = screen.get_by_role("heading", name="Image 1 of 4").bounding_box()
     back = screen.get_by_role("button", name="Back to Images").bounding_box()
     more = screen.get_by_role("button", name="More actions").bounding_box()
-    assert back["width"] == back["height"] == more["width"] == more["height"] == 40
+    assert back["width"] == back["height"] == more["width"] == more["height"] == 44
     assert _middle(more) == pytest.approx(_middle(back), abs=2)
     assert _middle(title) == pytest.approx(_middle(back), abs=4)
     assert _right(back) <= title["x"]

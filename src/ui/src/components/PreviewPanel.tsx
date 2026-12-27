@@ -148,7 +148,7 @@ function PreviewTile({
 
 /** `.btn` alone is transparent in this design system, so the quiet button is `btn-secondary`. */
 /** The head's buttons; a phone gives them the row, a finger's height each. */
-const ACTION = "phone:min-h-[44px] phone:flex-1";
+const ACTION = "phone:flex-1";
 
 function renderButtonClass(stale: boolean, approvable: boolean): string {
   if (stale) return `btn btn-danger ${ACTION}`;

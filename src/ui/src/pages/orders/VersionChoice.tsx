@@ -86,7 +86,7 @@ function VersionTile({
     <div
       role="group"
       aria-label={label}
-      className={`@container min-w-0 scroll-mt-[72px] scroll-mb-(--foot) overflow-hidden rounded-[12px] bg-neutral-100 ${on ? "[box-shadow:0_0_0_3px_var(--color-accent)]" : "[box-shadow:0_0_0_1.5px_var(--color-divider)]"}`}
+      className={`@container min-w-0 scroll-mt-[72px] scroll-mb-(--foot) overflow-hidden rounded-md bg-neutral-100 ${on ? "[box-shadow:0_0_0_3px_var(--color-accent)]" : "[box-shadow:0_0_0_1.5px_var(--color-divider)]"}`}
     >
       <div className="relative aspect-square bg-neutral-200">
         <button

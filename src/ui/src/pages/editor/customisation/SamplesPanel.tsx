@@ -39,10 +39,9 @@ import { SampleForm } from "./SampleForm";
 import "./samples.css";
 import { LINK } from "./ui";
 import { ErrorText } from "../../../components/ui/ErrorText";
+import { Alert } from "../../../components/ui/Alert";
 
 /** A proof's check failure, or the run's error. */
-const WARN =
-  "mx-0 mt-[2px] mb-0 block rounded-[4px] bg-[color-mix(in_srgb,var(--color-warning)_22%,transparent)] px-[6px] py-[2px] text-sm text-warning-ink";
 /** A proof that opens the lightbox. */
 const PROOF =
   "grid aspect-square w-full cursor-zoom-in place-items-center overflow-hidden rounded-sm [border:0] p-0 [font:inherit] hover:[outline:2px_solid_var(--color-accent)] hover:[outline-offset:1px]";
@@ -237,7 +236,11 @@ export function SamplesPanel({
     <>
       {head(true)}
       {error && <ErrorText className="mt-[6px]">{error}</ErrorText>}
-      {page?.run?.error && !working && <p className={WARN}>{page.run.error}</p>}
+      {page?.run?.error && !working && (
+        <Alert tone="warn" role="none">
+          {page.run.error}
+        </Alert>
+      )}
       {current ? (
         <SampleDetail
           {...shown}
@@ -485,7 +488,11 @@ function SampleDetail({
                       {prints ? "Preferred" : "Prefer"}
                     </button>
                   )}
-                  {proof.warning && !working && <span className={WARN}>{proof.warning}</span>}
+                  {proof.warning && !working && (
+                    <Alert tone="warn" role="none">
+                      {proof.warning}
+                    </Alert>
+                  )}
                 </figcaption>
               </figure>
             );

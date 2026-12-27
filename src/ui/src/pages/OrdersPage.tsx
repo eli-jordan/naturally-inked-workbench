@@ -19,7 +19,6 @@ import { since } from "./orders/orderText";
 import { TwoNames } from "./orders/people";
 import { ShipDates } from "./orders/ShipDates";
 import { IntakeAlert, SyncButton } from "./orders/SyncOrders";
-import { NAV_COUNT } from "./orders/ui";
 import { GROUPS, useOrderFilters } from "./orders/useOrderFilters";
 import { useOrderList } from "./orders/useOrderList";
 import "./orders/orders.css";
@@ -263,7 +262,7 @@ function DesktopHead({ list, setList, tab, pick }: HeadProps) {
               <>
                 Orders
                 {list && list.needs_you > 0 && (
-                  <span className={`ml-0 ${NAV_COUNT}`}>{list.needs_you}</span>
+                  <span className="tab-badge tab-badge--block ml-0">{list.needs_you}</span>
                 )}
               </>
             ),

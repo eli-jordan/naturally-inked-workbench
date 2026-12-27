@@ -1,6 +1,5 @@
-import { LockSimpleIcon } from "@phosphor-icons/react/dist/csr/LockSimple";
-import { UsersThreeIcon } from "@phosphor-icons/react/dist/csr/UsersThree";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
+import { Alert } from "../../../components/ui/Alert";
 import type { ListingBuyerMessages, MessageKindInfo } from "../../../api/listingMessages";
 import type { MessageFile } from "../../../api/messageFiles";
 import { MessagePane, type Mode } from "./MessageEditor";
@@ -9,8 +8,6 @@ import { isEdited, isShopDefault, pickerItems, WHEN } from "./model";
 import type { BuyerMessages } from "./useBuyerMessages";
 
 /** A file other listings share, or the shop default, in Edit. */
-const SHARED =
-  "flex items-center gap-3 rounded-sm bg-[color-mix(in_srgb,var(--color-warning)_16%,var(--color-bg))] px-3 py-2 text-md text-warning-ink phone:flex-wrap [&_.btn]:flex-none [&>span]:flex-1";
 
 const OWN_TEXT = {
   title: "Written for this listing",
@@ -105,23 +102,20 @@ function sourceNotice(
   sharedWith: number,
   forThisListing: () => void,
 ) {
-  const note = (icon: ReactNode, words: string) => (
-    <div className={SHARED} role="note">
-      {icon}
-      <span>{words}</span>
+  const note = (words: string) => (
+    <Alert tone="warn" role="note" className="phone:flex-wrap">
+      <span className="flex-1">{words}</span>
       <button type="button" className="btn btn-secondary" onClick={forThisListing}>
         Edit for this listing only
       </button>
-    </div>
+    </Alert>
   );
   if (locked)
     return note(
-      <LockSimpleIcon size={18} />,
       `${file.title} is the shop default, so it can't be edited here. Advanced users can edit ${file.ref} in the workspace.`,
     );
   if (sharedWith > 1)
     return note(
-      <UsersThreeIcon size={18} />,
       `${sharedWith} custom listings use ${file.title}. Editing it changes their messages too.`,
     );
   return null;

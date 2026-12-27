@@ -1,3 +1,4 @@
+import { PICKED } from "../components/ui/picked";
 import { CheckCircleIcon } from "@phosphor-icons/react/dist/csr/CheckCircle";
 import { PageHead } from "../components/ui/PageHead";
 import { FileZipIcon } from "@phosphor-icons/react/dist/csr/FileZip";
@@ -221,7 +222,7 @@ function NewBatch() {
                 type="button"
                 role="radio"
                 aria-checked={t.name === chosen}
-                className={`${PICK} ${t.name === chosen ? "border-accent [background:color-mix(in_srgb,_var(--color-accent)_7%,_var(--color-neutral-100))]" : "border-divider [background:var(--color-neutral-100)]"}`}
+                className={`${PICK} bg-neutral-100 ${t.name === chosen ? PICKED : "border-divider"}`}
                 onClick={() => setChosen(t.name)}
               >
                 {t.media[0] !== undefined && (

@@ -335,7 +335,7 @@ describe("a regular order", () => {
     for (const message of messages) expect(message).toHaveClass("ox-tl__msg");
     expect(timeline.getByText("Time unavailable")).toBeInTheDocument();
     expect(timeline.getByText("Shipped note")).toHaveClass("tag");
-    expect(timeline.getByText("Happy")).toHaveClass("ox-chip");
+    expect(timeline.getByText("Happy")).toHaveClass("tag");
     expect(timeline.getByText("→ Ask for a review")).toBeInTheDocument();
     expect(await hrefOf("Open agent session")).toBe(T3);
   });

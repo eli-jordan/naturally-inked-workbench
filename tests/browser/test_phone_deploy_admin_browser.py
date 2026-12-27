@@ -382,7 +382,7 @@ def test_an_admin_alarm_dialog_is_a_sheet_a_swipe_dismisses(phone_page, expect) 
     assert box["y"] + box["height"] == pytest.approx(viewport["height"], abs=1)
     assert box["width"] == pytest.approx(viewport["width"], abs=1)
 
-    grabber = page.locator(".sa-modal .sheet-grabber").bounding_box()
+    grabber = page.locator(".modal-dialog .sheet-grabber").bounding_box()
     x = grabber["x"] + grabber["width"] / 2
     swipe(page, (x, grabber["y"] + 8), (x, grabber["y"] + 300))
     expect(dialog).to_be_hidden()

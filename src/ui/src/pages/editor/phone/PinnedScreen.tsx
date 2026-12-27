@@ -29,7 +29,7 @@ export function PinnedScreen({
   children: ReactNode;
 }) {
   const right =
-    more === undefined ? "pr-(--phone-pin-right)" : "pr-[calc(var(--phone-pin-right)+48px)]";
+    more === undefined ? "pr-(--phone-pin-right)" : "pr-[calc(var(--phone-pin-right)+52px)]";
   return (
     <PhoneScreen
       title={title}
@@ -38,7 +38,7 @@ export function PinnedScreen({
       routed={routed}
       // The pins are fixed, out of the bar's flow, so the bar is their height itself and its
       // title sits on their middle line.
-      barClassName={`min-h-[calc(var(--phone-pin-top)+48px)] gap-2 pt-(--phone-pin-top) ${right} pb-2 pl-[calc(var(--phone-pin-left)+48px)]`}
+      barClassName={`min-h-[calc(var(--phone-pin-top)+52px)] gap-2 pt-(--phone-pin-top) ${right} pb-2 pl-[calc(var(--phone-pin-left)+52px)]`}
       titleClassName={BAR_TITLE}
       back={<BackLink pinned crumb={{ label: back, onClick: onClose }} />}
       actions={more !== undefined && <HeadMore title={moreTitle}>{more}</HeadMore>}

@@ -3,6 +3,7 @@ import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
 import { InfoIcon } from "@phosphor-icons/react/dist/csr/Info";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { type ReactNode, useState } from "react";
+import { IconButton } from "../../../components/ui/IconButton";
 import type { BackupSnapshot, BackupSnapshots, RestoreStatus } from "../../../api/backup";
 import {
   ago,
@@ -17,8 +18,6 @@ import {
 import type { RestoreFlow } from "./useRestore";
 import { BackupDialog } from "./BackupDialog";
 import {
-  DIALOG_BUTTON,
-  DIALOG_FOOT,
   DIALOG_LEDE,
   DIALOG_TITLE,
   FACTS,
@@ -111,7 +110,7 @@ function RestoreDialog({
         <dt className={FACT_TERM}>Backup</dt>
         <dd className={FACT_DETAIL}>
           <select
-            className="min-h-[30px] max-w-full px-[10px] py-[2px]"
+            className="max-w-full"
             aria-label="Backup to restore"
             value={snapshot?.id}
             onChange={(e) => choose(pick(e.target.value))}
@@ -150,13 +149,13 @@ function RestoreDialog({
         <InfoIcon size={16} className={NOTE_ICON} />
         <span>Read from the backup storage folder on this computer. Nothing is downloaded.</span>
       </p>
-      <div className={DIALOG_FOOT}>
-        <button type="button" className={`btn btn-ghost ${DIALOG_BUTTON}`} onClick={onCancel}>
+      <div className="confirm-dialog__actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
           Cancel
         </button>
         <button
           type="button"
-          className={`btn btn-primary ${DIALOG_BUTTON}`}
+          className="btn btn-primary"
           onClick={() => void submit()}
           disabled={taken || !snapshot || !target.trim() || starting}
         >
@@ -202,11 +201,11 @@ function RestoringDialog({
           backups still run. Closing the app stops the restore.
         </span>
       </p>
-      <div className={DIALOG_FOOT}>
-        <button type="button" className={`btn btn-ghost ${DIALOG_BUTTON}`} onClick={onStop}>
+      <div className="confirm-dialog__actions">
+        <button type="button" className="btn btn-ghost" onClick={onStop}>
           Stop restore
         </button>
-        <button type="button" className={`btn btn-primary ${DIALOG_BUTTON}`} onClick={onHide}>
+        <button type="button" className="btn btn-primary" onClick={onHide}>
           Keep working
         </button>
       </div>
@@ -261,8 +260,8 @@ function RestoredDialog({ restore, onDone }: { restore: RestoreStatus; onDone: (
           </li>
         </ol>
       </div>
-      <div className={DIALOG_FOOT}>
-        <button type="button" className={`btn btn-primary ${DIALOG_BUTTON}`} onClick={onDone}>
+      <div className="confirm-dialog__actions">
+        <button type="button" className="btn btn-primary" onClick={onDone}>
           Done
         </button>
       </div>
@@ -317,14 +316,9 @@ export function RestoreStrip({ flow }: { flow: RestoreFlow }) {
               Show
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-ghost"
-            aria-label="Dismiss"
-            onClick={() => flow.dismiss(restore)}
-          >
-            <XIcon size={16} />
-          </button>
+          <IconButton label="Dismiss" onClick={() => flow.dismiss(restore)}>
+            <XIcon aria-hidden="true" />
+          </IconButton>
         </>
       }
     >

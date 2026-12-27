@@ -1,10 +1,15 @@
 import { useNavigate } from "react-router-dom";
 import type { OrderCount } from "./listingKinds";
+import { Pill } from "../../components/ui/Pill";
 
 /** interactions, *Listings page*: the Custom tag and the orders link. */
 
 export function CustomTag() {
-  return <span className="tag tag-accent ml-1">Custom</span>;
+  return (
+    <Pill tone="accent" className="ml-1">
+      Custom
+    </Pill>
+  );
 }
 
 /** "4 orders · 2 need you", opening Custom orders on that listing; `className` fits it to the
@@ -30,11 +35,7 @@ export function OrdersLink({
       onClick={() => navigate(`/orders?${new URLSearchParams({ listing }).toString()}`)}
     >
       {orders}
-      {needs !== null && (
-        <span className="rounded-pill bg-accent px-[7px] font-body text-xs leading-[18px] font-bold text-bg">
-          {needs}
-        </span>
-      )}
+      {needs !== null && <span className="tab-badge tab-badge--block">{needs}</span>}
     </button>
   );
 }

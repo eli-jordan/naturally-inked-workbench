@@ -35,7 +35,7 @@ import { useCovers } from "./useCovers";
 import { useWalk, WORDS } from "./useWalk";
 
 const REST =
-  "flex min-h-[44px] cursor-pointer items-center justify-center gap-[7px] rounded-[10px] border-0 px-[8px] whitespace-nowrap text-ink-muted no-underline [background:var(--color-neutral-200)] [font:600_var(--text-sm)/1.4_var(--font-body)]";
+  "flex min-h-[44px] cursor-pointer items-center justify-center gap-[7px] rounded-md border-0 px-[8px] whitespace-nowrap text-ink-muted no-underline [background:var(--color-neutral-200)] [font:600_var(--text-sm)/1.4_var(--font-body)]";
 
 /** One listing on a phone, read from top to bottom: its first image, title and lead, and then every
  * other image. The button under the thumb brings up what hasn't been seen, and then approves. */
@@ -156,7 +156,7 @@ export function PhoneReview({
                     aria-haspopup="dialog"
                     aria-label="See the files, sizes and prices"
                     onClick={() => covers.open("setup")}
-                    className="absolute -inset-x-[8px] -inset-y-[6px] flex cursor-pointer items-center justify-end rounded-[10px] border-0 bg-transparent px-[12px] text-ink-muted"
+                    className="absolute -inset-x-[8px] -inset-y-[6px] flex cursor-pointer items-center justify-end rounded-md border-0 bg-transparent px-[12px] text-ink-muted"
                   >
                     <CaretRightIcon weight="bold" className="text-[13px]" aria-hidden="true" />
                   </button>

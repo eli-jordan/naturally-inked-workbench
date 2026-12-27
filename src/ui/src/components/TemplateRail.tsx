@@ -9,11 +9,11 @@ import { plural } from "../plural";
 import type { TemplateKind, TemplateSummary } from "../types";
 import { Chip } from "./ui/Chip";
 import { EmptyState, EmptyThumb } from "./ui/EmptyState";
+import { PICKED } from "./ui/picked";
 
 const THUMB = `h-[30px] w-[26px] flex-none rounded-sm bg-neutral-200 object-cover [.mg-frame_&]:h-[58px] [.mg-frame_&]:w-[48px] [.tsheet_&]:size-[52px] phone-landscape:[.tsheet_&]:size-[44px]`;
 
 const ITEM = `flex w-full items-center gap-2 rounded-md border p-2 text-left font-body hover:border-accent [.mg-frame_&]:[align-items:start] [.tsheet_&]:min-h-[64px] [.tsheet_&]:justify-start phone-landscape:[.tsheet_&]:min-h-[56px] phone-landscape:[.tsheet_&]:py-[4px]`;
-const ACTIVE = "border-accent [box-shadow:inset_0_0_0_1px_var(--color-accent)]";
 
 /** The rail's meta lines, larger in the phone's sheet. */
 const TSHEET_SMALL = "[.tsheet_&]:text-sm";
@@ -81,7 +81,7 @@ interface RowProps {
 function Row({ template, selected, onSelect, preparationStatus }: RowProps) {
   const needs = needsCalibration(template);
   const classes = ["template-rail__item", ITEM];
-  if (selected) classes.push("template-rail__item--active", ACTIVE);
+  if (selected) classes.push("template-rail__item--active", PICKED);
   else
     classes.push(
       needs ? "border-[color-mix(in_srgb,var(--color-accent)_55%,transparent)]" : "border-divider",
@@ -164,7 +164,7 @@ function Group({
       {hidden > 0 && (
         <button
           type="button"
-          className="text-center font-body text-xs text-ink-soft [background:transparent] [border:none] hover:text-accent [.tsheet_&]:min-h-[44px] [.tsheet_&]:text-md"
+          className="btn-link self-center text-xs [.tsheet_&]:min-h-[44px] [.tsheet_&]:text-md"
           onClick={() => setExpanded(true)}
         >
           {`+ ${hidden} more`}
@@ -278,7 +278,7 @@ export function TemplateRail({
           </p>
           <button
             type="button"
-            className="btn btn-primary [.tsheet_&]:min-h-[44px]"
+            className="btn btn-primary"
             onClick={() => onSelect(nextToCalibrate.name)}
           >
             Calibrate next →

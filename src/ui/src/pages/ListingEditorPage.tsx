@@ -8,6 +8,8 @@ import {
   useState,
   useCallback,
 } from "react";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { IconButton } from "../components/ui/IconButton";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { getListing, getListingDraft } from "../api/listings";
@@ -90,6 +92,7 @@ import {
 } from "./editor/phone/phoneAddress";
 import { SectionScreen, SectionsPage } from "./editor/phone/SectionsPage";
 import { waitUntilQuiet } from "../telemetry/waits";
+import { Pill } from "../components/ui/Pill";
 
 /** The remembered tab, or Variants when this listing has no such tab. */
 function useShownTab(scope: ViewScope, tabs: readonly Tab[]): [Tab, (next: Tab) => void] {
@@ -402,11 +405,9 @@ export function EditorHead({
           badges={
             section === null && (
               <>
-                {listing && detail.kind === "custom" && (
-                  <span className="tag tag-accent">Custom</span>
-                )}
+                {listing && detail.kind === "custom" && <Pill tone="accent">Custom</Pill>}
                 {listing && <StatusTag status={detail.status} />}
-                {!listing && isPhone && <span className="tag tag-neutral">Listing template</span>}
+                {!listing && isPhone && <Pill tone="neutral">Listing template</Pill>}
               </>
             )
           }
@@ -786,9 +787,9 @@ export function ListingEditorShell(props: ShellProps) {
             role="status"
           >
             <p>AI Mode is writing a title, tags and a description from this design.</p>
-            <button type="button" aria-label="Dismiss" onClick={aiSeo.run.dismissAutoNotice}>
-              ×
-            </button>
+            <IconButton label="Dismiss" onClick={aiSeo.run.dismissAutoNotice}>
+              <XIcon aria-hidden="true" />
+            </IconButton>
           </div>,
           document.body,
         )}

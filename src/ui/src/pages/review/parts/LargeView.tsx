@@ -34,7 +34,7 @@ function Stage({
   return (
     <div
       style={{ "--shape": shape } as CSSProperties}
-      className="[aspect-ratio:var(--shape)] w-[min(100cqh*var(--shape),100cqw-234px)] flex-none overflow-hidden rounded-[12px] bg-surface"
+      className="[aspect-ratio:var(--shape)] w-[min(100cqh*var(--shape),100cqw-234px)] flex-none overflow-hidden rounded-md bg-surface"
     >
       <LookedAt
         listing={listing}

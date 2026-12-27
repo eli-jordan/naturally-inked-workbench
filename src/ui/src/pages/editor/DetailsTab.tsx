@@ -373,7 +373,7 @@ export function DetailsTab(props: Props) {
           {previewOpen && (
             <div
               id="details-description-preview"
-              className="description-preview-card"
+              className="popover description-preview-card"
               role="region"
               aria-label="Description preview"
             >

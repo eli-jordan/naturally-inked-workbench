@@ -186,7 +186,7 @@ export function JumpBox({
         role="dialog"
         aria-modal="true"
         aria-label="Search or jump to"
-        className="relative mx-auto mt-[12vh] w-[660px] max-w-[calc(100vw-32px)] overflow-hidden rounded-[16px] bg-neutral-100 [box-shadow:0_30px_90px_rgb(0_0_0/40%)] motion-reduce:transition-none [transition:translate_120ms_ease-out] starting:-translate-y-[6px]"
+        className="relative mx-auto mt-[12vh] w-[660px] max-w-[calc(100vw-32px)] overflow-hidden rounded-[16px] bg-neutral-100 [box-shadow:var(--shadow-lg)] motion-reduce:transition-none [transition:translate_120ms_ease-out] starting:-translate-y-[6px]"
       >
         <div className="flex items-center gap-3 border-b border-b-divider px-[18px] py-[15px]">
           <MagnifyingGlassIcon weight="bold" className="size-[20px] flex-none" aria-hidden="true" />

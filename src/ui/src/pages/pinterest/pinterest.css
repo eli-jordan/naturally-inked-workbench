@@ -4,17 +4,6 @@
    lock screen, the Prototype control, the mix line, week dots) and those PRs 7, 8 and 13 bring
    (the phone, This Year, Settings, Pin stats). Prefixes: pp- shared, pad- the desktop week. */
 
-.pp-label {
-  font-family: var(--font-body);
-  text-transform: none;
-  letter-spacing: 0;
-  margin: 0 0 var(--space-2);
-  padding: 0;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--ink-muted);
-}
-
 /* — The pin image: 2:3, or square for a plain mockup or slideshow, full bleed, only the round
    logo top left — */
 
@@ -117,7 +106,7 @@
   align-items: flex-start;
   padding: 10px 12px;
   border: 1px solid var(--color-divider);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   cursor: pointer;
 }
@@ -129,11 +118,6 @@
 .pp-variant:focus-within {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-}
-
-.pp-variant.is-on {
-  border-color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 7%, var(--color-bg));
 }
 
 .pp-variant input {
@@ -167,25 +151,6 @@
   gap: var(--space-2);
 }
 
-.pp-action {
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--color-divider);
-  border-radius: 12px;
-  background: var(--color-bg);
-  font-weight: 600;
-}
-
-.pp-action:hover {
-  background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg));
-}
-
-.pp-action svg {
-  width: 17px;
-  height: 17px;
-  color: var(--color-accent-700);
-}
-
 .pp-daychips {
   display: flex;
   gap: 5px;
@@ -198,7 +163,7 @@
   gap: 1px;
   padding: 6px 0;
   border: 1px solid var(--color-divider);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--color-bg);
   font-size: var(--text-2xs);
   color: var(--ink-muted);
@@ -227,13 +192,6 @@
   border-style: dashed;
 }
 
-.pp-note {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.45;
-  color: var(--ink-muted);
-}
-
 /* — Desktop — */
 
 .pp-split {
@@ -251,10 +209,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-divider);
-  border-radius: 16px;
-  background: var(--color-surface);
 }
 
 .pp-panel__title {
@@ -284,7 +238,7 @@
   min-height: 72px;
   padding: 6px 10px;
   border: 1px solid var(--color-divider);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--color-surface);
   cursor: pointer;
 }
@@ -293,13 +247,14 @@
   background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface));
 }
 
+.pp-variant.is-on,
 .pad-row.is-sel {
   border-color: var(--color-accent);
   box-shadow: inset 0 0 0 1px var(--color-accent);
 }
 
 .pad-row .pp-img {
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .pad-date {
@@ -360,10 +315,6 @@
   height: 28px;
 }
 
-.pp-note--warn {
-  color: var(--color-warning-ink);
-}
-
 .pp-edit {
   display: grid;
   gap: var(--space-2);
@@ -378,11 +329,6 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
-}
-
-.pp-action:disabled {
-  opacity: 0.6;
-  cursor: progress;
 }
 
 /* Desktop week: the head stays while the rows scroll. */
@@ -415,7 +361,7 @@
   width: 40px;
   aspect-ratio: 2 / 3;
   border: 2px dashed var(--color-divider);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 /* The dashboard's "pins are ready" card. */
@@ -426,7 +372,7 @@
   gap: var(--space-3);
   padding: var(--space-3);
   border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--color-divider));
-  border-radius: 16px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-accent) 7%, var(--color-surface));
   color: var(--color-text);
   text-decoration: none;
@@ -451,7 +397,7 @@
   width: 34px;
   margin-left: -10px;
   border: 2px solid var(--color-bg);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .pp-ready__fan .pp-img:nth-child(odd) {
@@ -470,7 +416,7 @@
   align-items: center;
   padding: 8px;
   border: 1px solid var(--color-divider);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--color-bg);
 }
 
@@ -531,23 +477,6 @@
   grid-template-columns: 28px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: 10px;
-  text-align: left;
-}
-
-.pp-change__opt:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-text) 6%, transparent);
-}
-
-.pp-change__opt:focus-visible {
-  outline-offset: -2px;
-}
-
-.pp-change__opt:disabled {
-  opacity: 0.5;
 }
 
 .pp-change__icon {
@@ -555,7 +484,7 @@
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--color-surface);
 }
 
@@ -623,7 +552,7 @@
   min-height: 260px;
   width: auto;
   max-width: 100%;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
 }
 
 /* A fixed height would stretch a square past the panel's width; size it by width instead. */
@@ -655,7 +584,7 @@
   gap: var(--space-2);
   align-items: stretch;
   padding: 3px 3px 3px 8px;
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   transition: background-color 0.12s;
 }
 
@@ -686,7 +615,7 @@
 .pad-row.is-dragging {
   opacity: 0.55;
   transform: scale(1.02);
-  box-shadow: 0 10px 24px rgb(0 0 0 / 18%);
+  box-shadow: var(--shadow-md);
 }
 
 .pad-grip {
@@ -798,17 +727,6 @@
   gap: 6px;
 }
 
-.pp-board__select {
-  max-width: 100%;
-  padding: 2px 6px;
-  font: inherit;
-  font-weight: 600;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--color-divider);
-  border-radius: 6px;
-}
-
 .pp-board--new .input {
   min-width: 0;
   width: 14em;
@@ -858,7 +776,7 @@
   overflow: hidden;
   aspect-ratio: 1;
   border: 2px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .pp-change__thumb img {
@@ -923,7 +841,6 @@
   gap: 12px;
   padding: 8px 8px 8px 0;
   border: 0;
-  background: none;
   font: inherit;
   color: inherit;
   text-align: left;
@@ -934,7 +851,7 @@
   width: 52px;
 }
 .pl-thumb .pp-img {
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .pl-thumb__play {
   position: absolute;
@@ -953,7 +870,7 @@
 .pl-thumb--gap {
   aspect-ratio: 2 / 3;
   border: 2px dashed var(--color-divider);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .pl-row__text {
   display: flex;
@@ -1014,38 +931,6 @@
   border-top: 1px solid var(--color-divider);
   background: var(--color-bg);
 }
-/* Skip and Approve under the pin's page */
-.pb-btn {
-  min-height: 52px;
-  padding: 0 12px;
-  border: 1px solid var(--color-divider);
-  border-radius: 14px;
-  background: var(--color-bg);
-  font-size: var(--text-base);
-  font-weight: 700;
-}
-.pb-btn svg {
-  width: 20px;
-  height: 20px;
-}
-.pb-btn--ok {
-  border-color: var(--color-accent-2-700);
-  color: var(--color-accent-2-700);
-}
-.pb-btn--ok.is-on {
-  background: var(--color-accent-2-700);
-  color: #fff;
-}
-.pb-btn--skip.is-on {
-  border-color: var(--color-neutral-600);
-  background: var(--color-neutral-600);
-  color: #fff;
-}
-
-.pb-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 
 /* The pin page's sheets: Change image, Edit text, Move to another day */
 .pb-sheet__body {
@@ -1082,23 +967,13 @@
 .pd-body > .pp-panel {
   position: static;
   padding: 0;
-  border: 0;
   background: none;
   box-shadow: none;
 }
 
 /* This Year and Settings, lifted from the prototype (plan, PR 8). */
-.pp-card {
-  padding: var(--space-3);
-  border: 1px solid var(--color-divider);
-  border-radius: 14px;
-  background: var(--color-surface);
-}
 .pp-section {
   margin: 0 0 var(--space-6);
-}
-.pp-section__title {
-  font-size: var(--text-lg);
 }
 .ps-row {
   display: flex;
@@ -1140,7 +1015,6 @@
   padding: 0;
   border: 0;
   background: none;
-  cursor: pointer;
   border-radius: 999px;
 }
 .ps-stepper button:hover {
@@ -1217,36 +1091,6 @@
   font-size: var(--text-xl);
   font-variant-numeric: tabular-nums;
 }
-.pn-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.pn-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px 4px 10px;
-  border-radius: 999px;
-  background: var(--color-accent-100, var(--color-neutral-100));
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.pn-chip button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  cursor: pointer;
-}
-.pn-balance {
-  display: grid;
-  gap: var(--space-2);
-}
 .pn-sheet {
   width: min(560px, 100%);
 }
@@ -1284,10 +1128,6 @@
 .py-top p {
   flex: 1 1 320px;
 }
-.py-year {
-  display: grid;
-  gap: var(--space-2);
-}
 .py-scale {
   position: relative;
   height: 38px;
@@ -1319,7 +1159,7 @@
   gap: 6px;
   padding: var(--space-2) 6px;
   border-top: 1px solid var(--color-divider);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 .py-occ.is-active {
   background: var(--color-accent-100, var(--color-neutral-100));
@@ -1340,37 +1180,12 @@
   gap: 4px 8px;
   padding: 0;
   border: 0;
-  background: none;
   font: inherit;
   font-size: var(--text-md);
   text-align: left;
 }
 .py-occ__name:hover b {
   text-decoration: underline;
-}
-.py-badge {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--color-accent);
-  color: #fff;
-  font-size: var(--text-2xs);
-  font-weight: 700;
-}
-.py-count {
-  padding: 2px 8px;
-  border: 1px solid var(--color-divider);
-  border-radius: 999px;
-  background: var(--color-surface, #fff);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.py-count:hover {
-  border-color: var(--color-accent);
-}
-.py-count--big {
-  justify-self: start;
-  font-size: var(--text-md);
 }
 .py-track {
   position: relative;
@@ -1418,27 +1233,6 @@
 .py-rule input[type="number"] {
   width: 72px;
 }
-.py-match {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: 10px;
-  background: var(--color-neutral-100);
-}
-.py-sec {
-  padding: 4px 10px;
-  border: 1px solid var(--color-divider);
-  border-radius: 999px;
-  background: var(--color-surface, #fff);
-  font: inherit;
-  font-size: var(--text-sm);
-}
-.py-sec.is-on {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: #fff;
-  font-weight: 600;
-}
 .py-delete {
   margin-right: auto;
   color: var(--color-danger, #b3261e);
@@ -1461,7 +1255,7 @@
 .py-matched img {
   width: 40px;
   height: 40px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   object-fit: cover;
 }
 .py-matched li > span {
@@ -1508,7 +1302,7 @@
   gap: 6px;
   margin: 0;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--color-neutral-100);
   font-size: var(--text-sm);
   color: var(--ink-muted);
@@ -1574,11 +1368,7 @@
   gap: 8px;
 }
 .ps-tile {
-  display: grid;
   gap: 2px;
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--color-surface);
   font-size: var(--text-sm);
   color: var(--ink-muted);
 }
@@ -1688,11 +1478,6 @@
   left: 0;
   z-index: 1;
   width: 230px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-divider);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--color-bg) 92%, transparent);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 8%);
   font-size: var(--text-sm);
 }
 .pt-inset__head {
@@ -1788,7 +1573,7 @@ ul.ps-tiles {
   margin: 0;
   padding: 0;
   list-style: none;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--color-surface, #fff);
   overflow: hidden;
 }
@@ -1803,7 +1588,6 @@ ul.ps-tiles {
   min-height: 48px;
   padding: 10px 12px;
   border: 0;
-  background: none;
   font: inherit;
   text-align: left;
 }

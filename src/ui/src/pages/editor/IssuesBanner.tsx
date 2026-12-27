@@ -70,14 +70,14 @@ export function IssuesBanner({
     : onJumpTo;
 
   return (
-    <div className="issues">
+    <div className="card issues">
       <div className="flex items-baseline gap-2 flex-wrap mb-[3px] phone:items-center phone:flex-nowrap phone:mb-0">
-        <span className="issues__summary text-accent-2-700">{summarise(visible, subject)}</span>
+        <span className="issues__summary text-warning-ink">{summarise(visible, subject)}</span>
         <span className="ml-auto text-2xs text-ink-faint phone:hidden">{when}</span>
         {phone && (
           <button
             type="button"
-            className="flex-none min-h-[36px] my-[-6px] mr-0 ml-auto px-2 py-0 [border:none] [background:none] font-body text-md font-bold text-accent-700 cursor-pointer aria-expanded:mb-1"
+            className="btn-link my-[-6px] ml-auto min-h-[36px] flex-none px-2 text-md aria-expanded:mb-1"
             aria-expanded={!folded}
             onClick={() => setUnfolded(folded)}
           >
@@ -88,7 +88,7 @@ export function IssuesBanner({
       {(folded ? [] : visible).map((issue, index) => (
         <div key={`${issue.tab}-${issue.where}-${index}`} className="issue issue--warn">
           <span
-            className="flex-none size-[15px] mt-[1px] [&_svg]:size-[15px] [.issue--warn_&]:text-accent-2-700"
+            className="flex-none size-[15px] mt-[1px] [&_svg]:size-[15px] text-warning-ink"
             aria-hidden="true"
           >
             <WarnIcon />
@@ -98,9 +98,7 @@ export function IssuesBanner({
             <span className="block text-2xs text-ink-faint">
               {issue.where}
               {issue.severity === "block" && subject === "listing" && (
-                <span className="ml-[8px] py-[1px] px-[6px] rounded-pill [background:color-mix(in_srgb,_var(--color-warning)_30%,_transparent)] text-warning-ink font-semibold">
-                  Prevents deploying
-                </span>
+                <span className="ml-[8px] font-semibold text-warning-ink">Prevents deploying</span>
               )}
             </span>
           </span>

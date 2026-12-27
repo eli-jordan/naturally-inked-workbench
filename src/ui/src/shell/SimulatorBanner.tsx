@@ -16,7 +16,7 @@ export function SimulatorBanner() {
   return (
     <div
       ref={rootRef}
-      className="sim-bubble fixed right-3 bottom-3 z-[62] flex flex-col items-end gap-2 phone:top-(--phone-pin-top) phone:right-[calc(var(--phone-pin-right)+48px)] phone:bottom-auto phone:flex-col-reverse"
+      className="sim-bubble fixed right-3 bottom-3 z-[62] flex flex-col items-end gap-2 phone:top-(--phone-pin-top) phone:right-[calc(var(--phone-pin-right)+52px)] phone:bottom-auto phone:flex-col-reverse"
     >
       {open && (
         <div
@@ -37,7 +37,7 @@ export function SimulatorBanner() {
         aria-label="Buyer simulator"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
-        className="glass-clear glass-press inline-flex size-[44px] items-center justify-center rounded-pill border-0 p-0 text-accent-2-800 phone:size-[40px]"
+        className="glass-clear glass-press inline-flex size-[44px] items-center justify-center rounded-pill border-0 p-0 text-accent-2-800"
       >
         <FlaskIcon size={20} weight="bold" />
       </button>

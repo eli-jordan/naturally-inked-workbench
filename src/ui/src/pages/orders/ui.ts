@@ -1,17 +1,13 @@
 // Class strings the order pages share.
 
-/** How many orders need the seller, as a count on Orders. */
-export const NAV_COUNT =
-  "min-w-[20px] rounded-pill bg-accent px-[6px] py-0 text-center text-xs leading-[18px] font-bold text-bg";
-
 /** A link or link-like button, at the size most of them use. */
 export const LINK = "btn-link text-sm";
 
 /** The Next card: what the order needs now, above the timeline. The follow-ups' is a grid. A card
  * that warns names its own `--next-edge`. */
 const NEXT_BOX =
-  "flex-none flex-col rounded-md border border-divider bg-neutral-100 px-4 py-3 [box-shadow:var(--shadow-sm)] [border-left:4px_solid_var(--next-edge,var(--color-accent))] phone:p-3";
-export const NEXT = `flex gap-2 ${NEXT_BOX}`;
+  "card flex-none [border-left:4px_solid_var(--next-edge,var(--color-accent))] phone:p-3";
+export const NEXT = NEXT_BOX;
 export const FOLLOW_UP_NEXT = `grid gap-3 ${NEXT_BOX}`;
 export const NEXT_TITLE =
   "mx-0 mt-[2px] mb-[4px] font-heading text-lg leading-[1.2] [font-weight:var(--font-heading-weight)] [text-wrap:balance] phone-landscape:text-base";
@@ -40,15 +36,6 @@ export const FACTS =
 export const READING_ROW =
   "mt-[6px] flex flex-wrap items-center gap-x-[8px] gap-y-[6px] text-sm [&_.btn]:px-[10px] [&_.btn]:py-[2px] [&_.btn]:text-sm";
 export const READING_ACTION = "text-ink-muted";
-const CHIP_BASE =
-  "ox-chip inline-flex items-center rounded-pill border px-[8px] py-[1px] text-xs font-semibold";
-export const CHIP = {
-  plain: `${CHIP_BASE} border-transparent`,
-  changes: `${CHIP_BASE} border-accent-300 bg-accent-100 text-accent-800`,
-  approval: `${CHIP_BASE} border-accent-2-300 bg-accent-2-100 [color:var(--color-accent-2-800,var(--color-text))]`,
-  question: `${CHIP_BASE} border-transparent bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-warning-ink`,
-  note: `${CHIP_BASE} border-transparent bg-neutral-200 text-ink-muted`,
-};
 /** A message as a speech bubble; the buyer's tinted. */
 export const MESSAGE =
   "ox-tl__msg rounded-[4px_12px_12px_12px] border border-divider px-[12px] py-[8px] leading-[1.45] whitespace-pre-line [overflow-wrap:anywhere]";

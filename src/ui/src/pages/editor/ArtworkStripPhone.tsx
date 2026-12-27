@@ -6,7 +6,7 @@ import { ErrorText } from "../../components/ui/ErrorText";
 import { Spinner } from "../../components/ui/Spinner";
 import { Switch } from "../../components/ui/Switch";
 import { refName } from "../../media";
-import { KICKER, PANEL } from "../../phone/GlassDetail";
+import { PANEL } from "../../phone/GlassDetail";
 import type { DesignMap, ListingDesignSummary } from "../../types";
 import { ArtworkPicker, DesignTile } from "./ArtworkPicker";
 import { cap, listNames, slotFile, TILE, toneLabel, type SlotTarget, type Tone } from "./artwork";
@@ -203,7 +203,7 @@ function OneDesign({
       </span>
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <span className={KICKER}>One design · every shirt</span>
+          <span className="eyebrow">One design · every shirt</span>
           <FileName file={file} uploading={loading} empty="No design selected" />
         </div>
         <ChangeButton file={file} label="all shirts" onClick={() => onOpen(ONE)} />
@@ -273,7 +273,7 @@ function PhoneSlot({
           {loading !== null && <Spinner size={22} className="absolute inset-0 m-auto" />}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-[2px]">
-          <span className={KICKER}>{title}</span>
+          <span className="eyebrow">{title}</span>
           <FileName file={file} uploading={loading} empty="No design yet" />
           <SlotUsers using={using} missing={missing} colourOf={colourOf} />
         </div>

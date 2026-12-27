@@ -134,7 +134,7 @@ function Position({ adjusting }: { adjusting: Adjusting | null }) {
   if (adjusting === null) return null;
   if (!adjusting.on) {
     return (
-      <button type="button" className="btn btn-secondary min-h-[44px]" onClick={adjusting.start}>
+      <button type="button" className="btn btn-secondary" onClick={adjusting.start}>
         <CornersOutIcon aria-hidden="true" />
         Adjust position
       </button>

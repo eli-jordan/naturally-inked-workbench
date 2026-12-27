@@ -9,6 +9,7 @@ import {
 import { errorMessage } from "../../../errors";
 import { useData } from "../../../shell/query";
 import { LINK } from "./ui";
+import { IconButton } from "../../../components/ui/IconButton";
 import { ErrorText } from "../../../components/ui/ErrorText";
 
 /** interactions, *Outputs*: at least one proof, and four is the most. */
@@ -67,10 +68,8 @@ export function ProofsPerOrder({
               <span className="text-md tabular-nums">
                 {model?.cost == null ? "" : dollars(model.cost)}
               </span>
-              <button
-                type="button"
-                className="grid cursor-pointer place-items-center rounded-sm [border:0] [background:none] p-[4px] text-base text-ink-soft hover:not-disabled:[background:var(--color-neutral-200)] hover:not-disabled:text-danger disabled:cursor-not-allowed disabled:opacity-30"
-                aria-label={`Remove proof ${i + 1}`}
+              <IconButton
+                label={`Remove proof ${i + 1}`}
                 title={
                   proofs.length === 1 ? "Every order needs at least one proof" : "Remove this proof"
                 }
@@ -78,7 +77,7 @@ export function ProofsPerOrder({
                 onClick={() => onChange(proofs.filter((_, j) => j !== i))}
               >
                 <TrashIcon aria-hidden="true" />
-              </button>
+              </IconButton>
             </li>
           );
         })}

@@ -34,7 +34,7 @@ export function WholeBatch({
       aria-modal="true"
       aria-label="The whole batch"
       tabIndex={-1}
-      className={`absolute top-[64px] right-(--edge) z-3 max-h-[calc(100vh-90px)] overflow-auto rounded-[16px] p-[18px] [background:var(--color-neutral-100)] [box-shadow:var(--shadow-md)] [outline:none] ${few ? "w-[620px]" : "w-[780px]"}`}
+      className={`popover top-[64px] right-(--edge) z-3 max-h-[calc(100vh-90px)] overflow-auto [outline:none] ${few ? "w-[620px]" : "w-[780px]"}`}
     >
       <ListingList
         {...list}

@@ -1,5 +1,6 @@
 import { EraserIcon } from "@phosphor-icons/react/dist/csr/Eraser";
 import { PaintBrushIcon } from "@phosphor-icons/react/dist/csr/PaintBrush";
+import { Chip } from "./ui/Chip";
 export interface MaskControls {
   editing: boolean;
   setEditing: (value: boolean) => void;
@@ -12,10 +13,9 @@ export interface MaskControls {
   undo: () => void;
   reset: () => void;
 }
-/** The brushes' floating toolbar under the photo. Its buttons' looks are in marigold.css: they
- * are classless, so the app's `button:not([class])` hover still reaches them. */
+/** The brushes' floating toolbar under the photo. */
 const DOCK =
-  "mg-mask-dock relative z-8 mx-auto my-[8px] flex w-fit max-w-[calc(100%-12px)] flex-wrap items-center justify-center gap-[4px] rounded-[10px] border border-divider bg-bg p-[7px] [font:12px_var(--font-body)] [box-shadow:0_4px_16px_#30282020] max-[600px]:gap-[2px] max-[600px]:p-[5px] phone:gap-2";
+  "mg-mask-dock relative z-8 mx-auto my-[8px] flex w-fit max-w-[calc(100%-12px)] flex-wrap items-center justify-center gap-[4px] rounded-md border border-divider bg-bg p-[7px] [box-shadow:var(--shadow-md)] max-[600px]:gap-[2px] max-[600px]:p-[5px] phone:gap-2";
 
 const DIVIDER = "mx-[2px] my-0 h-[22px] w-px shrink-0 bg-divider phone:hidden";
 
@@ -25,7 +25,7 @@ export function MaskBrushDock({ controls: c }: { controls: MaskControls }) {
       <div className={DOCK}>
         <button
           type="button"
-          className="mg-mask-edit"
+          className="btn btn-secondary"
           disabled={!c.canEdit}
           title={!c.canEdit ? "Prepare the template to create an editable mask" : undefined}
           onClick={() => c.setEditing(true)}
@@ -51,14 +51,12 @@ export function MaskBrushDock({ controls: c }: { controls: MaskControls }) {
         <i />
         Red = hidden print
       </span>
-      <button type="button" aria-pressed={c.mode === "mask"} onClick={() => c.setMode("mask")}>
-        <PaintBrushIcon />
-        Mask
-      </button>
-      <button type="button" aria-pressed={c.mode === "unmask"} onClick={() => c.setMode("unmask")}>
-        <EraserIcon />
-        Unmask
-      </button>
+      <Chip on={c.mode === "mask"} onClick={() => c.setMode("mask")}>
+        <PaintBrushIcon /> Mask
+      </Chip>
+      <Chip on={c.mode === "unmask"} onClick={() => c.setMode("unmask")}>
+        <EraserIcon /> Unmask
+      </Chip>
       <span className={DIVIDER} />
       <label className="flex items-center gap-[6px] text-2xs whitespace-nowrap max-[600px]:[&_input]:w-[40px] phone:flex-[1_1_100%] phone:gap-2 phone:[&_input]:h-[36px] phone:[&_input]:flex-1 [&_input]:w-[55px] [&_input]:accent-accent">
         {" "}
@@ -73,13 +71,25 @@ export function MaskBrushDock({ controls: c }: { controls: MaskControls }) {
         <span>{c.diameter}px</span>
       </label>
       <span className={DIVIDER} />
-      <button type="button" aria-label="Undo brush stroke" disabled={!c.canUndo} onClick={c.undo}>
+      <button
+        type="button"
+        className="btn btn-ghost"
+        aria-label="Undo brush stroke"
+        disabled={!c.canUndo}
+        onClick={c.undo}
+      >
         Undo
       </button>
-      <button type="button" aria-label="Reset mask" disabled={!c.canEdit} onClick={c.reset}>
+      <button
+        type="button"
+        className="btn btn-ghost"
+        aria-label="Reset mask"
+        disabled={!c.canEdit}
+        onClick={c.reset}
+      >
         Reset
       </button>
-      <button type="button" className="mg-mask-done" onClick={() => c.setEditing(false)}>
+      <button type="button" className="btn btn-primary" onClick={() => c.setEditing(false)}>
         Done
       </button>
     </div>

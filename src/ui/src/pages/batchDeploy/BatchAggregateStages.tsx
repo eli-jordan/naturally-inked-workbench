@@ -42,7 +42,7 @@ function StageFocus({
   return (
     <button
       type="button"
-      className="justify-start p-0 [border:0] [background:transparent] text-left text-accent-800 [font:700_11.5px/1.3_var(--font-body)] hover:text-accent-600 phone:col-span-full"
+      className="btn-link text-left text-xs whitespace-normal phone:col-span-full"
       onClick={() => onOpenListing(focus)}
     >
       {`${running === null ? "Attention" : "Running"} · `}

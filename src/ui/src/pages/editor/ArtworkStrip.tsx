@@ -26,7 +26,7 @@ import {
 } from "./artwork";
 import { ChooseBaseDialog } from "./ChooseBaseDialog";
 import { ShirtThumb } from "./ShirtThumb";
-import { CARD, LINK_BUTTON, ROW_TEXT, ROW_TITLE, SELECT, slotBorder } from "./designRow";
+import { CARD, ROW_TEXT, ROW_TITLE, SELECT, slotBorder } from "./designRow";
 import { errorMessage } from "../../errors";
 import { Spinner } from "../../components/ui/Spinner";
 import { ErrorText } from "../../components/ui/ErrorText";
@@ -266,7 +266,7 @@ export function ArtworkStrip({
           ))}
         </div>
         <div className="design-strip__foot flex items-center justify-between gap-3 pt-[6px] px-[8px] pb-[2px] [border-top:1px_solid_var(--color-divider)]">
-          <button type="button" className={`${LINK_BUTTON} text-sm`} onClick={switchSplit}>
+          <button type="button" className="btn-link text-sm" onClick={switchSplit}>
             {split
               ? "Use one design for all shirts"
               : "Use different designs on light & dark shirts"}
@@ -389,11 +389,7 @@ function OwnDesigns({
         {own.map((colour, i) => (
           <span key={colour}>
             {i > 0 && ", "}
-            <button
-              type="button"
-              className="p-0 [border:none] [background:none] [font-family:inherit] text-[length:inherit] leading-[inherit] font-semibold text-accent-700 cursor-pointer hover:underline"
-              onClick={() => onPreview(colour)}
-            >
+            <button type="button" className="btn-link" onClick={() => onPreview(colour)}>
               {cap(colour)}
             </button>
           </span>

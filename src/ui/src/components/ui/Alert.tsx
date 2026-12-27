@@ -25,7 +25,7 @@ export function Alert({
   children,
 }: {
   tone: AlertTone;
-  role?: "alert" | "status" | "none";
+  role?: "alert" | "status" | "note" | "none";
   className?: string;
   children: ReactNode;
 }) {

@@ -38,7 +38,7 @@ export function TagsButton({
           frame={frame}
           onChange={onChange}
           onClose={() => onOpen(false)}
-          className="absolute bottom-full left-0 z-2 min-h-[calc(var(--colour)+28px)] w-full rounded-[12px] p-[18px] whitespace-normal [background:var(--color-neutral-100)] [box-shadow:var(--shadow-md)]"
+          className="popover bottom-full left-0 z-2 min-h-[calc(var(--colour)+28px)] w-full whitespace-normal"
         />
       )}
     </div>

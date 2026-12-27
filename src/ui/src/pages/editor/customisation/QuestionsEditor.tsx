@@ -6,6 +6,7 @@ import { UploadSimpleIcon } from "@phosphor-icons/react/dist/csr/UploadSimple";
 import { type ReactNode, useState } from "react";
 import type { CustomQuestion, QuestionType } from "../../../api/customListings";
 import { FIELD, LABEL, LINK, VAR } from "./ui";
+import { IconButton } from "../../../components/ui/IconButton";
 import { Segmented, type SegmentedOption } from "../../../components/ui/Segmented";
 
 /** Etsy's limits (interactions, *Inputs*), as `listing_validation.py` checks them. */
@@ -102,14 +103,12 @@ export function QuestionsEditor({
                   <code className={VAR}>{`{${q.fills}}`}</code>
                 </span>
               </button>
-              <button
-                type="button"
-                className="grid cursor-pointer place-items-center rounded-sm [border:0] [background:none] p-[6px] text-base text-ink-soft hover:[background:var(--color-neutral-200)] hover:text-text"
-                aria-label={`Remove question ${i + 1}`}
+              <IconButton
+                label={`Remove question ${i + 1}`}
                 onClick={() => onChange(questions.filter((x) => x.id !== q.id))}
               >
                 <TrashIcon aria-hidden="true" />
-              </button>
+              </IconButton>
             </li>
           ),
         )}

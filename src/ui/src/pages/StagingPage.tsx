@@ -7,6 +7,7 @@ import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { type ReactNode, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { IconButton } from "../components/ui/IconButton";
 import {
   batchQuery,
   patchStaging,
@@ -148,14 +149,13 @@ function PhoneStagingCard({
         >
           {row.sources[0]}
         </span>
-        <button
-          type="button"
-          className="flex-none grid place-items-center size-[40px] m-[-6px_-6px_-6px_0] [border:0] rounded-pill [background:transparent] text-ink-soft cursor-pointer"
-          aria-label={`Remove ${row.sources[0]}`}
+        <IconButton
+          className="m-[-6px_-6px_-6px_0]"
+          label={`Remove ${row.sources[0]}`}
           onClick={() => onEdit({ remove: [row.id] })}
         >
           <XIcon className={ICON} />
-        </button>
+        </IconButton>
       </span>
       <RowName row={row} onRename={(name) => onEdit({ names: { [row.id]: name } })} />
       <Check row={row} onUse={(name) => onEdit({ names: { [row.id]: name } })} />

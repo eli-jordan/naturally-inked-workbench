@@ -1,10 +1,10 @@
+import { Pill } from "../../components/ui/Pill";
 import { useState } from "react";
 import { client } from "../../api/client";
 import { type AskingCard as Asking, type SellerTag } from "../../api/orders";
 import { useReceiptAction } from "./useOrderPage";
 import { ConfirmCorrection, NotRightMenu } from "./NotRight";
 import {
-  CHIP,
   NEXT,
   NEXT_ACTIONS,
   NEXT_TITLE,
@@ -94,7 +94,7 @@ export function PlacedTag({
   const picked = others.find((other) => other.value === chosen);
   return (
     <div className={READING_ROW}>
-      <span className={CHIP.plain}>{placed.label}</span>
+      <Pill tone="neutral">{placed.label}</Pill>
       {!picked && <span className={READING_ACTION}>{BY[placed.by]}</span>}
       {picked && (
         <ConfirmCorrection

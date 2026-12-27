@@ -167,7 +167,7 @@ function People({
       ref={list}
       aria-label="Everyone who needs you"
       style={{ "--across": Math.min(rows.length, 6) } as CSSProperties}
-      className={`mx-auto my-0 grid w-fit max-w-full min-w-[min(372px,100%)] max-h-[min(330px,60vh)] list-none grid-cols-[repeat(var(--across),minmax(0,96px))] justify-center gap-[4px] overflow-y-auto rounded-[20px] p-[8px] [box-shadow:0_12px_36px_rgb(32_30_29/34%)] ${DARK}`}
+      className={`mx-auto my-0 grid w-fit max-w-full min-w-[min(372px,100%)] max-h-[min(330px,60vh)] list-none grid-cols-[repeat(var(--across),minmax(0,96px))] justify-center gap-[4px] overflow-y-auto rounded-[20px] p-[8px] [box-shadow:var(--shadow-lg)] ${DARK}`}
     >
       {rows.map((row) => {
         const here = row.receipt === receipt;
@@ -232,7 +232,7 @@ export function OrderStrip({ receipt, queue }: { receipt: number; queue: NeedsYo
     return (
       <nav
         aria-label="Orders that need you"
-        className="ox-pill glass-clear fixed top-(--phone-pin-top) right-[calc(var(--phone-pin-right)+48px)] z-[62] flex h-[40px] rounded-pill"
+        className="ox-pill glass-clear fixed top-(--phone-pin-top) right-[calc(var(--phone-pin-right)+52px)] z-[62] flex h-[44px] rounded-pill"
       >
         <Arrow row={previous} side="previous" />
         <Arrow row={next} side="next" />
@@ -283,7 +283,7 @@ function Bar({
         onBlur={(event) => event.currentTarget.contains(event.relatedTarget) || setOpen(false)}
       >
         <div
-          className={`pointer-events-auto grid h-[52px] w-[372px] max-w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center rounded-[26px] p-[4px] select-none [box-shadow:0_8px_28px_rgb(32_30_29/30%)] ${DARK}`}
+          className={`pointer-events-auto grid h-[52px] w-[372px] max-w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center rounded-[26px] p-[4px] select-none [box-shadow:var(--shadow-md)] ${DARK}`}
         >
           <Step row={queue.previous} side="previous" />
           <button

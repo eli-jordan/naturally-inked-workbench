@@ -8,7 +8,7 @@ import { usePreview } from "../hooks/usePreview";
 import type { BoundingBox, MultipleTemplate, Placement } from "../types";
 import { previewJobs } from "./marigoldEditorModel";
 import { usePlacements } from "./usePlacements";
-import { WARN } from "../components/calibratorUi";
+import { Alert } from "../components/ui/Alert";
 import { EditorShell } from "./EditorShell";
 
 interface Props {
@@ -93,7 +93,13 @@ function PhotoWarpMultipleEditor(props: Props) {
           />
         )
       }
-      footer={warning ? <p className={`m-0 ${WARN}`}>{warning}</p> : null}
+      footer={
+        warning ? (
+          <Alert tone="warn" role="none">
+            {warning}
+          </Alert>
+        ) : null
+      }
     />
   );
 }

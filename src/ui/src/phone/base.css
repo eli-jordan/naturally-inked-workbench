@@ -25,9 +25,13 @@
     font-size: 16px !important;
   }
 
-  /* An icon button is small to the eye but a finger's size to the touch. */
+  /* An icon button is small to the eye but a finger's size to the touch, as every button is. */
   .btn-icon {
     min-width: 44px;
+  }
+
+  .btn,
+  .btn-icon {
     min-height: 44px;
   }
 

@@ -99,12 +99,12 @@ export function PhoneSections({
         ))}
       </div>
       {section === "backup" && on && (
-        <div className="grid grid-cols-[1fr_1fr] mx-3 my-0 p-[3px] rounded-md bg-ink-7">
+        <div className="seg seg--soft mx-3 grid grid-cols-2">
           {BACKUP_PAGES.map(([page, label]) => (
             <a
               key={page}
               href={address("backup", page)}
-              className={`relative flex items-center justify-center min-h-[36px] rounded-[calc(var(--radius-md)-2px)] text-md font-semibold no-underline after:absolute after:inset-[-4px_0] after:content-[''] ${backupPage === page ? "bg-surface text-text [box-shadow:0_1px_2px_rgb(40_30_20/0.12)]" : "text-ink-muted"}`}
+              className={`seg-opt flex items-center justify-center no-underline ${backupPage === page ? "seg-opt--on" : ""}`}
               aria-current={backupPage === page ? "page" : undefined}
               onClick={(event) => {
                 event.preventDefault();

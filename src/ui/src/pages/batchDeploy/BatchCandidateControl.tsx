@@ -2,6 +2,7 @@ import { useState, type FocusEvent, type MouseEvent } from "react";
 import { PhoneSheet } from "../../phone/PhoneSheet";
 import { useIsPhone } from "../../phone/usePhone";
 import type { CandidateNames } from "./batchDeployPresentation";
+import { Pill } from "../../components/ui/Pill";
 
 function countDescription(names: CandidateNames): string {
   const parts: string[] = [];
@@ -29,9 +30,9 @@ function CandidateGroup({ label, names }: { label: string; names: readonly strin
 function CandidateCounts({ names }: { names: CandidateNames }) {
   return (
     <span className="batch-candidate-control__counts" aria-hidden="true">
-      {names.add.length > 0 && <span className="tag tag-accent-2">+{names.add.length}</span>}
-      {names.remove.length > 0 && <span className="tag tag-dirty">−{names.remove.length}</span>}
-      {names.edit.length > 0 && <span className="tag tag-accent">~{names.edit.length}</span>}
+      {names.add.length > 0 && <Pill tone="ok">+{names.add.length}</Pill>}
+      {names.remove.length > 0 && <Pill tone="danger">−{names.remove.length}</Pill>}
+      {names.edit.length > 0 && <Pill tone="accent">~{names.edit.length}</Pill>}
     </span>
   );
 }
@@ -52,7 +53,7 @@ function PhoneBatchCandidateControl({
     <div className="batch-candidate-control flex w-full gap-2 phone-landscape:w-auto">
       <button
         type="button"
-        className={`btn btn-primary batch-candidate-control__button min-h-[44px] ${description === "" ? "w-full phone-landscape:w-auto" : "flex-[1_1_auto] w-auto min-w-0"}`}
+        className={`btn btn-primary batch-candidate-control__button ${description === "" ? "w-full phone-landscape:w-auto" : "flex-[1_1_auto] w-auto min-w-0"}`}
         disabled={disabled}
         onClick={onDeploy}
       >
@@ -62,7 +63,7 @@ function PhoneBatchCandidateControl({
       {description !== "" && (
         <button
           type="button"
-          className="btn btn-secondary flex-none min-h-[44px] py-0 px-3 [&_.batch-candidate-control\_\_counts]:pl-0 [&_.batch-candidate-control\_\_counts]:[border-left:0] [&_.tag]:text-sm"
+          className="btn btn-secondary flex-none py-0 px-3 [&_.batch-candidate-control\_\_counts]:pl-0 [&_.batch-candidate-control\_\_counts]:[border-left:0] [&_.tag]:text-sm"
           aria-label={`Candidate changes: ${description}`}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -73,7 +74,7 @@ function PhoneBatchCandidateControl({
       )}
       {open && (
         <PhoneSheet title="Candidate changes" onClose={() => setOpen(false)}>
-          <div className="batch-candidate-popover static w-auto p-0 [border:0] [background:none] [box-shadow:none] [&_strong]:text-md [&_.batch-candidate-popover\_\_group_span]:text-md [&_p]:text-md">
+          <div className="batch-candidate-popover w-auto [&_strong]:text-md [&_.batch-candidate-popover\_\_group_span]:text-md [&_p]:text-md">
             <CandidateGroup label="Add" names={names.add} />
             <CandidateGroup label="Edit" names={names.edit} />
             <CandidateGroup label="Remove" names={names.remove} />
@@ -144,7 +145,7 @@ export function BatchCandidateControl({
         {description !== "" && <CandidateCounts names={names} />}
       </button>
       {open && (
-        <aside id={popoverId} className="batch-candidate-popover" role="tooltip">
+        <aside id={popoverId} className="popover batch-candidate-popover" role="tooltip">
           <h3>Candidate changes</h3>
           <CandidateGroup label="Add" names={names.add} />
           <CandidateGroup label="Edit" names={names.edit} />

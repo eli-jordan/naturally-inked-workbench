@@ -262,7 +262,7 @@ it("says so when nothing comparable was found", () => {
   show({ kind: "empty", queries: MARKET_QUERIES });
 
   expect(panel()).toHaveTextContent("Searched Etsy for “retro sunset hiking shirt”");
-  expect(panel().querySelector(".mkt-note")).toHaveTextContent(
+  expect(panel().querySelector(".alert")).toHaveTextContent(
     "No comparable listings found" +
       "Etsy returned nothing for these searches, even without the age filter. " +
       "The suggestions were written from the design and brief alone.",
@@ -273,7 +273,7 @@ it("says so when nothing comparable was found", () => {
 it("says why the search failed and that nothing changed", () => {
   show({ kind: "failed", reason: "Etsy did not respond (HTTP 503) after 3 retries." });
 
-  const note = must(panel().querySelector<HTMLElement>(".mkt-note--failed"), "failure note");
+  const note = must(panel().querySelector<HTMLElement>(".alert-danger"), "failure note");
   expect(within(note).getByText("Etsy market search failed")).toBeVisible();
   expect(note).toHaveTextContent(
     "Etsy did not respond (HTTP 503) after 3 retries. Nothing changed. Run AI Mode again to retry.",

@@ -11,7 +11,7 @@
 @media (max-width: 700px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
   :root {
     /* Where what sticks in a section starts: under the pinned Back and ⋯. */
-    --editor-under-pins: calc(var(--phone-pin-top) + 48px);
+    --editor-under-pins: calc(var(--phone-pin-top) + 52px);
   }
 
   /* A tap leaves focus in the anchor, so the hover card would stay over the

@@ -146,7 +146,7 @@ export function LabelSearch({
   return (
     <div className="label-search relative" ref={box}>
       <div
-        className="input flex min-h-[36px] w-full cursor-text flex-wrap items-center gap-1 bg-neutral-100 px-2 py-[4px] focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent [&>svg]:size-[15px] [&>svg]:flex-none [&>svg]:text-ink-soft"
+        className="input flex w-full cursor-text flex-wrap items-center gap-1 px-2 py-[4px] focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-accent [&>svg]:size-[15px] [&>svg]:flex-none [&>svg]:text-ink-soft"
         onClick={() => {
           field.current?.focus();
           setMenu(true);
@@ -197,7 +197,7 @@ export function LabelSearch({
       </div>
       {menuOpen && (
         <div
-          className="absolute top-[calc(100%+4px)] right-0 left-0 z-20 flex max-h-[340px] flex-col overflow-y-auto rounded-md bg-neutral-100 p-1 [box-shadow:var(--shadow-lg)]"
+          className="menu absolute top-[calc(100%+4px)] right-0 left-0 z-20 max-h-[340px] overflow-y-auto"
           id={menuId}
           role="listbox"
           aria-label="Labels"
@@ -220,7 +220,7 @@ export function LabelSearch({
                   ref={index === active ? activeRow : undefined}
                   role="option"
                   aria-selected={index === active}
-                  className={`flex cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-0 rounded-sm px-2 py-[6px] text-md ${index === active ? "[background:color-mix(in_srgb,var(--color-accent)_16%,transparent)]" : "hover:[background:color-mix(in_srgb,var(--color-accent)_8%,transparent)]"}`}
+                  className={`menu__item cursor-pointer flex-wrap items-baseline gap-y-0 ${index === active ? "[background:color-mix(in_srgb,var(--color-accent)_16%,transparent)]" : ""}`}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => take(option)}
                 >

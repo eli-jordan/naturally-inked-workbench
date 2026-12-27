@@ -1,4 +1,4 @@
-import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
+import { SearchBox } from "../../components/ui/SearchBox";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { useState } from "react";
 import { MutedClip } from "../../components/MutedClip";
@@ -18,6 +18,7 @@ import type { Focus } from "./focus";
 import { LocatorTemplate } from "./LocatorTemplate";
 import { MAX_VIDEOS } from "./mediaEdits";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { Alert } from "../../components/ui/Alert";
 import { Segmented } from "../../components/ui/Segmented";
 
 interface Props {
@@ -179,7 +180,7 @@ export function MediaLocator({
       <Segmented
         tabs
         label="Add from"
-        className="locator__modes"
+        className="grid grid-cols-2"
         value={mode}
         options={[
           { value: "templates", label: "Mockup templates" },
@@ -217,24 +218,22 @@ export function MediaLocator({
       )}
 
       {mode === "files" && (
-        <div className="locator__search">
-          <MagnifyingGlassIcon className="locator__glass" weight="bold" />
-          <input
-            className="input"
-            type="text"
-            placeholder="Search files…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
+        <SearchBox
+          type="text"
+          placeholder="Search files…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       )}
 
       {mode === "files" && (
         <div className="locator__list">
           {videoLimitReached && (
-            <p className="locator__limit" id="video-limit" role="status">
-              {MAX_VIDEOS}-video limit reached — remove one before adding another.
-            </p>
+            <Alert tone="warn" role="status">
+              <span id="video-limit">
+                {MAX_VIDEOS}-video limit reached — remove one before adding another.
+              </span>
+            </Alert>
           )}
           {groups.map((g) => {
             const visible = g.files.filter(matches);

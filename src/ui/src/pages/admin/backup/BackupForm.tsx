@@ -6,6 +6,7 @@ import { LockKeyIcon } from "@phosphor-icons/react/dist/csr/LockKey";
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { type ReactNode, useEffect, useState } from "react";
+import { IconButton } from "../../../components/ui/IconButton";
 import type { BackupStatus, IntervalHours, RetentionSettings } from "../../../api/backup";
 import { Panel, MONO } from "../Panel";
 import {
@@ -349,21 +350,19 @@ function Destinations({
               <CloudArrowUpIcon size={18} />
               <span className="flex items-center gap-[4px] font-semibold">{nameOf(d.path)}</span>
               <input
-                className="input min-h-[32px] overflow-hidden font-mono text-md text-ellipsis whitespace-nowrap phone:col-[1/-1] phone:row-2 phone:w-full"
+                className="input overflow-hidden font-mono text-md text-ellipsis whitespace-nowrap phone:col-[1/-1] phone:row-2 phone:w-full"
                 aria-label={`Destination ${index + 1} folder`}
                 value={d.path}
                 onChange={(e) =>
                   onChange(value.map((x) => (x.id === d.id ? { ...x, path: e.target.value } : x)))
                 }
               />
-              <button
-                type="button"
-                className="btn btn-ghost"
-                aria-label={`Remove destination ${index + 1}`}
+              <IconButton
+                label={`Remove destination ${index + 1}`}
                 onClick={() => onChange(value.filter((x) => x.id !== d.id))}
               >
-                <XIcon size={16} />
-              </button>
+                <XIcon aria-hidden="true" />
+              </IconButton>
             </div>
           ))}
         </div>
@@ -427,7 +426,7 @@ function PositiveCountInput({
   return (
     <label className="m-0 inline-flex items-center gap-[6px] rounded-sm border border-divider bg-bg py-[4px] pr-[10px] pl-[4px] phone:flex-[1_1_100%]">
       <input
-        className="input min-h-[32px] w-[64px] px-[8px] py-[4px] text-right"
+        className="input w-[64px] px-[8px] text-right"
         inputMode="numeric"
         aria-label={label}
         value={value}

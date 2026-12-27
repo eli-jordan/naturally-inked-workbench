@@ -1,3 +1,4 @@
+import { Pill } from "../../../components/ui/Pill";
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { BackLink } from "../../../components/ui/PageHead";
 import { useIsPhone } from "../../../phone/usePhone";
@@ -7,11 +8,9 @@ import { MUTED, PHONE_ROW } from "./ui";
 import { Segmented } from "../../../components/ui/Segmented";
 
 const ITEM =
-  "grid w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-x-[10px] gap-y-[3px] rounded-sm px-3 py-2 text-left text-inherit [border:0] [font:inherit] focus-visible:[outline:2px_solid_var(--color-accent)] focus-visible:outline-offset-2 phone:min-h-[44px] phone:grid-cols-[18px_minmax(0,1fr)_auto] phone:px-0 phone:py-3";
+  "grid w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-x-[10px] gap-y-[3px] rounded-sm px-3 py-2 text-left text-inherit [border:0] [font:inherit] phone:min-h-[44px] phone:grid-cols-[18px_minmax(0,1fr)_auto] phone:px-0 phone:py-3";
 const STEP =
   "mt-[2px] grid h-[18px] w-[18px] place-items-center [align-self:start] rounded-[50%] text-2xs font-bold [grid-row:span_3]";
-const EDITED =
-  "rounded-pill bg-accent-100 px-[8px] py-[1px] font-body text-xs font-semibold text-accent-800";
 
 /** One message in the list: its place in the order, its name, when it goes, and a tag; on a
  * phone, a caret, as a row that opens a screen of its own. The Buyer messages tab and the Orders
@@ -57,7 +56,7 @@ export function MessageListItem({
         </span>
         <span className="flex items-center gap-[6px] text-md font-semibold">
           {title}
-          {edited && <span className={EDITED}>Edited</span>}
+          {edited && <Pill tone="accent">Edited</Pill>}
         </span>
         <span className="text-sm text-ink-soft">{when}</span>
         <span className="mt-[2px]">{tag}</span>
@@ -97,7 +96,7 @@ export function MessageHead({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="mx-0 mt-0 mb-[2px] text-lg">
-            {title} {edited && <span className={EDITED}>Edited</span>}
+            {title} {edited && <Pill tone="accent">Edited</Pill>}
           </h3>
           <span className={MUTED}>{subtitle}</span>
         </div>

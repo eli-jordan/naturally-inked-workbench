@@ -198,7 +198,7 @@ function pageMeta(batchId: string | null, batchLabel: string | null, planTimesta
  * fixed, so it rests in place at the end of the page and nothing below it is ever covered.
  * Two actions (after apply: Back and Open on Etsy) share its width under the sentence. */
 const FOOT =
-  "dv-foot flex flex-wrap gap-y-[10px] gap-x-[16px] items-center justify-end [&_p]:text-ink-soft [&_p]:text-md [&_p]:[margin:0_auto_0_0] [&_p]:max-w-[60ch] phone:bottom-[var(--phone-tabbar-h)] phone:z-20 phone:flex-nowrap phone:gap-3 phone:[&_p]:flex-[1_1_auto] phone:[&_p]:min-w-0 phone:[&_p]:text-sm phone:[&_p]:leading-[1.35] phone:[&_.btn]:flex-none phone:[&_.btn]:min-h-[46px] phone:[&_.btn]:justify-center phone:[&:has(>.btn+.btn)]:flex-wrap phone:[&:has(>.btn+.btn)_p]:basis-full phone:[&:has(>.btn+.btn)_.btn]:flex-[1_1_0] phone:[&:has(>.btn+.btn)_.btn]:min-w-0 phone:[&:has(>.btn+.btn)_.btn]:px-2";
+  "dv-foot flex flex-wrap gap-y-[10px] gap-x-[16px] items-center justify-end [&_p]:text-ink-soft [&_p]:text-md [&_p]:[margin:0_auto_0_0] [&_p]:max-w-[60ch] phone:bottom-[var(--phone-tabbar-h)] phone:z-20 phone:flex-nowrap phone:gap-3 phone:[&_p]:flex-[1_1_auto] phone:[&_p]:min-w-0 phone:[&_p]:text-sm phone:[&_p]:leading-[1.35] phone:[&_.btn]:flex-none phone:[&_.btn]:justify-center phone:[&:has(>.btn+.btn)]:flex-wrap phone:[&:has(>.btn+.btn)_p]:basis-full phone:[&:has(>.btn+.btn)_.btn]:flex-[1_1_0] phone:[&:has(>.btn+.btn)_.btn]:min-w-0 phone:[&:has(>.btn+.btn)_.btn]:px-2";
 
 /** The status line, publish choice and actions under a review, or in a listing deploy's drawer. */
 function ReviewFoot({

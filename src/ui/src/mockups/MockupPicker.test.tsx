@@ -106,7 +106,7 @@ async function openRow(name: string): Promise<HTMLElement> {
 }
 
 function badge(name: string): string | null {
-  return row(name).querySelector(".loc-tmpl__count")?.textContent ?? null;
+  return row(name).querySelector(".tag")?.textContent ?? null;
 }
 
 function preview(): URL {

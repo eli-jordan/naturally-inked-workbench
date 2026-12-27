@@ -273,7 +273,7 @@ describe("Currency", () => {
     expect(server.sent).toEqual([["r1", { currency: "NOK" }]]);
   });
 
-  it.each(["Keep USD", "Cancel"])("%s after a failure forgets it", async (cancel) => {
+  it.each(["Keep USD", "Close"])("%s after a failure forgets it", async (cancel) => {
     const server = serveShop({}, "offline");
     const dialog = await acknowledged();
     await press("Change to EUR");

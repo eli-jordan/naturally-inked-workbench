@@ -7,6 +7,7 @@ import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { type MouseEvent, useState } from "react";
 import { LoadingLine } from "../../components/ui/EmptyState";
 import { Tabs } from "../../components/ui/Tabs";
+import { SearchBox } from "../../components/ui/SearchBox";
 import { useData } from "../../shell/query";
 import { PinDetails } from "./PinDetails";
 import { PinImage } from "./PinImage";
@@ -245,10 +246,9 @@ export function FillPanel({
   const read = useData(fillListingsQuery(week.id, q.trim()));
   const day = `${longWeekday(slot.at)}, ${monthDay(slot.at)}`;
   return (
-    <aside className="pp-panel" aria-label={`Fill ${day}`}>
+    <aside className="card pp-panel" aria-label={`Fill ${day}`}>
       {titled && <h2 className="pp-panel__title">Fill {day}</h2>}
-      <input
-        className="input"
+      <SearchBox
         type="search"
         value={q}
         placeholder="Search listings"
@@ -261,7 +261,7 @@ export function FillPanel({
           <div key={listing.name} className="pa-pick grid-cols-[minmax(0,1fr)_auto]!">
             <span>
               <b className="block text-md">{listing.title}</b>
-              <span className="pp-note">
+              <span className="hint m-0">
                 {listing.shortlisted
                   ? "On the week's shortlist"
                   : (listing.section ?? listing.name)}
@@ -287,9 +287,9 @@ export function FillPanel({
 
 function EmptyPanel({ slot, onFill }: { slot: WeekSlot; onFill: () => void }) {
   return (
-    <aside className="pp-panel" aria-label={`${longWeekday(slot.at)} pin`}>
+    <aside className="card pp-panel" aria-label={`${longWeekday(slot.at)} pin`}>
       <h2 className="pp-panel__title">No pin on {longWeekday(slot.at)}</h2>
-      <p className="pp-note">Fill the day with any listing, or leave it empty.</p>
+      <p className="hint m-0">Fill the day with any listing, or leave it empty.</p>
       <button type="button" className="btn btn-primary btn-sm justify-self-start" onClick={onFill}>
         Fill
       </button>
@@ -332,7 +332,7 @@ function PinPanel({ pin }: { pin: Pin }) {
   const [tab, setTab] = useState<PanelTab>("pin");
   return (
     <aside
-      className={tab === "pin" ? "pp-panel" : "pp-panel pp-panel--grow"}
+      className={tab === "pin" ? "card pp-panel" : "card pp-panel pp-panel--grow"}
       aria-label={pin.slot_at ? `${longWeekday(pin.slot_at)} pin` : "Pin"}
     >
       <div className="pp-panel__tabrow">

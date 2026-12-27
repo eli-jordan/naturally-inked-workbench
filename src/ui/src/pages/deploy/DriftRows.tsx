@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { DriftedField } from "./comparison";
 import { driftRowId } from "./driftRowAnchor";
 import { diffSegments, driftVerdict, paragraphGroups, type DiffSide } from "./driftText";
-import { BLOCK_LABEL, DIFF, FOCUS_RING, TEXT_BUTTON } from "./ui";
+import { BLOCK_LABEL, DIFF, FOCUS_RING } from "./ui";
 
 const FOLD = `block w-full cursor-pointer px-[18px] py-[7px] text-center font-[inherit] leading-[inherit] [font-variant:inherit] [border-inline:0] [border-block:1px_dashed_var(--color-accent-300)] [background:color-mix(in_srgb,var(--color-accent-100)_50%,transparent)] text-sm font-semibold text-accent-800 hover:[background:var(--color-accent-200)] ${FOCUS_RING} phone:min-h-[40px]`;
 const CLAMP =
@@ -53,7 +53,7 @@ function Comparison({ field, onClose }: { field: DriftedField; onClose: () => vo
         </span>
         <button
           type="button"
-          className={`inline-flex items-center gap-[4px] ${TEXT_BUTTON} text-sm font-bold hover:underline hover:underline-offset-[3px] ${FOCUS_RING} phone:ml-auto phone:min-h-[36px]`}
+          className="btn-link text-sm phone:ml-auto phone:min-h-[36px]"
           onClick={onClose}
         >
           Close <CaretUpIcon aria-hidden="true" />
@@ -109,7 +109,7 @@ export function DriftTextRow({
         // Stretched over the row, so the whole field is the click target.
         <button
           type="button"
-          className="dv-drift-toggle phone:min-h-[40px]"
+          className="btn-link dv-drift-toggle text-sm phone:min-h-[40px]"
           aria-expanded={false}
           aria-label={`Compare ${field.label}`}
           onClick={onToggle}

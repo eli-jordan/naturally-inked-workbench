@@ -13,7 +13,7 @@ import { Range, SLIDER, SLIDER_STRONG, SLIDER_VALUE } from "./Range";
 import { Alert } from "../../components/ui/Alert";
 import { SaveState } from "../../components/ui/SaveState";
 
-const FOOT_BUTTON = "phone:min-h-[44px] phone:flex-[1_1_0] phone:justify-center";
+const FOOT_BUTTON = "phone:flex-[1_1_0] phone:justify-center";
 
 type Confirmed = Promise<FileSave<WorkspaceSettings> | null>;
 

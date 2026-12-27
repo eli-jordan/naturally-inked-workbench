@@ -1,7 +1,7 @@
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { useEffect, useRef, useState } from "react";
 import type { ShopSettings } from "../../api/shop";
-import { AlarmDialog, DIALOG_BODY, DIALOG_BUTTON, DIALOG_FACTS, DIALOG_FOOT } from "./AlarmDialog";
+import { DIALOG_FACTS, RedAlarmDialog } from "./AlarmDialog";
 import { SELECT } from "./Panel";
 import type { SubmitFailure } from "./backup/backupText";
 import { errorMessage } from "../../errors";
@@ -42,14 +42,13 @@ export function CurrencyDialog({
   };
 
   return (
-    <AlarmDialog
-      titleId="sp-cur-title"
+    <RedAlarmDialog
       title="Changing currency converts nothing"
       lede="Read this before you change it. It can't be undone automatically."
       onCancel={onCancel}
     >
-      <div className={DIALOG_BODY}>
-        <ul className={DIALOG_FACTS}>
+      <div className="text-md">
+        <ul className={`${DIALOG_FACTS} mb-4`}>
           <li>
             <strong>No conversion.</strong> Prices saved in listing files keep the currency written
             beside them. Re-price them in {next} yourself; a listing still priced in {current} may
@@ -99,19 +98,19 @@ export function CurrencyDialog({
         </label>
         {error !== null && <ErrorText>{error}</ErrorText>}
       </div>
-      <div className={DIALOG_FOOT}>
-        <button type="button" className={`btn btn-ghost ${DIALOG_BUTTON}`} onClick={onCancel}>
+      <div className="confirm-dialog__actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
           Keep {current}
         </button>
         <button
           type="button"
-          className={`btn btn-danger ${DIALOG_BUTTON}`}
+          className="btn btn-danger"
           disabled={!ack || busy}
           onClick={() => void confirm()}
         >
           Change to {next}
         </button>
       </div>
-    </AlarmDialog>
+    </RedAlarmDialog>
   );
 }

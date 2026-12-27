@@ -362,7 +362,7 @@ describe("Warnings on the Backup page", () => {
     const headline = "Backed up 2 hrs ago, not copied to iCloud Drive";
     expect(screen.getByRole("heading", { name: headline })).toBeVisible();
     expect(container.querySelector(".bk-status--warn")).not.toBeNull();
-    expect(screen.getByText("Folder not found")).toHaveClass("bk-pill--warn");
+    expect(screen.getByText("Folder not found")).toHaveClass("tag-warn");
 
     status.mockResolvedValue(backupsOn());
     await press("Try again");
@@ -374,7 +374,7 @@ describe("Warnings on the Backup page", () => {
     status.mockResolvedValue(backupsMissing());
     open();
     expect(await screen.findByRole("alert")).toHaveTextContent("Backup repository not found");
-    expect(screen.getByText("Not found")).toHaveClass("bk-pill--bad");
+    expect(screen.getByText("Not found")).toHaveClass("tag-dirty");
   });
 });
 

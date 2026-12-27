@@ -1,5 +1,6 @@
 import { Alert } from "../../components/ui/Alert";
 import { ErrorText } from "../../components/ui/ErrorText";
+import { Pill } from "../../components/ui/Pill";
 import { useState } from "react";
 import {
   getFollowUpMessages,
@@ -129,11 +130,7 @@ export function MessagesTab() {
           title,
           edited,
           when: WHEN[kind],
-          tag: (
-            <span className={send ? "tag tag-accent" : "tag tag-neutral"}>
-              {send ? "On" : "Off"}
-            </span>
-          ),
+          tag: <Pill tone={send ? "accent" : "neutral"}>{send ? "On" : "Off"}</Pill>,
         }))}
         pane={(kind, onBack) => {
           const message = messages.find((m) => m.kind === kind);

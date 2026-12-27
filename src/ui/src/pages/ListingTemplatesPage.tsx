@@ -191,10 +191,10 @@ function TemplateCard({
         </span>
       </div>
       <div className="flex items-center gap-1 py-2 px-3 border-t border-t-divider">
-        <Link className="btn btn-secondary phone:min-h-[44px]" to={newBatchPath(template.name)}>
+        <Link className="btn btn-secondary" to={newBatchPath(template.name)}>
           Start batch
         </Link>
-        <Link className="btn btn-ghost phone:min-h-[44px]" to={`/listing-templates/${encoded}`}>
+        <Link className="btn btn-ghost" to={`/listing-templates/${encoded}`}>
           Edit
         </Link>
         <span className="flex-1" />
@@ -265,10 +265,7 @@ function PhoneTemplateCard({
           <TemplateGallery template={template} className="mb-2 rounded-[10px]" />
           <TemplateFacts template={template} />
           <div className="mt-2 flex items-center gap-2">
-            <Link
-              className="btn btn-primary min-h-[44px] flex-1 gap-2"
-              to={newBatchPath(template.name)}
-            >
+            <Link className="btn btn-primary flex-1 gap-2" to={newBatchPath(template.name)}>
               <StackPlusIcon weight="bold" aria-hidden="true" />
               Start batch
             </Link>

@@ -19,7 +19,7 @@ export function ReviewLink({ batch, rows }: { batch: string; rows: readonly Batc
   const left = rows.filter(waitsForReview).length;
   return (
     <Link
-      className={`btn ${left > 0 ? "btn-primary" : "btn-secondary"} phone:min-h-[48px] phone:rounded-[14px]`}
+      className={`btn ${left > 0 ? "btn-primary" : "btn-secondary"} phone:min-h-[48px]`}
       to={reviewUrl(batch)}
       onPointerEnter={review.ahead}
       onFocus={review.ahead}

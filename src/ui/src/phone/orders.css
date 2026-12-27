@@ -40,12 +40,12 @@
     visibility: hidden;
   }
   body:has(.ox-pill, .orders-head) .sim-bubble {
-    top: calc(var(--phone-pin-top) + 48px);
+    top: calc(var(--phone-pin-top) + 52px);
     right: var(--phone-pin-right);
   }
   /* A page head's search button sits beside its ⋯, so the bubble goes past both. */
   body:has(.page-head .head-find) .sim-bubble {
-    right: calc(var(--phone-pin-right) + 100px);
+    right: calc(var(--phone-pin-right) + 104px);
   }
 }
 
@@ -57,7 +57,7 @@
 
   /* The page's actions are on the title's line too, so the bubble goes under them. */
   body:has(.page-head .head-find) .sim-bubble {
-    top: calc(var(--phone-pin-top) + 48px);
+    top: calc(var(--phone-pin-top) + 52px);
     right: var(--phone-pin-right);
   }
 }

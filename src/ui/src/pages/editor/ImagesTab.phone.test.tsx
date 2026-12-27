@@ -210,7 +210,7 @@ describe("the image page on a phone", () => {
     const title = opened.getByRole("heading", { name: "Image 3 of 4" });
     expect(title).toHaveClass("font-body", "text-base", "font-semibold");
     const more = opened.getByRole("button", { name: "More actions" });
-    expect(more).toHaveClass("glass-clear", "size-[40px]");
+    expect(more).toHaveClass("glass-clear", "size-[44px]");
     // The list reorders, so the page has no Place in the gallery.
     for (const name of [
       "Previous image",

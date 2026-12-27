@@ -30,6 +30,7 @@ import { usePreparationQueue } from "./hooks/usePreparationQueue";
 import { useTemplateReadiness } from "./hooks/useTemplateReadiness";
 import { useTemplateSession, type TemplateSession } from "./hooks/useTemplateSession";
 import { SaveState, type SaveStatus } from "./components/ui/SaveState";
+import { Pill } from "./components/ui/Pill";
 import { useIsPhone } from "./phone/usePhone";
 import { queryClient, useData } from "./shell/query";
 import { plural } from "./plural";
@@ -80,9 +81,9 @@ function StatusChip({
   if (session.config.renderer.type === "marigold")
     return <span className={marigoldStatusClass(session)}>{preparationStatusOf(session)}</span>;
   return (
-    <span className={status === "calibrated" ? "tag tag-accent-2" : "tag tag-accent"}>
+    <Pill tone={status === "calibrated" ? "ok" : "accent"}>
       {status === "calibrated" ? "calibrated" : "needs calibration"}
-    </span>
+    </Pill>
   );
 }
 

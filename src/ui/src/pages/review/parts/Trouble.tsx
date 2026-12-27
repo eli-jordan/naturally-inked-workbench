@@ -37,7 +37,7 @@ export function Trouble({
   return (
     <span
       role="note"
-      className={`${OVER} inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-[6px] rounded-b-[8px] bg-[color-mix(in_srgb,var(--color-warning)_22%,var(--color-neutral-100))] p-[5px]`}
+      className={`${OVER} inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-[6px] rounded-b-md bg-[color-mix(in_srgb,var(--color-warning)_22%,var(--color-neutral-100))] p-[5px]`}
     >
       <span title={small ? LAYERS_FAILED : undefined}>{small ? "No layers" : LAYERS_FAILED}</span>
       {retry}

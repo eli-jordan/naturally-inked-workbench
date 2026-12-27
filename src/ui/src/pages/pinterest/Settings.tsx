@@ -130,8 +130,8 @@ function ScheduleSection({ schedule, save }: { schedule: Schedule; save: Save })
   const change = (changes: Partial<Schedule>) => void save("schedule", () => changes);
   return (
     <section className="pp-section">
-      <h2 className="pp-section__title">Schedule</h2>
-      <div className="pp-card py-0">
+      <h2 className="mt-0 mb-2 text-lg">Schedule</h2>
+      <div className="card gap-0 py-0">
         <div className="ps-row">
           <span className="ps-row__text">
             <span className="ps-row__label">Pins per week</span>
@@ -237,7 +237,7 @@ function WhatToPin({ settings, save }: { settings: PinterestSettings; save: Save
   const automatic = auto ? settings.automatic : null;
   const shares = automatic?.shares ?? hand;
   return (
-    <div className="pp-card pn-balance" role="group" aria-label="What to pin">
+    <div className="card" role="group" aria-label="What to pin">
       <div className="ps-sec__head">
         <span className="ps-row__label">What to pin</span>
         <AutoSwitch
@@ -261,7 +261,7 @@ function WhatToPin({ settings, save }: { settings: PinterestSettings; save: Save
       >
         {(shown) => <Legend shares={shown} />}
       </SplitBar>
-      <p className="pp-note">{balanceNote(auto, automatic)}</p>
+      <p className="hint m-0">{balanceNote(auto, automatic)}</p>
     </div>
   );
 }
@@ -320,7 +320,7 @@ function PinTypes({ settings, save }: { settings: PinterestSettings; save: Save 
   const scenes = automatic?.scenes_per_week ?? Math.min(scenes_per_week, perWeek);
   const videos = automatic?.videos_per_week ?? Math.min(videos_per_week, perWeek - scenes);
   return (
-    <div className="pp-card pn-balance" role="group" aria-label="Pin types">
+    <div className="card" role="group" aria-label="Pin types">
       <div className="ps-sec__head">
         <span className="ps-row__label">Pin types</span>
         <AutoSwitch
@@ -344,7 +344,7 @@ function PinTypes({ settings, save }: { settings: PinterestSettings; save: Save 
         </span>
       </div>
       {auto ? (
-        <p className="pp-note">
+        <p className="hint m-0">
           {automatic
             ? `${automatic.mix_reason}. Re-checked each Monday.`
             : "Each Monday the mix leans toward the type whose pins earn more outbound clicks, " +
@@ -382,7 +382,7 @@ function PinTypes({ settings, save }: { settings: PinterestSettings; save: Save 
               }
             />
           </div>
-          <p className="pp-note">The rest are app-made pins.</p>
+          <p className="hint m-0">The rest are app-made pins.</p>
         </>
       )}
     </div>
@@ -400,8 +400,8 @@ function AiScenes({ settings, save }: { settings: PinterestSettings; save: Save 
   const next = MONTHS[(thisMonth + 1) % 12];
   return (
     <section className="pp-section">
-      <h2 className="pp-section__title">AI scenes</h2>
-      <div className="pp-card">
+      <h2 className="mt-0 mb-2 text-lg">AI scenes</h2>
+      <div className="card">
         <div className="ps-sec__head">
           <span className="ps-row__label">{budget} a month</span>
           <Stepper
@@ -425,7 +425,7 @@ function AiScenes({ settings, save }: { settings: PinterestSettings; save: Save 
         >
           <span style={{ width: `${Math.min(100, (used / Math.max(1, budget)) * 100)}%` }} />
         </div>
-        <p className="pp-note">
+        <p className="hint m-0">
           {`${used} used in ${MONTHS[thisMonth]}, ${left} left. Model shots and flat lays, new or changed, each use one. Resets ${next} 1.`}
         </p>
       </div>
@@ -449,7 +449,7 @@ export function SettingsTab() {
       )}
       <ScheduleSection schedule={settings.schedule} save={save} />
       <section className="pp-section">
-        <h2 className="pp-section__title">Adjusted from clicks</h2>
+        <h2 className="mt-0 mb-2 text-lg">Adjusted from clicks</h2>
         <div className="grid gap-3">
           <WhatToPin settings={settings} save={save} />
           <PinTypes settings={settings} save={save} />

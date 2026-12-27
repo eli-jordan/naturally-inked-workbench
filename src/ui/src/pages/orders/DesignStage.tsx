@@ -8,6 +8,8 @@ import { type Order, versionFile } from "./versionUrls";
 import { workingStep } from "./tools";
 import type { OpenTool } from "./useOrderPage";
 import { ErrorText } from "../../components/ui/ErrorText";
+import { Alert } from "../../components/ui/Alert";
+import { Pill } from "../../components/ui/Pill";
 import { OrderStatusTag } from "./OrderStatusTag";
 import { ON_PICTURE, ToolPill } from "./ToolPill";
 import { CAPTION, FIGURE, WARN_ICON } from "./ui";
@@ -226,7 +228,9 @@ export function DesignStage({
           <figcaption className={CAPTION}>
             <strong>{label}</strong> · {modelName(current.model)}
             {current.role === "approved" && (
-              <span className="tag tag-accent-2 ml-[4px]">Approved</span>
+              <Pill tone="ok" className="ml-[4px]">
+                Approved
+              </Pill>
             )}
           </figcaption>
         </figure>
@@ -256,10 +260,9 @@ export function DesignStage({
         </figure>
       </div>
       {current.warning && (
-        <p className="mx-0 mt-2 mb-0 flex items-center gap-[6px] rounded-sm bg-[color-mix(in_srgb,var(--color-warning)_18%,transparent)] px-[10px] py-[6px] text-md">
-          <WarningIcon weight="fill" className={WARN_ICON} aria-hidden="true" />
+        <Alert tone="warn" role="none" className="mt-2">
           {current.warning}
-        </p>
+        </Alert>
       )}
       {order.versions.length > 1 && <VersionStrip page={page} labels={labels} compact={compact} />}
       {open && (

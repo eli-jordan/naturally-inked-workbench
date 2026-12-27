@@ -46,7 +46,7 @@ export function HeaderSetup({
             <PartLine line={line} />
           </Link>
           <div className={CARD}>
-            <div className="rounded-[12px] border border-divider bg-neutral-100 px-[14px] py-[12px] [box-shadow:var(--shadow-md)]">
+            <div className="popover static!">
               <div id={`${id}${line.part}`}>
                 <SetupFacts line={line} batchs={batchs[line.part]} />
               </div>

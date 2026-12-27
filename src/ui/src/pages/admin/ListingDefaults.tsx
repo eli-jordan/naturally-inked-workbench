@@ -1,3 +1,5 @@
+import { PICKED } from "../../components/ui/picked";
+import { Pill } from "../../components/ui/Pill";
 import { ArrowSquareOutIcon } from "@phosphor-icons/react/dist/csr/ArrowSquareOut";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { WarningIcon } from "@phosphor-icons/react/dist/csr/Warning";
@@ -112,18 +114,14 @@ export function ListingDefaults({
             role="radio"
             aria-checked={custom === it}
             disabled={doc.locked}
-            className={`${TIER} ${custom === it ? "border-accent-500 text-accent-800 [background:var(--color-accent-100)]" : "border-divider text-inherit [background:var(--color-bg)]"}`}
+            className={`${TIER} bg-bg text-inherit ${custom === it ? PICKED : "border-divider"}`}
             onClick={() => custom !== it && choose(it)}
           >
             <span
               className={`inline-grid h-[14px] w-[14px] flex-none place-items-center rounded-[50%] [border:1.5px_solid_currentColor] ${custom === it ? "after:h-[6px] after:w-[6px] after:rounded-[50%] after:bg-current" : ""}`}
             />
             {it ? "Custom" : "Print on demand"}
-            {!it && (
-              <span className="rounded-pill bg-accent-2-700 px-[6px] py-[1px] text-2xs font-bold tracking-[0.04em] text-bg uppercase">
-                Recommended
-              </span>
-            )}
+            {!it && <Pill tone="ok">Recommended</Pill>}
           </button>
         ))}
       </div>
@@ -264,7 +262,7 @@ function SelectField({
         </span>
         {create && (
           <a
-            className="inline-flex items-center gap-[4px] text-sm font-semibold whitespace-nowrap text-accent-700 no-underline hover:underline"
+            className="btn-link text-sm"
             href={create.href}
             target="_blank"
             rel="noopener noreferrer"

@@ -10,7 +10,7 @@ export const PANEL_LEDE = "m-0 max-w-[60ch] text-md text-ink-soft";
 export const DISCOVERY =
   "mb-4 flex flex-wrap items-center justify-between gap-3 text-md text-ink-muted";
 export const MONO = "font-mono text-sm";
-export const SELECT = "min-h-[34px] w-full min-w-0 px-[10px] py-[5px]";
+export const SELECT = "w-full min-w-0";
 
 export function Panel({
   id,

@@ -173,7 +173,7 @@ function barsOf(weeks: readonly Week[], monthly: boolean): Bar[] {
 function TopInset({ top, label }: { top: readonly TopPin[]; label: string }) {
   if (top.length === 0) return null;
   return (
-    <aside className="pt-inset" aria-label="Clicks per pin">
+    <aside className="card pt-inset" aria-label="Clicks per pin">
       <p className="pt-inset__head">Clicks per pin · {label}</p>
       <ul>
         {top.map((pin) => (
@@ -254,7 +254,7 @@ function Tiles({ stats }: { stats: Stats }) {
   return (
     <ul className="ps-tiles pp-results__tiles" aria-label="Totals">
       {tiles.map(([n, what]) => (
-        <li key={what} className="ps-tile">
+        <li key={what} className="card ps-tile">
           <b>{n.toLocaleString("en-US")}</b>
           {what}
         </li>
@@ -289,8 +289,8 @@ export function PinStatsTab() {
         <>
           <Tiles stats={read.data} />
           <section className="pp-section">
-            <h2 className="pp-section__title">Outbound clicks by type</h2>
-            <p className="pp-note mb-2">Weekly until Pinterest's API is connected.</p>
+            <h2 className="mt-0 mb-2 text-lg">Outbound clicks by type</h2>
+            <p className="hint m-0 mb-2">Weekly until Pinterest's API is connected.</p>
             <ClicksChart stats={read.data} monthly={range === "year"} label={label} />
           </section>
         </>

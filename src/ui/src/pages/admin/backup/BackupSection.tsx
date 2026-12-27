@@ -1,5 +1,6 @@
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { useState } from "react";
+import { IconButton } from "../../../components/ui/IconButton";
 import {
   type BackupConnected,
   type BackupSettings,
@@ -303,17 +304,15 @@ function StatusPage({
         {note && (
           <Strip
             actions={
-              <button
-                type="button"
-                className="btn btn-ghost"
-                aria-label="Dismiss"
+              <IconButton
+                label="Dismiss"
                 onClick={() => {
                   setNote(null);
                   onSetUpNoteSeen();
                 }}
               >
-                <XIcon size={16} />
-              </button>
+                <XIcon aria-hidden="true" />
+              </IconButton>
             }
           >
             <strong>{note}</strong>

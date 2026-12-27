@@ -1,29 +1,7 @@
 /* The Mockup Templates page (App.tsx's `.mg-frame`): rules for every control on it. */
-.mg-frame button:not(:disabled),
-.mg-frame select {
-  cursor: pointer;
-}
-.mg-frame button:focus-visible,
-.mg-frame input:focus-visible,
-.mg-frame select:focus-visible,
-.mg-frame a:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 3px;
-}
 .mg-frame .input {
   min-width: 0;
   width: 100%;
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-}
-.mg-frame .btn {
-  font-size: var(--text-sm);
-  gap: var(--space-1);
-}
-.mg-frame .btn svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
 }
 @media (max-width: 1100px) {
   .mg-frame .app__workbench {
@@ -47,49 +25,6 @@
   }
 }
 
-/* The brush dock's buttons (MaskToolbar.tsx) are classless, so the app's
-   `button:not([class])` hover and press still reach them. */
-.mg-mask-dock button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-  white-space: nowrap;
-}
-.mg-mask-dock button:hover {
-  background: var(--color-accent-100);
-}
-.mg-mask-dock svg {
-  width: 16px;
-  height: 16px;
-}
-.mg-mask-dock button.mg-mask-done {
-  background: var(--color-neutral-900, #38352f);
-  color: var(--color-bg);
-  padding-inline: 12px;
-}
-.mg-mask-dock button.mg-mask-edit {
-  border: 1px solid var(--color-divider);
-}
 .mg-stage:has(.mg-mask-dock) {
   overflow: visible;
-}
-.mg-mask-dock button[aria-pressed="true"] {
-  background: var(--color-accent-100);
-  color: var(--color-accent-800);
-  box-shadow: inset 0 0 0 1px var(--color-accent);
-}
-@media (max-width: 600px) {
-  .mg-mask-dock button {
-    padding: 7px 6px;
-  }
-}
-.mg-mask-dock button:disabled {
-  opacity: 0.35;
 }
