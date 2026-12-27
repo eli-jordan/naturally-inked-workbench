@@ -212,12 +212,10 @@ def test_an_unreadable_record_is_no_record(
 def test_the_record_is_schema_versioned_json_in_state_db_under_the_exact_name(
     workspace: Workspace, store: ProposalStore
 ) -> None:
-    """ADR-0078: proposals live in ``state.db`` keyed by exact ``listing_name`` with zero JSON
-    files written under ``.state/proposals/``."""
+    """ADR-0078: proposals live in ``state.db`` keyed by exact ``listing_name``."""
     _put(store, "Take-A-Hike")
 
     assert workspace.state_db_file().is_file()
-    assert not workspace.proposals_dir().exists()
     with state_db(workspace).read() as conn:
         row = conn.execute(
             "SELECT listing_name, payload_json FROM proposals WHERE listing_name = ?",

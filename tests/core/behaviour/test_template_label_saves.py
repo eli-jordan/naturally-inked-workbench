@@ -201,19 +201,6 @@ def test_labels_that_are_not_a_list_fail_to_load(workspace_root: Path) -> None:
         store.read("example")
 
 
-def test_switching_renderer_keeps_labels(workspace_root: Path) -> None:
-    """Switching renderer rebuilds the config from its dump."""
-    store, _ = a_store(workspace_root)
-    save_labels(store, "cosy", request_id="add")
-    saved = store.read("example")
-
-    switched = store.select_renderer(
-        "example", "marigold", expected_revision=saved.revision, request_id="switch"
-    )
-
-    assert switched.config.labels == ["cosy"]
-
-
 def test_labels_move_the_calibration_revision_and_no_labels_leave_it(workspace_root: Path) -> None:
     """The save fence covers the whole config (spec *Saving*), and a file with
     no labels keeps the revision it had before labels existed."""

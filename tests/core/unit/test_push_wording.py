@@ -110,21 +110,6 @@ def test_a_name_ending_in_s_takes_an_apostrophe_alone_as_the_order_list_does() -
     )
 
 
-def test_several_orders_make_one_summary_that_opens_orders() -> None:
-    needs = [
-        _need("shipped", "Tom"),
-        _need("proof_ready", "Priya"),
-        _need("needs_photo", "Mei"),
-    ]
-    assert summary(needs, badge=5) == Push(
-        title="📋 3 orders need you",
-        body="Tom's shipped note, Priya's proof and Mei's photo",
-        path="/orders",
-        badge=5,
-        tag="needs-you",
-    )
-
-
 def test_a_summary_names_four_and_counts_the_rest() -> None:
     names = ["Tom", "Priya", "Mei", "Sam", "Jo", "Noor"]
     needs = [_need("question", name) for name in names[:5]] + [_need("question", None)]

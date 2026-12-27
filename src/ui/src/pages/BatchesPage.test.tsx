@@ -249,6 +249,44 @@ describe("BatchesPage", () => {
     fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "night" } });
     expect(screen.queryAllByRole("row")).toHaveLength(0);
     expect(screen.getByText("No batches match.")).toBeInTheDocument();
+    removeFilter("status:stopped");
+    expect(shown()).toEqual(["Night hikes"]);
+    expect(screen.getByTestId("where")).toHaveTextContent("template=heavyweight-tee");
+  });
+
+  it("filters by a token typed in the search, which Backspace in an empty field removes", async () => {
+    await loaded();
+    const field = screen.getByRole("searchbox", { name: "Search batches" });
+    const type = (value: string) => fireEvent.change(field, { target: { value } });
+
+    type("drop Status:In_Review ");
+    expect(field).toHaveValue("drop");
+    expect(shown()).toEqual(["Autumn trail drop"]);
+    expect(screen.getByTestId("where")).toHaveTextContent("/batches?status=in_review&q=drop");
+    fireEvent.keyDown(field, { key: "Backspace" });
+    expect(screen.getByRole("button", { name: "Remove status:in-review" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Filters (1 on)" })).toBeInTheDocument();
+
+    type("colour:red ");
+    expect(field).toHaveValue("colour:red ");
+    type("status:stopped");
+    expect(field).toHaveValue("status:stopped");
+    type("");
+    fireEvent.keyDown(field, { key: "Backspace" });
+    expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/batches$/);
+  });
+
+  it("opens on the address's search and status, offered though no batch has it", async () => {
+    fakeApi().on("GET", "/api/batches", () => ENTRIES.slice(0, 1));
+    renderPage("/batches?status=stopped&q=winter");
+    await screen.findByText("No batches match.");
+
+    expect(screen.getByRole("searchbox")).toHaveValue("winter");
+    expect(choiceTexts("Status")).toEqual(["Any1", "Staging1", "Stopped0"]);
+    expect(screen.getByRole("dialog", { name: "Filter batches" })).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says there are no batches yet, offering New batch", async () => {

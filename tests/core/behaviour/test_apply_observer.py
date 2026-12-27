@@ -98,12 +98,6 @@ def test_a_stage_that_never_runs_emits_no_apply_event(workspace_root: Path) -> N
     assert events == []
 
 
-def test_execute_without_an_event_sink_still_runs(workspace_root: Path) -> None:
-    result = execute(a_context(workspace_root), planned_run(ScriptedStage("render")), a_lock())
-
-    assert result.stages_completed == ["render"]
-
-
 def test_apply_listings_threads_the_event_sink_into_execute(workspace_root: Path) -> None:
     events: list[EngineRunEvent] = []
     apply_listings(

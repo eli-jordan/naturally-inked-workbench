@@ -367,16 +367,26 @@ class TestListingTableCost:
 
 class TestPatchListing:
     def test_updating_the_title_clears_its_own_issue(self, client: TestClient) -> None:
-        response = client.patch(LISTING, json={"etsy": {"title": "Take A Hike Tee"}})
+        etsy = {"title": "Take A Hike Tee", "variation_images": "flat-lay-01"}
+        response = client.patch(LISTING, json={"etsy": etsy})
         assert response.status_code == 200
         body = response.json()
-        assert body["etsy"]["title"] == "Take A Hike Tee"
+        assert body["etsy"].items() >= etsy.items()
         assert not any(
             i["tab"] == "details" and "title" in i["message"].lower() for i in body["issues"]
         )
         # A listing does not own materials, but tells the editor what the
         # selected garment will send to Etsy.
         assert body["garment_materials"] == ["cotton"]
+
+    def test_picking_a_shirt_puts_no_colour_on_sale(
+        self, client: TestClient, workspace_root: Path
+    ) -> None:
+        edit_listing(workspace_root, garment_profile="", colors=[], media=[])
+
+        body = client.patch(LISTING, json={"garment_profile": "comfort-colors-1717"}).json()
+
+        assert body["colors"] == []
 
     def test_an_invalid_price_is_rejected_with_a_field_error_and_writes_nothing(
         self, client: TestClient, workspace_root: Path

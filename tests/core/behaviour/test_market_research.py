@@ -433,6 +433,7 @@ def test_a_failed_call_fails_research_with_the_spec_message(
         _run(fake)
 
     assert str(raised.value) == f"Etsy market search failed: {reason}"
+    assert fake.calls[-1].method == method
 
 
 def test_a_failed_search_makes_no_further_calls() -> None:

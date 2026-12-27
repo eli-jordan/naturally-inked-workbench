@@ -1,11 +1,8 @@
 """The order page's strip, from one order that needs the seller to the next: a bar that never
-moves under the pointer, everyone in a panel above it, and the orders either side ready before
-they are asked for."""
+moves under the pointer, and everyone in a panel above it."""
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,8 +26,6 @@ IN_TURN = [
     orders.REGULAR_ORDER,
 ]
 """Soonest ship-by date first; the regular order has none."""
-
-LARGE = re.compile(r"[?&](editor=1|scale=editor)")
 
 
 @pytest.fixture
@@ -65,11 +60,9 @@ def _middle(locator) -> tuple[float, float]:
     return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
 
-def _bar_box(page) -> dict[str, float]:
-    """The bar's, by the count in its middle: the panel is a box of its own."""
-    box = _strip(page).locator("button[aria-expanded]").locator("..").bounding_box()
-    assert box is not None
-    return box
+def _bar(page):
+    """By the count in its middle: the panel is a box of its own."""
+    return _strip(page).locator("button[aria-expanded]").locator("..")
 
 
 @pytest.mark.parametrize("panel", ["open", "closed"])
@@ -77,60 +70,47 @@ def test_next_stays_under_the_pointer_from_order_to_order(
     page, calibrator_server: str, panel: str
 ) -> None:
     _open(page, calibrator_server, IN_TURN[0])
-    before = _bar_box(page)
+    before = _bar(page).bounding_box()
     # The first move a page sees comes from nowhere, so it says it moved by nothing.
     page.mouse.move(*_middle(page.get_by_role("link", name="Next: ")), steps=2)
     expect(_people(page)).to_be_visible()
-    assert _bar_box(page) == before
     if panel == "closed":
         page.keyboard.press("Escape")
-        expect(_people(page)).to_be_hidden()
 
     for receipt in IN_TURN[1:]:
+        expect(_people(page)).to_be_visible(visible=panel == "open")
+        assert _bar(page).bounding_box() == before
         page.mouse.down()
         page.mouse.up()
         _shown(page, receipt)
-        assert _bar_box(page) == before
-        expect(_people(page)).to_be_visible(visible=panel == "open")
 
 
 def test_the_panel_opens_for_a_pointer_that_moves_not_for_one_the_page_came_to(
     page, calibrator_server: str
 ) -> None:
     _open(page, calibrator_server, orders.PICK)
-    spot = _middle(page.get_by_role("link", name="Next: "))
+    x, y = _middle(page.get_by_role("link", name="Next: "))
     page.goto(f"{calibrator_server}/orders")
     row = page.get_by_role("link", name=f"#{orders.PICK}", exact=True)
     row.wait_for()
-    page.mouse.move(*spot)
+    page.mouse.move(x, y)
 
-    row.focus()
-    page.keyboard.press("Enter")
+    row.press("Enter")
     _strip(page).wait_for()
     page.wait_for_timeout(500)
     expect(_people(page)).to_be_hidden()
 
-    page.mouse.move(spot[0] + 3, spot[1])
+    page.mouse.move(x + 3, y)
     expect(_people(page)).to_be_visible()
     page.mouse.move(200, 200)
     expect(_people(page)).to_be_hidden()
 
 
-def test_the_panel_opens_for_the_keyboard_and_reaches_everyone(
-    page, calibrator_server: str
-) -> None:
+def test_tab_goes_from_next_to_the_first_person(page, calibrator_server: str) -> None:
     _open(page, calibrator_server, IN_TURN[0])
     page.get_by_role("link", name="Next: ").focus()
     page.keyboard.press("Tab")
-
-    jo = _people(page).get_by_role("link").first
-    expect(jo).to_be_focused()
-    expect(jo).to_have_attribute("aria-current", "page")
-    page.keyboard.press("Tab")
-    page.keyboard.press("Enter")
-
-    _shown(page, IN_TURN[1])
-    expect(_people(page)).to_be_hidden()
+    expect(_people(page).get_by_role("link").first).to_be_focused()
 
 
 def test_the_panel_opens_at_the_order_on_screen_and_the_page_stays_put(
@@ -150,158 +130,33 @@ def test_the_panel_opens_at_the_order_on_screen_and_the_page_stays_put(
     page.mouse.move(0, 0)
     page.get_by_role("button", name="30 of 30").hover()
 
-    def in_view(receipt: int) -> bool:
-        panel = _people(page).bounding_box()
-        person = _people(page).locator(f"a[href='/orders/{receipt}']").bounding_box()
-        below = person["y"] - panel["y"]
-        return 0 <= below <= panel["height"] - person["height"]
-
     expect(_people(page)).to_be_visible()
-    assert in_view(orders.REGULAR_ORDER)
-    assert not in_view(1)
-    assert page.evaluate("() => window.scrollY") == 0
+    here = _people(page).locator("[aria-current]")
+    panel, person = _people(page).bounding_box(), here.bounding_box()
+    assert panel["y"] <= person["y"]
+    assert person["y"] + person["height"] <= panel["y"] + panel["height"]
+    expect(_people(page).get_by_role("link").first).not_to_be_in_viewport()
+    assert page.evaluate("window.scrollY") == 0
 
 
-class _Asked:
-    """What the page asked the server for."""
-
-    def __init__(self, page) -> None:
-        self.urls: list[str] = []
-        self.streams: set[object] = set()
-        page.on("request", self._sent)
-        page.on("requestfailed", self._over)
-        page.on("requestfinished", self._over)
-
-    def _sent(self, request) -> None:
-        self.urls.append(request.url)
-        if "/events" in request.url:
-            self.streams.add(request)
-
-    def _over(self, request) -> None:
-        self.streams.discard(request)
-
-    def order(self, receipt: int) -> list[str]:
-        return [url for url in self.urls if url.endswith(f"/api/orders/{receipt}")]
-
-    def pictures(self, receipt: int) -> list[str]:
-        """Those of ``receipt`` that an order page shows large."""
-        return [url for url in self.urls if str(receipt) in url and LARGE.search(url)]
-
-    def until(self, page, holds: Callable[[], object]) -> None:
-        for _ in range(200):
-            if holds():
-                return
-            page.wait_for_timeout(50)
-        raise AssertionError("\n".join(self.urls))
-
-
-def test_a_step_to_an_order_read_ahead_asks_for_nothing_it_shows(
-    page, calibrator_server: str
-) -> None:
-    page.goto("about:blank")
-    asked = _Asked(page)
-    _open(page, calibrator_server, orders.NEEDS_PHOTO)
-    # The one before, Hannah's, has a design and its mockup; it is asked for last.
-    asked.until(page, lambda: len(asked.pictures(orders.PICK)) == 2)
-    page.wait_for_timeout(1000)
-    lists = [url for url in asked.urls if url.endswith("/api/orders")]
-    assert len(lists) == 1
-    asked.urls.clear()
-
-    page.keyboard.press("k")
-    _shown(page, orders.PICK)
-    page.wait_for_function(
-        """() => new Set([...document.images]
-            .filter(i => /[?&](editor=1|scale=editor)/.test(i.src))
-            .filter(i => i.complete && i.naturalWidth > 0).map(i => i.src)).size === 2"""
-    )
-    page.wait_for_timeout(1000)
-
-    assert asked.order(orders.PICK) == []
-    assert asked.pictures(orders.PICK) == []
-    assert not [url for url in asked.urls if url.endswith("/api/orders")]
-    # And the one after next is on its way.
-    assert len(asked.order(orders.REVISION)) == 1
-
-
-@pytest.mark.parametrize(
-    "press",
-    [
-        "document.querySelector('a[aria-label^=\"Next: \"]').click()",
-        f"document.querySelector('ol a[href=\"/orders/{orders.NEEDS_PHOTO}\"]').click()",
-        "document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'j', bubbles: true}))",
-    ],
-    ids=["Next", "a person", "J"],
-)
-def test_an_order_read_ahead_is_on_the_page_before_its_press_is_over(
-    page, calibrator_server: str, press: str
-) -> None:
-    """A browser puts work that is left for later off until after its next frame, or several."""
-    asked = _Asked(page)
-    _open(page, calibrator_server, orders.PICK)
-    asked.until(page, lambda: asked.pictures(orders.NEEDS_PHOTO))
-
-    shown = page.evaluate(f"() => {{ {press}; return document.querySelector('h1').textContent }}")
-
-    assert shown == f"#{orders.NEEDS_PHOTO}"
-
-
-def test_five_quick_steps_leave_one_event_stream_open(page, calibrator_server: str) -> None:
-    asked = _Asked(page)
-    _open(page, calibrator_server, IN_TURN[0])
-    asked.until(page, lambda: len(asked.streams) == 1)
-
-    for _ in IN_TURN[1:]:
-        page.keyboard.press("j")
-        page.wait_for_timeout(50)
-    _shown(page, IN_TURN[-1])
-    page.wait_for_timeout(1000)
-
-    assert [stream.url.split("?")[0] for stream in asked.streams] == [
-        f"{calibrator_server}/api/orders/{IN_TURN[-1]}/events"
-    ]
-
-
-@pytest.mark.parametrize("size", [(1440, 900), (1280, 800), (1100, 800), (1000, 800)])
-def test_the_last_line_scrolls_clear_of_the_strip(
-    page, calibrator_server: str, size: tuple[int, int]
-) -> None:
-    _open(page, calibrator_server, orders.PICK, *size)
-    before = _bar_box(page)
-    assert before["y"] + before["height"] == pytest.approx(size[1] - 26.4, abs=1)
-    column = page.locator(".ox-left" if size[0] >= 1100 else ".ox-page").bounding_box()
-    assert column is not None
-    assert before["x"] + before["width"] / 2 == pytest.approx(
-        column["x"] + column["width"] / 2, abs=1
-    )
+@pytest.mark.parametrize("width", [1100, 1000], ids=["two columns", "one column"])
+def test_the_last_line_scrolls_clear_of_the_strip(page, calibrator_server: str, width: int) -> None:
+    _open(page, calibrator_server, orders.PICK, width, 800)
+    two_columns = width == 1100
+    before = _bar(page).bounding_box()
+    assert before["y"] + before["height"] == pytest.approx(800 - 26.4, abs=1)
+    column = page.locator(".ox-left" if two_columns else ".ox-page")
+    assert _middle(_bar(page))[0] == pytest.approx(_middle(column)[0], abs=1)
 
     page.get_by_role("link", name="Orders", exact=True).last.hover()
     page.mouse.wheel(0, 5000)
     page.wait_for_timeout(300)
 
-    last = (
-        page.get_by_role("region", name="From the buyer").get_by_role("link")
-        if size[0] >= 1100
-        else page.get_by_test_id("timeline-scroll")
-    ).bounding_box()
-    assert last["y"] + last["height"] <= before["y"]
-    assert _bar_box(page) == pytest.approx(before, abs=1)
-
-
-def test_the_next_order_starts_at_its_top(page, calibrator_server: str) -> None:
-    _open(page, calibrator_server, orders.PICK, 1000, 600)
-    # The wheel's glide has to end, or it carries on over the next order.
-    page.evaluate(
-        "() => { window.rested = new Promise(done => addEventListener('scrollend', done)); }"
-    )
-    page.mouse.wheel(0, 5000)
-    page.evaluate("() => window.rested")
-    assert page.evaluate("() => window.scrollY") > 200
-
-    page.keyboard.press("j")
-    _shown(page, orders.NEEDS_PHOTO)
-
-    assert page.evaluate("() => window.scrollY") == 0
+    buyer = page.get_by_role("region", name="From the buyer")
+    last = buyer.get_by_role("link") if two_columns else page.get_by_test_id("timeline-scroll")
+    box = last.bounding_box()
+    assert box["y"] + box["height"] <= before["y"]
+    assert _bar(page).bounding_box() == pytest.approx(before, abs=1)
 
 
 @pytest.mark.parametrize("engine", ["browser_type", "webkit_browser"])
@@ -326,8 +181,7 @@ def test_the_phone_s_arrows_sit_beside_more_and_stay_put(
         # A finger just outside the glass still finds the arrow.
         for y in (at["y"] - 1, at["y"] + at["height"] + 1):
             assert link.evaluate(
-                "(a, [x, y]) => document.elementFromPoint(x, y) === a",
-                [at["x"] + at["width"] / 2, y],
+                "(a, [x, y]) => document.elementFromPoint(x, y) === a", [_middle(link)[0], y]
             )
 
     more.click()

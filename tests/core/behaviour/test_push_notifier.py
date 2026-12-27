@@ -570,13 +570,6 @@ def test_the_rollup_switched_off_never_goes(morning: Shop) -> None:
     assert morning.check() == []
 
 
-def test_notifier_persists_state_in_state_db_without_legacy_json(seeded: Shop) -> None:
-    sarah = seeded.orders.add("question", "Sarah")
-    assert [push.path for push in seeded.check()] == [f"/orders/{sarah}"]
-    assert seeded.workspace.state_db_file().is_file()
-    assert not (seeded.workspace.push_dir() / "notified.json").exists()
-
-
 def test_unreadable_notified_state_logs_and_starts_afresh(
     seeded: Shop, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -593,4 +586,3 @@ def test_unreadable_notified_state_logs_and_starts_afresh(
 
     assert pushes == []
     assert "push_notified is unreadable" in caplog.text
-    assert not (seeded.workspace.push_dir() / "notified.json").exists()

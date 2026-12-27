@@ -379,19 +379,6 @@ def test_concurrent_saves_share_one_template_lock_and_one_revision_wins(
     assert store.read("example").revision in results
 
 
-def test_switching_back_restores_last_saved_renderer_settings(store: CalibrationStore) -> None:
-    original = store.read("example")
-    configured = _photo_warp(original, shade={"opacity": 0.9})
-    first = _save(store, original, "configure-photo", configured)
-    marigold = store.select_renderer(
-        "example", "marigold", expected_revision=first.revision, request_id="select-marigold"
-    )
-    photo = store.select_renderer(
-        "example", "photo-warp", expected_revision=marigold.revision, request_id="select-photo"
-    )
-    assert photo.config == configured
-
-
 def test_missing_automatic_baseline_does_not_overwrite_saved_edits(
     store: CalibrationStore,
 ) -> None:

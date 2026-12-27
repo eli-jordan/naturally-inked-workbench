@@ -41,8 +41,7 @@ const TEMPLATE: TemplateSummary = {
 };
 
 beforeEach(() => {
-  fakeListings().listCommonMedia.mockResolvedValue([]);
-  fakeListings().listListingMediaFiles.mockResolvedValue([]);
+  fakeListings();
   fakeCalibrator().listTemplates.mockResolvedValue([TEMPLATE]);
 });
 

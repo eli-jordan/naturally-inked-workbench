@@ -68,233 +68,151 @@ interface Props {
   save?: ListingSave;
 }
 
-function setup(initial: Partial<Props> = {}, handlers: AiRunHandlers = {}) {
+function setup(initial: Partial<Props> = {}) {
+  const handlers = { onBrief: vi.fn(), onProposal: vi.fn() } satisfies AiRunHandlers;
   const props: Props = { detail: detail(), save: saved(1), ...initial };
-  return renderHook((p: Props) => useAiRun(p.detail, p.save, handlers), { initialProps: props });
+  const view = renderHook((p: Props) => useAiRun(p.detail, p.save, handlers), {
+    initialProps: props,
+  });
+  return { ...view, ...handlers, run: () => view.result.current };
 }
 
-async function started(view: ReturnType<typeof setup>, draftBrief = false, phase = "running") {
-  act(() => view.result.current.start({ draftBrief }));
-  await waitFor(() => expect(view.result.current.phase).toBe(phase));
+/** The editor over a run it started, now at `phase`. */
+async function started({ draftBrief = false, phase = "running" } = {}) {
+  const view = setup();
+  act(() => view.run().start({ draftBrief }));
+  await waitFor(() => expect(view.run().phase).toBe(phase));
+  return view;
 }
 
 /** Lets every pending effect and promise settle. */
 const settle = () => act(async () => {});
 
+const LEAD = "Retro sunset over mountains.";
+const SEARCHING = "Searching Etsy for 3 phrases…";
+
 describe("useAiRun starting and following a run", () => {
   it("is idle, with no steps, when the listing has no run", async () => {
-    const { result } = setup();
-
+    const { run } = setup();
     await waitFor(() => expect(runs.find).toHaveBeenCalledWith("take-a-hike"));
-    expect(result.current.phase).toBe("idle");
-    expect(result.current.steps).toEqual([]);
-    expect(result.current.busy).toBe(false);
+    expect(run()).toMatchObject({ phase: "idle", steps: [], busy: false });
+    act(() => run().cancel());
+    expect(runs.cancel).not.toHaveBeenCalled();
   });
 
-  it("starts a run for the listing and follows its stream", async () => {
+  it("starts a run and follows its stream, latest step event first, until the editor goes", async () => {
+    const started_at = "2026-09-25T10:03:00Z";
+    runs.start.mockResolvedValue(aiRunSummary({ created_at: "2026-09-25T10:00:00Z", started_at }));
     const view = setup();
-
-    act(() => view.result.current.start({ draftBrief: false }));
-    expect(view.result.current.busy).toBe(true);
-    await waitFor(() => expect(view.result.current.phase).toBe("running"));
-
+    act(() => view.run().start({ draftBrief: false }));
+    expect(view.run().busy).toBe(true);
+    await waitFor(() => expect(view.run().phase).toBe("running"));
     expect(runs.start).toHaveBeenCalledWith("take-a-hike", { draftBrief: false });
-    expect(view.result.current.autoNotice).toBe(false);
+    expect(view.run()).toMatchObject({ autoNotice: false, startedAt: Date.parse(started_at) });
     expect(runs.stream().runId).toBe("run-1");
-    expect(view.result.current.steps.map((s) => [s.id, s.state])).toEqual([
-      ["brief", "skipped"],
-      ["market", "pending"],
-      ["seo", "pending"],
-    ]);
-  });
-
-  it("dates Generating for… from the run's own start time", async () => {
-    runs.start.mockResolvedValue(
-      aiRunSummary({
-        created_at: "2026-09-25T10:00:00Z",
-        started_at: "2026-09-25T10:03:00Z",
-      }),
-    );
-    const view = setup();
-
-    await started(view);
-
-    expect(view.result.current.startedAt).toBe(Date.parse("2026-09-25T10:03:00Z"));
-  });
-
-  it("keeps the latest step event for each node, in chain order", async () => {
-    const view = setup();
-    await started(view);
-
+    const brief = { id: "brief", state: "skipped", detail: "You wrote the brief, so it was kept" };
+    const seo = { id: "seo", state: "pending", detail: null };
+    expect(view.run().steps).toEqual([brief, { ...seo, id: "market" }, seo]);
     runs.emit(
       stepEvent("market", "active", "Choosing Etsy searches from the brief"),
-      stepEvent("market", "active", "Searching Etsy for 3 phrases…"),
+      stepEvent("market", "active", SEARCHING),
     );
-
-    expect(view.result.current.steps).toEqual([
-      { id: "brief", state: "skipped", detail: "You wrote the brief, so it was kept" },
-      { id: "market", state: "active", detail: "Searching Etsy for 3 phrases…" },
-      { id: "seo", state: "pending", detail: null },
-    ]);
+    const market = { id: "market", state: "active", detail: SEARCHING };
+    expect(view.run().steps).toEqual([brief, market, seo]);
+    // The run carries on without the editor.
+    view.unmount();
+    expect(runs.stream().closed).toBe(true);
+    expect(runs.cancel).not.toHaveBeenCalled();
   });
 
   it("holds the searches and the market snapshot as they arrive", async () => {
-    const view = setup();
-    await started(view);
-
+    const { run } = await started();
     runs.emit(queriesEvent(snapshot().queries));
-    expect(view.result.current.queries).toEqual(snapshot().queries);
-    expect(view.result.current.market).toBeNull();
-
+    expect(run()).toMatchObject({ queries: snapshot().queries, market: null });
     runs.emit({ type: "market", seq: 99, snapshot: snapshot() });
-    expect(view.result.current.market).toEqual(snapshot());
+    expect(run().market).toEqual(snapshot());
   });
 
-  it("hands a written brief to the editor, and keeps quiet about one it did not write", async () => {
-    const onBrief = vi.fn();
-    const view = setup({}, { onBrief });
-    await started(view, true);
-
-    runs.emit(briefEvent("Retro sunset over mountains.", false));
+  it("hands over a brief it wrote and each proposal, keeping quiet about a brief it did not write", async () => {
+    const { onBrief, onProposal } = await started({ draftBrief: true });
+    runs.emit(briefEvent(LEAD, false));
     expect(onBrief).not.toHaveBeenCalled();
-
-    runs.emit(briefEvent("Retro sunset over mountains."));
-    expect(onBrief).toHaveBeenCalledWith("Retro sunset over mountains.");
-  });
-
-  it("forwards proposal events with their attachment context", async () => {
-    const onProposal = vi.fn();
-    const view = setup({}, { onProposal });
-    await started(view);
-
-    runs.emit(proposalEvent(proposal()));
-
-    expect(onProposal).toHaveBeenCalledWith(
-      expect.objectContaining(proposal()),
-      expect.objectContaining({ phase: "running" }),
-    );
+    runs.emit(briefEvent(LEAD), proposalEvent(proposal()));
+    expect(onBrief).toHaveBeenCalledWith(LEAD);
+    const running = expect.objectContaining({ phase: "running" });
+    expect(onProposal).toHaveBeenCalledWith(expect.objectContaining(proposal()), running);
   });
 
   it("ends with the run's phase, and a failure keeps its message", async () => {
-    const view = setup();
-    await started(view);
-
-    runs.emit(
-      stepEvent("market", "failed", "Etsy market search failed: timed out"),
-      phaseEvent("failed", "Etsy market search failed: timed out"),
-    );
+    const { run } = await started();
+    const message = "Etsy market search failed: timed out";
+    runs.emit(stepEvent("market", "failed", message), phaseEvent("failed", message));
     runs.end();
-
-    expect(view.result.current.phase).toBe("failed");
-    expect(view.result.current.busy).toBe(false);
-    expect(view.result.current.message).toBe("Etsy market search failed: timed out");
+    expect(run()).toMatchObject({ phase: "failed", busy: false, message });
   });
 
-  it("reports a refusal as a failure that names the rule", async () => {
-    runs.start.mockResolvedValue(refusal(409, "the listing brief is empty"));
-    const view = setup();
-
-    await started(view, false, "failed");
-
-    expect(view.result.current.message).toBe("the listing brief is empty");
+  it.each([
+    [
+      "a refusal, naming the rule",
+      () => runs.start.mockResolvedValue(refusal(409, "the listing brief is empty")),
+      "the listing brief is empty",
+    ],
+    [
+      "a server it could not reach",
+      () => runs.start.mockRejectedValue(new Error("network down")),
+      "The server could not be reached.",
+    ],
+  ])("reports %s as a failure", async (_, answer, message) => {
+    answer();
+    const { run } = await started({ phase: "failed" });
+    expect(run().message).toBe(message);
     expect(runs.streams).toEqual([]);
   });
 
-  it("reports a start that could not reach the server as a failure", async () => {
-    runs.start.mockRejectedValue(new Error("network down"));
-    const view = setup();
-
-    await started(view, false, "failed");
-
-    expect(view.result.current.message).toBe("The server could not be reached.");
-  });
-
   it("follows the run already active for the listing instead of starting another", async () => {
-    runs.start.mockResolvedValue(
-      Response.json(
-        { detail: "An AI run is already running.", active_run: "run-0" },
-        { status: 409 },
-      ),
-    );
-    const view = setup();
+    const active = { detail: "An AI run is already running.", active_run: "run-0" };
+    runs.start.mockResolvedValue(Response.json(active, { status: 409 }));
+    const { run } = setup();
     await waitFor(() => expect(runs.find).toHaveBeenCalledTimes(1));
     runs.find.mockResolvedValue(aiRunSummary({ id: "run-0" }));
-
-    act(() => view.result.current.start({ draftBrief: false }));
-
+    act(() => run().start({ draftBrief: false }));
     await waitFor(() => expect(runs.stream().runId).toBe("run-0"));
-    expect(view.result.current.phase).toBe("running");
+    expect(run().phase).toBe("running");
   });
 
   it("says so when the stream is lost mid-run", async () => {
-    const view = setup();
-    await started(view);
-
+    const { run } = await started();
     act(() => runs.stream().options.onError?.(new Error("connection reset")));
-
-    expect(view.result.current.phase).toBe("failed");
-    expect(view.result.current.message).toMatch(/reload/i);
-  });
-
-  it("closes the stream when the editor unmounts, and the run carries on", async () => {
-    const view = setup();
-    await started(view);
-
-    view.unmount();
-
-    expect(runs.stream().closed).toBe(true);
-    expect(runs.cancel).not.toHaveBeenCalled();
+    expect(run().phase).toBe("failed");
+    expect(run().message).toMatch(/reload/i);
   });
 });
 
 describe("useAiRun while a backup holds the run", () => {
-  function queued() {
-    runs.start.mockResolvedValue(
-      aiRunSummary({
-        phase: "queued",
-        started_at: null,
-        waiting_for_backup: true,
-        steps: [
-          { id: "brief", state: "pending", detail: null },
-          { id: "market", state: "pending", detail: null },
-          { id: "seo", state: "pending", detail: null },
-        ],
-      }),
-    );
-  }
-
-  it("is busy and queued until the run's first step, then running", async () => {
-    queued();
-    const view = setup();
-
-    await started(view, true, "queued");
-    expect(view.result.current.busy).toBe(true);
-    expect(view.result.current.startedAt).toBeNull();
-
-    const before = Date.now();
-    runs.emit(stepEvent("brief", "active", "Drafting a brief from the design"));
-    expect(view.result.current.phase).toBe("running");
-    expect(view.result.current.startedAt).toBeGreaterThanOrEqual(before);
+  beforeEach(() => {
+    const steps = (["brief", "market", "seo"] as const).map((id) => ({
+      id,
+      state: "pending" as const,
+      detail: null,
+    }));
+    const held = { phase: "queued", started_at: null, waiting_for_backup: true } as const;
+    runs.start.mockResolvedValue(aiRunSummary({ ...held, steps }));
   });
 
-  it("hands over the brief a held run writes once it starts", async () => {
-    queued();
-    const onBrief = vi.fn();
-    const view = setup({}, { onBrief });
-    await started(view, true, "queued");
-
-    runs.emit(stepEvent("brief", "active"), briefEvent("Retro sunset over mountains."));
-
-    expect(onBrief).toHaveBeenCalledWith("Retro sunset over mountains.");
+  it("is busy and queued until the run's first step, then running and writing the brief", async () => {
+    const { run, onBrief } = await started({ draftBrief: true, phase: "queued" });
+    expect(run()).toMatchObject({ busy: true, startedAt: null });
+    const before = Date.now();
+    runs.emit(stepEvent("brief", "active", "Drafting a brief from the design"));
+    expect(run().phase).toBe("running");
+    expect(run().startedAt).toBeGreaterThanOrEqual(before);
+    runs.emit(briefEvent(LEAD));
+    expect(onBrief).toHaveBeenCalledWith(LEAD);
   });
 
   it("cancels a held run", async () => {
-    queued();
-    const view = setup();
-    await started(view, false, "queued");
-
-    act(() => view.result.current.cancel());
-
+    const { run } = await started({ phase: "queued" });
+    act(() => run().cancel());
     await waitFor(() => expect(runs.cancel).toHaveBeenCalledWith("run-1"));
   });
 });
@@ -302,261 +220,145 @@ describe("useAiRun while a backup holds the run", () => {
 describe("useAiRun reattaching", () => {
   it("replays a run still in flight after a reload", async () => {
     runs.find.mockResolvedValue(aiRunSummary({ id: "run-7" }));
-    const onBrief = vi.fn();
-    const view = setup({}, { onBrief });
-
+    const { run } = setup();
     await waitFor(() => expect(runs.stream().runId).toBe("run-7"));
-    expect(view.result.current.phase).toBe("running");
+    expect(run().phase).toBe("running");
     runs.emit(
       stepEvent("brief", "done", "Drafted from take-a-hike.png"),
-      stepEvent("market", "active", "Searching Etsy for 3 phrases…"),
+      stepEvent("market", "active", SEARCHING),
     );
-
-    expect(view.result.current.steps[1]).toEqual({
-      id: "market",
-      state: "active",
-      detail: "Searching Etsy for 3 phrases…",
-    });
+    expect(run().steps[1]).toEqual({ id: "market", state: "active", detail: SEARCHING });
   });
 
-  it("forwards finished-run proposal replay with its attachment context", async () => {
-    /* The cached proposal is the truth once the run is over: it
-       carries which sections the seller has resolved since, which the
-       replayed event does not. */
+  it("hands over the proposal of a run that had already finished, but not its brief", async () => {
+    // The listing that loaded has the brief already, or the seller has changed it since.
     runs.find.mockResolvedValue(aiRunSummary({ phase: "done" }));
-    const onProposal = vi.fn();
-    const view = setup({}, { onProposal });
-
+    const { run, onBrief, onProposal } = setup();
     await waitFor(() => expect(runs.streams).toHaveLength(1));
-    runs.emit(proposalEvent(proposal()), phaseEvent("done"));
-
-    expect(onProposal).toHaveBeenCalledWith(
-      expect.objectContaining(proposal()),
-      expect.objectContaining({ phase: "done" }),
-    );
-    expect(view.result.current.phase).toBe("done");
-  });
-
-  it("does not hand over the brief of a run that had already finished", async () => {
-    /* The file already has it, or the seller has since changed it: either
-       way the listing that loaded is the truth, not the replay. */
-    runs.find.mockResolvedValue(aiRunSummary({ phase: "done" }));
-    const onBrief = vi.fn();
-    setup({}, { onBrief });
-
-    await waitFor(() => expect(runs.streams).toHaveLength(1));
-    runs.emit(briefEvent("Drafted an hour ago."), phaseEvent("done"));
-
+    runs.emit(briefEvent("Drafted an hour ago."), proposalEvent(proposal()), phaseEvent("done"));
+    const done = expect.objectContaining({ phase: "done" });
+    expect(onProposal).toHaveBeenCalledWith(expect.objectContaining(proposal()), done);
+    expect(run().phase).toBe("done");
     expect(onBrief).not.toHaveBeenCalled();
   });
 
-  it("asks nothing for a listing that is not saved yet", async () => {
-    setup({ detail: detail({ name: "" }), save: { kind: "unnamed" } });
-
+  const NO_BASE = { "on-light": null, "on-dark": null };
+  it.each<[string, Partial<Props>]>([
+    ["is not saved yet", { detail: detail({ name: "" }), save: { kind: "unnamed" } }],
+    [
+      "has no representative artwork, only a colour's own design",
+      { detail: detail({ design: { ...NO_BASE, black: "designs/black.png" } }) },
+    ],
+  ])("asks nothing for a listing that %s", async (_, props) => {
+    setup(props);
     await settle();
     expect(runs.find).not.toHaveBeenCalled();
   });
 
-  it("asks nothing for a listing with no representative artwork", async () => {
-    /* Nothing without one can have had a run (spec, *Representative
-       artwork*): an empty pair, even with a colour's own design, has none. */
-    const empty = { "on-light": null, "on-dark": null, black: "designs/black.png" };
-    setup({ detail: detail({ design: empty }) });
-
-    await settle();
-    expect(runs.find).not.toHaveBeenCalled();
-  });
-
-  it("follows a listing whose only base file is the dark slot", async () => {
-    setup({ detail: detail({ design: { "on-light": null, "on-dark": "designs/x.png" } }) });
-
-    await waitFor(() => expect(runs.find).toHaveBeenCalledWith("take-a-hike"));
-  });
-
-  it("stays idle when the reattach check fails", async () => {
+  it("asks for one whose only base file is the dark slot, staying idle when that fails", async () => {
     runs.find.mockRejectedValue(new Error("network down"));
-    const view = setup();
-
-    await waitFor(() => expect(runs.find).toHaveBeenCalled());
-    expect(view.result.current.phase).toBe("idle");
+    const { run } = setup({
+      detail: detail({ design: { ...NO_BASE, "on-dark": "designs/x.png" } }),
+    });
+    await waitFor(() => expect(runs.find).toHaveBeenCalledWith("take-a-hike"));
+    await settle();
+    expect(run().phase).toBe("idle");
   });
 });
 
 describe("useAiRun cancelling", () => {
   it("stays busy after a cancel until the run's own cancelled phase arrives", async () => {
-    const view = setup();
-    await started(view);
-
-    act(() => view.result.current.cancel());
-
+    const { run } = await started();
+    act(() => run().cancel());
     await waitFor(() => expect(runs.cancel).toHaveBeenCalledWith("run-1"));
-    expect(view.result.current.busy).toBe(true);
+    expect(run().busy).toBe(true);
     runs.emit(stepEvent("market", "pending", "Cancelled"), phaseEvent("cancelled"));
-    expect(view.result.current.phase).toBe("cancelled");
-    expect(view.result.current.busy).toBe(false);
-  });
-
-  it("does nothing when there is no run to cancel", () => {
-    const view = setup();
-
-    act(() => view.result.current.cancel());
-
-    expect(runs.cancel).not.toHaveBeenCalled();
+    expect(run()).toMatchObject({ phase: "cancelled", busy: false });
   });
 
   it("lets the server's own ending win when the run finished first", async () => {
     runs.cancel.mockResolvedValue(false);
-    const view = setup();
-    await started(view);
-
-    act(() => view.result.current.cancel());
+    const { run } = await started();
+    act(() => run().cancel());
     runs.emit(phaseEvent("done"));
-
-    expect(view.result.current.phase).toBe("done");
+    expect(run().phase).toBe("done");
   });
 });
 
 describe("useAiRun auto chain", () => {
   /** A pick on a listing with an empty brief, then the saves that follow. */
   function picked(over: Partial<ListingDetail> = {}) {
-    const view = setup({ detail: detail({ brief: "", ...over }), save: saved(1) });
-    act(() => view.result.current.arm());
-    /** The editor now shows the empty-brief listing with `over`, at `save`. */
-    const show = (save: ListingSave, next: Partial<ListingDetail> = {}) =>
-      view.rerender({ detail: detail({ brief: "", ...next }), save });
-    return Object.assign(view, { show });
-  }
-
-  it("fires on the first successful save after the pick, drafting the brief", async () => {
-    const view = picked();
-
-    view.rerender({ detail: detail({ brief: "" }), save: { kind: "saving" } });
-    expect(runs.start).not.toHaveBeenCalled();
-    view.show(saved(2));
-
-    await waitFor(() =>
-      expect(runs.start).toHaveBeenCalledWith("take-a-hike", { draftBrief: true }),
-    );
-    expect(view.result.current.autoNotice).toBe(true);
-  });
-
-  it("does not fire on the save that was already showing when the design was picked", async () => {
     const showing = saved(1);
-    const view = setup({ detail: detail({ brief: "" }), save: showing });
-    act(() => view.result.current.arm());
+    const view = setup({ detail: detail({ brief: "", ...over }), save: showing });
+    act(() => view.run().arm());
+    return {
+      ...view,
+      showing,
+      /** The editor now shows the empty-brief listing with `next`, at `save`. */
+      show: async (save: ListingSave, next: Partial<ListingDetail> = {}) => {
+        view.rerender({ detail: detail({ brief: "", ...next }), save });
+        await settle();
+      },
+    };
+  }
+  const starts = () => runs.start.mock.calls.map(([, asked]) => asked);
 
-    view.rerender({ detail: detail({ brief: "" }), save: showing });
-
-    await settle();
-    expect(runs.start).not.toHaveBeenCalled();
+  it("fires once, on the first successful save after the pick, drafting the brief", async () => {
+    const { run, show, showing } = picked();
+    await show(showing);
+    await show({ kind: "saving" });
+    expect(starts()).toEqual([]);
+    await show(saved(2));
+    expect(runs.start).toHaveBeenCalledWith("take-a-hike", { draftBrief: true });
+    expect(run().autoNotice).toBe(true);
+    await show(saved(3));
+    expect(starts()).toHaveLength(1);
   });
 
-  it("fires only once", async () => {
-    const view = picked();
-
-    view.show(saved(2));
-    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
-    view.show(saved(3));
-
-    await settle();
-    expect(runs.start).toHaveBeenCalledTimes(1);
-  });
-
-  it("waits for a garment profile before it fires", async () => {
-    const view = picked({ garment_profile: "" });
-
-    view.show(saved(2), { garment_profile: "" });
-    await settle();
-    expect(runs.start).not.toHaveBeenCalled();
-
-    view.show(saved(3));
-    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
-  });
-
-  it("waits for the save that carries the garment profile, not the edit that chose it", async () => {
-    /* Found against a real workspace: the create saved without a garment
-       profile; choosing one then changed the editor at once, but the save
-       showing was still the create's -- the file had no profile yet. */
-    const created = saved(2);
-    const view = picked({ garment_profile: "" });
-    view.show(created, { garment_profile: "" });
-    await settle();
-
-    view.show(created);
-    await settle();
-    expect(runs.start).not.toHaveBeenCalled();
-
-    view.show(saved(3));
-    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
-  });
-
-  it("waits for a name before it fires", async () => {
-    const view = picked({ name: "" });
-
-    view.rerender({ detail: detail({ brief: "", name: "" }), save: { kind: "unsaved" } });
-    await settle();
-    expect(runs.start).not.toHaveBeenCalled();
-
-    view.show(saved(2));
-    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
-  });
-
-  it("waits for a representative artwork before it fires", async () => {
-    const empty = { "on-light": null, "on-dark": null };
-    const view = picked({ design: empty });
-
-    view.show(saved(2), { design: empty });
-    await settle();
-    expect(runs.start).not.toHaveBeenCalled();
-
-    view.rerender({
-      detail: detail({ brief: "", design: { "on-light": "designs/x.png", "on-dark": null } }),
-      save: saved(3),
-    });
-    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
-  });
+  it.each<[string, Partial<ListingDetail>, ListingSave]>([
+    ["garment profile", { garment_profile: "" }, saved(2)],
+    ["name", { name: "" }, { kind: "unsaved" }],
+    ["representative artwork", { design: { "on-light": null, "on-dark": null } }, saved(2)],
+  ])(
+    "waits for the save that carries a %s, not the edit that chose it",
+    async (_, lacking, save) => {
+      /* Choosing one changes the editor at once, while the save showing is still the one before:
+       the file has nothing yet. */
+      const { show } = picked(lacking);
+      await show(save, lacking);
+      await show(save);
+      expect(starts()).toEqual([]);
+      await show(saved(3));
+      expect(starts()).toHaveLength(1);
+    },
+  );
 
   it("skips the brief when the seller wrote one before it fired", async () => {
-    const view = picked();
-
-    view.rerender({ detail: detail({ brief: "My own words." }), save: saved(2) });
-
-    await waitFor(() =>
-      expect(runs.start).toHaveBeenCalledWith("take-a-hike", { draftBrief: false }),
-    );
+    await picked().show(saved(2), { brief: "My own words." });
+    expect(starts()).toEqual([{ draftBrief: false }]);
   });
 
   it("is not armed by a pick on a listing that already has a brief", async () => {
-    const view = setup({ detail: detail({ brief: "Already here." }), save: saved(1) });
-    act(() => view.result.current.arm());
-
-    view.rerender({ detail: detail({ brief: "Already here." }), save: saved(2) });
-
-    await settle();
-    expect(runs.start).not.toHaveBeenCalled();
+    const written = { brief: "Already here." };
+    await picked(written).show(saved(2), written);
+    expect(starts()).toEqual([]);
   });
 
   it("never fires again after a failure without a new pick, and a new pick re-arms it", async () => {
     runs.start.mockResolvedValue(refusal(409, "no AI provider is ready"));
-    const view = picked();
-    view.show(saved(2));
-    await waitFor(() => expect(view.result.current.phase).toBe("failed"));
-
-    view.show(saved(3));
-    await settle();
-    expect(runs.start).toHaveBeenCalledTimes(1);
-
-    act(() => view.result.current.arm());
-    view.show(saved(4));
-    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(2));
+    const { run, show } = picked();
+    await show(saved(2));
+    expect(run().phase).toBe("failed");
+    await show(saved(3));
+    expect(starts()).toHaveLength(1);
+    act(() => run().arm());
+    await show(saved(4));
+    expect(starts()).toHaveLength(2);
   });
 
   it("is disarmed by leaving the editor", async () => {
-    const view = picked();
-
-    view.unmount();
-
+    picked().unmount();
     await settle();
-    expect(runs.start).not.toHaveBeenCalled();
+    expect(starts()).toEqual([]);
   });
 });

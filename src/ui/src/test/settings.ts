@@ -42,3 +42,19 @@ export function workspaceSettings(over: Partial<WorkspaceSettings> = {}): Worksp
 export function serveSettings(settings: WorkspaceSettings = workspaceSettings()) {
   return vi.spyOn(settingsApi, "getSettings").mockResolvedValue(settings);
 }
+
+/** The settings API storing each save, as `saveSettings` does: the answer holds the changes. */
+export function storeSettings() {
+  let stored: WorkspaceSettings | null = null;
+  return vi.spyOn(settingsApi, "saveSettings").mockImplementation(async (_, changes) => {
+    const { custom_designs, ...rest } = changes;
+    const before = stored ?? (await settingsApi.getSettings());
+    stored = {
+      ...before,
+      ...rest,
+      custom_designs: { ...before.custom_designs, ...custom_designs },
+      revision: "s2",
+    } as WorkspaceSettings;
+    return { kind: "saved", settings: stored };
+  });
+}

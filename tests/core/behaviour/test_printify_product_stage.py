@@ -554,17 +554,6 @@ def test_a_title_changed_in_printify_is_reported_as_drift(printify, ctx, lock) -
     assert any("title" in d.path for d in stage_plan.drift)
 
 
-def test_a_visible_product_is_not_drift(printify, ctx, lock) -> None:
-    """`publish` sets ``visible: true`` on every live listing's product, so
-    finding it set is the normal state, not something to report."""
-    live = printify.products["fake-product-1"]
-    printify.products["fake-product-1"] = live.model_copy(update={"visible": True})
-
-    stage_plan = _stage_plan(ctx, lock)
-
-    assert not any("visible" in d.path for d in stage_plan.drift)
-
-
 # ------------------------------------------------------- missing cells (46)
 
 

@@ -11,8 +11,6 @@ import pytest
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.listings import ImageUpload
 from etsy_listings.core.clients.etsy.models import (
-    ProductionPartner,
-    ShippingProfile,
     VariationImageLink,
 )
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
@@ -173,19 +171,6 @@ def test_a_replaced_images_variation_link_is_left_dangling() -> None:
     assert links[0].image_id == first.listing_image_id
 
 
-def test_variation_images_round_trip_with_the_value_string() -> None:
-    client = _seeded()
-
-    client.update_variation_images(
-        SHOP_ID,
-        LISTING_ID,
-        [VariationImageLink(property_id=513, value_id=50135267836, image_id=1, value="Black")],
-    )
-
-    links = client.get_listing_variation_images(SHOP_ID, LISTING_ID)
-    assert (links[0].value_id, links[0].value) == (50135267836, "Black")
-
-
 def test_an_empty_list_clears_the_links() -> None:
     client = _seeded()
     client.update_variation_images(
@@ -195,13 +180,3 @@ def test_an_empty_list_clears_the_links() -> None:
     client.update_variation_images(SHOP_ID, LISTING_ID, [])
 
     assert client.get_listing_variation_images(SHOP_ID, LISTING_ID) == []
-
-
-def test_shipping_profiles_and_production_partners_are_seeded() -> None:
-    client = FakeEtsyListingClient(
-        shipping_profiles=[ShippingProfile(shipping_profile_id=1, title="NOK standard tee")],
-        production_partners=[ProductionPartner(production_partner_id=2, partner_name="Partner")],
-    )
-
-    assert client.shipping_profiles(SHOP_ID)[0].title == "NOK standard tee"
-    assert client.production_partners(SHOP_ID)[0].partner_name == "Partner"

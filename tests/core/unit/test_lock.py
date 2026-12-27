@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from etsy_listings.core.engine.lock import (
     IncompleteApply,
@@ -198,13 +198,11 @@ def test_stamped_records_the_version_and_time_without_touching_content() -> None
 # ------------------------------------------------- decoding a stage's subtree
 
 
-class _Document(BaseModel):
+class _Document(BaseModel, extra="ignore"):
     """A stand-in for a stage's applied document. A model of this file's own,
     rather than a real stage's: the rule under test is the lockfile's, and
     borrowing `AppliedProduct` would tie these assertions to a shape the
     product stage is free to change."""
-
-    model_config = ConfigDict(extra="ignore")
 
     title: str
     count: int = 0

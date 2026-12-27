@@ -356,7 +356,7 @@ def test_full_workflow_independent_title_tags_and_lead_acceptance(
 
         # -- Tags: Accept best 13 replaces the collection and closes the
         # drawer. The 13-tag cap and one-by-one toggles are Vitest's
-        # (AiTagsDrawer.test.tsx, useAiSeoMode.test.ts) --
+        # (aiDrawers.test.tsx, useAiSeoMode.test.ts) --
         tags_drawer.get_by_role("button", name="Accept best 13").click()
         tags_drawer.wait_for(state="hidden")
 

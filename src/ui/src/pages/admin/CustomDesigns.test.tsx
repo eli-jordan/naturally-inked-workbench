@@ -5,7 +5,7 @@ import { fakeApi, refusal } from "../../test/api";
 import * as api from "../../api/workspaceSettings";
 import type { SettingsOutcome } from "../../api/workspaceSettings";
 import { CUSTOM_DESIGNS } from "../../test/customDesigns";
-import { serveSettings, workspaceSettings as settings } from "../../test/settings";
+import { serveSettings, storeSettings, workspaceSettings as settings } from "../../test/settings";
 import { SettingsPanel } from "./SettingsPanel";
 
 // Admin → Settings → Custom designs: Orders (the policy beside the order's timeline) and
@@ -35,9 +35,7 @@ const KITTL_LOW: ProviderBalances = {
 let save: MockInstance<typeof api.saveSettings>;
 beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(NOW);
-  save = vi
-    .spyOn(api, "saveSettings")
-    .mockResolvedValue({ kind: "saved", settings: settings({ revision: "s2" }) });
+  save = storeSettings();
   serveT3Project(READY);
   serveBalances(UNSEEN);
 });

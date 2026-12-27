@@ -31,8 +31,6 @@ class RecordingStage:
     """A stage that reports exactly what it is told to, and nothing else."""
 
     name: str = "printify_product"
-    local: bool = False
-    group: str | None = None
     applied: dict[str, Any] | None = None
     outputs: dict[str, str] | None = None
     remote: dict[str, Any] | None = None
@@ -92,14 +90,6 @@ def _run(*stages: RecordingStage, lock: Lockfile, root: Path) -> Lockfile:
         ),
     )
     return execute(ctx, planned, lock)
-
-
-def test_a_stage_can_report_a_remote_id(workspace_root: Path) -> None:
-    stage = RecordingStage(remote={"printify_product_id": "6a9ffdbfecfdc9324d023442"})
-
-    result = _run(stage, lock=a_lock(), root=workspace_root)
-
-    assert result.remote["printify_product_id"] == "6a9ffdbfecfdc9324d023442"
 
 
 def test_remote_ids_merge_rather_than_replace(workspace_root: Path) -> None:

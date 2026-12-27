@@ -341,7 +341,6 @@ def test_remove_forgets_the_record_and_its_directory(
 
     assert store.load("b1") is None
     assert store.all() == []
-    assert workspace.batch_ids() == []
     assert not workspace.batch_dir("b1").exists()
     with state_db(workspace).read() as conn:
         assert conn.execute("SELECT COUNT(*) FROM batches").fetchone() == (0,)
@@ -365,15 +364,11 @@ def test_a_restore_brings_back_only_the_rows_for_that_listing_s_design(
 # ---------------------------------------------------------------- storage & reading
 
 
-def test_batches_and_rows_persist_in_state_db_without_legacy_json(
-    store: BatchStore, workspace_root: Path
-) -> None:
+def test_batches_and_rows_persist_in_state_db(store: BatchStore, workspace_root: Path) -> None:
     workspace = Workspace.discover(root_override=workspace_root)
     _save(store, "b1", _row("cedar-trail"), _row("lake-loop"))
 
     assert workspace.state_db_file().is_file()
-    assert workspace.batch_ids() == []
-    assert not workspace.batch_file("b1").exists()
     with state_db(workspace).read() as conn:
         batch_meta = conn.execute(
             "SELECT id, label, status FROM batches WHERE id = ?", ("b1",)

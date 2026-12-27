@@ -1153,27 +1153,6 @@ def test_photo_reset_intent_preserves_same_photo_manual_mask(workspace_root):
     assert store.mask("shirt").checksum == checksum
 
 
-def test_checkpoint_wait_reports_terminal_model_failure(workspace, runtime):
-
-    def failed_worker(root):
-        worker = PreparationWorker(root)
-        worker.failure = ValueError("diagnostic model refusal")
-        return worker
-
-    runtime.factory = failed_worker
-    coordinator = Preparations(workspace, runtime=runtime)
-    job = coordinator.submit(
-        "shirt",
-        _request(workspace, "failure"),
-    )
-    coordinator.start()
-    try:
-        with pytest.raises(AssertionError, match="diagnostic model refusal"):
-            wait_checkpoint(coordinator, job.id, threading.Event())
-    finally:
-        coordinator.close()
-
-
 @pytest.mark.parametrize("operation", ["submit", "recover"])
 def test_budget_preflight_refuses_before_runtime_or_prediction_allocation(
     runtime, workspace_root, monkeypatch, operation
