@@ -305,7 +305,26 @@ describe("moving the ship-by date", () => {
     const outcome = await run(shipBy(DEC_28 + 3 * 86_400));
 
     expect(etsy.presses).toBe(0);
-    expect(outcome).toMatchObject({ ok: false, maybeSent: false });
+    expect(outcome).toEqual({ ok: false, error: "Etsy doesn't offer that date for this order.", maybeSent: false });
+  });
+
+  it("says so when Etsy's dialog never shows its dates", async () => {
+    etsy = fakeOrderPage("posts", { dates: false });
+
+    const outcome = await run(shipBy());
+
+    expect(etsy.presses).toBe(0);
+    expect(outcome).toEqual({ ok: false, error: "Etsy's Update ship by date dialog didn't show its dates.", maybeSent: false });
+  });
+
+  it("presses nothing when Etsy puts its own date back after the fill", async () => {
+    etsy = fakeOrderPage("posts", { resets: true });
+
+    const outcome = await run(shipBy(), { recordPress: () => new Promise((resolve) => setTimeout(() => resolve(true), 15)) });
+
+    expect(etsy.sent).toEqual([]);
+    expect(etsy.presses).toBe(0);
+    expect(outcome).toEqual({ ok: false, error: "Etsy's dialog didn't keep the date and note, so nothing was sent.", maybeSent: false });
   });
 
   it("presses nothing without a date", async () => {

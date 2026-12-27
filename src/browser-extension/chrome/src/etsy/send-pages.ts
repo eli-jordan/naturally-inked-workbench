@@ -13,7 +13,7 @@ import { fillShipBy, orderScope } from "./ship-by";
 export interface PageOptions extends Timing {
   now?: () => Date;
   attach?: Attach;
-  /** How long the conversation waits for Etsy's redraw after filling the box. */
+  /** How long the conversation and the ship-by dialog wait for Etsy's redraw after the fill. */
   redrawMs?: number;
 }
 
@@ -31,6 +31,7 @@ export function sendPage(
 const MINUTE = 60_000;
 const NO_SEND = "Etsy's Send button wasn't found.";
 const NO_DATE = "The app sent no ship-by date.";
+const NOT_KEPT = "Etsy's dialog didn't keep the date and note, so nothing was sent.";
 
 /** The message an earlier try, or the seller by hand, already sent: these words since `since`,
  * with no sign on it that it didn't go. */
@@ -94,7 +95,8 @@ export function inConversation(
  * closes.
  */
 export function inShipByDialog(
-  doc: Document, { receipt, to, note }: { receipt: number; to: number | null; note: string | null }, timing: Timing = {},
+  doc: Document, { receipt, to, note }: { receipt: number; to: number | null; note: string | null },
+  { redrawMs = 1500, ...timing }: PageOptions = {},
 ): SendPage {
   let dialog: HTMLElement | null = null;
   return {
@@ -109,8 +111,15 @@ export function inShipByDialog(
       if (!to) return { ok: false, error: NO_DATE };
       const filled = await fillShipBy(doc, { receipt, to, note }, timing);
       if (!filled.ok) return filled;
+      const { date, note: box, confirm } = filled.dialog;
+      const [picked, words] = [date.value, box.value];
+      // Etsy can draw the dialog afresh about half a second after the fill, back on its own date
+      // with its button enabled (seen 2026-12-27), and it takes one change per order.
+      if (!((await settled(date, picked, redrawMs)) && box.isConnected && box.value === words && confirm.isConnected)) {
+        return { ok: false, error: NOT_KEPT };
+      }
       dialog = filled.dialog.dialog;
-      return { ok: true, button: filled.dialog.confirm };
+      return { ok: true, button: confirm };
     },
     answer: () => (dialog && !dialog.isConnected ? SENT_UNREAD : null),
   };
@@ -193,11 +202,11 @@ export function inOrderDrawer(
  * The conversation's reply box takes the input into Etsy's state at the event, and Etsy redraws
  * about 10 ms later (2026-12-23); a background tab runs that timer a second or more late. A timer
  * set after the input fires after Etsy's own, so this wait lets the redraw come first; then the
- * box must still hold `text`. The conversation's read-back catches anything else that went.
+ * field must still be on the page and hold `value`. The conversation's read-back catches anything else that went.
  */
-async function settled(box: HTMLTextAreaElement, text: string, redrawMs: number): Promise<boolean> {
+async function settled(field: HTMLTextAreaElement | HTMLSelectElement, value: string, redrawMs: number): Promise<boolean> {
   await new Promise((resolve) => setTimeout(resolve, redrawMs));
-  return box.value === text;
+  return field.isConnected && field.value === value;
 }
 
 const disabled = (button: HTMLElement) =>
