@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import stat
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -129,6 +130,27 @@ class TestMove:
         assert _has_listing_index(workspace, "hike-away") == (False, False)
         assert not workspace.cache(layout.MARKET_DIR).exists()
         assert not workspace.proposals_dir().exists()
+
+    def test_waits_out_a_reader(
+        self, workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses to move a directory while a file in it is open."""
+        _seed_caches(workspace)
+        listing = workspace.listing_dir(NAME)
+        move, refused = Path.replace, set[Path]()
+
+        def refuse_once(source: Path, target: Path) -> Path:
+            if source.is_dir() and source not in refused:
+                refused.add(source)
+                raise PermissionError(5, "Access is denied")
+            return move(source, target)
+
+        monkeypatch.setattr(Path, "replace", refuse_once)
+
+        move_listing(workspace, NAME, "hike-away")
+
+        assert listing in refused
+        assert set(_keyed_by(workspace, "hike-away").values()) == {True}
 
     def test_refuses_a_missing_listing(self, workspace: Workspace) -> None:
         with pytest.raises(ListingMissingError):

@@ -3,10 +3,12 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 from etsy_listings.core.ai import ProposalStore
 from etsy_listings.core.market import snapshot as market_snapshot
+from etsy_listings.core.workspace.atomic import retrying
 from etsy_listings.core.workspace.listing_documents import (
     ListingDocuments,
     ListingMissingError,
@@ -37,7 +39,7 @@ def move_listing(workspace: Workspace, old: str, new: str) -> None:
                 continue
             if target.is_dir():
                 remove_tree(target)
-            source.replace(target)
+            retrying(partial(source.replace, target))
         market_snapshot.move(workspace, old, new)
         ProposalStore(workspace).move(old, new)
         _remove_listing_index(workspace, old, new)
