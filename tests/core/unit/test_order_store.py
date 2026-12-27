@@ -76,8 +76,6 @@ def test_a_created_order_loads_back_with_its_schema_version(
     order = _placed(store)
 
     assert store.load_custom(RECEIPT) == order
-    assert not workspace.order_file(RECEIPT).exists()
-    assert not workspace.order_events_file(RECEIPT).exists()
     with state_db(workspace).read() as conn:
         row = conn.execute(
             "SELECT has_custom, payload_json FROM orders WHERE receipt = ?", (RECEIPT,)
@@ -146,7 +144,7 @@ def test_receipts_lists_every_order_folder(store: OrderStore) -> None:
     _placed(store, 4271093384)
     _placed(store, 4269902218)
 
-    assert store.receipts() == [4269902218, 4271093384]
+    assert [order.receipt for order in store.all()] == [4269902218, 4271093384]
     assert [order.receipt for order in store.all_custom()] == [4269902218, 4271093384]
 
 
@@ -190,7 +188,6 @@ def test_events_after_replays_only_events_past_the_given_seq(
     third = new_event("app", ORDERED + timedelta(minutes=2), title="Proof built")
     store.append(RECEIPT, second, third)
 
-    assert not workspace.order_events_file(RECEIPT).exists()
     assert [(seq, event.id) for seq, event in store.events_after(RECEIPT, 1)] == [
         (2, second.id),
         (3, third.id),
@@ -232,7 +229,7 @@ def test_a_run_id_is_never_reused_when_an_earlier_record_is_unreadable(store: Or
     _placed(store)
     first = order_run(store.workspace, RECEIPT, job="generate", notes="", at=ORDERED)
     second = order_run(store.workspace, RECEIPT, job="edit", notes="", at=ORDERED)
-    (run_dir(store.workspace, first) / "run.json").write_bytes(b"{torn")
+    (run_dir(store.workspace, first.id) / "run.json").write_bytes(b"{torn")
 
     third = order_run(store.workspace, RECEIPT, job="edit", notes="", at=ORDERED)
 
@@ -267,8 +264,6 @@ def test_a_regular_order_is_an_order_with_no_custom_part(
     FollowUps(workspace).save(_follow_up(4269902218))
     _placed(store, RECEIPT)
 
-    assert not workspace.order_file(4269902218).exists()
-    assert not workspace.order_events_file(4269902218).exists()
     with state_db(workspace).read() as conn:
         row = conn.execute(
             "SELECT has_custom, payload_json FROM orders WHERE receipt = ?", (4269902218,)

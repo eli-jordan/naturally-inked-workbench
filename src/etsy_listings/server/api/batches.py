@@ -23,6 +23,7 @@ from etsy_listings.core.application.batch_staging import StagingEdit
 from etsy_listings.core.application.batch_workflow import RecentBatch
 from etsy_listings.core.application.dependencies import EtsyStates
 from etsy_listings.core.application.design_backdrops import Backdrop, design_backdrop
+from etsy_listings.core.application.listing_index import LeadPicture
 from etsy_listings.core.application.listing_reads import design_file_version, listing_lead_picture
 from etsy_listings.core.batches import (
     Batch,
@@ -49,7 +50,6 @@ from etsy_listings.server.api.schemas import (
     BatchRowDetail,
     BatchSectionRequest,
     FlagRequest,
-    LeadPicture,
     ListingBatch,
     ReviewedRequest,
     SetupRequest,
@@ -93,8 +93,7 @@ def _steps(request: Request, row: BatchRow) -> list[WorkflowStep]:
 def _lead_picture(workspace: Workspace, facts: WorkspaceFacts, row: BatchRow) -> LeadPicture | None:
     if row.creation != "created" or row.deleted:
         return None
-    lead = listing_lead_picture(workspace, facts, row.name)
-    return from_object(LeadPicture, lead) if lead is not None else None
+    return listing_lead_picture(workspace, facts, row.name)
 
 
 def _row_design_meta(workspace: Workspace, row: BatchRow) -> tuple[Backdrop | None, str | None]:

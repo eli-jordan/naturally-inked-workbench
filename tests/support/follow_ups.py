@@ -9,7 +9,14 @@ from dataclasses import dataclass
 
 from etsy_listings.core.follow_ups import FollowUp, on_follow_up
 from etsy_listings.core.orders.store import OrderStore
+from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
+
+
+def stored_receipts(workspace: Workspace) -> list[int]:
+    """Every order row's receipt, readable or not."""
+    rows = state_db(workspace).rows("SELECT receipt FROM orders ORDER BY receipt")
+    return [int(receipt) for (receipt,) in rows]
 
 
 @dataclass(frozen=True)
@@ -19,9 +26,6 @@ class FollowUps:
     @property
     def orders(self) -> OrderStore:
         return OrderStore(self.workspace)
-
-    def receipts(self) -> list[int]:
-        return self.orders.receipts()
 
     def load(self, receipt: int) -> FollowUp | None:
         order = self.orders.load(receipt)

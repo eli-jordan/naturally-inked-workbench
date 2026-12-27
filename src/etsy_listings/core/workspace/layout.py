@@ -188,10 +188,6 @@ means a mockup template (spec, *Terms*)."""
 
 # Inside CACHE_DIR: derived data, safe to wipe (ADR-0071). Losing any of it costs only the
 # time or credits to make it again; a record the app or the seller relies on goes in STATE_DIR.
-CATALOG_DIR = "catalog"
-DESIGN_BACKDROPS_DIR = "design-backdrops"
-"""One ``<sha256>.txt`` per design file's path and version: ``light`` or ``dark``, the
-backdrop a list draws it on."""
 RENDERS_DIR = "renders"
 PREVIEWS_DIR = "previews"
 """ADR-0040: full-size renders `plan` produces ahead of `apply`, content-addressed
@@ -216,19 +212,10 @@ FONTS_DIR = "fonts"
 MOCKUP_CUTOUTS_DIR = "mockup-cutouts"
 """Key-colour cutouts of the style references mockup previews print, one PNG per file version;
 safe to wipe."""
-PIXEL_DIGESTS_DIR = "pixel-digests"
-"""Pixel digests of photos and designs, kept across restarts for the Listing
-Images preview (``core/preparation/scene_cache.py``, ``RememberedDigests``).
-One small JSON file per file and kind; safe to wipe."""
 MARKET_DIR = "market"
-"""Market-informed SEO's caches (features/market-seo-20260924/spec.md, *Cache*), each a directory
-inside it: :data:`MARKET_SEARCH_DIR` and :data:`MARKET_STATS_DIR` hold the
-7-day Etsy caches, :data:`MARKET_SNAPSHOTS_DIR` the latest research per
-listing (``{name}.json``), which moves and goes with the listing as
-``RENDERS_DIR/<listing>`` does."""
-MARKET_SEARCH_DIR = "search"
-MARKET_STATS_DIR = "stats"
 MARKET_SNAPSHOTS_DIR = "snapshots"
+"""Inside :data:`MARKET_DIR`: the latest research per listing (``{name}.json``) from before
+``cache.db`` held it, adopted at start (ADR-0078)."""
 TELEMETRY_DIR = "telemetry"
 TELEMETRY_FILE = "telemetry.db"
 """Inside :data:`TELEMETRY_DIR`, in the cache (ADR-0076): how long the app's work took, kept 30
@@ -254,7 +241,6 @@ AI_IMAGES_DIR = "ai-images"
 (``core/ai/viewable.py``), one directory per source content hash."""
 CACHE_DB_FILE = "cache.db"
 """Derived metadata and index SQLite database inside :data:`CACHE_DIR` (ADR-0078)."""
-FX_CACHE_FILE = "fx.json"
 
 ROOT_ENV_VAR = "ETSY_LISTINGS_ROOT"
 

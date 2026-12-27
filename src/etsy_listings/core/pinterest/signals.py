@@ -62,30 +62,23 @@ def refresh_signals(
             rows,
         )
 
-    cache_db(workspace).write_with_recovery(replace)
+    cache_db(workspace).change(replace)
     return len(rows)
 
 
 def has_signals(workspace: Workspace) -> bool:
     """Whether the cache holds a fetch; ``cache.db`` is disposable, so a build checks first."""
-
-    def read(conn: sqlite3.Connection) -> bool:
-        return conn.execute("SELECT 1 FROM pinterest_signals LIMIT 1").fetchone() is not None
-
-    return cache_db(workspace).read_with_recovery(read)
+    return bool(cache_db(workspace).rows("SELECT 1 FROM pinterest_signals LIMIT 1"))
 
 
 def _cached(workspace: Workspace) -> dict[int, _EtsySignal]:
-    def read(conn: sqlite3.Connection) -> dict[int, _EtsySignal]:
-        rows = conn.execute(
-            "SELECT listing_id, created_at, views, favourites FROM pinterest_signals"
-        ).fetchall()
-        return {
-            int(listing_id): _EtsySignal(created_at, views or 0, favourites or 0)
-            for listing_id, created_at, views, favourites in rows
-        }
-
-    return cache_db(workspace).read_with_recovery(read)
+    rows = cache_db(workspace).rows(
+        "SELECT listing_id, created_at, views, favourites FROM pinterest_signals"
+    )
+    return {
+        listing_id: _EtsySignal(created_at, views or 0, favourites or 0)
+        for listing_id, created_at, views, favourites in rows
+    }
 
 
 def units_sold(orders: Iterable[Order], *, now: datetime) -> Counter[int]:

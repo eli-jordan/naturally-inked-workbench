@@ -30,7 +30,7 @@ from etsy_listings.core.engine import build_plan, execute
 from etsy_listings.core.engine.stages.render import RenderStage
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.preparation.scene_cache import PIXEL_DIGESTS, RememberedDigests
-from etsy_listings.core.workspace import Workspace, layout
+from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.sqlite import cache_db
 
 from tests.support.builders import FIXTURE_LISTING, a_context, a_lock
@@ -94,7 +94,6 @@ def test_after_a_restart_the_preview_finds_its_scene_without_decoding(
     assert shown.png == first.png
     assert shown.render_identity == first.render_identity
     assert shown.remembered
-    assert not workspace.cache(layout.PIXEL_DIGESTS_DIR).exists()
 
 
 def test_a_marigold_scene_after_a_restart_is_found_without_decoding(
@@ -139,12 +138,11 @@ def test_a_digest_this_process_computed_is_not_reported_as_remembered(workspace_
 def _forge_design_digest(workspace: Workspace, design: Path, digest: str) -> None:
     """Records ``digest`` against the design's *current* stamp: a remembered
     digest gone wrong while the file's stamp still matched."""
-    current = PIXEL_DIGESTS.design(design)
+    current = PIXEL_DIGESTS.digest("design", design)
     assert current is not None
     with cache_db(workspace).write() as conn:
         updated = conn.execute(
-            "UPDATE pixel_digests SET digest = ? WHERE kind = 'design' AND path_key = ? "
-            "AND digest = ?",
+            "UPDATE derived SET value = ? WHERE kind = 'pixels:design' AND key = ? AND value = ?",
             (digest, str(design.resolve()).casefold(), current),
         ).rowcount
     assert updated == 1, "the design's digest was not remembered"
@@ -167,7 +165,7 @@ def test_a_wrong_remembered_digest_is_reported_and_corrected(workspace_root) -> 
     workspace = a_context(workspace_root).workspace
     design = workspace.design_file("take-a-hike")
     before = _saved(workspace)
-    old_digest = PIXEL_DIGESTS.design(design)
+    old_digest = PIXEL_DIGESTS.digest("design", design)
     assert old_digest is not None
     Image.new("RGBA", (16, 16), "red").save(design)
     actual = _saved(workspace)
@@ -191,7 +189,7 @@ def test_apply_renders_from_the_pixels_whatever_was_remembered(workspace_root) -
     workspace = ctx.workspace
     design = workspace.design_file("take-a-hike")
     _saved(workspace)
-    old_digest = PIXEL_DIGESTS.design(design)
+    old_digest = PIXEL_DIGESTS.digest("design", design)
     assert old_digest is not None
     Image.new("RGBA", (16, 16), "red").save(design)
     actual = _saved(workspace)
@@ -211,7 +209,7 @@ def test_a_wrong_remembered_digest_is_reported_after_its_full_scene_is_dropped(
     workspace = a_context(workspace_root).workspace
     design = workspace.design_file("take-a-hike")
     before = _saved(workspace)
-    old_digest = PIXEL_DIGESTS.design(design)
+    old_digest = PIXEL_DIGESTS.digest("design", design)
     assert old_digest is not None
     Image.new("RGBA", (16, 16), "red").save(design)
     actual = _saved(workspace)

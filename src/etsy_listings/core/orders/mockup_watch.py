@@ -6,7 +6,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 
-from etsy_listings.core.orders.model import CustomPart
+from etsy_listings.core.orders.model import Order
 from etsy_listings.core.workspace.workspace import Workspace
 
 _GUARD = threading.Lock()
@@ -27,9 +27,11 @@ def watch_mockups(workspace: Workspace, told: Callable[[int], object]) -> Callab
     return stop
 
 
-def tell_if_changed(workspace: Workspace, before: CustomPart, after: CustomPart) -> None:
-    added = {v.id for v in after.versions} - {v.id for v in before.versions}
-    if not added and after.mockup == before.mockup:
+def tell_if_changed(workspace: Workspace, before: Order | None, after: Order) -> None:
+    if before is None or before.custom is None or after.custom is None:
+        return
+    was, now = before.custom, after.custom
+    if {v.id for v in now.versions} <= {v.id for v in was.versions} and now.mockup == was.mockup:
         return
     with _GUARD:
         watchers = list(_WATCHERS.get(_key(workspace), ()))

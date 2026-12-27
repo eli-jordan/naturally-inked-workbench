@@ -240,7 +240,6 @@ def test_layout_accessors_point_at_the_documented_locations(ws: Workspace) -> No
     assert ws.render_file("take-a-hike", "colour-chart-01") == (
         root / ".cache" / "renders" / "take-a-hike" / "colour-chart-01" / "scene.png"
     )
-    assert ws.catalog_cache_dir() == root / ".cache" / "catalog"
     assert ws.common_media_file("size-guide.png") == root / "common-media" / "size-guide.png"
 
 
@@ -484,20 +483,6 @@ def test_template_base_image_with_no_match_at_all_answers_the_exact_path(
     )
 
 
-def test_the_preview_photo_prefers_the_scene_and_falls_back_to_a_colour(
-    ws: Workspace,
-) -> None:
-    """Answered without reading the config, which is the point: the rail has
-    to show a thumbnail for a directory nobody has assigned a kind to yet."""
-
-    assert ws.template_preview_photo("colour-chart-01") == ws.template_scene_image(
-        "colour-chart-01"
-    )
-    assert ws.template_preview_photo("flat-lay-01") == ws.template_base_image(
-        "flat-lay-01", "black"
-    )
-
-
 def test_a_template_directory_that_is_not_there_answers_empty_not_raises(
     ws: Workspace,
 ) -> None:
@@ -509,7 +494,6 @@ def test_a_template_directory_that_is_not_there_answers_empty_not_raises(
     assert ws.has_template("never-existed") is False
     assert ws.template_photos("never-existed") == []
     assert ws.template_colours("never-existed") == []
-    assert ws.template_preview_photo("never-existed") is None
 
 
 def test_test_design_names_lists_uploaded_targets_by_their_id(ws: Workspace) -> None:
@@ -634,8 +618,6 @@ def test_remove_tree_still_raises_a_refusal_it_cannot_widen(tmp_path: Path) -> N
 
 def test_market_caches_live_under_the_cache_directory(ws: Workspace) -> None:
     market = ws.root / ".cache" / "market"
-    assert ws.market_search_cache_dir() == market / "search"
-    assert ws.market_stats_cache_dir() == market / "stats"
     assert ws.market_snapshot_file("take-a-hike") == market / "snapshots" / "take-a-hike.json"
 
 

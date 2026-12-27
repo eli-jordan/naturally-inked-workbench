@@ -999,7 +999,7 @@ and how each message read, is the receipt's conversation's, not the log's (ADR-0
 `.state/orders/<receipt>/{photo,versions,proofs,print,runs}/`. `load`, `require`, `all`, `save`,
 `update` and `upsert` read and write the whole order, and `save` appends to `order_events` each
 fact the write makes true (`core/orders/facts.py`) in the same transaction. The `_custom` methods
-(`load_custom`, `all_custom`, `update_custom`, `create_custom`, `commit_custom`) read and
+(`load_custom`, `all_custom`, `update_custom`, `create_custom`) read and
 write the custom part; `all_custom` queries `WHERE has_custom = 1` without scanning regular orders.
 The follow-ups read an order as `FollowUp.of(order)` (`core/follow_ups/model.py`) and write it
 back with `follow_up.onto(order)`.
@@ -1509,7 +1509,7 @@ versioned `PRAGMA user_version` migrations, and thread-local connection tracking
 
 | Database | Durability & backup | Holds |
 |---|---|---|
-| `.cache/cache.db` | Disposable (`synchronous = OFF`), auto-recreated on corruption, excluded from restic | Stat-stamped `listing_index` + `listing_index_deps` (including `lead_picture_json`), `design_backdrops`, `template_swatches`, `pixel_digests`, `fit_digests`, `printify_catalog`, `market_search`, `market_stats`, `market_snapshots` |
+| `.cache/cache.db` | Disposable (`synchronous = OFF`), auto-recreated on corruption, excluded from restic | `derived`: every answer computed from files, with their stamp (listing rows and lead pictures, backdrops, swatches, pixel and fit digests), and every one fetched from Printify or Etsy, with its time; also each listing's last known Etsy state, and its market snapshot, which nothing fetches again until the seller asks. `pinterest_signals` |
 | `.state/state.db` | Crash-safe (`synchronous = FULL`), never auto-deleted on corruption, snapshotted via `sqlite3.backup()` to `.state/state.snapshot.db` before restic | `meta`, `kv_state` (`schedule`, `receipts_sync`, `intake_health`, `follow_ups_sync`, `extension_health`, `send_watch`), `push_keys`, `push_devices`, `push_notified`, `batches`, `batch_rows`, `proposals`, `orders`, `order_events`, `conversations` |
 
 Seller-edited YAML, `state.lock.json`, and all binary assets stay as plain files on disk.

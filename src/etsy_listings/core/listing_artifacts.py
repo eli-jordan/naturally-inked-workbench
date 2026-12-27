@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Callable
-from contextlib import suppress
 from pathlib import Path
 
 from etsy_listings.core.ai import ProposalStore
 from etsy_listings.core.market import snapshot as market_snapshot
+from etsy_listings.core.workspace.derived import LISTING_INDEX, Derived
 from etsy_listings.core.workspace.listing_documents import (
     ListingDocuments,
     ListingMissingError,
     ListingNameTakenError,
 )
-from etsy_listings.core.workspace.sqlite import cache_db
 from etsy_listings.core.workspace.trees import remove_tree
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -40,7 +38,8 @@ def move_listing(workspace: Workspace, old: str, new: str) -> None:
             source.replace(target)
         market_snapshot.move(workspace, old, new)
         ProposalStore(workspace).move(old, new)
-        _remove_listing_index(workspace, old, new)
+        for name in (old, new):
+            Derived.of(workspace, LISTING_INDEX).remove(name)
 
 
 def remove_listing(workspace: Workspace, name: str) -> None:
@@ -51,21 +50,7 @@ def remove_listing(workspace: Workspace, name: str) -> None:
                 remove_tree(path)
         market_snapshot.remove(workspace, name)
         ProposalStore(workspace).remove(name)
-        _remove_listing_index(workspace, name)
-
-
-def _remove_listing_index(workspace: Workspace, *names: str) -> None:
-    if not names or not workspace.cache_db_file().is_file():
-        return
-
-    def persist(conn: sqlite3.Connection) -> None:
-        conn.executemany(
-            "DELETE FROM listing_index WHERE listing_name = ?",
-            [(name,) for name in names],
-        )
-
-    with suppress(OSError, sqlite3.Error):
-        cache_db(workspace).write_with_recovery(persist)
+        Derived.of(workspace, LISTING_INDEX).remove(name)
 
 
 def discard_research(workspace: Workspace, name: str) -> None:

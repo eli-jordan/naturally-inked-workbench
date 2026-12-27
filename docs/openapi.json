@@ -8783,7 +8783,7 @@
         "type": "object"
       },
       "LeadPicture": {
-        "description": "A listing's first gallery image, carried on a batch row so a mobile hero fetches its\nmockup directly without waiting for a per-listing ``GET /api/listings/{name}`` round trip.",
+        "description": "A listing's first gallery image and its cache tokens when it is a template mockup.",
         "properties": {
           "entry": {
             "anyOf": [
@@ -8797,7 +8797,6 @@
                 "type": "string"
               }
             ],
-            "description": "The first non-video entry of ``listing.media``.",
             "title": "Entry"
           },
           "versions": {
@@ -8808,8 +8807,7 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "Its scene/layered cache tokens when ``entry`` is a template mockup."
+            ]
           }
         },
         "required": [

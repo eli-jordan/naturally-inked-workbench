@@ -9,6 +9,7 @@ from PIL import Image
 
 from etsy_listings.core.render.io import load_template_base
 from etsy_listings.core.workspace import template_swatch as swatch_mod
+from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.template_swatch import template_swatch, template_swatches
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -119,13 +120,13 @@ def test_photos_never_sampled_are_saved_in_one_write(
             size = existing.size
         Image.new("RGB", size, shade).save(photo)
     saves: list[int] = []
-    real = swatch_mod._save_swatches
+    real = Derived.put_many
 
-    def counting(workspace: Workspace, rows: list[tuple[str, str, str]]) -> None:
+    def counting(self: Derived, rows: list[tuple[str, str, str]]) -> None:
         saves.append(len(rows))
-        real(workspace, rows)
+        real(self, rows)
 
-    monkeypatch.setattr(swatch_mod, "_save_swatches", counting)
+    monkeypatch.setattr(Derived, "put_many", counting)
 
     found = template_swatches(workspace, "flat-lay-01", ["black", "ivory"])
 

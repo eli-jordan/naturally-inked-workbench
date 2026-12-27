@@ -44,9 +44,10 @@ ROOT = Path("/workspace")
 
 def live(client: EtsyListingClient, listing_ids: list[int], at: float) -> set[int]:
     """Which of ``listing_ids`` the memo reports live at ``at``, asking ``client``."""
-    return etsystate.live_listing_ids(
+    states = etsystate.etsy_states(
         ROOT, listing_ids, client_for=lambda _root: client, now=lambda: at
     )
+    return {i for i, state in states.items() if state == "active"}
 
 
 def test_asks_once_and_answers_the_rest_from_the_memo() -> None:

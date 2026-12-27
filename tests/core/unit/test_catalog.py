@@ -242,24 +242,6 @@ def test_fake_catalog_client_shipping_raises_for_an_unfixtured_key() -> None:
         make_fake().shipping(999, 999)
 
 
-def test_cached_catalog_client_serves_from_cache_without_hitting_inner(tmp_path: Path) -> None:
-    calls: list[str] = []
-
-    class CountingCatalog(FakeCatalogClient):
-        def blueprints(self) -> list[Blueprint]:
-            calls.append("blueprints")
-            return super().blueprints()
-
-    db = cache_db_at(tmp_path / "cache.db")
-    cached = CachedCatalogClient(CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS), db)
-
-    first = cached.blueprints()
-    second = cached.blueprints()
-
-    assert first == second == BLUEPRINTS
-    assert calls == ["blueprints"]  # only the first call reached the inner client
-
-
 def test_cached_catalog_client_refetches_after_ttl_expiry(tmp_path: Path) -> None:
     clock = {"t": 1000.0}
     db = cache_db_at(tmp_path / "cache.db")
@@ -282,8 +264,8 @@ def test_an_entry_from_an_older_schema_is_ignored_not_decoded(tmp_path: Path) ->
     db = cache_db_at(tmp_path / "cache.db")
     with db.write() as conn:
         conn.execute(
-            "INSERT INTO printify_catalog (cache_key, fetched_at, payload_json) VALUES (?, ?, ?)",
-            ("variants:6:29", 1e12, json.dumps({"data": {"variants": [], "placeholders": []}})),
+            "INSERT INTO derived (kind, key, stamp, value) VALUES (?, ?, ?, ?)",
+            ("printify-catalog-1", "variants:6:29", "1e12", '{"variants": [], "placeholders": []}'),
         )
 
     variant_set = CachedCatalogClient(make_fake(), db).variants(6, 29)
@@ -297,24 +279,6 @@ def test_an_entry_this_build_wrote_is_served_back(tmp_path: Path) -> None:
     cached = CachedCatalogClient(make_fake(), db)
     assert cached.variants(6, 29) == cached.variants(6, 29) == VARIANTS[(6, 29)]
     assert cached.variants(6, 29).placeholder("front") is not None
-
-
-def test_cached_shipping_serves_from_cache_without_hitting_inner(tmp_path: Path) -> None:
-    calls: list[str] = []
-
-    class CountingCatalog(FakeCatalogClient):
-        def shipping(self, blueprint_id: int, provider_id: int) -> ShippingRates:
-            calls.append("shipping")
-            return super().shipping(blueprint_id, provider_id)
-
-    db = cache_db_at(tmp_path / "cache.db")
-    cached = CachedCatalogClient(CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS, SHIPPING), db)
-
-    first = cached.shipping(6, 29)
-    second = cached.shipping(6, 29)
-
-    assert first == second == SHIPPING[(6, 29)]
-    assert calls == ["shipping"]
 
 
 def test_cached_shipping_refetches_after_ttl_expiry(tmp_path: Path) -> None:
@@ -352,23 +316,7 @@ def test_the_fake_can_be_given_a_catalog_wide_list_of_its_own() -> None:
     assert fake.all_print_providers() == everyone
 
 
-def test_the_catalog_wide_provider_list_is_cached_like_the_rest(tmp_path: Path) -> None:
-    calls: list[str] = []
-
-    class CountingCatalog(FakeCatalogClient):
-        def all_print_providers(self) -> list[PrintProvider]:
-            calls.append("all")
-            return super().all_print_providers()
-
-    cached = CachedCatalogClient(
-        CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS), cache_db_at(tmp_path / "cache.db")
-    )
-
-    assert cached.all_print_providers() == cached.all_print_providers()
-    assert calls == ["all"]
-
-
-def test_in_workspace_stores_catalog_in_cache_db_without_json_files(workspace: Workspace) -> None:
+def test_every_catalog_answer_is_kept_in_the_workspace_cache_db(workspace: Workspace) -> None:
     calls: list[str] = []
 
     class CountingCatalog(FakeCatalogClient):
@@ -409,7 +357,6 @@ def test_in_workspace_stores_catalog_in_cache_db_without_json_files(workspace: W
 
     assert calls == ["blueprints", "providers:6", "all", "variants:6:29", "shipping:6:29"]
     assert workspace.cache_db_file().is_file()
-    assert not workspace.catalog_cache_dir().exists()
 
 
 def test_wiping_cache_db_falls_back_to_catalog_cache_miss(workspace: Workspace) -> None:
@@ -434,7 +381,7 @@ def test_wiping_cache_db_falls_back_to_catalog_cache_miss(workspace: Workspace) 
 
 @pytest.mark.parametrize(
     "payload",
-    ["{not json", json.dumps({"schema": 2, "data": [{"bad": "shape"}]})],
+    ["{not json", json.dumps([{"bad": "shape"}])],
     ids=["invalid-json", "wrong-shape"],
 )
 def test_corrupt_catalog_payload_is_a_miss_not_an_error(tmp_path: Path, payload: str) -> None:
@@ -446,13 +393,14 @@ def test_corrupt_catalog_payload_is_a_miss_not_an_error(tmp_path: Path, payload:
             return super().blueprints()
 
     db = cache_db_at(tmp_path / "cache.db")
+    cached = CachedCatalogClient(CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS), db)
+    cached.blueprints()
     with db.write() as conn:
         conn.execute(
-            "INSERT INTO printify_catalog (cache_key, fetched_at, payload_json) VALUES (?, ?, ?)",
-            ("blueprints", 1e12, payload),
+            "UPDATE derived SET value = ? WHERE key = 'blueprints'",
+            (payload,),
         )
-    cached = CachedCatalogClient(CountingCatalog(BLUEPRINTS, PROVIDERS, VARIANTS), db)
 
     assert cached.blueprints() == BLUEPRINTS
     assert cached.blueprints() == BLUEPRINTS
-    assert calls == ["blueprints"]
+    assert calls == ["blueprints", "blueprints"]

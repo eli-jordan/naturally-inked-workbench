@@ -89,9 +89,8 @@ def test_a_damaged_snapshot_reads_as_none(workspace_root: Path, client: TestClie
     workspace = Workspace.discover(root_override=workspace_root)
     with cache_db(workspace).write() as conn:
         conn.execute(
-            "INSERT INTO market_snapshots (listing_name, updated_at, payload_json) "
-            "VALUES (?, ?, ?)",
-            (LISTING, "2026-09-24T12:00:00+00:00", "{not json"),
+            "INSERT INTO derived VALUES ('market', ?, ?, ?)",
+            (LISTING, "", "{not json"),
         )
 
     assert client.get(MARKET).status_code == 404

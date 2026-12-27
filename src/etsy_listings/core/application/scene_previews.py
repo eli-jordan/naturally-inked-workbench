@@ -418,10 +418,10 @@ class _Recall:
     used: bool = False
 
     def photo(self, path: Path) -> str | None:
-        return self._recall("photo", path, PIXEL_DIGESTS.photo(path))
+        return self._recall("photo", path, PIXEL_DIGESTS.digest("photo", path))
 
     def design(self, path: Path) -> str | None:
-        return self._recall("design", path, PIXEL_DIGESTS.design(path))
+        return self._recall("design", path, PIXEL_DIGESTS.digest("design", path))
 
     def _recall(self, kind: str, path: Path, computed: str | None) -> str | None:
         if computed is not None or self.remembered is None:

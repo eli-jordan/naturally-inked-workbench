@@ -459,9 +459,6 @@ class Workspace:
 
     batches_dir = _at(layout.STATE_DIR, layout.BATCHES_DIR)
 
-    def batch_ids(self) -> list[str]:
-        return _entries(self.batches_dir(), directories=False)
-
     def batch_file(self, batch: str) -> Path:
         return self.batches_dir() / f"{_segment(batch)}.json"
 
@@ -514,10 +511,6 @@ class Workspace:
         if found.suffix.lower() not in IMAGE_EXTENSIONS:
             raise NotAMediaFileError(ref, self.root)
         return found
-
-    def order_receipts(self) -> list[int]:
-        found = _listed(self.orders_dir())
-        return sorted(int(p.name) for p in found if p.is_dir() and p.name.isdigit())
 
     conversations_dir = _at(layout.STATE_DIR, layout.CONVERSATIONS_DIR)
 
@@ -773,12 +766,6 @@ class Workspace:
     def template_colours(self, template: str) -> list[str]:
         return [photo.stem for photo in self.template_photos(template)]
 
-    def template_preview_photo(self, template: str) -> Path | None:
-        scene = self.template_scene_image(template)
-        if scene.is_file():
-            return scene
-        return next(iter(self.template_photos(template)), None)
-
     def template_config_file(self, template: str) -> Path:
         return self.template_dir(template) / layout.TEMPLATE_FILE
 
@@ -952,9 +939,6 @@ class Workspace:
         )
 
     mockup_cutouts_dir = _at(layout.CACHE_DIR, layout.MOCKUP_CUTOUTS_DIR)
-    catalog_cache_dir = _at(layout.CACHE_DIR, layout.CATALOG_DIR)
-    market_search_cache_dir = _at(layout.CACHE_DIR, layout.MARKET_DIR, layout.MARKET_SEARCH_DIR)
-    market_stats_cache_dir = _at(layout.CACHE_DIR, layout.MARKET_DIR, layout.MARKET_STATS_DIR)
 
     market_snapshots_dir = _at(layout.CACHE_DIR, layout.MARKET_DIR, layout.MARKET_SNAPSHOTS_DIR)
 

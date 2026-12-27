@@ -17,7 +17,7 @@ from etsy_listings.core.market import (
     snapshot,
 )
 from etsy_listings.core.market.snapshot import MarketSnapshot
-from etsy_listings.core.workspace import Workspace, layout
+from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.sqlite import cache_db, close_workspace_dbs
 
 SEARCHED_AT = datetime(2026, 9, 24, 12, 30, tzinfo=UTC)
@@ -99,8 +99,6 @@ def test_a_saved_snapshot_loads_back_equal(workspace: Workspace) -> None:
 
     assert snapshot.load(workspace, "take-a-hike") == taken
     assert workspace.cache_db_file().is_file()
-    assert not workspace.market_snapshot_file("take-a-hike").exists()
-    assert not workspace.cache(layout.MARKET_DIR).exists()
 
 
 def test_saving_again_replaces_the_previous_snapshot(workspace: Workspace) -> None:
@@ -124,9 +122,8 @@ def test_a_listing_with_no_snapshot_loads_none(workspace: Workspace) -> None:
 def test_a_corrupt_snapshot_loads_none(workspace: Workspace, text: str) -> None:
     with cache_db(workspace).write() as conn:
         conn.execute(
-            "INSERT INTO market_snapshots (listing_name, updated_at, payload_json) "
-            "VALUES (?, ?, ?)",
-            ("take-a-hike", SEARCHED_AT.isoformat(), text),
+            "INSERT INTO derived VALUES ('market', ?, ?, ?)",
+            ("take-a-hike", "", text),
         )
 
     assert snapshot.load(workspace, "take-a-hike") is None
@@ -139,7 +136,7 @@ def test_a_failed_write_leaves_the_previous_snapshot_whole(workspace: Workspace)
 
     with cache_db(workspace).write() as conn:
         conn.execute(
-            "CREATE TRIGGER abort_snapshot_write BEFORE INSERT ON market_snapshots "
+            "CREATE TRIGGER abort_snapshot_write BEFORE INSERT ON derived "
             "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
         )
 

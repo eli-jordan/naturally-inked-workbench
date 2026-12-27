@@ -41,7 +41,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.builders import edit_listing, set_etsy_shop_id
 from tests.support.etsy_cassettes import cassette
-from tests.support.follow_ups import FollowUps
+from tests.support.follow_ups import FollowUps, stored_receipts
 from tests.support.listings import applied
 
 SHOP_ID = 67961328
@@ -144,7 +144,7 @@ def test_a_paid_receipt_on_a_custom_listing_becomes_one_order_with_its_photo_and
     _intake(workspace, _etsy(receipt))
 
     store = OrderStore(workspace)
-    assert store.receipts() == [receipt.receipt_id]
+    assert stored_receipts(workspace) == [receipt.receipt_id]
     order = store.require_custom(receipt.receipt_id)
     assert order.listing == LISTING
     assert store.require(receipt.receipt_id).buyer_first_name == "Test"
@@ -179,8 +179,6 @@ def test_a_receipt_with_a_custom_and_a_stock_item_is_one_order_with_both_and_a_c
 
     assert store.require(receipt.receipt_id).model_dump_json(by_alias=True) == snapshot
     assert store.events(receipt.receipt_id) == events
-    assert not workspace.order_file(receipt.receipt_id).exists()
-    assert not workspace.order_events_file(receipt.receipt_id).exists()
 
 
 def test_a_receipt_with_only_stock_items_is_an_order_without_a_custom_part(
@@ -550,7 +548,7 @@ def test_a_receipt_not_yet_paid_waits_for_the_run_that_sees_it_paid(
     receipt = _paid()
 
     _intake(workspace, _etsy(_paid(status="Payment Processing", is_paid=False)))
-    assert OrderStore(workspace).receipts() == []
+    assert stored_receipts(workspace) == []
 
     assert _intake(workspace, _etsy(receipt)).created == (receipt.receipt_id,)
 
@@ -640,19 +638,3 @@ def test_a_sync_where_a_receipt_failed_counts_as_failed(workspace: Workspace) ->
     alert = intake_alert(workspace)
     assert alert is not None
     assert f"receipt {receipt.receipt_id}" in alert
-
-
-def test_intake_stores_watermark_and_health_in_state_db_without_legacy_json_files(
-    workspace: Workspace,
-) -> None:
-    for _ in range(3):
-        with pytest.raises(EtsyApiError):
-            _intake(workspace, Down())
-    assert intake_alert(workspace) is not None
-
-    _intake(workspace, _etsy())
-
-    assert intake_alert(workspace) is None
-    assert workspace.state_db_file().is_file()
-    assert not workspace.receipts_file().exists()
-    assert not workspace.intake_health_file().exists()

@@ -133,7 +133,7 @@ def get_order(workspace: Shop, receipt: int) -> OrderPage:
 def watch_send(workspace: Shop, receipt: int) -> None:
     """A send the extension can't see (a phone's): it checks the order's conversation every
     minute for the next ten."""
-    if receipt not in OrderStore(workspace).receipts():
+    if OrderStore(workspace).load(receipt) is None:
         raise HTTPException(status_code=404, detail="No such order")
     send_watch.watch_send(workspace, receipt, now=utc_now())
 

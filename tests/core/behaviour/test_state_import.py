@@ -77,6 +77,7 @@ from etsy_listings.core.workspace.sqlite import backup_sqlite, close_workspace_d
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.backups import configure_backups
+from tests.support.follow_ups import stored_receipts
 from tests.support.restic import InMemoryRestic
 
 NOW = datetime(2026, 12, 17, 14, 30, 0, tzinfo=UTC)
@@ -393,7 +394,7 @@ def _populate_legacy_kv_files(workspace: Workspace) -> None:
 
 def _assert_domain_stores_match(workspace: Workspace, expected: _ExpectedRecords) -> None:
     order_store = OrderStore(workspace)
-    assert order_store.receipts() == [1001, 1002]
+    assert stored_receipts(workspace) == [1001, 1002]
     assert order_store.load(1001) == expected.custom_order
     assert order_store.load(1002) == expected.regular_order
     assert expected.custom_order.custom is not None
@@ -568,7 +569,7 @@ def test_mid_transaction_crash_rolls_back_db_leaves_legacy_files_and_retries_cle
         ensure_state_imported(workspace, clock=lambda: NOW)
 
     # Everything rolled back: zero rows committed, meta unset, zero legacy files moved.
-    assert OrderStore(workspace).receipts() == []
+    assert stored_receipts(workspace) == []
     assert ConversationStore(workspace).size(1001) == 0
     assert BatchStore(workspace).all() == []
     assert ProposalStore(workspace).load("take-a-hike") is None
@@ -696,7 +697,7 @@ def test_malformed_files_stay_in_place_and_every_start_reports_them(
         folder = workspace.state_dir() if relative.as_posix() in bad else result.backup_dir
         assert (folder / relative).read_bytes() == data
     # The good records beside them all came through.
-    assert OrderStore(workspace).receipts() == [1001, 1002]
+    assert stored_receipts(workspace) == [1001, 1002]
     assert list(ConversationStore(workspace).load(1001).entries) == expected.conversation
     assert BatchStore(workspace).load("b-2026-01") == expected.batch
 

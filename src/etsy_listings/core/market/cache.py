@@ -1,46 +1,26 @@
-"""The 7-day market caches in `.cache/cache.db` (ADR-0078), wrapping any
-:class:`~etsy_listings.core.clients.etsy.market.EtsyMarketClient`.
-
-Research calls from several threads, so each SQLite write runs in ``BEGIN IMMEDIATE`` while
-Etsy HTTP calls stay outside any transaction."""
+"""The 7-day market cache in `.cache/cache.db` (ADR-0078), wrapping any
+:class:`~etsy_listings.core.clients.etsy.market.EtsyMarketClient`."""
 
 from __future__ import annotations
 
-import contextlib
-import enum
-import hashlib
 import json
-import sqlite3
 import time
 from collections.abc import Callable, Sequence
 from datetime import timedelta
-from typing import Any, Final, Literal
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import TypeAdapter
 
 from etsy_listings.core.clients.etsy.market import EtsyMarketClient, search_params
 from etsy_listings.core.clients.etsy.models import ALREADY_DECODED, MarketCandidate, MarketListing
-from etsy_listings.core.workspace.sqlite import JsonTtlCache, WorkspaceDb, cache_db
+from etsy_listings.core.workspace.derived import FetchedAnswers
+from etsy_listings.core.workspace.sqlite import WorkspaceDb, cache_db
 from etsy_listings.core.workspace.workspace import Workspace
 
 DEFAULT_TTL = timedelta(days=7)
 
-CACHE_SCHEMA = 1
-"""Bumped whenever a cached shape changes, so an entry an older build wrote is
-refetched rather than decoded into something wrong (the Printify cache's
-rule)."""
-
 _CANDIDATES = TypeAdapter(list[MarketCandidate])
-_SQL_CHUNK = 500
-
-
-class _Gone(enum.Enum):
-    GONE = enum.auto()
-
-
-_GONE: Final = _Gone.GONE
-
-_StatsPart = Literal["listing", "reviews"]
+_LISTING: TypeAdapter[MarketListing | None] = TypeAdapter(MarketListing | None)
+_COUNT = TypeAdapter(int)
 
 
 class CachedEtsyMarketClient(EtsyMarketClient):
@@ -53,192 +33,42 @@ class CachedEtsyMarketClient(EtsyMarketClient):
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._inner = inner
-        self._cache = JsonTtlCache(db, schema=CACHE_SCHEMA, ttl=ttl, clock=clock)
+        self._cache = FetchedAnswers(
+            db, "etsy-market-2", ttl=ttl, clock=clock, context=ALREADY_DECODED
+        )
 
     @classmethod
     def in_workspace(cls, inner: EtsyMarketClient, workspace: Workspace) -> CachedEtsyMarketClient:
         return cls(inner, db=cache_db(workspace))
 
     def search_active(self, query: str, *, limit: int = 25) -> list[MarketCandidate]:
-        params = search_params(query, limit=limit)
-        query_key = _key(params)
-        cached = self._read_search(query_key, params)
-        if cached is not None:
-            return cached
-        found = self._inner.search_active(query, limit=limit)
-        self._write_search(query_key, params, found)
-        return found
+        params = json.dumps(search_params(query, limit=limit), sort_keys=True)
+        return self._cache.get_or_fetch(
+            f"search:{params}", _CANDIDATES, lambda: self._inner.search_active(query, limit=limit)
+        )
 
     def listings_by_ids(self, ids: Sequence[int]) -> list[MarketListing]:
         """Each listing's batch fields, in the order asked, asking Etsy only
         about those with no live entry; one Etsy left out is cached as gone."""
-        wanted = list(dict.fromkeys(ids))
-        known = self._cached_listings(wanted)
-        missing = [listing_id for listing_id in wanted if listing_id not in known]
+        keys = {listing_id: f"listing:{listing_id}" for listing_id in ids}
+        known = self._cache.get_many(keys.values(), _LISTING)
+        missing = [listing_id for listing_id, key in keys.items() if key not in known]
         if missing:
-            known |= self._fetch_listings(missing)
-        return [
-            listing
-            for listing_id in ids
-            if isinstance(listing := known.get(listing_id), MarketListing)
-        ]
+            known |= self._fetch(missing)
+        found = (known[keys[listing_id]] for listing_id in ids)
+        return [listing for listing in found if listing is not None]
+
+    def _fetch(self, ids: Sequence[int]) -> dict[str, MarketListing | None]:
+        found = {row.listing_id: row for row in self._inner.listings_by_ids(ids)}
+        fetched = {f"listing:{listing_id}": found.get(listing_id) for listing_id in ids}
+        self._cache.put_many(fetched, _LISTING)
+        return fetched
 
     def review_count(self, listing_id: int) -> int:
-        entry = self._read_stats_part(listing_id, "reviews")
-        if entry is not None and self._entry_live(entry):
-            data = entry.get("data")
-            if isinstance(data, int) and not isinstance(data, bool):
-                return data
-        count = self._inner.review_count(listing_id)
-        now = self._cache.now()
-        self._write_stats_updates([(listing_id, "reviews", {"fetched_at": now, "data": count})])
-        return count
+        return self._cache.get_or_fetch(
+            f"reviews:{listing_id}", _COUNT, lambda: self._inner.review_count(listing_id)
+        )
 
     def shop_active_listings(self, shop_id: int) -> list[MarketCandidate]:
         """Not cached here: ``pinterest_signals`` keeps the daily answer."""
         return self._inner.shop_active_listings(shop_id)
-
-    def _read_search(
-        self, query_key: str, params: dict[str, str | int]
-    ) -> list[MarketCandidate] | None:
-        def query(conn: sqlite3.Connection) -> tuple[float, str] | None:
-            row = conn.execute(
-                "SELECT fetched_at, payload_json FROM market_search WHERE query_key = ?",
-                (query_key,),
-            ).fetchone()
-            return (float(row[0]), str(row[1])) if row is not None else None
-
-        with contextlib.suppress(OSError, sqlite3.Error):
-            found = self._cache.db.read_with_recovery(query)
-            if found is None or not self._is_live(found[0]):
-                return None
-            payload = self._cache.decode(found[1])
-            if payload is None or payload.get("params") != params:
-                return None
-            with contextlib.suppress(ValidationError):
-                return _CANDIDATES.validate_python(payload.get("data"), context=ALREADY_DECODED)
-        return None
-
-    def _write_search(
-        self, query_key: str, params: dict[str, str | int], found: list[MarketCandidate]
-    ) -> None:
-        fetched_at = self._cache.now()
-        payload_json = json.dumps(
-            {
-                "schema": CACHE_SCHEMA,
-                "params": params,
-                "data": _CANDIDATES.dump_python(found, mode="json"),
-            }
-        )
-
-        def persist(conn: sqlite3.Connection) -> None:
-            conn.execute(
-                "INSERT OR REPLACE INTO market_search (query_key, fetched_at, payload_json) "
-                "VALUES (?, ?, ?)",
-                (query_key, fetched_at, payload_json),
-            )
-
-        with contextlib.suppress(OSError, sqlite3.Error):
-            self._cache.db.write_with_recovery(persist)
-
-    def _cached_listings(self, wanted: list[int]) -> dict[int, MarketListing | _Gone]:
-        if not wanted:
-            return {}
-        rows = self._read_stats_rows(wanted)
-        known: dict[int, MarketListing | _Gone] = {}
-        for listing_id, payload in rows.items():
-            entry = payload.get("listing")
-            if isinstance(entry, dict) and self._entry_live(entry):
-                with contextlib.suppress(ValidationError):
-                    known[listing_id] = _decoded_listing(entry.get("data"))
-        return known
-
-    def _fetch_listings(self, missing: list[int]) -> dict[int, MarketListing | _Gone]:
-        fetched = {listing.listing_id: listing for listing in self._inner.listings_by_ids(missing)}
-        now = self._cache.now()
-        known: dict[int, MarketListing | _Gone] = {}
-        updates: list[tuple[int, _StatsPart, dict[str, Any]]] = []
-        for listing_id in missing:
-            listing = fetched.get(listing_id)
-            data = None if listing is None else listing.model_dump(mode="json")
-            updates.append((listing_id, "listing", {"fetched_at": now, "data": data}))
-            known[listing_id] = _GONE if listing is None else listing
-        self._write_stats_updates(updates)
-        return known
-
-    def _read_stats_rows(self, listing_ids: list[int]) -> dict[int, dict[str, Any]]:
-        def query(conn: sqlite3.Connection) -> dict[int, dict[str, Any]]:
-            found: dict[int, dict[str, Any]] = {}
-            for offset in range(0, len(listing_ids), _SQL_CHUNK):
-                found |= _query_stats_chunk(
-                    conn, listing_ids[offset : offset + _SQL_CHUNK], self._cache.decode
-                )
-            return found
-
-        with contextlib.suppress(OSError, sqlite3.Error):
-            return self._cache.db.read_with_recovery(query)
-        return {}
-
-    def _read_stats_part(self, listing_id: int, part: _StatsPart) -> dict[str, Any] | None:
-        payload = self._read_stats_rows([listing_id]).get(listing_id)
-        if payload is None:
-            return None
-        entry = payload.get(part)
-        return entry if isinstance(entry, dict) else None
-
-    def _write_stats_updates(self, updates: list[tuple[int, _StatsPart, dict[str, Any]]]) -> None:
-        now = self._cache.now()
-
-        def persist(conn: sqlite3.Connection) -> None:
-            for listing_id, part, value in updates:
-                row = conn.execute(
-                    "SELECT payload_json FROM market_stats WHERE listing_id = ?",
-                    (listing_id,),
-                ).fetchone()
-                entry = (self._cache.decode(str(row[0])) or {}) if row is not None else {}
-                entry.update({"schema": CACHE_SCHEMA, part: value})
-                conn.execute(
-                    "INSERT OR REPLACE INTO market_stats (listing_id, fetched_at, payload_json) "
-                    "VALUES (?, ?, ?)",
-                    (listing_id, now, json.dumps(entry)),
-                )
-
-        with contextlib.suppress(OSError, sqlite3.Error):
-            self._cache.db.write_with_recovery(persist)
-
-    def _is_live(self, fetched_at: float) -> bool:
-        return self._cache.age(fetched_at) < self._cache.ttl_seconds
-
-    def _entry_live(self, entry: dict[str, Any]) -> bool:
-        fetched_at = entry.get("fetched_at")
-        return isinstance(fetched_at, int | float) and self._is_live(fetched_at)
-
-
-def _query_stats_chunk(
-    conn: sqlite3.Connection,
-    chunk: list[int],
-    decode: Callable[[str], dict[str, Any] | None],
-) -> dict[int, dict[str, Any]]:
-    placeholders = ",".join("?" for _ in chunk)
-    rows = conn.execute(
-        f"SELECT listing_id, payload_json FROM market_stats WHERE listing_id IN ({placeholders})",
-        chunk,
-    ).fetchall()
-    found: dict[int, dict[str, Any]] = {}
-    for row_id, raw in rows:
-        parsed = decode(str(raw))
-        if parsed is not None:
-            found[int(row_id)] = parsed
-    return found
-
-
-def _decoded_listing(data: JsonValue) -> MarketListing | _Gone:
-    if data is None:
-        return _GONE
-    return MarketListing.model_validate(data, context=ALREADY_DECODED)
-
-
-def _key(params: dict[str, str | int]) -> str:
-    """The cache key for one search: a digest of every parameter sent."""
-    canonical = json.dumps(params, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]

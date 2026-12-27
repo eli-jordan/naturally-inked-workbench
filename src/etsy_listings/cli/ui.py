@@ -106,21 +106,21 @@ def simulator(  # noqa: PLR0913 -- each argument is one of the command's options
     if read_record(live.root) is not None:
         typer.echo(f"{live.root} is a simulator workspace; --root names the live one.", err=True)
         raise typer.Exit(code=1)
-    target = to_native_path(workspace) if workspace else default_copy(live.root)
+    target = (to_native_path(workspace) if workspace else default_copy(live.root)).resolve()
     if reset or not target.exists():
         typer.echo(f"Copying {live.root} to {target} (this can take a few minutes)...")
     try:
-        prepared = prepare(live.root, target, reset=reset, now=datetime.now(UTC))
+        record = prepare(live.root, target, reset=reset, now=datetime.now(UTC))
     except UserFacingError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-    copied = prepared.record.copied_at.astimezone().strftime("%Y-%m-%d %H:%M")
-    typer.echo(f"Simulator workspace: {prepared.root} (copied {copied})")
+    copied = record.copied_at.astimezone().strftime("%Y-%m-%d %H:%M")
+    typer.echo(f"Simulator workspace: {target} (copied {copied})")
     typer.echo(f"Fake Etsy inbox:     http://localhost:{port}/messages")
     typer.echo(f"Test app:            http://localhost:{port}/orders")
     try:
         serve_simulator(
-            Workspace.discover(root_override=prepared.root),
+            Workspace.discover(root_override=target),
             port=port,
             host=host,
             push=push,

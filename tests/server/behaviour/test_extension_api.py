@@ -456,8 +456,6 @@ def test_no_revision_path_changes_a_message_already_on_the_order(
     assert after_price[: len(after_revision)] == after_revision
     assert after_making[: len(after_price)] == after_price
     assert _message_lines(store)[: len(messages)] == messages
-    assert not workspace.order_events_file(RECEIPT).exists()
-    assert not workspace.conversation_file(RECEIPT).exists()
     assert store.require_custom(RECEIPT).status == "generating"
 
 

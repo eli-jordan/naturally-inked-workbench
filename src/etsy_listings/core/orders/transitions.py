@@ -677,25 +677,11 @@ def _move(  # noqa: PLR0913 -- the order, the rule, and what it changes on both 
     with store.lock(receipt):
         before = store.require_custom(receipt)
         require(before, rule)
-        # Revalidated: model_copy(update=...) skips validation.
-        after = CustomPart.model_validate(decide(before).model_dump(by_alias=True))
-        updates = _changed(store.require(receipt), shared)
-        if after.status == before.status:
-            if after == before and not updates:
-                return before
-            return store.update_custom(receipt, lambda _: after, shared=updates)
-        store.commit_custom(
-            after, _status_event(at, before.status, after, trigger, detail), shared=updates
-        )
-        return after
-
-
-def _changed(
-    order: Order, shared: Callable[[Order], Mapping[str, object]] | None
-) -> dict[str, object]:
-    if shared is None:
-        return {}
-    return {name: value for name, value in shared(order).items() if getattr(order, name) != value}
+        after = decide(before)
+        moved = after.status != before.status
+        events = [_status_event(at, before.status, after, trigger, detail)] if moved else []
+        updates = shared(store.require(receipt)) if shared is not None else None
+        return store.update_custom(receipt, lambda _: after, *events, shared=updates)
 
 
 def _status_event(

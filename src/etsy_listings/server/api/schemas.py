@@ -21,6 +21,7 @@ from etsy_listings.core.application.deploy.events import (
     RunScope,
 )
 from etsy_listings.core.application.deploy.run_view import RunView
+from etsy_listings.core.application.listing_index import LeadPicture
 from etsy_listings.core.application.listing_template_library import TemplateSource
 from etsy_listings.core.application.mockup_templates import TemplateKind, TemplatePhoto
 from etsy_listings.core.application.orders.buyer_replies import CapturedMessage
@@ -44,7 +45,7 @@ from etsy_listings.core.config.follow_ups import FollowUpsSettings
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.listing_template import ListingTemplate
 from etsy_listings.core.config.listing_validation import Issue
-from etsy_listings.core.config.media import ListingTemplateMedia, MediaEntry, MediaKind
+from etsy_listings.core.config.media import ListingTemplateMedia, MediaKind
 from etsy_listings.core.config.notifications import NotificationsSettings
 from etsy_listings.core.config.settings import (
     AiProviderSettings,
@@ -530,16 +531,6 @@ class StagingDetail(ApiModel):
     An add's label is its batch's and cannot be edited here."""
     batch_label: str | None = None
     """That batch's current label."""
-
-
-class LeadPicture(ApiModel):
-    """A listing's first gallery image, carried on a batch row so a mobile hero fetches its
-    mockup directly without waiting for a per-listing ``GET /api/listings/{name}`` round trip."""
-
-    entry: MediaEntry
-    """The first non-video entry of ``listing.media``."""
-    versions: PictureVersions | None = None
-    """Its scene/layered cache tokens when ``entry`` is a template mockup."""
 
 
 class BatchRowDetail(BatchRow):

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import sqlite3
-from collections.abc import Callable, Collection
+import re
+from collections.abc import Callable, Collection, Mapping
 from contextlib import suppress
 from functools import cache
 from pathlib import Path
@@ -16,89 +16,25 @@ from etsy_listings.core.render.config import BoundingBox, ColourMatrixTemplate
 from etsy_listings.core.render.io import load_template_base
 from etsy_listings.core.render.swatch import sample_swatch
 from etsy_listings.core.render.types import RGB
+from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.file_version import file_version
-from etsy_listings.core.workspace.sqlite import cache_db
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import Workspace
 
 ColourHex = Callable[[str, str], str | None]
 """``(template, colour)`` → the garment's shade on that template's photo, or ``None``."""
 
-_HEX_LENGTH = 7
+_HEX = re.compile("#.{6}")
 _SWATCH_CACHE: BoundedCache[_SwatchKey, str] = BoundedCache(4096)
 
 
-def _load_swatch(workspace: Workspace, path_key: str, file_stamp: str) -> str | None:
-    def query(conn: sqlite3.Connection) -> str | None:
-        row = conn.execute(
-            "SELECT hex FROM template_swatches WHERE path_key = ? AND file_stamp = ?",
-            (path_key, file_stamp),
-        ).fetchone()
-        if row is None:
-            return None
-        saved = str(row[0])
-        return saved if len(saved) == _HEX_LENGTH and saved.startswith("#") else None
-
-    with suppress(OSError, sqlite3.Error):
-        return cache_db(workspace).read_with_recovery(query)
-    return None
-
-
 def _load_swatches(workspace: Workspace, keys: list[_SwatchKey]) -> dict[_SwatchKey, str]:
-    if not keys:
-        return {}
-    wanted = {key.path_key: key for key in keys}
-
-    def query(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
-        marks = ",".join("?" * len(wanted))
-        return conn.execute(
-            f"SELECT path_key, file_stamp, hex FROM template_swatches WHERE path_key IN ({marks})",
-            list(wanted),
-        ).fetchall()
-
-    rows: list[tuple[str, str, str]] = []
-    with suppress(OSError, sqlite3.Error):
-        rows = cache_db(workspace).read_with_recovery(query)
-    found: dict[_SwatchKey, str] = {}
-    for path_key, file_stamp, saved in rows:
-        key = wanted[path_key]
-        if file_stamp == key.file_stamp and len(saved) == _HEX_LENGTH and saved.startswith("#"):
-            found[key] = saved
-            _SWATCH_CACHE.put(key, saved)
+    by_path = {key.path_key: key for key in keys}
+    saved = Derived.of(workspace, "swatch").get_many({k.path_key: k.file_stamp for k in keys})
+    found = {by_path[p]: hex_ for p, hex_ in saved.items() if _HEX.fullmatch(hex_)}
+    for key, shade in found.items():
+        _SWATCH_CACHE.put(key, shade)
     return found
-
-
-def _save_swatch(workspace: Workspace, path_key: str, file_stamp: str, value: str) -> None:
-    _save_swatches(workspace, [(path_key, file_stamp, value)])
-
-
-def _save_swatches(workspace: Workspace, rows: list[tuple[str, str, str]]) -> None:
-    """``(path_key, file_stamp, hex)`` rows, in one write."""
-    if not rows:
-        return
-
-    def persist(conn: sqlite3.Connection) -> None:
-        conn.executemany(
-            "INSERT OR REPLACE INTO template_swatches (path_key, file_stamp, hex) VALUES (?, ?, ?)",
-            rows,
-        )
-
-    with suppress(OSError, sqlite3.Error):
-        cache_db(workspace).write_with_recovery(persist)
-
-
-def _cached_swatch(
-    workspace: Workspace,
-    path_key: str,
-    file_stamp: str,
-    compute: Callable[[], str],
-) -> str:
-    saved = _load_swatch(workspace, path_key, file_stamp)
-    if saved is not None:
-        return saved
-    value = compute()
-    _save_swatch(workspace, path_key, file_stamp, value)
-    return value
 
 
 def _colour_matrix(workspace: Workspace, name: str) -> ColourMatrixTemplate:
@@ -139,15 +75,19 @@ def template_swatch(
     if photo is not load_template_base:
         return _sample_hex(photo(scene.path), config.bounding_box)
     key = _SwatchKey.of(scene.path, config)
-    return _SWATCH_CACHE.get_or_compute(
-        key,
-        lambda: _cached_swatch(
-            workspace,
-            key.path_key,
-            key.file_stamp,
-            lambda: _sample_hex(photo(scene.path), config.bounding_box),
-        ),
-    )
+    cached = _SWATCH_CACHE.get(key) or _load_swatches(workspace, [key]).get(key)
+    if cached is not None:
+        return cached
+    shade = _sample_hex(photo(scene.path), config.bounding_box)
+    _keep(workspace, {key: shade})
+    return shade
+
+
+def _keep(workspace: Workspace, shades: Mapping[_SwatchKey, str]) -> None:
+    rows = [(key.path_key, key.file_stamp, shade) for key, shade in shades.items()]
+    Derived.of(workspace, "swatch").put_many(rows)
+    for key, shade in shades.items():
+        _SWATCH_CACHE.put(key, shade)
 
 
 def template_swatches(
@@ -188,9 +128,7 @@ def _sample_and_save(
         for (colour, _, key), shade in zip(unsampled, shades, strict=True)
         if shade is not None
     }
-    _save_swatches(workspace, [(k.path_key, k.file_stamp, s) for (_, k), s in sampled.items()])
-    for (_, key), shade in sampled.items():
-        _SWATCH_CACHE.put(key, shade)
+    _keep(workspace, {key: shade for (_, key), shade in sampled.items()})
     return {colour: shade for (colour, _), shade in sampled.items()}
 
 

@@ -28,14 +28,14 @@ from etsy_listings.core.application.listing_designs import save_listing_design
 from etsy_listings.core.application.listing_edits import edit_listing
 from etsy_listings.core.application.listing_identity import delete_listing as delete
 from etsy_listings.core.application.listing_identity import rename_listing as rename
+from etsy_listings.core.application.listing_index import ListingRow
 from etsy_listings.core.application.listing_reads import (
-    ListingRow,
     ListingView,
     PhaseTimer,
     describe_draft,
-    listing_row,
     listing_scenes,
     read_listing,
+    row_and_lead,
 )
 from etsy_listings.core.application.listing_reads import (
     list_listings as listing_rows,
@@ -294,7 +294,7 @@ def delete_listing(
     )
     if deletion.wiped:
         return Response(status_code=204)
-    return _summary(listing_row(workspace, name, etsy_state=deletion.etsy_state))
+    return _summary(row_and_lead(workspace, name, etsy_state=deletion.etsy_state)[0])
 
 
 @router.post("")

@@ -220,7 +220,6 @@ def test_a_listing_deleted_while_its_proposal_is_written_caches_nothing(chain: C
     wait_until_finished(chain.start(draft_brief=False))
 
     assert chain.proposals.load(LISTING) is None
-    assert not chain.workspace.proposal_file(LISTING).exists()
 
 
 def test_a_stop_while_the_proposal_waits_for_the_lock_caches_nothing(chain: Chain) -> None:
@@ -339,7 +338,7 @@ def test_a_failed_search_keeps_the_previous_snapshot(chain: Chain) -> None:
     assert chain.market is not None
     chain.market.fail("search_active", server_error(503), times=12)
     with cache_db(chain.workspace).write() as conn:
-        conn.execute("DELETE FROM market_search")
+        conn.execute("DELETE FROM derived WHERE key LIKE 'search:%'")
 
     run = chain.run(draft_brief=False)
 

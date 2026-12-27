@@ -80,7 +80,7 @@ def test_the_receipts_job_takes_in_orders_through_the_app_s_etsy_clients(
 
     job.run()
 
-    assert OrderStore(workspace).receipts() == [receipt.receipt_id]
+    assert [o.receipt for o in OrderStore(workspace).all()] == [receipt.receipt_id]
 
 
 def test_the_design_runs_job_starts_queued_runs_through_the_app_s_t3(

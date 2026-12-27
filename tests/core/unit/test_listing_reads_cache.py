@@ -12,12 +12,13 @@ import pytest
 import yaml
 from PIL import Image
 
-from etsy_listings.core.application import listing_reads
+from etsy_listings.core.application import listing_index, listing_reads
 from etsy_listings.core.application.design_backdrops import wait_for_measuring
 from etsy_listings.core.application.listing_reads import list_listings, listing_lead_picture
 from etsy_listings.core.engine.lock import Lockfile
+from etsy_listings.core.workspace.derived import LISTING_INDEX, Derived
 from etsy_listings.core.workspace.facts import WorkspaceFacts
-from etsy_listings.core.workspace.sqlite import cache_db, close_workspace_dbs
+from etsy_listings.core.workspace.sqlite import close_workspace_dbs
 from etsy_listings.core.workspace.trees import remove_tree
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -36,14 +37,14 @@ def test_list_listings_cache_reuses_unchanged_rows_and_invalidates_on_edits(
 ) -> None:
     workspace = Workspace.discover(root_override=workspace_root)
     calls = 0
-    real_listing_row = listing_reads.listing_row
+    real_row_and_lead = listing_reads.row_and_lead
 
     def counted(*args, **kwargs):
         nonlocal calls
         calls += 1
-        return real_listing_row(*args, **kwargs)
+        return real_row_and_lead(*args, **kwargs)
 
-    monkeypatch.setattr(listing_reads, "listing_row", counted)
+    monkeypatch.setattr(listing_reads, "row_and_lead", counted)
 
     first = list_listings(workspace, etsy_states=_states({}))
     assert calls == 1
@@ -76,14 +77,14 @@ def test_list_listings_cache_invalidates_when_etsy_state_or_settings_change(
         workspace.lock_file(FIXTURE_LISTING)
     )
     calls = 0
-    real_listing_row = listing_reads.listing_row
+    real_row_and_lead = listing_reads.row_and_lead
 
     def counted(*args, **kwargs):
         nonlocal calls
         calls += 1
-        return real_listing_row(*args, **kwargs)
+        return real_row_and_lead(*args, **kwargs)
 
-    monkeypatch.setattr(listing_reads, "listing_row", counted)
+    monkeypatch.setattr(listing_reads, "row_and_lead", counted)
 
     draft = list_listings(workspace, etsy_states=_states({42: "draft"}))
     assert calls == 1
@@ -102,8 +103,7 @@ def test_list_listings_cache_invalidates_when_etsy_state_or_settings_change(
 
 
 def _clear_ram_caches() -> None:
-    listing_reads._ROW_CACHE.clear()
-    listing_reads._LOCK_IDS.clear()
+    listing_index._ENTRIES.clear()
 
 
 def test_cold_start_serves_listing_rows_and_lead_picture_without_parsing_yaml(
@@ -199,9 +199,7 @@ def test_deleting_cache_db_transparently_rebuilds_listing_index(
     wait_for_measuring()
     rebuilt = list_listings(workspace, etsy_states=_states({}))
     assert rebuilt == first
-    with cache_db(workspace).read() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM listing_index").fetchone()[0]
-    assert count == 1
+    assert list(Derived.of(workspace, LISTING_INDEX).all()) == [FIXTURE_LISTING]
 
 
 def _write_common_copy(workspace: Workspace, filename: str, body: str) -> Path:
@@ -245,13 +243,13 @@ def _seed_two_independent_listings(workspace: Workspace) -> tuple[str, str]:
 
 def _spy_recomputed_names(monkeypatch) -> list[str]:
     recomputed: list[str] = []
-    real_listing_row = listing_reads.listing_row
+    real_row_and_lead = listing_reads.row_and_lead
 
     def counted(workspace, name, *args, **kwargs):
         recomputed.append(name)
-        return real_listing_row(workspace, name, *args, **kwargs)
+        return real_row_and_lead(workspace, name, *args, **kwargs)
 
-    monkeypatch.setattr(listing_reads, "listing_row", counted)
+    monkeypatch.setattr(listing_reads, "row_and_lead", counted)
     return recomputed
 
 
@@ -325,33 +323,17 @@ def test_list_listings_prunes_externally_deleted_orphans_from_index(
     rows = list_listings(workspace, etsy_states=states)
 
     assert [row.name for row in rows] == [alpha]
-    with cache_db(workspace).read() as conn:
-        indexed = [r[0] for r in conn.execute("SELECT listing_name FROM listing_index").fetchall()]
-        dep_names = {
-            r[0] for r in conn.execute("SELECT listing_name FROM listing_index_deps").fetchall()
-        }
-    assert indexed == [alpha]
-    assert dep_names == {alpha}
+    assert list(Derived.of(workspace, LISTING_INDEX).all()) == [alpha]
 
 
-def test_corrupt_persisted_row_and_deps_fall_back_to_recompute(
-    workspace_root: Path,
-) -> None:
+@pytest.mark.parametrize("damaged", ["{not-json", '{"facts_key": "x", "deps": {"a": [1]}}'])
+def test_a_damaged_saved_answer_is_worked_out_again(workspace_root: Path, damaged: str) -> None:
     workspace = Workspace.discover(root_override=workspace_root)
     list_listings(workspace, etsy_states=_states({}))
     wait_for_measuring()
     expected = list_listings(workspace, etsy_states=_states({}))
 
-    with cache_db(workspace).write() as conn:
-        conn.execute(
-            "UPDATE listing_index SET row_json = ?, lead_picture_json = ? WHERE listing_name = ?",
-            ("{not-json", "{not-json", FIXTURE_LISTING),
-        )
-        conn.execute(
-            "UPDATE listing_index_deps SET stamp_json = ? WHERE listing_name = ?",
-            ("bad-stamp", FIXTURE_LISTING),
-        )
-
+    Derived.of(workspace, LISTING_INDEX).put(FIXTURE_LISTING, damaged)
     _clear_ram_caches()
     recovered = list_listings(workspace, etsy_states=_states({}))
     assert recovered == expected
@@ -512,23 +494,6 @@ def test_lead_picture_with_no_image_media_and_string_image_round_trips(
     )
     assert cold_string_lead == string_lead
     assert load_calls == 1
-
-
-def test_corrupt_dep_kinds_and_dir_stamps_recover_cleanly(workspace_root: Path) -> None:
-    workspace = Workspace.discover(root_override=workspace_root)
-    list_listings(workspace, etsy_states=_states({}))
-    wait_for_measuring()
-    expected = list_listings(workspace, etsy_states=_states({}))
-
-    for dep_kind, stamp in (("dir", "not-json"), ("dir", '[["x", true, 1]]'), ("other", "null")):
-        with cache_db(workspace).write() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO listing_index_deps "
-                "(listing_name, dep_kind, dep_path, stamp_json) VALUES (?, ?, ?, ?)",
-                (FIXTURE_LISTING, dep_kind, "synthetic-dep", stamp),
-            )
-        _clear_ram_caches()
-        assert list_listings(workspace, etsy_states=_states({})) == expected
 
 
 @pytest.mark.custom_listing

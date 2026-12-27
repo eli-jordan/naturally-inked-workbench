@@ -8611,19 +8611,14 @@ export interface components {
     };
     /**
      * LeadPicture
-     * @description A listing's first gallery image, carried on a batch row so a mobile hero fetches its
-     *     mockup directly without waiting for a per-listing ``GET /api/listings/{name}`` round trip.
+     * @description A listing's first gallery image and its cache tokens when it is a template mockup.
      */
     LeadPicture: {
-      /**
-       * Entry
-       * @description The first non-video entry of ``listing.media``.
-       */
+      /** Entry */
       entry:
         | components["schemas"]["TemplateMediaEntry"]
         | components["schemas"]["CanvasMediaEntry"]
         | string;
-      /** @description Its scene/layered cache tokens when ``entry`` is a template mockup. */
       versions?: components["schemas"]["PictureVersions"] | null;
     };
     /**
