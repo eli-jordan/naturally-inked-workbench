@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ from tests.support.cli_host import ScriptedCliHost, completed
 from tests.support.telemetry import recorded
 
 VIEW = "5e551011.71e31"
+STARTED = datetime.now(UTC).replace(microsecond=0) - timedelta(days=1)
+"""Recent: timings older than 30 days are dropped."""
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15"
 
 
@@ -28,7 +31,7 @@ def _event(**changes: Any) -> dict[str, Any]:
         "kind": "resource",
         "name": "/api/files",
         "view": VIEW,
-        "started_at": 1_797_500_000_000.0,
+        "started_at": STARTED.timestamp() * 1000,
         "duration_ms": 80.5,
         "attributes": {"wait_ms": 60.0, "server_ms": 20.0, "initiator": "img"},
     }
@@ -75,7 +78,7 @@ def test_a_picture_gets_its_page_view_from_the_browsers_report(
         "route": "GET /api/listings",
         "wait_ms": 60.0,
         "server_ms": 20.0,
-        "started": "2026-12-17T09:33:20.000Z",
+        "started": f"{STARTED:%Y-%m-%dT%H:%M:%S}.000Z",
     }
 
 
@@ -164,7 +167,7 @@ def test_a_picture_shown_from_memory_is_no_load(client: TestClient, tmp_path: Pa
 
 
 def test_loads_after_the_page_was_ready_are_marked(client: TestClient, tmp_path: Path) -> None:
-    start = 1_797_500_000_000.0
+    start = STARTED.timestamp() * 1000
     events = [
         _event(kind="view", name="/listings", duration_ms=900.0),
         _event(started_at=start + 100),

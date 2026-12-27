@@ -2,6 +2,7 @@
 receipts job does with the app's clients."""
 
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -69,7 +70,10 @@ def test_the_receipts_job_takes_in_orders_through_the_app_s_etsy_clients(
     set_etsy_shop_id(workspace_root, SHOP_ID)
     workspace = custom_shop(workspace_root)
     applied(workspace, etsy_listing_id=4630158848)
-    receipt = Receipt.model_validate(cassette("receipt-paid.json"))
+    # Changed now: the first run looks back only 30 days.
+    receipt = Receipt.model_validate(
+        cassette("receipt-paid.json") | {"updated_timestamp": int(time.time())}
+    )
     clients = FakeClients()
     clients.etsy_receipts.seed_receipt(SHOP_ID, receipt)
     photos = receipt.transactions[0].photo_answers
