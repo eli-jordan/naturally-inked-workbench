@@ -18050,6 +18050,17 @@
             "title": "Pattern",
             "type": "string"
           },
+          "picture_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture Url"
+          },
           "pinterest_id": {
             "anyOf": [
               {
@@ -18175,6 +18186,7 @@
           "locked",
           "media_url",
           "cover_url",
+          "picture_url",
           "listing_title"
         ],
         "title": "ReviewPin",
@@ -26745,7 +26757,7 @@
     },
     "/api/files/{scope}/{owner}/{path}": {
       "get": {
-        "description": "The file as it is on disk -- exactly what Etsy would receive -- or with\n``thumbnail`` a picture small enough to pick it out of a list, with ``preview`` a PNG\nbig enough for a phone page's hero, or with ``editor`` a 900px WebP for lightbox review.\n``v`` is a version token supplied by the caller; when set on a resized preview, the\nresponse is marked ``immutable`` so repeat visits paint from cache with no ``304`` round\ntrip. A video answers ``415`` to any resized preview, because the page draws its own\nposter with ``<video>``.",
+        "description": "The file as it is on disk -- exactly what Etsy would receive -- or with\n``thumbnail`` a picture small enough to pick it out of a list, with ``preview`` one big\nenough for a phone page's hero, or with ``editor`` a 900px one for lightbox review.\n``v`` is a version token supplied by the caller; when set on a resized preview, the\nresponse is marked ``immutable`` so repeat visits paint from cache with no ``304`` round\ntrip. A video answers ``415`` to any resized preview, because the page draws its own\nposter with ``<video>``.",
         "operationId": "workspace_file_api_files__scope___owner___path__get",
         "parameters": [
           {
@@ -32056,6 +32068,22 @@
               "title": "Pin",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
           }
         ],
         "responses": {
@@ -32149,6 +32177,22 @@
               "title": "Pin",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
           }
         ],
         "responses": {
@@ -32225,6 +32269,63 @@
           }
         },
         "summary": "Move Pin",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/pins/{pin}/picture": {
+      "get": {
+        "description": "What the pin looks like, small: its image, or a slideshow's cover.",
+        "operationId": "pin_picture_api_pinterest_pins__pin__picture_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "title": "Pin",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Picture",
         "tags": [
           "pinterest"
         ]

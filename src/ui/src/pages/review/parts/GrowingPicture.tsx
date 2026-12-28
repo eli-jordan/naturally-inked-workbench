@@ -19,6 +19,7 @@ const shapeOf = (picture: HTMLImageElement | undefined) =>
  * empty. */
 export function GrowingPicture({
   picture,
+  waits = false,
   watch,
   alt,
   fit,
@@ -30,6 +31,8 @@ export function GrowingPicture({
   onShape,
 }: {
   picture: Picture;
+  /** It isn't asked for yet. */
+  waits?: boolean;
   watch: Ref<HTMLImageElement>;
   alt: string;
   fit: Fit;
@@ -76,7 +79,7 @@ export function GrowingPicture({
       <img
         key={picture.key}
         ref={watch}
-        src={picture.src}
+        src={waits ? undefined : picture.src}
         alt={alt}
         draggable={false}
         decoding="sync"

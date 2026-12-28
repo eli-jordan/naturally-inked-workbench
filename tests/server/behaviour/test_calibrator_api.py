@@ -200,7 +200,7 @@ class TestDesignLibrary:
         # The listing-template editor's preview-design row shows it.
         for design in ["bundled-grid", "my-artwork"]:
             thumbnail = client.get(f"/api/files/test-designs/shop/{design}?thumbnail=1")
-            assert thumbnail.headers["content-type"] == "image/png"
+            assert thumbnail.headers["content-type"] == "image/webp"
 
     def test_an_unknown_design_is_a_404_not_a_crash(self, client: TestClient) -> None:
         """A stale id from a fetched list is missing, not a 500."""

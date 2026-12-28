@@ -213,7 +213,7 @@ class TestReadAndDelete:
         full = client.get(f"{base}/assets%2Fshots%2Fback.png")
 
         assert thumbnail.status_code == 200
-        assert thumbnail.headers["content-type"] == "image/png"
+        assert thumbnail.headers["content-type"] == "image/webp"
         assert full.status_code == 200
         assert client.get(f"{base}/template.yaml").status_code == 400
         assert client.get(f"{base}/assets%2Fgone.png").status_code == 404

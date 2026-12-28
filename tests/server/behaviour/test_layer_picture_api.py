@@ -236,7 +236,7 @@ def test_a_thumbnail_is_a_small_copy_that_keeps_its_transparency(
     with Image.open(BytesIO(_thumbnail(client, DESIGN).content)) as small:
         assert small.size == (160, 80)
         assert small.getpixel((10, 40)) == (0, 0, 0, 0)
-        assert small.getpixel((150, 40)) == (200, 30, 30, 255)
+        assert small.getpixel((150, 40)) == pytest.approx((200, 30, 30, 255), abs=2)
     assert _picture(client, DESIGN).content == (root / DESIGN).read_bytes()
 
 

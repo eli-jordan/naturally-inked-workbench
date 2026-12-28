@@ -1402,8 +1402,8 @@ export interface paths {
     /**
      * Workspace File
      * @description The file as it is on disk -- exactly what Etsy would receive -- or with
-     *     ``thumbnail`` a picture small enough to pick it out of a list, with ``preview`` a PNG
-     *     big enough for a phone page's hero, or with ``editor`` a 900px WebP for lightbox review.
+     *     ``thumbnail`` a picture small enough to pick it out of a list, with ``preview`` one big
+     *     enough for a phone page's hero, or with ``editor`` a 900px one for lightbox review.
      *     ``v`` is a version token supplied by the caller; when set on a resized preview, the
      *     response is marked ``immutable`` so repeat visits paint from cache with no ``304`` round
      *     trip. A video answers ``415`` to any resized preview, because the page draws its own
@@ -3296,6 +3296,26 @@ export interface paths {
      * @description To an empty slot, or swapping with the slot's pin.
      */
     post: operations["move_pin_api_pinterest_pins__pin__move_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/pinterest/pins/{pin}/picture": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Pin Picture
+     * @description What the pin looks like, small: its image, or a slideshow's cover.
+     */
+    get: operations["pin_picture_api_pinterest_pins__pin__picture_get"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -12708,6 +12728,8 @@ export interface components {
        * @enum {string}
        */
       pattern: "model" | "flatlay" | "mockup" | "artwork" | "video";
+      /** Picture Url */
+      picture_url: string | null;
       /** Pinterest Id */
       pinterest_id?: string | null;
       /**
@@ -20677,7 +20699,9 @@ export interface operations {
   };
   pin_cover_api_pinterest_pins__pin__cover_get: {
     parameters: {
-      query?: never;
+      query?: {
+        v?: string | null;
+      };
       header?: never;
       path: {
         pin: string;
@@ -20743,7 +20767,9 @@ export interface operations {
   };
   pin_media_api_pinterest_pins__pin__media_get: {
     parameters: {
-      query?: never;
+      query?: {
+        v?: string | null;
+      };
       header?: never;
       path: {
         pin: string;
@@ -20794,6 +20820,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PinWeekView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  pin_picture_api_pinterest_pins__pin__picture_get: {
+    parameters: {
+      query?: {
+        v?: string | null;
+      };
+      header?: never;
+      path: {
+        pin: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
         };
       };
       /** @description Validation Error */

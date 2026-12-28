@@ -136,7 +136,7 @@ class TestStage:
         response = client.get(f"{rows}/{row}?thumbnail=1")
 
         assert response.status_code == 200
-        assert response.headers["content-type"] == "image/png"
+        assert response.headers["content-type"] == "image/webp"
         assert client.get(f"{rows}/nope?thumbnail=1").status_code == 404
 
 
@@ -407,5 +407,5 @@ def test_a_row_that_was_never_created_shows_its_kept_upload(
     response = client.get(f"{rows}/{batch['rows'][0]['id']}?thumbnail=1")
 
     assert response.status_code == 200
-    assert response.headers["content-type"] == "image/png"
+    assert response.headers["content-type"] == "image/webp"
     assert client.get(f"{rows}/nope?thumbnail=1").status_code == 404

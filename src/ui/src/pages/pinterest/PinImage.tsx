@@ -9,8 +9,8 @@ import { imageBusy, type Pin, squarePin } from "./week";
 /** The rendered pin: a picture in the pin's own shape (`squarePin`), a spinner while it renders, a broken picture when the
  * render failed (interactions, *States and failures*). The logo is in the render itself.
  * `compact` (the desktop list's thumbnail, too small for words) names the spinner instead of
- * writing beside it; the card says it in a chip. A slideshow shows its cover, or with `play`
- * plays (the Pin tab and the phone's pin page). */
+ * writing beside it; the card says it in a chip. In a list it is a small copy, a slideshow's of its
+ * cover; with `play` (the Pin tab and the phone's pin page) it is whole, and a slideshow plays. */
 export function PinImage({
   pin,
   className = "",
@@ -26,7 +26,8 @@ export function PinImage({
   const remaking = pin.remaking != null;
   const busy = imageBusy(pin);
   const video = pin.pattern === "video";
-  const picture = video ? pin.cover_url : pin.media_url;
+  const whole = video ? pin.cover_url : pin.media_url;
+  const picture = play ? whole : pin.picture_url;
   const playing = play && video && render === "done" && !remaking && pin.media_url != null;
   return (
     <figure

@@ -33,7 +33,7 @@ from etsy_listings.core.orders import (
 from etsy_listings.core.orders.events import Changed
 from etsy_listings.core.workspace import layout
 from etsy_listings.server.api.app_state import Shop
-from etsy_listings.server.api.files import thumbnail_response
+from etsy_listings.server.api.files import png_copy_response
 from etsy_listings.server.api.order_page import OrderPage, order_page
 from etsy_listings.server.api.pictures import Caching
 from etsy_listings.server.api.schemas import (
@@ -306,7 +306,7 @@ def proof_design_image(request: Request, workspace: Shop, receipt: int, version:
     if not design.is_file():
         raise HTTPException(status_code=404, detail=f"order {receipt} has no version {version!r}")
     caching = Caching.of(request, workspace, "thumbnails")
-    return thumbnail_response(design, PROOF_DESIGN_MAX, caching)
+    return png_copy_response(design, PROOF_DESIGN_MAX, caching)
 
 
 @router.post("/{receipt}/ship-by")

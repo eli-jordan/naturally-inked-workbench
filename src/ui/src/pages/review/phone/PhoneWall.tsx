@@ -22,6 +22,7 @@ export function PhoneWall({
   listing,
   images: { first, photos, colours },
   zoomed,
+  waits,
   sharpen,
   onZoom,
   onLarge,
@@ -29,6 +30,8 @@ export function PhoneWall({
   listing: ReviewListing;
   images: Arranged;
   zoomed: boolean;
+  /** The first image is still on its way, and has the connection to itself. */
+  waits: boolean;
   /** The tiles may ask for larger pictures. */
   sharpen: boolean;
   /** None when no image has a known print. */
@@ -44,6 +47,7 @@ export function PhoneWall({
         now={false}
         side={image.kind === "colour" ? sideOf(5, 8) : sideOf(3, 6)}
         near={nearOf(image, zoomed)}
+        waits={waits}
         sharpen={sharpen}
         onLook={onLarge}
         onFlag={null}

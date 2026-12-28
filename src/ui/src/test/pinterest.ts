@@ -24,6 +24,7 @@ export function reviewPin(over: Partial<ReviewPin> & { id: string }): ReviewPin 
     media: { render: "done", file: "media/1.jpg" },
     media_url: `/api/pinterest/pins/${over.id}/media?v=1`,
     cover_url: null,
+    picture_url: `/api/pinterest/pins/${over.id}/picture?v=1`,
     reasons: {
       seasonal: [{ id: "nye", name: "New Years Eve", day: "2026-12-31", days_until: 3 }],
       units_sold: 0,

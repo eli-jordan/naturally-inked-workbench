@@ -26,6 +26,7 @@ from etsy_listings.server.api.app_state import Shop
 from etsy_listings.server.api.designs import resolve_design
 from etsy_listings.server.api.imagecache import EDITOR_MAX_EDGE
 from etsy_listings.server.api.pictures import (
+    IMMUTABLE_CACHE_CONTROL,
     Caching,
     drawing,
     encode_webp,
@@ -44,7 +45,7 @@ THUMBNAIL_MAX = 160
 """Longest edge of a list thumbnail, in px. The calibrator's rail draws them
 at ~26x30 CSS px (wireframe 2a) and the listings table at 30x30, so this
 leaves headroom for a HiDPI screen without turning either list into a
-megabyte of PNG."""
+megabyte of pictures."""
 
 PREVIEW_MAX = 1200
 """Longest edge of a preview, in px: a phone page's hero draws a design up to ~390 CSS px wide
@@ -163,8 +164,8 @@ def workspace_file(  # noqa: PLR0913 -- the path's three parts, three preview si
     v: str | None = None,
 ) -> Response:
     """The file as it is on disk -- exactly what Etsy would receive -- or with
-    ``thumbnail`` a picture small enough to pick it out of a list, with ``preview`` a PNG
-    big enough for a phone page's hero, or with ``editor`` a 900px WebP for lightbox review.
+    ``thumbnail`` a picture small enough to pick it out of a list, with ``preview`` one big
+    enough for a phone page's hero, or with ``editor`` a 900px one for lightbox review.
     ``v`` is a version token supplied by the caller; when set on a resized preview, the
     response is marked ``immutable`` so repeat visits paint from cache with no ``304`` round
     trip. A video answers ``415`` to any resized preview, because the page draws its own
@@ -183,9 +184,15 @@ def workspace_file(  # noqa: PLR0913 -- the path's three parts, three preview si
     return thumbnail_response(found, PREVIEW_MAX if preview else THUMBNAIL_MAX, caching)
 
 
-def serve_file(path: Path, *, if_none_match: str | None = None) -> Response:
-    """The file as-is; `FileResponse` answers ``Range`` with ``206`` for ``<video>`` seeking."""
-    headers = {"Cache-Control": "no-cache", "ETag": f'"{file_key(path, "raw")}"'}
+def serve_file(
+    path: Path, *, if_none_match: str | None = None, immutable: bool = False
+) -> Response:
+    """The file as-is; `FileResponse` answers ``Range`` with ``206`` for ``<video>`` seeking.
+    ``immutable``: the URL names this version of it."""
+    headers = {
+        "Cache-Control": IMMUTABLE_CACHE_CONTROL if immutable else "no-cache",
+        "ETag": f'"{file_key(path, "raw")}"',
+    }
     if if_none_match == headers["ETag"]:
         return Response(status_code=304, headers=headers)
     return FileResponse(path, media_type=_MEDIA_TYPES[path.suffix.lower()], headers=headers)
@@ -195,7 +202,12 @@ def serve_file(path: Path, *, if_none_match: str | None = None) -> Response:
 def thumbnail_response(
     source: Path, longest: int = THUMBNAIL_MAX, caching: Caching = Caching()
 ) -> Response:
-    """``source`` downscaled to fit ``longest`` px, as a PNG."""
+    """``source`` downscaled to fit ``longest`` px, as a WebP: about a third of a design's PNG."""
+    return _small_copy(source, longest, "webp", caching)
+
+
+def png_copy_response(source: Path, longest: int, caching: Caching) -> Response:
+    """The same with every pixel kept, for a copy that leaves the app."""
     return _small_copy(source, longest, "png", caching)
 
 

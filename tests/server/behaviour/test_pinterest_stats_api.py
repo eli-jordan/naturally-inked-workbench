@@ -37,7 +37,8 @@ def _pin(workspace: Workspace, n: int, pattern: Pattern, **read: tuple[int, int,
         )
         for week, (clicks, impressions, saves) in read.items()
     )
-    media = PinMedia(file=f".state/pinterest/m/{n}.jpg", render="done")
+    picture = f".state/pinterest/m/{n}.jpg"
+    media = PinMedia(file=picture, cover=picture if pattern == "video" else None, render="done")
     pin = make_pin(n, week=WEEK, status="posted", pattern=pattern, media=media, stats=stats)
     store.put_pin(pin)
 

@@ -4,6 +4,7 @@ write answers with the changed pin or the whole week, so the page doesn't read i
 from __future__ import annotations
 
 import hashlib
+from contextlib import suppress
 from datetime import UTC, date, datetime
 from typing import Annotated
 from urllib.parse import quote
@@ -29,10 +30,12 @@ from etsy_listings.core.pinterest import stats
 from etsy_listings.core.pinterest.model import Pattern, Pin, PinWeek, SeoVariant, WeekStatus
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
+from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api import app_state
 from etsy_listings.server.api.app_state import App, Shop
 from etsy_listings.server.api.files import serve_file, thumbnail_response
-from etsy_listings.server.api.pictures import Caching
+from etsy_listings.server.api.pictures import Caching, file_key
+from etsy_listings.server.api.scene_responses import TILE_MAX_EDGE
 from etsy_listings.server.api.schemas import ApiModel
 
 router = APIRouter(prefix="/api/pinterest", tags=["pinterest"])
@@ -45,6 +48,8 @@ class ReviewPin(Pin):
     """The rendered image, or a slideshow's MP4, once there is one."""
     cover_url: str | None
     """A slideshow's cover, its first slide: the picture shown wherever it doesn't play."""
+    picture_url: str | None
+    """A small copy of what the pin looks like, a slideshow's by its cover, for a list."""
     listing_title: str
     """The listing's title, for Links to; its name when the listing index has none."""
 
@@ -107,18 +112,29 @@ def _titles(request: Request) -> dict[str, str]:
     }
 
 
-def _view_pin(pin: Pin, titles: dict[str, str]) -> ReviewPin:
-    # A new source is a new URL, so the page never shows the old picture from its cache.
-    version = hashlib.sha256(pin.source.model_dump_json().encode()).hexdigest()[:12]
+def _picture_version(workspace: Workspace, pin: Pin, file: str) -> str:
+    """Another one for a new source and for a file rendered again: the browser never asks twice
+    about an address."""
+    named = pin.source.model_dump_json()
+    # A file that is gone has its own answer when it is asked for.
+    with suppress(OSError):
+        named += file_key(workspace.resolve(file, workspace.root))
+    return hashlib.sha256(named.encode()).hexdigest()[:12]
 
+
+def _view_pin(workspace: Workspace, pin: Pin, titles: dict[str, str]) -> ReviewPin:
     def url(part: str, file: str | None) -> str | None:
-        return None if file is None else f"/api/pinterest/pins/{quote(pin.id)}/{part}?v={version}"
+        if file is None:
+            return None
+        version = _picture_version(workspace, pin, file)
+        return f"/api/pinterest/pins/{quote(pin.id)}/{part}?v={version}"
 
     return ReviewPin(
         **pin.model_dump(),
         locked=pin.status not in EDITABLE,
         media_url=url("media", pin.media.file),
         cover_url=url("cover", pin.media.cover),
+        picture_url=url("picture", review.picture_of(pin)),
         listing_title=titles.get(pin.listing_name, pin.listing_name),
     )
 
@@ -128,7 +144,13 @@ def _view_week(request: Request, week: PinWeek) -> PinWeekView:
     held = {pin.slot_at: pin for pin in pins}
     titles = _titles(request)
     slots = [
-        WeekSlot(slot=n, at=at, pin=None if at not in held else _view_pin(held[at], titles))
+        WeekSlot(
+            slot=n,
+            at=at,
+            pin=None
+            if at not in held
+            else _view_pin(app_state.workspace(request), held[at], titles),
+        )
         for n, at in enumerate(week.slots, start=1)
     ]
     return PinWeekView(
@@ -159,7 +181,7 @@ def edit_pin(request: Request, workspace: Shop, pin: str, body: PinChanges) -> R
     """Approve, Skip, Undo, Remove; the wording, a variant's wording, the board."""
     now = datetime.now(UTC)
     changed = review.edit_pin(workspace, pin, body, now=now)
-    return _view_pin(changed, _titles(request))
+    return _view_pin(app_state.workspace(request), changed, _titles(request))
 
 
 @router.post("/pins/{pin}/move")
@@ -172,7 +194,7 @@ def move_pin(request: Request, workspace: Shop, pin: str, body: MoveRequest) -> 
 def change_image(request: Request, services: App, pin: str, body: ImageChange) -> ReviewPin:
     """Another mockup, or artwork alone on a colour; the pin re-renders and waits for review."""
     changed = review.change_image(services.workspace, services.pin_renders, pin, body)
-    return _view_pin(changed, _titles(request))
+    return _view_pin(app_state.workspace(request), changed, _titles(request))
 
 
 @router.post("/pins/{pin}/remake")
@@ -180,27 +202,39 @@ def remake_pin(request: Request, services: App, pin: str, body: RemakeRequest) -
     """A new AI model shot or flat lay: a ``remake`` turn to the week's agent; the pin shows
     Remaking… and waits for review again."""
     made = remakes.remake(services.workspace, services.pin_t3, pin, body, now=datetime.now(UTC))
-    return _view_pin(made, _titles(request))
+    return _view_pin(app_state.workspace(request), made, _titles(request))
 
 
 @router.get("/pins/{pin}/media")
-def pin_media(request: Request, workspace: Shop, pin: str) -> Response:
+def pin_media(request: Request, workspace: Shop, pin: str, v: str | None = None) -> Response:
     found = review.media_file(workspace, pin)
-    return serve_file(found, if_none_match=request.headers.get("if-none-match"))
+    asked = request.headers.get("if-none-match")
+    return serve_file(found, if_none_match=asked, immutable=bool(v))
 
 
 @router.get("/pins/{pin}/cover")
-def pin_cover(request: Request, workspace: Shop, pin: str) -> Response:
+def pin_cover(request: Request, workspace: Shop, pin: str, v: str | None = None) -> Response:
     """A slideshow's cover."""
     found = review.media_file(workspace, pin, cover=True)
-    return serve_file(found, if_none_match=request.headers.get("if-none-match"))
+    asked = request.headers.get("if-none-match")
+    return serve_file(found, if_none_match=asked, immutable=bool(v))
+
+
+@router.get("/pins/{pin}/picture")
+def pin_picture(request: Request, workspace: Shop, pin: str, v: str | None = None) -> Response:
+    """What the pin looks like, small: its image, or a slideshow's cover."""
+    return thumbnail_response(
+        review.picture_file(workspace, pin),
+        TILE_MAX_EDGE,
+        Caching.of(request, workspace, "thumbnails", immutable=bool(v)),
+    )
 
 
 @router.post("/weeks/{week}/fill")
 def fill(request: Request, services: App, week: date, body: Fill) -> ReviewPin:
     """An app-made pin for an empty slot, from any eligible listing."""
     made = review.fill(services.workspace, services.pin_renders, week, body, now=datetime.now(UTC))
-    return _view_pin(made, _titles(request))
+    return _view_pin(app_state.workspace(request), made, _titles(request))
 
 
 @router.get("/weeks/{week}/listings")
@@ -260,7 +294,7 @@ def retry_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
 @router.post("/pins/{pin}/retry")
 def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
     """Try again on a pin that didn't post: approved again, for the next post turn."""
-    return _view_pin(posting.retry_pin(workspace, pin), _titles(request))
+    return _view_pin(workspace, posting.retry_pin(workspace, pin), _titles(request))
 
 
 class WeekClicksView(ApiModel):
@@ -306,8 +340,7 @@ def pin_stats(
     found = stats.pin_stats(store.pins_with(PINNED), min(start, end), max(start, end))
     top = []
     for pin, clicks in found.top:
-        view = _view_pin(pin, {})  # for its image URLs only: no titles needed
-        image = view.cover_url or view.media_url
+        view = _view_pin(workspace, pin, {})  # for its image URLs only: no titles needed
         top.append(
             TopPin(
                 id=pin.id,
@@ -315,7 +348,7 @@ def pin_stats(
                 title=pin.title,
                 pattern=pin.pattern,
                 clicks=clicks,
-                image_url=image,
+                image_url=view.picture_url,
             )
         )
     return PinStatsView(
