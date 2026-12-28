@@ -1668,19 +1668,23 @@ later. Each traces to a decision.
   in pipeline order, and the deployment coordinator has exactly one worker.
   Only reads overlap (`ADR-0009`): a run starts each listing's Etsy listing and
   Printify product reads on a few threads (`core/engine/remote_reads.py`), and a
-  stage that asks waits for its own. That is not permission to parallelise
-  writes.
+  stage that asks waits for its own. Writes stay one at a time, except the images of
+  the open listings (below).
 - **A listing that waits on the other side lets the next one start, three at
   most.** A stage's `apply` answers `StillWorking` instead of a result when
-  what it sent takes the other side a while; only `publish` does. The engine
-  then takes the group's other listings to the same point and comes back to
-  each in turn. It is one thread, so writes never overlap. Progress events of a
-  group's listings interleave, so a reader keys them by listing.
+  what it sent takes a while: `publish` and `etsy_media` do. The engine
+  takes each listing of the group in turn up to where it next waits, round after
+  round, on one thread. Progress events of a group's listings interleave, so a
+  reader keys them by listing.
+- **The open listings' images are the only writes that overlap.** `etsy_media` sends a
+  listing's images from a thread of its own (`core/engine/background.py`), one after
+  another, because Etsy answers `409` to a second one for the same listing. The engine
+  touches that listing again only once they have landed. A run that ends early waits for
+  the image on its way and sends no more.
 - **A stage saves what the other side has already made, before it ends.**
   `RunContext.record_remote` puts it in the lockfile at once, so an apply that dies
   in the stage does not make it again. `etsy_media` saves each image's id and
-  content hash (`etsy_image_ids`, `etsy_image_hashes`) as it lands. It sends one
-  image at a time, because Etsy answers `409` to a second one for the same listing.
+  content hash (`etsy_image_ids`, `etsy_image_hashes`) as it lands.
 - **A remote object is read once per plan, and a shop-wide list once per run.**
   Every apply plans its listing again just before writing it, so an apply never
   acts on what an earlier plan read. A stage that must see a change made since
