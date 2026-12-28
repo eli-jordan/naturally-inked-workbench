@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -99,7 +100,14 @@ def test_typing_asks_for_nothing_and_a_still_pointer_leaves_the_highlight(
 
     asked: list[str] = []
     page.on("request", lambda r: r.resource_type in ("fetch", "xhr") and asked.append(r.url))
-    page.keyboard.type("christmas", delay=20)
+    # By the page's own clock: on a slow machine the pause that asks for the highlighted result
+    # is over before the test looks.
+    now = datetime.now(UTC)
+    page.clock.install(time=now)
+    page.clock.pause_at(now + timedelta(seconds=1))
+    for letter in "christmas":
+        page.keyboard.type(letter)
+        page.clock.run_for(20)
     options = box.get_by_role("option")
     expect(options).to_have_count(2)
     assert not [url for url in asked if "/api/telemetry" not in url]
