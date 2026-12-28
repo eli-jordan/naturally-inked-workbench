@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -8,7 +9,15 @@ from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.models import Listing as EtsyListing
 from etsy_listings.core.clients.etsy.shopcatalog import EtsyShopCatalog
 from etsy_listings.core.clients.printify.catalog import CatalogClient
-from etsy_listings.core.clients.printify.products import PrintifyClient
+from etsy_listings.core.clients.printify.models import Product
+from etsy_listings.core.clients.printify.products import PrintifyClient, ProductCopy
+from etsy_listings.core.engine.remote_reads import (
+    PlanReads,
+    ReadsAhead,
+    RemoteIds,
+    RunCaches,
+    reading_ahead,
+)
 from etsy_listings.core.workspace.workspace import Workspace
 
 
@@ -55,40 +64,61 @@ class RunContext:
     """Files an earlier stage will rewrite, each mapped to a file already
     holding the new bytes (``None`` when none exists yet): a later stage reading
     the original at plan time reads what is about to be replaced."""
-    _shop_catalogs: dict[int, EtsyShopCatalog] | None = field(default=None, repr=False)
-    """Per-run Etsy shop catalogue cache (enabled by :meth:`with_run_caches`)."""
-    _plan_listings: dict[int, EtsyListing | None] | None = field(default=None, repr=False)
-    """Per-``build_plan`` Etsy listing read cache, populated with ``include_images=True`` so
-    lifecycle, listing and media stages share one ``GET /listings/{id}`` round trip."""
+    _run_caches: RunCaches | None = field(default=None, repr=False)
+    _ahead: ReadsAhead = field(default_factory=ReadsAhead, repr=False)
+    _plan_reads: PlanReads | None = field(default=None, repr=False)
 
     def with_run_caches(self) -> RunContext:
-        """A context sharing shop-level Etsy lookups across one batch run's listings."""
-        return self if self._shop_catalogs is not None else replace(self, _shop_catalogs={})
+        """A context sharing shop-wide lookups across one run's listings."""
+        return self if self._run_caches is not None else replace(self, _run_caches=RunCaches())
+
+    @contextmanager
+    def reading_ahead(self, wanted: Iterable[RemoteIds]) -> Iterator[RunContext]:
+        """A context whose plans find these remote objects already being read."""
+        shop_id = self.workspace.defaults.printify.shop_id
+        with reading_ahead(
+            wanted, etsy=self.etsy, printify=self.printify, shop_id=shop_id
+        ) as ahead:
+            yield replace(self, _ahead=ahead)
 
     def with_plan_reads(self) -> RunContext:
-        """A context deduplicating read-only ``GET /listings/{id}`` calls within one plan."""
-        return replace(self, _plan_listings={})
+        """A context reading each remote object once within one plan."""
+        return replace(self, _plan_reads=PlanReads(self._ahead))
 
     def shop_catalog(self, shop_id: int) -> EtsyShopCatalog:
         client = self.require_etsy()
-        if self._shop_catalogs is None:
+        if self._run_caches is None:
             return EtsyShopCatalog(client, shop_id)
-        catalog = self._shop_catalogs.get(shop_id)
-        if catalog is None:
-            catalog = EtsyShopCatalog(client, shop_id)
-            self._shop_catalogs[shop_id] = catalog
-        return catalog
+        catalogs = self._run_caches.shop_catalogs
+        if shop_id not in catalogs:
+            catalogs[shop_id] = EtsyShopCatalog(client, shop_id)
+        return catalogs[shop_id]
 
-    def read_etsy_listing(
-        self, listing_id: int, *, include_images: bool = False
-    ) -> EtsyListing | None:
-        client = self.require_etsy()
-        if self._plan_listings is None:
-            return client.get_listing(listing_id, include_images=include_images)
-        if listing_id not in self._plan_listings:
-            # Always request images once so lifecycle, listing and media share one GET.
-            self._plan_listings[listing_id] = client.get_listing(listing_id, include_images=True)
-        return self._plan_listings[listing_id]
+    def product_ids_by_copy(self, shop_id: int) -> dict[ProductCopy, str]:
+        """Read once a run, then kept true by :meth:`product_written`."""
+        client = self.require_printify()
+        if self._run_caches is None:
+            return client.product_ids_by_copy(shop_id)
+        known = self._run_caches.product_ids
+        if shop_id not in known:
+            known[shop_id] = client.product_ids_by_copy(shop_id)
+        return known[shop_id]
+
+    def product_written(self, shop_id: int, product_id: str, copy: ProductCopy) -> None:
+        """The product no longer answers to the copy it had, which another listing may now use."""
+        known = {} if self._run_caches is None else self._run_caches.product_ids
+        if shop_id in known:
+            others = {was: id_ for was, id_ in known[shop_id].items() if id_ != product_id}
+            known[shop_id] = {copy: product_id} | others
+
+    def read_etsy_listing(self, listing_id: int) -> EtsyListing | None:
+        """With its images and videos."""
+        reads = self._plan_reads or PlanReads(ReadsAhead())
+        return reads.etsy_listing(self.require_etsy(), listing_id)
+
+    def read_product(self, shop_id: int, product_id: str) -> Product | None:
+        reads = self._plan_reads or PlanReads(ReadsAhead())
+        return reads.product(self.require_printify(), shop_id, product_id)
 
     def emit(self, message: str, *, swatches: Sequence[Swatch] = ()) -> None:
         self.on_event(Event(message=message, swatches=tuple(swatches)))

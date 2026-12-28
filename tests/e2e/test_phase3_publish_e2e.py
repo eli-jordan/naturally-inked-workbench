@@ -210,10 +210,7 @@ def cleanup_product(
         existing = Lockfile.read(workspace.lock_file(LISTING))
         product_id = existing.remote.get(PRODUCT_ID_KEY) if existing is not None else None
         if not product_id:
-            title, description = copy
-            product_id = printify_client.find_product_by_copy(
-                shop_id, title=title, description=description
-            )
+            product_id = printify_client.product_ids_by_copy(shop_id).get(copy)
         if product_id:
             printify_client.delete_product(shop_id, str(product_id))
 

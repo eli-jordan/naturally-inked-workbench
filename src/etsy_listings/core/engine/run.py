@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -24,7 +25,10 @@ from etsy_listings.core.engine.lifecycle import after_apply
 from etsy_listings.core.engine.lock import Lockfile, canonical_hash
 from etsy_listings.core.engine.plan import PlannedRun, build_plan
 from etsy_listings.core.engine.preview import render_pending
+from etsy_listings.core.engine.remote_reads import RemoteIds
 from etsy_listings.core.engine.stage import AnyStage
+from etsy_listings.core.engine.stages.etsy_target import etsy_listing_id
+from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
 from etsy_listings.core.engine.stages.render import ImageWork, LayerWork, SceneWork
 from etsy_listings.core.errors import UserFacingError
 
@@ -117,16 +121,25 @@ def plan_listings(
     *,
     hooks: RunHooks = RunHooks(),
 ) -> RunReport:
-    run_ctx = ctx.with_run_caches()
+    with ctx.with_run_caches().reading_ahead(_remote_ids(ctx, listings)) as run_ctx:
 
-    def work(listing: str) -> PlannedRun:
-        planned = build_plan(
-            run_ctx, listing, _read_lock(run_ctx, listing), stages, on_event=hooks.on_event
-        )
-        hooks.on_event(EngineListingPlanned(listing, planned.plan))
-        return planned
+        def work(listing: str) -> PlannedRun:
+            planned = build_plan(
+                run_ctx, listing, _read_lock(run_ctx, listing), stages, on_event=hooks.on_event
+            )
+            hooks.on_event(EngineListingPlanned(listing, planned.plan))
+            return planned
 
-    return _over(listings, work, hooks.on_event, should_stop=hooks.should_stop)
+        return _over(listings, work, hooks.on_event, should_stop=hooks.should_stop)
+
+
+def _remote_ids(ctx: RunContext, listings: Iterable[str]) -> Iterator[RemoteIds]:
+    for listing in listings:
+        # A lockfile that can't be read is reported when its listing's turn comes.
+        with suppress(OSError, ValueError):
+            lock = _read_lock(ctx, listing)
+            product_id = lock.remote.get(PRODUCT_ID_KEY)
+            yield RemoteIds(etsy_listing_id(lock), str(product_id) if product_id else None)
 
 
 def preview_listing(
@@ -179,7 +192,8 @@ class _ApplyListing:
     def __call__(self, listing: str) -> PlannedRun:
         ctx, on_event = self.ctx, self.hooks.on_event
         lock = _read_lock(ctx, listing)
-        planned = build_plan(ctx, listing, lock, self.stages, on_event=on_event)
+        with ctx.reading_ahead(_remote_ids(ctx, [listing])) as plan_ctx:
+            planned = build_plan(plan_ctx, listing, lock, self.stages, on_event=on_event)
         self._check_expected(listing, planned)
         on_event(EngineListingPlanned(listing, planned.plan))
         lock_file = ctx.workspace.lock_file(listing)
@@ -215,7 +229,7 @@ def apply_listings(
     hooks: RunHooks = RunHooks(),
     expect: Mapping[str, str] | None = None,
 ) -> RunReport:
-    work = _ApplyListing(ctx, stages, hooks, expect)
+    work = _ApplyListing(ctx.with_run_caches(), stages, hooks, expect)
     return _over(listings, work, hooks.on_event, should_stop=hooks.should_stop)
 
 

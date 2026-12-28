@@ -156,7 +156,7 @@ class PrintifyProductStage(Stage[PrintifyProductDesired, AppliedProduct, Product
         product_id = lock.remote.get(PRODUCT_ID_KEY)
         if not product_id:
             return None
-        return ctx.require_printify().get_product(_shop_id(ctx), str(product_id))
+        return ctx.read_product(_shop_id(ctx), str(product_id))
 
     @override
     def plan(
@@ -208,10 +208,9 @@ class PrintifyProductStage(Stage[PrintifyProductDesired, AppliedProduct, Product
                     group.design.name, group.design.read_bytes()
                 ).id
 
+        copy = (desired.title, desired.description)
         if live is None:
-            adopted = client.find_product_by_copy(
-                shop_id, title=desired.title, description=desired.description
-            )
+            adopted = ctx.product_ids_by_copy(shop_id).get(copy)
             if adopted:
                 ctx.emit(f"adopting existing product {adopted}")
                 live = client.get_product(shop_id, adopted)
@@ -224,6 +223,7 @@ class PrintifyProductStage(Stage[PrintifyProductDesired, AppliedProduct, Product
         else:
             ctx.emit(f"updating product {live.id}")
             product = client.update_product(shop_id, live.id, spec, live=live)
+        ctx.product_written(shop_id, product.id, copy)
 
         return StageApplyResult(
             applied=desired.applied(placements).model_dump(mode="json"),

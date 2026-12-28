@@ -53,8 +53,9 @@ is the one thing Printify is allowed to push into Etsy, because a size or
 price change made on the Printify side has nowhere else to go (the
 production-cycle probe this policy is built on)."""
 
-POLL_INITIAL_DELAY = 2.0
-POLL_MAX_DELAY = 60.0
+POLL_DELAY = 2.0
+"""Steady, not doubling: the last wait of a doubling one overshoots by as much again as
+the publish took."""
 POLL_CEILING_SECONDS = 600.0
 """~10 minutes. The probe's own publish took ~8 seconds; this is headroom,
 not an expectation."""
@@ -193,7 +194,7 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
         product_id = lock.remote.get(PRODUCT_ID_KEY)
         if not product_id:
             return None
-        product = ctx.require_printify().get_product(_shop_id(ctx), str(product_id))
+        product = ctx.read_product(_shop_id(ctx), str(product_id))
         if product is None:
             return None
         return PublishLive(
@@ -276,7 +277,6 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
     def _poll_until_unlocked(
         self, client: PrintifyClient, shop_id: int, product_id: str
     ) -> Product | None:
-        delay = POLL_INITIAL_DELAY
         deadline = self._now() + self._poll_ceiling
         while True:
             product = client.get_product(shop_id, product_id)
@@ -284,8 +284,7 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
                 return product
             if self._now() >= deadline:
                 return None
-            self._sleep(delay)
-            delay = min(delay * 2, POLL_MAX_DELAY)
+            self._sleep(POLL_DELAY)
 
 
 def _match_etsy_visibility(

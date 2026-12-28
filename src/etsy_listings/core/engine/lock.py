@@ -8,6 +8,8 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from etsy_listings.core.workspace.file_version import file_sha256
+
 AppliedT = TypeVar("AppliedT", bound=BaseModel)
 """A stage's applied document. Always a model, never a dict: that is what
 makes :meth:`Lockfile.parse_applied_for` able to own the decode rule for every
@@ -30,8 +32,7 @@ def to_workspace_relative_posix(root: Path, path: Path) -> str:
 
 
 def hash_file(path: Path) -> str:
-    with path.open("rb") as stream:
-        return f"{HASH_PREFIX}{hashlib.file_digest(stream, 'sha256').hexdigest()}"
+    return f"{HASH_PREFIX}{file_sha256(path)}"
 
 
 def hash_bytes(data: bytes) -> str:

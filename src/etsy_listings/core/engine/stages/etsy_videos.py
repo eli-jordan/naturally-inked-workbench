@@ -182,7 +182,7 @@ class EtsyVideosStage(Stage[EtsyVideosDesired, AppliedEtsyVideos, EtsyVideosLive
         listing_id = etsy_listing_id(lock)
         if listing_id is None:
             return None
-        live = ctx.require_etsy().get_listing(listing_id, include_videos=True)
+        live = ctx.read_etsy_listing(listing_id)
         if live is None:
             return None
         known: dict[str, int] = dict(lock.remote.get(VIDEO_IDS_KEY) or {})
