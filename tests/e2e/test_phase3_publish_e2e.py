@@ -478,7 +478,11 @@ def test_the_open_listings_upload_their_images_at_the_same_time(
     uploading: list[str] = []
 
     def note(event: EngineRunEvent) -> None:
-        if isinstance(event, EngineProgress) and event.message.startswith("uploading "):
+        if (
+            isinstance(event, EngineProgress)
+            and event.stage == "etsy_media"
+            and event.message.startswith("uploading ")
+        ):
             uploading.append(event.listing)
 
     report = apply_listings(ctx, OPEN_TOGETHER, STAGES, hooks=RunHooks(note))
