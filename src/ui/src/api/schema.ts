@@ -258,6 +258,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/app-files/clear": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Clear Kept Files
+     * @description Empties the browser's cache of this app, pictures included. The header leaves the service
+     *     worker, its versions and its push subscription alone.
+     */
+    post: operations["clear_kept_files_api_app_files_clear_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/backup": {
     parameters: {
       query?: never;
@@ -15436,6 +15457,24 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["AppConfig"];
         };
+      };
+    };
+  };
+  clear_kept_files_api_app_files_clear_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };

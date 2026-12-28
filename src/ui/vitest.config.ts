@@ -27,6 +27,7 @@ const NODE_TESTS = [
   "src/layers/editor/gestures.test.ts",
   "renderer/**/*.test.ts",
   "src/api/client.test.ts",
+  "src/appFiles/filesOfTheApp.test.ts",
   "src/dates.test.ts",
   "src/everyPageLoads.test.ts",
   "src/iconWeights.test.ts",

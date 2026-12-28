@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { EditedDocument } from "../../hooks/useDocument";
+import { AppFilesSection } from "./AppFilesSection";
 import { useWorkspaceSettings } from "./useWorkspaceSettings";
 import { SaveState } from "../../components/ui/SaveState";
 import { MarketWeights } from "./MarketWeights";
@@ -19,7 +20,7 @@ import { usePageUsable } from "../../telemetry/usable";
 const FIELDS = "m-0 min-w-0 p-0 [border:0] [background:none] disabled:opacity-55";
 const NOTICE_TEXT = "min-w-[min(20rem,100%)] flex-1 [overflow-wrap:anywhere] whitespace-pre-line";
 
-export type SettingsSection = "notifications" | "ai" | "rendering" | "custom" | "backup";
+export type SettingsSection = "notifications" | "ai" | "rendering" | "custom" | "app" | "backup";
 
 export function SettingsPanel({
   section = "ai",
@@ -134,6 +135,7 @@ export function SettingsPanel({
           />
         </fieldset>
       )}
+      {section === "app" && <AppFilesSection />}
       {section === "backup" && (
         <fieldset disabled={state.locked} className={FIELDS}>
           <BackupSection

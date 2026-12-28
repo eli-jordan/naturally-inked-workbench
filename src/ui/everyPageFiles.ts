@@ -17,8 +17,17 @@ function loadedBy(first: string, modules: Modules): Set<string> {
   return found;
 }
 
-/** Names the file a module goes in: one for what every page loads, and one for what the buyer
- * simulator's pages load of it too. Left alone, the build makes a file for each set of pages that
+const PRELOAD_HELPER = "vite/preload-helper.js";
+
+/** What changes only when a dependency does. The icons don't count: the app starts drawing
+ * another one often. The build's own helper does, since the router calls it and a file that
+ * imports the app's changes its name with every one of the app's. */
+const isLibrary = (id: string) =>
+  (id.includes("/node_modules/") && !id.includes("/@phosphor-icons/")) ||
+  id.endsWith(PRELOAD_HELPER);
+
+/** Names the file a module goes in: one for what every page loads, one for what the buyer
+ * simulator's pages load of it too, and one for the libraries, which a release seldom changes. Left alone, the build makes a file for each set of pages that
  * share a module, so each page with code of its own splits the app further, and every file costs
  * every page a request and the names it passes on. */
 export function everyPageFiles() {
@@ -28,6 +37,7 @@ export function everyPageFiles() {
     app ??= loadedBy("src/main.tsx", modules);
     simulator ??= loadedBy("src/simulator/main.tsx", modules);
     if (!app.has(id)) return null;
+    if (isLibrary(id)) return "libraries";
     return simulator.has(id) ? "shared" : "main";
   };
 }

@@ -23915,6 +23915,21 @@
         ]
       }
     },
+    "/api/app-files/clear": {
+      "post": {
+        "description": "Empties the browser's cache of this app, pictures included. The header leaves the service\nworker, its versions and its push subscription alone.",
+        "operationId": "clear_kept_files_api_app_files_clear_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Clear Kept Files",
+        "tags": [
+          "app files"
+        ]
+      }
+    },
     "/api/backup": {
       "get": {
         "operationId": "backup_status_api_backup_get",

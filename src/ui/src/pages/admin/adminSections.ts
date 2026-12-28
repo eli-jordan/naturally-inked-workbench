@@ -10,6 +10,7 @@ export const SECTIONS: readonly Section[] = [
   "ai",
   "rendering",
   "custom",
+  "app",
   "backup",
 ];
 
@@ -20,6 +21,7 @@ export const SECTION_LABELS: Record<Section, string> = {
   ai: "AI",
   rendering: "Template rendering",
   custom: "Custom designs",
+  app: "App files",
   backup: "Backup",
 };
 
@@ -28,6 +30,7 @@ export const isSettings = (section: Section): section is SettingsSection =>
   section === "ai" ||
   section === "rendering" ||
   section === "custom" ||
+  section === "app" ||
   section === "backup";
 
 export function address(section: Section, page?: BackupPage): string {
