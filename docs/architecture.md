@@ -288,7 +288,7 @@ sequenceDiagram
     User->>CLI: etsy-listings apply take-a-hike
     CLI->>Engine: apply_listings(ctx, names, STAGES)
     Engine->>Engine: build_plan(...), then execute(ctx, planned, lock)
-    Engine->>Stage: apply(...) — strictly sequential (ADR-0009)
+    Engine->>Stage: apply(...) — one write at a time (ADR-0009)
     Stage->>Render: render(design, base, cfg) per colour
     Stage-->>Engine: StageApplyResult(applied, outputs)
     Engine->>Lock: write merged lockfile
@@ -1670,6 +1670,12 @@ later. Each traces to a decision.
   Printify product reads on a few threads (`core/engine/remote_reads.py`), and a
   stage that asks waits for its own. That is not permission to parallelise
   writes.
+- **A listing that waits on the other side lets the next one start, three at
+  most.** A stage's `apply` answers `StillWorking` instead of a result when
+  what it sent takes the other side a while; only `publish` does. The engine
+  then takes the group's other listings to the same point and comes back to
+  each in turn. It is one thread, so writes never overlap. Progress events of a
+  group's listings interleave, so a reader keys them by listing.
 - **A remote object is read once per plan, and a shop-wide list once per run.**
   Every apply plans its listing again just before writing it, so an apply never
   acts on what an earlier plan read. A stage that must see a change made since
