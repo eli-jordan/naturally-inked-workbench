@@ -208,10 +208,10 @@ class TestRetract:
         real_get_listing = etsy.get_listing
         calls = {"count": 0}
 
-        def flaky_get_listing(listing_id: int, *, include_images: bool = False):
+        def flaky_get_listing(listing_id: int, **includes: bool):
             calls["count"] += 1
             if calls["count"] < 3:
-                return real_get_listing(listing_id, include_images=include_images)
+                return real_get_listing(listing_id, **includes)
             return None
 
         monkeypatch.setattr(etsy, "get_listing", flaky_get_listing)

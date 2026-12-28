@@ -30,7 +30,7 @@ from etsy_listings.core.clients.printify.orders import (
     Shipment,
     printify_time,
 )
-from etsy_listings.core.clients.printify.products import PrintifyClient
+from etsy_listings.core.clients.printify.products import PrintifyClient, ProductCopy
 from etsy_listings.core.clients.printify.transport import (
     HTTP_NOT_FOUND,
     PrintifyApiError,
@@ -232,15 +232,12 @@ class FakePrintifyClient(PrintifyClient):
             self.products[product_id] = product.model_copy(update={"is_locked": False})
 
     @override
-    def find_product_by_copy(self, shop_id: int, *, title: str, description: str) -> str | None:
+    def product_ids_by_copy(self, shop_id: int) -> dict[ProductCopy, str]:
+        found: dict[ProductCopy, str] = {}
         for product in self.products.values():
-            if (
-                not product.is_deleted
-                and product.title == title
-                and product.description == description
-            ):
-                return product.id
-        return None
+            if not product.is_deleted:
+                found.setdefault((product.title, product.description), product.id)
+        return found
 
     @staticmethod
     def _matrix(wanted: dict[int, int]) -> tuple[ProductVariant, ...]:

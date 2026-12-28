@@ -9,7 +9,7 @@ from typing import Any, Final
 
 from pydantic import ValidationError
 
-from etsy_listings.core.application.listing_reads import list_listings
+from etsy_listings.core.application.listing_index import etsy_copy
 from etsy_listings.core.application.refusals import InvalidDocumentEditError, field_errors_of
 from etsy_listings.core.application.yaml_documents import (
     DocumentView,
@@ -162,18 +162,11 @@ def occasion_from(occasion_id: str, body: Mapping[str, Any]) -> Occasion:
 
 
 def shop_listings(workspace: Workspace) -> list[ListingText]:
-    """Every listing an occasion can match, from the listing index; no Etsy call, as matching
-    reads only ``listing.yaml``'s title, tags and section."""
-    rows = list_listings(workspace, etsy_states=lambda _ids: {})
+    """Every listing an occasion can match; no Etsy call, as matching reads only
+    ``listing.yaml``'s title, tags and section."""
     return [
-        ListingText(
-            name=row.name,
-            title=row.listing.etsy.title,
-            tags=tuple(row.listing.etsy.tags),
-            section=row.listing.etsy.section,
-        )
-        for row in rows
-        if row.listing is not None
+        ListingText(name=name, title=etsy.title, tags=tuple(etsy.tags), section=etsy.section)
+        for name, etsy in etsy_copy(workspace)
     ]
 
 

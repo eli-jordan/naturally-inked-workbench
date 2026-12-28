@@ -22,6 +22,9 @@ from etsy_listings.core.clients.printify.transport import (
 
 PRODUCTS_PAGE_SIZE = 50
 
+ProductCopy = tuple[str | None, str | None]
+"""A product's title and description."""
+
 
 class PrintifyClient:
     """``update_product`` takes the ``live`` product because Printify's update
@@ -122,15 +125,16 @@ class PrintifyClient:
             json={"reason": reason},
         )
 
-    def find_product_by_copy(self, shop_id: int, *, title: str, description: str) -> str | None:
+    def product_ids_by_copy(self, shop_id: int) -> dict[ProductCopy, str]:
+        """The whole shop, since Printify ignores every filter it accepts here
+        (ADR-0023). The first product listed keeps a copy two of them share."""
+        found: dict[ProductCopy, str] = {}
         path = f"/v1/shops/{shop_id}/products.json"
         for rows in self._transport.pages(path, limit=PRODUCTS_PAGE_SIZE):
             for row in rows:
-                if row.get("is_deleted"):
-                    continue
-                if row.get("title") == title and row.get("description") == description:
-                    return str(row["id"])
-        return None
+                if not row.get("is_deleted"):
+                    found.setdefault((row.get("title"), row.get("description")), str(row["id"]))
+        return found
 
 
 def _is_absent(exc: PrintifyApiError) -> bool:

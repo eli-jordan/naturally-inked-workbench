@@ -8,14 +8,14 @@ from pydantic import BaseModel
 
 from etsy_listings.core.engine.change import Verdict
 from etsy_listings.core.engine.context import RunContext
-from etsy_listings.core.engine.lock import Lockfile, StageApplyResult
+from etsy_listings.core.engine.lock import Lockfile, StageApplyResult, StillWorking
 from etsy_listings.core.errors import UserFacingError
 
 D = TypeVar("D")
 A = TypeVar("A", bound=BaseModel)
 L = TypeVar("L")
 
-__all__ = ["AnyStage", "Stage", "StageApplyResult", "StageBlockedError"]
+__all__ = ["AnyStage", "Stage", "StageApplyResult", "StageBlockedError", "StillWorking"]
 """``StageApplyResult`` is re-exported, not defined here: it lives in ``lock``,
 beside :meth:`~etsy_listings.core.engine.lock.Lockfile.fold`, which is the only
 thing that reads it. A stage still imports it from here, because returning one
@@ -71,7 +71,7 @@ class Stage(Protocol[D, A, L]):
         applied: A | None,
         live: L | None,
         lock: Lockfile,
-    ) -> StageApplyResult:
+    ) -> StageApplyResult | StillWorking:
         """The states are the ones ``build_plan`` resolved, so the document
         that was hashed is the document that is sent."""
         ...

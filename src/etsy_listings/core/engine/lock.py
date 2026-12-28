@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
+
+from etsy_listings.core.workspace.file_version import file_sha256
 
 AppliedT = TypeVar("AppliedT", bound=BaseModel)
 """A stage's applied document. Always a model, never a dict: that is what
@@ -30,8 +33,7 @@ def to_workspace_relative_posix(root: Path, path: Path) -> str:
 
 
 def hash_file(path: Path) -> str:
-    with path.open("rb") as stream:
-        return f"{HASH_PREFIX}{hashlib.file_digest(stream, 'sha256').hexdigest()}"
+    return f"{HASH_PREFIX}{file_sha256(path)}"
 
 
 def hash_bytes(data: bytes) -> str:
@@ -49,6 +51,16 @@ class StageApplyResult:
     applied: dict[str, Any]
     outputs: dict[str, str] = field(default_factory=dict)
     remote: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StillWorking:
+    """What an ``apply`` sent takes a while. ``finish`` waits for it, once the engine has let
+    other listings take their turn (ADR-0009). ``give_up`` is called instead when the run
+    ends first; after it the stage records nothing more."""
+
+    finish: Callable[[], StageApplyResult]
+    give_up: Callable[[], None] = lambda: None
 
 
 class IncompleteApply(BaseModel, extra="forbid"):
@@ -96,6 +108,9 @@ class Lockfile(BaseModel, extra="forbid"):
                 "stages_completed": completed,
             }
         )
+
+    def with_remote(self, remote: Mapping[str, Any]) -> Lockfile:
+        return self.model_copy(update={"remote": {**self.remote, **remote}})
 
     def marked_incomplete(self, stage: str) -> Lockfile:
         return self.model_copy(update={"incomplete": IncompleteApply(stage=stage)})
