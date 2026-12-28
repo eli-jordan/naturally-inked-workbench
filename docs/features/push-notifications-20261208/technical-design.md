@@ -295,9 +295,9 @@ early listener holds that path until the shell mounts.
 - `usePush.ts`: state, this device's id (from `lookup` at start), `turnOn()` (permission inside
   the tap, subscribe, `POST /api/push/devices`), `turnOff()`, `test()`, `remove(id)`. A
   subscription the server doesn't know is unsubscribed locally and reads as `off`.
-- `useAppBadge.ts`: in `AppShell`, when `pushState()` is `on`, sets the badge from the shell's
-  needs-you count (`useOrderList({ page: false })`, which the refresh signal reloads);
-  `clearAppBadge()` at 0.
+- `useAppBadge.ts`: in `AppShell`, when `pushState()` is `on`, sets the badge from the
+  needs-you count each time `ordersQuery` answers (the refresh signal reloads it, and an
+  installed desktop app polls it every minute); `clearAppBadge()` at 0.
 
 ### Screens
 

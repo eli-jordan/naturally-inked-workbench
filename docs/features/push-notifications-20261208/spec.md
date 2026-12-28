@@ -42,11 +42,14 @@ iOS lets a web app change its badge only while showing a notification or while t
 So the badge changes:
 
 - with every push, which carries the count at the moment it was sent;
-- whenever the app is open and the needs-you count changes (on opening, on coming back to the
-  front, on a pull down, on a live update).
+- whenever the app loads the needs-you count (on opening, on coming back to the front, on a
+  pull down, on a live update).
 
 Dealing with an order on the desktop does not change the phone's badge until the next push or
 until the app is opened. The seller accepted this lag. No push is sent when the count drops.
+
+An installed desktop app also checks the count every minute while it is running, behind other
+windows too. Once it is closed, its badge has the same lag as the phone's.
 
 ## What pushes
 
