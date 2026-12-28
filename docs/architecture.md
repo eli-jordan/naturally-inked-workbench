@@ -288,7 +288,7 @@ sequenceDiagram
     User->>CLI: etsy-listings apply take-a-hike
     CLI->>Engine: apply_listings(ctx, names, STAGES)
     Engine->>Engine: build_plan(...), then execute(ctx, planned, lock)
-    Engine->>Stage: apply(...) — strictly sequential (ADR-0009)
+    Engine->>Stage: apply(...) — one write at a time (ADR-0009)
     Stage->>Render: render(design, base, cfg) per colour
     Stage-->>Engine: StageApplyResult(applied, outputs)
     Engine->>Lock: write merged lockfile
@@ -1666,8 +1666,30 @@ later. Each traces to a decision.
   to do.
 - **`apply` is strictly sequential.** The current planner also walks stages
   in pipeline order, and the deployment coordinator has exactly one worker.
-  The original read-only fan-out design (`ADR-0009`) is not implemented; it is
-  not permission to parallelise writes.
+  Only reads overlap (`ADR-0009`): a run starts each listing's Etsy listing and
+  Printify product reads on a few threads (`core/engine/remote_reads.py`), and a
+  stage that asks waits for its own. Writes stay one at a time, except the images of
+  the open listings (below).
+- **A listing that waits on the other side lets the next one start, three at
+  most.** A stage's `apply` answers `StillWorking` instead of a result when
+  what it sent takes a while: `publish` and `etsy_media` do. The engine
+  takes each listing of the group in turn up to where it next waits, round after
+  round, on one thread. Progress events of a group's listings interleave, so a
+  reader keys them by listing.
+- **The open listings' images are the only writes that overlap.** `etsy_media` sends a
+  listing's images from a thread of its own (`core/engine/background.py`), one after
+  another, because Etsy answers `409` to a second one for the same listing. The engine
+  touches that listing again only once they have landed. A run that ends early waits for
+  the image on its way and sends no more.
+- **A stage saves what the other side has already made, before it ends.**
+  `RunContext.record_remote` puts it in the lockfile at once, so an apply that dies
+  in the stage does not make it again. `etsy_media` saves each image's id and
+  content hash (`etsy_image_ids`, `etsy_image_hashes`) as it lands.
+- **A remote object is read once per plan, and a shop-wide list once per run.**
+  Every apply plans its listing again just before writing it, so an apply never
+  acts on what an earlier plan read. A stage that must see a change made since
+  (a publish finishing, Etsy's state just before publishing) asks the client
+  directly.
 - **`plan` checks two things, not one: would the output differ, and is the
   output still there.** The render cache is gitignored and fully derivable, so
   it is a directory users delete. A stage's `read_live()` is called even when
