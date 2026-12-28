@@ -277,6 +277,11 @@ All media for a week lives under `.state/pinterest/<week>/media/<pin id>.jpg` (o
 `<pin id>-cover.jpg`). Files stay on disk per ADR-0078; the daily retention job deletes weeks
 older than 8 weeks.
 
+A list shows a pin by `GET /api/pinterest/pins/<id>/picture`, a WebP at most 360 px long of its image or
+its cover: a week of pins is 140 KB instead of 1.7 MB. The pin's own page has the whole file. Each address
+carries a version made from the pin's source and the file, so the browser keeps the answer and never asks
+again.
+
 **The render queue** is one in-process worker thread started in the server lifespan, fed by
 `pin add`, `pin replace`, review image changes and fills. A pin shows `render: pending` until it
 finishes; the routes return before the render. A failure sets `render_error`, which the next

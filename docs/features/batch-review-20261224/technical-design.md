@@ -249,7 +249,9 @@ passes other numbers for the walls: 44 at most, and four at a time, since three 
 three seconds on a slow link two by two. A tile decodes to about 0.5 MB, so three walls and four editor
 pictures are about 35 MB. Most often the next one that waits is the one after this, and it is two walls
 and three editor pictures, about 25 MB, as much as eight editor pictures. On a phone only the next
-listing that waits is held. It answers whether all it was given have come, and the listing's own other images load
+listing that waits is held, and its wall and clips only once the seller has gone down to this listing's own
+wall: on mobile data a listing's wall is some 380 KB. There the first image also has the connection to
+itself, and the wall under it asks for nothing until that has come. `useHeldPictures` answers whether all it was given have come, and the listing's own other images load
 only then: the next listing is worth more to the seller than a larger tile. They are held too, because the
 browser's cache alone asks the server about each one again, which is 200 ms on the slow link. Not decoded,
 since up to twenty of them would take 65 MB, and one takes a few milliseconds when it is pressed. Until a

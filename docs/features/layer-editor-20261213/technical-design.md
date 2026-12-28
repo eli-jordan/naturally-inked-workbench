@@ -191,7 +191,7 @@ ETag, and the editor adds the browser's asset version to each address, so a repl
 new picture and an unchanged one isn't sent again. The editor sizes an SVG by the answer's content
 type.
 
-The panel's pickers and previews ask for `&thumbnail=true`: a PNG at most 160 px long that keeps its
+The panel's pickers and previews ask for `&thumbnail=true`: a WebP at most 160 px long that keeps its
 transparency, made per request like the app's other thumbnails, with an ETag of its own that follows
 the file. A sticker is sent whole. The canvas and the renderer always use the full file.
 
