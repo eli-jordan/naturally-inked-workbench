@@ -17,13 +17,13 @@ import numpy as np
 from PIL import Image
 
 from etsy_listings.core.application.mockup_templates import PreviewScene
-from etsy_listings.core.application.preparation.previews import EDITOR_ARTWORK_EDGE
 from etsy_listings.core.application.scene_previews import EditorCanvas
 from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.render import prepare_material_artwork
 from etsy_listings.core.render.io import DesignValidationError, load_design
 from etsy_listings.core.render.maps import DerivedMaps
 from etsy_listings.core.render.types import RGB, RGBA, FloatMap
+from etsy_listings.core.single_flight import SingleFlight
 from etsy_listings.core.workspace.file_version import file_version
 
 LIVE_ARTWORK_EDGE = 1024
@@ -91,14 +91,20 @@ class PreviewImages:
         self._cache: BoundedCache[object, np.ndarray[Any, Any]] = BoundedCache(
             budget_bytes, size=_nbytes
         )
+        self._computing: SingleFlight[object, np.ndarray[Any, Any]] = SingleFlight()
 
     def remembered(self, key: object, compute: Callable[[], _Array]) -> _Array:
+        """``compute`` runs once for all who ask together, and may not ask for ``key`` itself."""
+
         def frozen() -> _Array:
             value = compute()
             value.flags.writeable = False
             return value
 
-        return cast("_Array", self._cache.get_or_compute(key, frozen))
+        held = self._cache.get(key)
+        if held is None:
+            held = self._computing.run(key, lambda: self._cache.get_or_compute(key, frozen))
+        return cast("_Array", held)
 
     def base(self, path: Path, max_edge: int | None = None) -> ScaledBase:
         """The mockup photo to composite over, downscaled (never upscaled) to
@@ -168,8 +174,8 @@ class PreviewImages:
         maps = self.maps(scene.derived_dir, scene.photo.map_key, base)
         return EditorCanvas(base.image, base.scale, maps)
 
-    def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
-        return self.material_design(path, EDITOR_ARTWORK_EDGE)
+    def artwork(self, path: Path, max_edge: int) -> tuple[RGBA, FloatMap]:
+        return self.material_design(path, max_edge)
 
     def maps(self, derived_dir: Path, map_key: str, base: ScaledBase) -> DerivedMaps:
         return _MemoisedMaps(derived_dir, map_key, base.image, base.token, self)

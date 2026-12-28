@@ -49,7 +49,7 @@ describe("the footer's sentence", () => {
     [
       "an apply in flight",
       { stage: "applying" },
-      "Apply runs exactly this plan, one listing at a time.",
+      "Apply runs exactly this plan, up to three listings at a time.",
     ],
     [
       "an apply that needs attention",
@@ -60,7 +60,7 @@ describe("the footer's sentence", () => {
     [
       "a review ready to apply",
       { canApply: true },
-      "Apply runs exactly this plan, one listing at a time.",
+      "Apply runs exactly this plan, up to three listings at a time.",
     ],
     [
       "a review still rendering previews",

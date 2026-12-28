@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import override
 
 from pydantic import BaseModel
@@ -18,7 +19,7 @@ from etsy_listings.core.config.money import Money
 from etsy_listings.core.engine.change import Drift, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError, StillWorking
 from etsy_listings.core.engine.stages.etsy_target import ETSY_LISTING_ID_KEY, etsy_listing_id
 from etsy_listings.core.engine.stages.gates import refuse
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
@@ -53,8 +54,9 @@ is the one thing Printify is allowed to push into Etsy, because a size or
 price change made on the Printify side has nowhere else to go (the
 production-cycle probe this policy is built on)."""
 
-POLL_INITIAL_DELAY = 2.0
-POLL_MAX_DELAY = 60.0
+POLL_DELAY = 2.0
+"""Steady, not doubling: the last wait of a doubling one overshoots by as much again as
+the publish took."""
 POLL_CEILING_SECONDS = 600.0
 """~10 minutes. The probe's own publish took ~8 seconds; this is headroom,
 not an expectation."""
@@ -193,7 +195,7 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
         product_id = lock.remote.get(PRODUCT_ID_KEY)
         if not product_id:
             return None
-        product = ctx.require_printify().get_product(_shop_id(ctx), str(product_id))
+        product = ctx.read_product(_shop_id(ctx), str(product_id))
         if product is None:
             return None
         return PublishLive(
@@ -248,7 +250,7 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
         applied: PublishApplied | None,
         live: PublishLive | None,
         lock: Lockfile,
-    ) -> StageApplyResult:
+    ) -> StillWorking:
         del applied
         client = ctx.require_printify()
         shop_id = _shop_id(ctx)
@@ -259,9 +261,14 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
         _match_etsy_visibility(ctx, client, shop_id, str(product_id), lock)
         ctx.emit(f"publishing product {product_id}")
         client.publish(shop_id, str(product_id), desired.sync_flags)
-        product = self._poll_until_unlocked(client, shop_id, str(product_id))
+        return StillWorking(partial(self._finish, ctx, desired, str(product_id)))
+
+    def _finish(
+        self, ctx: RunContext, desired: PublishDesired, product_id: str
+    ) -> StageApplyResult:
+        product = self._poll_until_unlocked(ctx.require_printify(), _shop_id(ctx), product_id)
         if product is None or product.external is None:
-            raise PublishTimeoutError(str(product_id))
+            raise PublishTimeoutError(product_id)
 
         ctx.emit(f"published as Etsy listing {product.external.id}")
         return StageApplyResult(
@@ -276,7 +283,6 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
     def _poll_until_unlocked(
         self, client: PrintifyClient, shop_id: int, product_id: str
     ) -> Product | None:
-        delay = POLL_INITIAL_DELAY
         deadline = self._now() + self._poll_ceiling
         while True:
             product = client.get_product(shop_id, product_id)
@@ -284,8 +290,7 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
                 return product
             if self._now() >= deadline:
                 return None
-            self._sleep(delay)
-            delay = min(delay * 2, POLL_MAX_DELAY)
+            self._sleep(POLL_DELAY)
 
 
 def _match_etsy_visibility(

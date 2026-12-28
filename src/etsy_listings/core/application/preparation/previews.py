@@ -1,5 +1,8 @@
 import hashlib
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -22,18 +25,24 @@ from etsy_listings.core.preparation.evidence_reader import (
     placement_key,
 )
 from etsy_listings.core.preparation.numerics import Placement, prepare
+from etsy_listings.core.preparation.position_fits import FitRequest, PositionFits
 from etsy_listings.core.render import (
     MaterialLayer,
     MaterialMaps,
     PreparationRequiredError,
     render_marigold_scene,
 )
+from etsy_listings.core.render.config import MarigoldAppearance
 from etsy_listings.core.render.types import RGB, RGBA, FloatMap
+from etsy_listings.core.single_flight import SingleFlight
 from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.calibration import CalibrationStore
 
 EDITOR_EDGE = 1024
 EDITOR_ARTWORK_EDGE = 3072
+QUICK_ARTWORK_EDGE = 1024
+"""A quick picture is as many pixels, so its print has more of them than it shows, and a
+design's samples take 18 MB where the editor's take 150 MB."""
 
 
 def _maps_bytes(value: MaterialMaps) -> int:
@@ -41,8 +50,9 @@ def _maps_bytes(value: MaterialMaps) -> int:
 
 
 _MAP_CACHE: BoundedCache[tuple[str, ...], MaterialMaps] = BoundedCache(
-    64 * 1024 * 1024, size=_maps_bytes
+    256 * 1024 * 1024, size=_maps_bytes
 )
+"""One position's take about 11 MB, and a batch's listings share some twenty positions."""
 
 
 def _maps(key: tuple[str, ...], compute: Callable[[], MaterialMaps]) -> MaterialMaps:
@@ -54,6 +64,28 @@ def _maps(key: tuple[str, ...], compute: Callable[[], MaterialMaps]) -> Material
         return value
 
     return _MAP_CACHE.get_or_compute(key, frozen)
+
+
+MAX_CONCURRENT_QUICK_FITS = 2
+"""A page asks for all its small pictures at once. Fits mostly hold the interpreter, so twelve
+together finish at about the same late moment, where two at a time deliver the first eight times
+sooner and the last no later."""
+
+_QUICK_FIT_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_QUICK_FITS)
+_QUICK_FITS: SingleFlight[tuple[str, ...], MaterialMaps] = SingleFlight()
+
+
+def quick_maps(key: str, compute: Callable[[], MaterialMaps]) -> MaterialMaps:
+    """A saved position's small maps. Listings and colours that share the position share one
+    fit, however many of their pictures are asked for together."""
+    cache_key = ("saved", key)
+
+    def in_turn() -> MaterialMaps:
+        with _QUICK_FIT_SLOTS:
+            return compute()
+
+    held = _MAP_CACHE.get(cache_key)
+    return held or _QUICK_FITS.run(cache_key, lambda: _maps(cache_key, in_turn))
 
 
 def _composite_target(
@@ -72,6 +104,47 @@ def _composite_target(
     if target.shape != image.shape:
         raise PreparationRequiredError("Colour photos must match the main photo dimensions")
     return target
+
+
+@dataclass(frozen=True)
+class ApproximateLayer:
+    request: FitRequest
+    artwork: RGBA
+    premultiplied: FloatMap
+
+
+def approximate_scene(
+    workspace: Workspace,
+    photo: RGB,
+    layers: Sequence[ApproximateLayer],
+    appearance: MarigoldAppearance,
+    *,
+    base: Callable[[Path], RGB],
+) -> Image.Image:
+    """A saved scene small. Its maps are fitted to the template's main photo, whichever
+    colour's ``photo`` it is drawn on."""
+    fits = PositionFits(workspace)
+
+    def maps(request: FitRequest) -> MaterialMaps:
+        name = request.inputs.template
+        config = fits.calibration.state(name).require()
+        main = base(workspace.template_main_photo(name, config))
+        return fits.approximate(request, main, max_edge=EDITOR_EDGE)
+
+    fitted = [
+        MaterialLayer(
+            layer.artwork,
+            quick_maps(layer.request.key, partial(maps, layer.request)),
+            layer.request.inputs.placement.id,
+            premultiplied=layer.premultiplied,
+        )
+        for layer in layers
+    ]
+    height, width = photo.shape[:2]
+    ratio = min(1.0, EDITOR_EDGE / max(width, height))
+    size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
+    small = cast(RGB, cv2.resize(photo, size, interpolation=cv2.INTER_AREA))
+    return render_marigold_scene(small, fitted, appearance=appearance)
 
 
 def editor_preview(

@@ -307,7 +307,7 @@ def _view(
     resolve: Callable[[str], Path],
 ) -> ListingTemplateView:
     """The view of a template not saved yet, so nameless."""
-    _, resolved_prices = pricing_summary(workspace, facts, template, resolve=resolve)
+    _, resolved_prices = pricing_summary(facts, template, resolve=resolve)
     body = template.etsy.description
     described = workspace.resolve_description(DescriptionConfig(text=body.text, ref=body.ref))
     return ListingTemplateView(

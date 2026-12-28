@@ -385,7 +385,6 @@ def row_and_lead(
 
 
 def pricing_summary(
-    workspace: Workspace,
     facts: WorkspaceFacts,
     priced: Priced,
     *,
@@ -396,7 +395,7 @@ def pricing_summary(
     if priced.pricing_plan is not None:
         try:
             plan_path = resolve(priced.pricing_plan)
-            plan = workspace.load_pricing_plan(plan_path)
+            plan = facts.pricing_plan(plan_path)
             plan_name = plan_path.stem
         except ConfigLoadError:
             plan = None
@@ -448,7 +447,6 @@ def _describe(
         pictures = _pictures(workspace, facts, listing, context.name, layers)
     issues = _business_issues(workspace, listing_dir, listing, inputs, published=context.published)
     plan_name, resolved_prices = pricing_summary(
-        workspace,
         facts,
         listing,
         resolve=lambda ref: workspace.resolve_ref(ref, listing_dir=listing_dir),

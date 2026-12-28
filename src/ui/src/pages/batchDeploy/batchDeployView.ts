@@ -141,7 +141,7 @@ export interface FooterFacts {
   nothingToDo: boolean;
 }
 
-const APPLY_RUNS_THE_PLAN = "Apply runs exactly this plan, one listing at a time.";
+const APPLY_RUNS_THE_PLAN = "Apply runs exactly this plan, up to three listings at a time.";
 
 export function batchFooterMessage(facts: FooterFacts): string {
   if (facts.stage === "applying") return APPLY_RUNS_THE_PLAN;

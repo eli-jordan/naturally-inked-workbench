@@ -78,6 +78,30 @@ def test_a_saved_position_previews_its_fit_as_the_render_stage_renders_it(
     assert again.content == response.content
 
 
+def test_a_moved_print_s_tile_is_drawn_without_waiting_for_its_fit(workspace_root: Path) -> None:
+    from tests.support.builders import edit_listing
+    from tests.support.marigold import listing_with_prepared_marigold
+
+    workspace = listing_with_prepared_marigold(workspace_root)
+    client = TestClient(create_app(workspace))
+    detail = client.get(f"/api/listings/{FIXTURE_LISTING}").json()
+    tile = {"template": "shirt", "scale": "tile", "entry": detail["media"][0]["id"], "v": "1"}
+    unmoved = client.get(URL, params=tile)
+    edit_listing(workspace_root, template_positions=_position(workspace))
+
+    quick = client.get(URL, params=tile)
+
+    assert quick.status_code == 200, quick.text
+    assert quick.headers["etag"] != unmoved.headers["etag"]
+    assert quick.headers["cache-control"] == "no-cache", "the exact picture has to replace it"
+    assert workspace.position_fits() == []
+
+    full = client.get(URL, params={"template": "shirt"})
+    exact = client.get(URL, params=tile)
+    identity = full.headers["X-Render-Identity"]
+    assert exact.headers["X-Render-Identity"] == identity != quick.headers["X-Render-Identity"]
+
+
 def test_editor_scale_serves_webp_with_etag_304_and_invalidates_when_design_changes(
     workspace_root: Path,
 ) -> None:
