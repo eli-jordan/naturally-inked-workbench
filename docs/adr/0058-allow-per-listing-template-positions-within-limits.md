@@ -107,7 +107,7 @@ them. Asking to adjust a template that falls short queues its coverage through
 `POST /api/templates/{name}/coverage`: that click is an explicit request for the
 inference, as saving a position was.
 
-## Amendment (2026-12-28, proposed): a small picture need not wait for the fit
+## Amendment (2026-12-28): a small picture need not wait for the fit
 
 Amends "a plan or preview waits for a missing or running fit". In live telemetry
 moving a print on a Marigold template kept its tile waiting 5.6 s (median), most
