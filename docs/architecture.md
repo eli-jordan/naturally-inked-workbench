@@ -1666,8 +1666,15 @@ later. Each traces to a decision.
   to do.
 - **`apply` is strictly sequential.** The current planner also walks stages
   in pipeline order, and the deployment coordinator has exactly one worker.
-  The original read-only fan-out design (`ADR-0009`) is not implemented; it is
-  not permission to parallelise writes.
+  Only reads overlap (`ADR-0009`): a run starts each listing's Etsy listing and
+  Printify product reads on a few threads (`core/engine/remote_reads.py`), and a
+  stage that asks waits for its own. That is not permission to parallelise
+  writes.
+- **A remote object is read once per plan, and a shop-wide list once per run.**
+  Every apply plans its listing again just before writing it, so an apply never
+  acts on what an earlier plan read. A stage that must see a change made since
+  (a publish finishing, Etsy's state just before publishing) asks the client
+  directly.
 - **`plan` checks two things, not one: would the output differ, and is the
   output still there.** The render cache is gitignored and fully derivable, so
   it is a directory users delete. A stage's `read_live()` is called even when
