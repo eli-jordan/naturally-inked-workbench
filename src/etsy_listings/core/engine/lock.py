@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeVar
@@ -106,6 +106,9 @@ class Lockfile(BaseModel, extra="forbid"):
                 "stages_completed": completed,
             }
         )
+
+    def with_remote(self, remote: Mapping[str, Any]) -> Lockfile:
+        return self.model_copy(update={"remote": {**self.remote, **remote}})
 
     def marked_incomplete(self, stage: str) -> Lockfile:
         return self.model_copy(update={"incomplete": IncompleteApply(stage=stage)})

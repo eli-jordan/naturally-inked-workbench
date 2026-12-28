@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.models import Listing as EtsyListing
@@ -45,9 +46,14 @@ class Event:
 
 
 EventSink = Callable[[Event], None]
+RemoteSink = Callable[[Mapping[str, Any]], None]
 
 
 def _noop_sink(_event: Event) -> None:
+    return None
+
+
+def _noop_remote(_remote: Mapping[str, Any]) -> None:
     return None
 
 
@@ -64,6 +70,9 @@ class RunContext:
     """Files an earlier stage will rewrite, each mapped to a file already
     holding the new bytes (``None`` when none exists yet): a later stage reading
     the original at plan time reads what is about to be replaced."""
+    record_remote: RemoteSink = field(default=_noop_remote)
+    """Saves ids into ``lock.remote`` before the stage ends, so an apply that dies in it
+    does not make again what the other side already has."""
     _run_caches: RunCaches | None = field(default=None, repr=False)
     _ahead: ReadsAhead = field(default_factory=ReadsAhead, repr=False)
     _plan_reads: PlanReads | None = field(default=None, repr=False)

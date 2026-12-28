@@ -8,7 +8,10 @@ would just be slow, duplicate coverage of `test_render_outputs.py`.
 
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -16,9 +19,12 @@ import pytest
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.listings import ImageUpload
 from etsy_listings.core.config.media import MAX_IMAGES
+from etsy_listings.core.engine.apply import execute
 from etsy_listings.core.engine.change import MediaChange
+from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.stages.etsy_media import EtsyMediaStage, MediaNotRenderedError
 from etsy_listings.core.engine.stages.etsy_target import EtsyListingNotMintedError
+from etsy_listings.core.errors import UserFacingError
 
 from tests.support.builders import a_context, a_lock, set_etsy_shop_id
 from tests.support.pipeline import (
@@ -321,6 +327,140 @@ def test_a_shared_jpeg_uploads_like_a_png(
     lock = media.apply()
 
     assert [e["ref"] for e in lock.applied["etsy_media"]["manifest"]] == [BLACK, jpeg]
-    render, sent = [call.args[2] for call in upload.call_args_list]
+    uploads = [call.args[2] for call in upload.call_args_list]
+    render, sent = sorted(uploads, key=lambda each: each.rank)
     assert (render.file_name, render.rank) == ("black.png", 1)
     assert (sent.file_name, sent.rank, sent.contents) == (name, 2, b"jpeg-bytes")
+
+
+# --------------------------------------------------------- two uploads at a time
+
+
+class SlowEtsy:
+    """Stands in front of the fake's uploads: each takes its colour's time, and one may be
+    refused."""
+
+    def __init__(self, etsy: FakeEtsyListingClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.seconds: dict[str, float] = {}
+        self.refused: str | None = None
+        self.most_at_once = 0
+        self._now = 0
+        self._lock = threading.Lock()
+        self._real = etsy.upload_listing_image
+        monkeypatch.setattr(etsy, "upload_listing_image", self._upload)
+
+    def _upload(self, shop_id: int, listing_id: int, upload: ImageUpload) -> Any:
+        colour = Path(upload.file_name).stem
+        with self._lock:
+            self._now += 1
+            self.most_at_once = max(self.most_at_once, self._now)
+        try:
+            time.sleep(self.seconds.get(colour, 0.01))
+            if colour == self.refused:
+                raise UserFacingError("Etsy refused it")
+            with self._lock:
+                return self._real(shop_id, listing_id, upload)
+        finally:
+            with self._lock:
+                self._now -= 1
+
+
+@pytest.fixture
+def slow(etsy: FakeEtsyListingClient, monkeypatch: pytest.MonkeyPatch) -> SlowEtsy:
+    return SlowEtsy(etsy, monkeypatch)
+
+
+def _failed_apply(run: StageRun) -> None:
+    """An apply that fails, the lockfile it left on disk carried into the next."""
+    written: list[Lockfile] = []
+    with pytest.raises(UserFacingError, match="refused"):
+        execute(run.ctx, run.planned(), run.lock, record=written.append)
+    run.lock = written[-1]
+
+
+def test_two_images_upload_at_once_and_keep_their_order(
+    etsy: FakeEtsyListingClient, media: StageRun, slow: SlowEtsy
+) -> None:
+    slow.seconds = {"black": 0.12, "blue-jean": 0.01, "ivory": 0.06, "moss": 0.01}
+
+    media.apply()
+
+    assert slow.most_at_once == 2
+    assert _ours(media) != sorted(_ours(media)), "they landed out of order"
+    assert _live_image_ids(etsy) == _ours(media)
+
+
+def test_an_apply_that_failed_part_way_sends_only_what_is_missing(
+    etsy: FakeEtsyListingClient, media: StageRun, slow: SlowEtsy
+) -> None:
+    slow.refused = "ivory"
+    _failed_apply(media)
+    landed = dict(media.lock.remote["etsy_image_ids"])
+    assert media.lock.incomplete is not None
+    assert IVORY not in landed
+    assert {BLACK, BLUE_JEAN} <= set(landed)
+
+    slow.refused = None
+    media.apply()
+
+    assert len(etsy.uploads) == len(REFS), "no image went twice"
+    assert {ref: media.lock.remote["etsy_image_ids"][ref] for ref in landed} == landed
+    assert _live_image_ids(etsy) == _ours(media)
+    assert media.plan().will_run is False
+
+
+def test_after_a_failure_no_further_upload_starts(
+    etsy: FakeEtsyListingClient, media: StageRun, slow: SlowEtsy
+) -> None:
+    slow.refused = "black"
+    slow.seconds = {"black": 0.01, "blue-jean": 0.15}
+
+    _failed_apply(media)
+
+    assert BLUE_JEAN in media.lock.remote["etsy_image_ids"], "already on its way, so kept"
+    assert len(etsy.uploads) <= 2
+
+
+def test_a_picture_changed_after_a_failed_apply_is_sent_again(
+    etsy: FakeEtsyListingClient, media: StageRun, slow: SlowEtsy
+) -> None:
+    slow.refused = "moss"
+    _failed_apply(media)
+    before = media.lock.remote["etsy_image_ids"][BLACK]
+    write_renders(media.ctx.workspace, "black", content=b"another picture")
+
+    slow.refused = None
+    media.apply()
+
+    assert media.lock.remote["etsy_image_ids"][BLACK] != before
+    assert etsy.uploads[-2:].count(b"another pictureblack") == 1
+
+
+def test_a_lockfile_from_before_the_hashes_were_kept_uploads_nothing_again(
+    etsy: FakeEtsyListingClient, uploaded: StageRun
+) -> None:
+    remote = {k: v for k, v in uploaded.lock.remote.items() if k != "etsy_image_hashes"}
+    uploaded.lock = uploaded.lock.model_copy(update={"remote": remote})
+    uploaded.edit(media=_media(*reversed(COLOURS)))
+
+    uploaded.apply()
+
+    assert len(etsy.uploads) == len(REFS)
+
+
+def test_an_image_dropped_from_an_older_lockfile_is_forgotten(
+    etsy: FakeEtsyListingClient, uploaded: StageRun
+) -> None:
+    applied = uploaded.lock.applied["etsy_media"]
+    manifest = [entry for entry in applied["manifest"] if entry["ref"] != MOSS]
+    remote = {k: v for k, v in uploaded.lock.remote.items() if k != "etsy_image_hashes"}
+    uploaded.lock = uploaded.lock.model_copy(
+        update={"remote": remote, "applied": {"etsy_media": {**applied, "manifest": manifest}}}
+    )
+    uploaded.edit(media=_media("ivory", "black"))
+
+    uploaded.apply()
+
+    assert set(uploaded.lock.remote["etsy_image_ids"]) == {IVORY, BLACK}
+    assert _live_image_ids(etsy) == _ours(uploaded, [IVORY, BLACK])
+    assert len(etsy.uploads) == len(REFS)

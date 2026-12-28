@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -56,7 +56,14 @@ class _StageRun:
         def forward_progress(event: Event, stage_name: str = stage_name) -> None:
             self.on_event(EngineProgress(listing, stage_name, event.message, event.swatches))
 
-        stage_ctx = self.ctx.with_event_sink(forward_progress)
+        so_far = result_lock.marked_incomplete(stage.name)
+
+        def save(remote: Mapping[str, Any]) -> None:
+            nonlocal so_far
+            so_far = so_far.with_remote(remote)
+            self.record(_stamp(so_far))
+
+        stage_ctx = replace(self.ctx.with_event_sink(forward_progress), record_remote=save)
         stage_ctx.emit(f"applying {stage.name}")
         live_lock = self.lock.model_copy(update={"remote": remote})
         try:
@@ -68,10 +75,10 @@ class _StageRun:
                 with telemetry.span("stage", f"await {stage.name}", listing=listing):
                     result = result.finish()
         except GeneratorExit:
-            self.record(_stamp(result_lock.marked_incomplete(stage.name)))
+            self.record(_stamp(so_far))
             raise
         except Exception as exc:
-            self.record(_stamp(result_lock.marked_incomplete(stage.name)))
+            self.record(_stamp(so_far))
             # Only a `UserFacingError`'s message is safe to show; a defect's
             # text may carry anything, so it is masked here, where it is decided.
             reported = str(exc) if isinstance(exc, UserFacingError) else INTERNAL_ERROR_MESSAGE
