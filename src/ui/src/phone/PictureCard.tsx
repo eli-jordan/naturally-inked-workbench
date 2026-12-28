@@ -58,7 +58,8 @@ export function PictureCard({
   foot,
   children,
 }: {
-  to: string;
+  /** None when there is nothing to open. */
+  to: string | null;
   title: string;
   titleClassName?: string;
   /** What the card opens, when the title alone doesn't say. */
@@ -66,12 +67,14 @@ export function PictureCard({
   aside?: ReactNode;
   ground: CardGround;
   picture: ReactNode;
-  kind: { custom: boolean; label: string };
+  /** None while it isn't known. */
+  kind: { custom: boolean; label: string } | null;
   actions: SwipeAction[];
   onHold?: (x: number, y: number) => void;
   foot?: ReactNode;
   children: ReactNode;
 }) {
+  const heading = <span className={`${TITLE} ${titleClassName}`}>{title}</span>;
   return (
     <li className="relative list-none">
       <SwipeReveal actions={actions} {...(onHold === undefined ? {} : { onHold })}>
@@ -81,13 +84,17 @@ export function PictureCard({
           <div className="flex gap-[11px]">
             <span className={`relative flex flex-none self-start ${CONTROLS}`}>
               {picture}
-              <KindBadge {...kind} />
+              {kind && <KindBadge {...kind} />}
             </span>
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="mb-[2px] flex items-start justify-between gap-2">
-                <Link className={STRETCHED} to={to} draggable={false} aria-label={label}>
-                  <span className={`${TITLE} ${titleClassName}`}>{title}</span>
-                </Link>
+                {to === null ? (
+                  heading
+                ) : (
+                  <Link className={STRETCHED} to={to} draggable={false} aria-label={label}>
+                    {heading}
+                  </Link>
+                )}
                 {aside}
               </div>
               <div className={`flex min-w-0 flex-col ${CONTROLS}`}>{children}</div>

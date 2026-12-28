@@ -339,9 +339,12 @@ Not obvious from the designs:
 
 ## On a phone
 
-The batch summary's rows become cards, and a card's Reviewed is a labelled
-switch. The desktop's **✓ Reviewed** reads as a status, and only its hover title
-says a click clears it; a phone has no hover to tell it.
+The batch summary's rows are the Listings page's cards, so a listing looks the
+same in both places: its design, name, status, garment and problems. Under the
+garment a batch's card adds whether the listing needs review, is flagged or is
+approved, what happens next, and Retry when its draft failed. A swipe left
+offers Approve (or Take back) and Delete. A row whose listing was deleted or
+never made shows its name and design and opens nothing.
 
 The staging page's head carries one way back, to New batch, the page it came
 from. The desktop's Listing templates crumb before it is left out.

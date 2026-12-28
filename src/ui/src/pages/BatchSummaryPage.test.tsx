@@ -431,6 +431,40 @@ describe("BatchSummaryPage on a phone", () => {
     expect(add).toHaveAttribute("href", "/batches/b1/add");
   });
 
+  it("draws a listing as the Listings page does, opening it in the batch's editor", async () => {
+    fakeListings().listListings.mockResolvedValue([
+      drafted("night-hike-club", { status: "live", issue_counts: { block: 1, warn: 2 } }),
+    ]);
+    await open([row("night-hike-club", { reviewed: true, deployable: true })]);
+
+    const card = rowFor("night-hike-club");
+    expect(await card.findByText("comfort-colors-1717")).toBeInTheDocument();
+    expect(card.getByText("Live")).toBeInTheDocument();
+    expect(card.getByRole("img", { name: "Stock" })).toBeInTheDocument();
+    expect(card.getByRole("button", { name: /1 error · 2 warnings/ })).toBeInTheDocument();
+    expect(card.getByText("Ready to deploy.")).toBeInTheDocument();
+    expect(card.getByRole("link", { name: "night-hike-club" })).toHaveAttribute(
+      "href",
+      "/listings/night-hike-club?batch=b1",
+    );
+  });
+
+  it("opens nothing from a row without a listing, and retries one that failed", async () => {
+    batches.retryBatchRow.mockResolvedValue(batch(MID_RUN));
+    await open([...MID_RUN, ...IN_REVIEW.slice(2)]);
+
+    for (const name of ["trailhead-sunset", "old-mill-run"]) {
+      expect(rowFor(name).queryByRole("link")).toBeNull();
+      expect(rowFor(name).queryByRole("button", { name: /^View images/ })).toBeNull();
+    }
+    expect(screen.getByText("old-mill-run")).toHaveClass("line-through");
+    expect(rowFor("old-mill-run").getByText("The listing was deleted.")).toBeInTheDocument();
+    pressIn("trailhead-sunset", "Retry");
+    await waitFor(() =>
+      expect(batches.retryBatchRow).toHaveBeenCalledWith("b1", "trailhead-sunset"),
+    );
+  });
+
   it("draws a card's first image from lead_picture alone, plain when layers can't be drawn", async () => {
     await open([
       row("night-hike-club", {

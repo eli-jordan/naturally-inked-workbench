@@ -11,16 +11,16 @@ import type { BatchDetail, BatchRow } from "../../api/batches";
 import { deleteListing, listingDesignPreviewUrl } from "../../api/listings";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { LayeredImage } from "../../components/LayeredImage";
-import { StatusTag } from "../../components/StatusTag";
 import { HeadMore } from "../../components/ui/HeadMore";
 import { errorMessage } from "../../errors";
 import { galleryPicture } from "../../media";
 import { GlassDetail, PANEL } from "../../phone/GlassDetail";
-import { type CardTint, ListCard, ListCards, type SwipeAction } from "../../phone/ListCard";
+import { type CardGround, PictureCards } from "../../phone/PictureCard";
+import type { SwipeAction } from "../../phone/SwipeReveal";
 import type { EtsySectionSummary, ListingSummary } from "../../types";
 import { BatchDeployButton, BatchRunStatus } from "../batchDeploy/BatchDeployReviewedButton";
 import { deleteDetails, deleteLabel, deleteTitle } from "../listingLifecycle";
-import { CARD_NAME, CARD_TEXT, DesignPicture, ListingIssues } from "../listings/ListingCard";
+import { ListingPictureCard } from "../listings/ListingCard";
 import { OrderStatusTag } from "../orders/OrderStatusTag";
 import { addDesignsPath } from "./batchIndex";
 import { KindCounts, ProgressBar } from "./BatchProgress";
@@ -198,25 +198,21 @@ function BatchSection({
 
 const failed = (row: BatchRow) => row.creation === "failed" || row.ai === "failed";
 
-/** The header's tint, as an order card's: warning when it failed or has errors, accent while
- * it waits for review, plain otherwise. */
-function tintOf(row: BatchRow, listing: ListingSummary | undefined): CardTint {
-  if (row.deleted) return "quiet";
-  if (failed(row) || (listing?.issue_counts.block ?? 0) > 0) return "warn";
-  return row.reviewable && !row.reviewed ? "needs" : "quiet";
+/** The card's ground, where the batch has more to say than the listing's own state. */
+function groundOf(row: BatchRow): CardGround | null {
+  if (row.deleted) return "done";
+  if (failed(row)) return "warn";
+  return isOpen(row) ? null : "waiting";
 }
 
 function ReviewPill({ batch, row }: { batch: string; row: BatchRow }) {
-  if (row.deleted || !row.reviewable)
-    return failed(row) && !row.deleted ? (
-      <OrderStatusTag tone="warn" label="Retry" className="flex-none" />
-    ) : null;
+  if (row.deleted || !row.reviewable) return null;
   if (row.flagged)
-    // Over the card's own link, and as high as a finger needs.
+    // As high as a finger needs.
     return (
       <Link
         to={flaggedUrl(batch, row)}
-        className="relative z-[2] flex-none no-underline after:absolute after:-inset-x-[8px] after:-inset-y-[12px] after:content-['']"
+        className="flex-none no-underline after:absolute after:-inset-x-[8px] after:-inset-y-[12px] after:content-['']"
       >
         <OrderStatusTag tone="warn" label="Flagged" />
       </Link>
@@ -228,14 +224,14 @@ function ReviewPill({ batch, row }: { batch: string; row: BatchRow }) {
   );
 }
 
-/** What the seller does next with the row. */
-function nextLine(row: BatchRow): string {
+/** What the pill leaves out: where the row's draft stands, or whether there is a deploy to do. */
+function noteOf(row: BatchRow): string | null {
   if (row.deleted) return "The listing was deleted.";
   if (failed(row)) return "Retry to draft it again.";
   if (row.ai === "queued") return "Waiting its turn to draft.";
   if (!row.reviewable) return "Its brief is being written.";
-  if (row.reviewed) return row.deployable ? "Ready to deploy." : "Approved; nothing new to deploy.";
-  return "Review its title, tags and lead.";
+  if (!row.reviewed) return null;
+  return row.deployable ? "Ready to deploy." : "Nothing new to deploy.";
 }
 
 type RowHandlers = {
@@ -270,9 +266,8 @@ function rowActions(row: BatchRow, handlers: RowHandlers): SwipeAction[] {
   return actions;
 }
 
-/** One listing of the batch: its name and whether it's approved, then its design (a tap opens
- * its images) beside its status, what's next and its problems. Swiped, Approve (or Take back)
- * and Delete. */
+/** One listing of the batch: the Listings page's card, with whether it's approved and what's next
+ * under its garment. Swiped, Approve (or Take back) and Delete. */
 function BatchCard({
   batch,
   row,
@@ -288,29 +283,26 @@ function BatchCard({
   eager: boolean;
   handlers: RowHandlers;
 }) {
-  const open = isOpen(row);
+  const note = noteOf(row);
   return (
-    <ListCard
-      title={
-        <span className={`${CARD_NAME} ${row.deleted ? "line-through" : ""}`}>{row.name}</span>
-      }
-      aside={<ReviewPill batch={batch} row={row} />}
-      tint={tintOf(row, listing)}
-      muted={!open}
-      {...(open ? { open: editorUrl(batch, row) } : {})}
+    <ListingPictureCard
+      name={row.name}
+      listing={listing}
+      to={isOpen(row) ? editorUrl(batch, row) : null}
+      design={{
+        src: rowThumbnail(batch, row),
+        backdrop: row.design_backdrop ?? listing?.design_backdrop ?? null,
+      }}
+      ground={groundOf(row)}
+      struck={row.deleted}
       actions={rowActions(row, handlers)}
+      eager={eager}
     >
-      <DesignPicture
-        src={rowThumbnail(batch, row)}
-        backdrop={row.design_backdrop ?? listing?.design_backdrop ?? null}
-        name={open ? row.name : null}
-        large
-        eager={eager}
-      />
-      <div className={CARD_TEXT}>
-        {listing && <StatusTag status={listing.status} />}
-        <span className="text-md">{nextLine(row)}</span>
-        {listing && <ListingIssues listing={listing} />}
+      <div className="mt-[6px] flex items-center gap-2">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-[6px]">
+          <ReviewPill batch={batch} row={row} />
+          {note !== null && <span className="text-sm leading-[1.3]">{note}</span>}
+        </span>
         {retryable && (
           <button
             type="button"
@@ -321,7 +313,7 @@ function BatchCard({
           </button>
         )}
       </div>
-    </ListCard>
+    </ListingPictureCard>
   );
 }
 
@@ -441,7 +433,7 @@ export function BatchGlass(props: BatchGlassProps) {
         onSection={props.onSection}
       />
       <BatchRunStatus batchId={batch.id} className="w-full" />
-      <ListCards label="Listings in this batch">
+      <PictureCards label="Listings in this batch">
         {batch.rows.map((row, index) => (
           <BatchCard
             key={row.id}
@@ -453,7 +445,7 @@ export function BatchGlass(props: BatchGlassProps) {
             handlers={handlers}
           />
         ))}
-      </ListCards>
+      </PictureCards>
       {deleting && (
         <DeleteListing
           row={deleting}
