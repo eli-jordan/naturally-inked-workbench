@@ -266,6 +266,9 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
         rather than re-sending the file."""
         self.video_attaches: list[int] = []
         self.updated: list[dict[str, Any]] = []
+        self._image_lock = threading.Lock()
+        self.image_contents: dict[int, bytes] = {}
+        """Every image ever uploaded, by its Etsy id."""
         self.uploads: list[bytes] = []
         """Every upload's bytes, in call order -- what a test checks to prove
         a re-run did *not* resend an image whose content did not change."""
@@ -403,6 +406,13 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
     def upload_listing_image(
         self, shop_id: int, listing_id: int, upload: ImageUpload
     ) -> ListingImage:
+        # A deploy uploads two at a time (ADR-0009).
+        with self._image_lock:
+            image = self._take_image(listing_id, upload)
+            self.image_contents[image.listing_image_id] = upload.contents
+            return image
+
+    def _take_image(self, listing_id: int, upload: ImageUpload) -> ListingImage:
         contents, rank = upload.contents, upload.rank
         alt_text, overwrite = upload.alt_text, upload.overwrite
         listing_image_id = upload.listing_image_id
