@@ -1483,6 +1483,16 @@ generates its own key and keeps no real devices.
 `src/ui/public/sw.js`. The phone reaches the live app through Tailscale Serve
 ([guide](guides/iphone-notifications.md)).
 
+## The app's files on a device
+
+A phone opens the app from the copy its service worker keeps (ADR-0081). `src/ui/appFiles.ts`, a
+build plugin, writes `dist/app-files.json` (a version and its files) and a Brotli copy of every
+script and style; `everyPageFiles.ts` puts the libraries in a file of their own.
+`src/ui/public/sw.js` keeps one cache per version, opens the newest whole one and updates it
+afterwards. The server sends the Brotli copies from `/assets`, revalidates `app-files.json` on
+every request, and answers `POST /api/app-files/clear` with the header that empties the browser's
+cache. `src/ui/src/appFiles/` is the page's side: Admin → App files.
+
 ## Performance timings
 
 `core/telemetry` records timings to `.cache/telemetry/telemetry.db` (ADR-0076); `hosting.timings`

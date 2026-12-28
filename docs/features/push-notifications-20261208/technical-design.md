@@ -271,7 +271,8 @@ The origin is the request's `Origin` header (behind Tailscale Serve, the `ts.net
 `src/ui/public/sw.js`, served at `/sw.js` by `_serve_frontend`'s root files (built with the
 Home Screen app work). Serve it with `Cache-Control: no-cache` so an update reaches the phone.
 Registered once from `main.tsx` when `serviceWorker` is in `navigator` and the context is
-secure. It does three things, from the POC's `sw.js`:
+secure. The same worker keeps the app's files (ADR-0081), which push doesn't depend on. For push
+it does three things, from the POC's `sw.js`:
 
 - `push`: on WebKit, a declarative payload is left to Safari (don't call `showNotification`).
   Elsewhere, show it with the payload's `tag` (and `renotify`, so a replacement still alerts),
