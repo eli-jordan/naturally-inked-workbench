@@ -82,7 +82,7 @@ def test_three_listings_have_an_image_on_its_way_at_once(shop: Shop) -> None:
         with counting:
             now.discard(listing_id)
 
-    shop.etsy.during_upload = during
+    shop.etsy.while_uploading(during)
 
     report = shop.apply()
 
@@ -98,7 +98,7 @@ def test_a_refused_image_stops_its_own_listing_only(shop: Shop) -> None:
         if listing_id == IDS["tee-2"] and len(shop.on_etsy("tee-2")) == 2:
             raise EtsyApiError(500, error="try later")
 
-    shop.etsy.during_upload = refuse
+    shop.etsy.while_uploading(refuse)
 
     report = shop.apply()
 
@@ -117,7 +117,7 @@ def test_a_run_that_dies_records_every_image_etsy_took(shop: Shop) -> None:
             raise RuntimeError("a defect")
         assert dying.wait(SOON)
 
-    shop.etsy.during_upload = die
+    shop.etsy.while_uploading(die)
     with pytest.raises(RuntimeError):
         shop.apply()
 
@@ -127,7 +127,7 @@ def test_a_run_that_dies_records_every_image_etsy_took(shop: Shop) -> None:
         assert incomplete.stage == "etsy_media"
         assert shop.recorded(name) == shop.on_etsy(name)
 
-    shop.etsy.during_upload = lambda _listing_id: None
+    shop.etsy.while_uploading(lambda _listing_id: None)
     assert not shop.apply().failed
     assert len(shop.etsy.uploads) == len(NAMES) * len(COLOURS), "no image is sent twice"
 

@@ -257,8 +257,7 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
         self._guard = threading.Lock()
         self._taking_an_image: set[int] = set()
         """Etsy locks a listing while it takes an image (measured, ADR-0009)."""
-        self.during_upload: Callable[[int], None] = lambda _listing_id: None
-        """Called with the listing's id while an image is on its way."""
+        self._during_upload: Callable[[int], None] = lambda _listing_id: None
         self._shop_videos: dict[int, ListingVideo] = {}
         """Every video the shop has, in upload order. Etsy keeps a deleted
         video's file, which is what makes re-attaching by id possible."""
@@ -404,6 +403,10 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
         ]
         self._images[listing_id] = [known[image_id] for image_id in image_ids]
 
+    def while_uploading(self, call: Callable[[int], None]) -> None:
+        """``call`` is given the listing's id while each image is on its way."""
+        self._during_upload = call
+
     @override
     def upload_listing_image(
         self, shop_id: int, listing_id: int, upload: ImageUpload
@@ -417,7 +420,7 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
                 )
             self._taking_an_image.add(listing_id)
         try:
-            self.during_upload(listing_id)
+            self._during_upload(listing_id)
             with self._guard:
                 return self._take_image(listing_id, upload)
         finally:
