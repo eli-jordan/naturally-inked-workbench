@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import copy_context
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
@@ -35,9 +33,6 @@ reorder does not churn the ids."""
 
 IMAGE_HASHES_KEY = "etsy_image_hashes"
 """What each image Etsy has holds, by its Etsy id: a ref's id changes with its image."""
-
-UPLOADS_TOGETHER = 2
-"""Not more until a live deploy shows that Etsy takes two without refusing any (ADR-0009)."""
 
 PENDING = "pending"
 """Stands in for a design's content hash when its render has not happened
@@ -370,42 +365,20 @@ class _Uploads:
     image_ids: dict[str, int] = field(default_factory=dict)
 
     def send_missing(self, desired: EtsyMediaDesired, attached: list[int]) -> None:
-        """Etsy refuses an upload past 20 images, and the closing ``image_ids``
+        """One at a time: Etsy answers 409 while another image of the listing is on its way.
+        It also refuses an upload past 20 images, and the closing ``image_ids``
         PATCH that detaches replaced ones comes after, so room is made here."""
         self.image_ids = self.known.still_right(self.sent_hashes, attached)
-        ranked = enumerate(desired.manifest, start=1)
-        missing = [(rank, entry) for rank, entry in ranked if entry.ref not in self.image_ids]
-        while missing:
+        for rank, entry in enumerate(desired.manifest, start=1):
+            if entry.ref in self.image_ids:
+                continue
             if len(attached) >= MAX_IMAGES:
                 attached = _make_room(
                     self.ctx, self.target, attached, keep=set(self.image_ids.values())
                 )
-            # At least one, so a listing with no room to make ends in Etsy's own refusal.
-            room = max(1, MAX_IMAGES - len(attached))
-            now, missing = missing[:room], missing[room:]
-            self._send_together(now)
-            attached += [self.image_ids[entry.ref] for _, entry in now]
-
-    def _send_together(self, ranked: Sequence[tuple[int, ManifestEntry]]) -> None:
-        """After one fails no more start, and those already on their way are still recorded."""
-        failures: list[BaseException] = []
-        with ThreadPoolExecutor(UPLOADS_TOGETHER, thread_name_prefix="etsy-upload") as pool:
-            sent = {
-                pool.submit(copy_context().run, self._send, rank, entry): entry.ref
-                for rank, entry in ranked
-            }
-            for done in as_completed(sent):
-                if done.cancelled():
-                    continue
-                if (failure := done.exception()) is None:
-                    self._landed(sent[done], done.result())
-                    continue
-                failures.append(failure)
-                # Not `shutdown(cancel_futures=True)`: `as_completed` never hears of those.
-                for waiting in sent:
-                    waiting.cancel()
-        if failures:
-            raise failures[0]
+            image_id = self._send(rank, entry)
+            self._landed(entry.ref, image_id)
+            attached.append(image_id)
 
     def _send(self, rank: int, entry: ManifestEntry) -> int:
         self.ctx.emit(f"uploading {entry.ref}")

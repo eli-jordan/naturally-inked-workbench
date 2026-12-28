@@ -1676,11 +1676,11 @@ later. Each traces to a decision.
   then takes the group's other listings to the same point and comes back to
   each in turn. It is one thread, so writes never overlap. Progress events of a
   group's listings interleave, so a reader keys them by listing.
-- **`etsy_media` uploads two images at a time, the one place two writes of ours
-  overlap.** `RunContext.record_remote` saves each image's id and content hash
-  (`etsy_image_ids`, `etsy_image_hashes`) as it lands. A stage calls it for
-  something the other side has already made, so an apply that dies there does not
-  make it again.
+- **A stage saves what the other side has already made, before it ends.**
+  `RunContext.record_remote` puts it in the lockfile at once, so an apply that dies
+  in the stage does not make it again. `etsy_media` saves each image's id and
+  content hash (`etsy_image_ids`, `etsy_image_hashes`) as it lands. It sends one
+  image at a time, because Etsy answers `409` to a second one for the same listing.
 - **A remote object is read once per plan, and a shop-wide list once per run.**
   Every apply plans its listing again just before writing it, so an apply never
   acts on what an earlier plan read. A stage that must see a change made since

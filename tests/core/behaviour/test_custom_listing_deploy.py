@@ -544,17 +544,12 @@ def _black(sample: str) -> dict[str, Any]:
     return mockup
 
 
-def _gallery_inks(shop: Shop) -> list[str]:
-    """In the order a buyer sees them, whichever upload landed first."""
-    return [_ink(shop.etsy.image_contents[i.listing_image_id]) for i in shop.live().images]
-
-
 def test_each_mockup_uploads_the_proof_of_the_sample_it_chose(shop: Shop) -> None:
     shop.edit(media=_mockups("s1", "s2", "s1", "s2"))
 
     shop.deploy()
 
-    assert _gallery_inks(shop) == ["red", "blue", "red", "blue"]
+    assert [_ink(upload) for upload in shop.etsy.uploads] == ["red", "blue", "red", "blue"]
 
 
 def test_a_mockup_whose_sample_was_removed_blocks_the_render(shop: Shop) -> None:
@@ -578,7 +573,7 @@ def test_two_mockups_of_one_scene_with_different_samples_render_and_upload_apart
         (scenes[1], ("flat-lay-01-black-2",)),
     ]
     assert list(shop.lock.applied["render"]["scenes"]) == scenes
-    assert _gallery_inks(shop) == ["red", "blue"]
+    assert [_ink(upload) for upload in shop.etsy.uploads] == ["red", "blue"]
 
 
 def test_changing_one_mockups_sample_replaces_only_its_etsy_image_in_place(shop: Shop) -> None:
