@@ -13,7 +13,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
 
-def test_gzip_compresses_large_json_and_leaves_png_uncompressed(workspace_root: Path) -> None:
+def test_gzip_compresses_large_json_and_leaves_a_picture_uncompressed(workspace_root: Path) -> None:
     workspace = Workspace.discover(root_override=workspace_root)
     client = TestClient(create_app(workspace))
 
@@ -32,5 +32,5 @@ def test_gzip_compresses_large_json_and_leaves_png_uncompressed(workspace_root: 
         headers={"Accept-Encoding": "gzip"},
     )
     assert image.status_code == 200
-    assert image.headers.get("content-type") == "image/png"
+    assert image.headers.get("content-type") == "image/webp"
     assert "content-encoding" not in image.headers

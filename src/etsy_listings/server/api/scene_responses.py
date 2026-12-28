@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
@@ -240,17 +240,20 @@ def serve_saved_scene(
 
 
 def serve_scene(scene: FullScene, scale: ScenePreviewScale, caching: Caching) -> Response:
-    """A shrunk photo-warp scene whose full size isn't drawn yet is drawn small, under its own
-    identity, and that picture is served for as long as it is kept."""
-    if scale == "full" or scene.editor is None or _is_shrunk(scene, scale, caching):
+    """A shrunk scene whose full size isn't drawn yet is drawn small, under its own identity.
+    That picture is served for as long as it is kept, or if it is approximate, until the full
+    size is drawn."""
+    editor = scene.editor
+    if scale == "full" or editor is None or _is_shrunk(scene, scale, caching):
         return _full_scene_response(scene, scale, caching)
-    identity = scene.editor.identity()
+    identity = None if editor.approximate and scene.cached else editor.identity()
     if identity is None:
         return _full_scene_response(scene, scale, caching)
+    if editor.approximate:
+        caching = replace(caching, immutable=False)
     held = caching.if_none_match == f'"{identity}/{scale}"'
     if scene.cached and not held and _cached_shrunk(identity, scale, caching.cache_dir) is None:
         return _full_scene_response(scene, scale, caching)
-    editor = scene.editor
     return _shrunk_response(
         identity, lambda: editor.frame().image, scale, caching, {"X-Render-Identity": identity}
     )

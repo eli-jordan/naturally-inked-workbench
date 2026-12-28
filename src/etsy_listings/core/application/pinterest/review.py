@@ -146,8 +146,22 @@ def media_file(workspace: Workspace, pin_id: str, *, cover: bool = False) -> Pat
     """The pin's image or MP4, or with ``cover`` a slideshow's cover."""
     pin = existing_pin(PinterestStore(workspace), pin_id)
     file = pin.media.cover if cover else pin.media.file
+    return _rendered(workspace, pin, file, "cover" if cover else "image")
+
+
+def picture_of(pin: Pin) -> str | None:
+    """What shows the pin where it doesn't play: its image, or a slideshow's cover."""
+    return pin.media.cover if pin.pattern == "video" else pin.media.file
+
+
+def picture_file(workspace: Workspace, pin_id: str) -> Path:
+    pin = existing_pin(PinterestStore(workspace), pin_id)
+    return _rendered(workspace, pin, picture_of(pin), "picture")
+
+
+def _rendered(workspace: Workspace, pin: Pin, file: str | None, what: str) -> Path:
     if file is None:
-        raise MissingError(f"pin {pin_id} has no {'cover' if cover else 'image'} yet")
+        raise MissingError(f"pin {pin.id} has no {what} yet")
     return workspace.resolve(file, workspace.root)
 
 

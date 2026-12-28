@@ -17,7 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from etsy_listings.core.application.design_backdrops import Backdrop
 from etsy_listings.core.application.picture_versions import PictureVersions
 from etsy_listings.core.bounded_cache import BoundedCache
-from etsy_listings.core.config.listing import Listing
+from etsy_listings.core.config.listing import EtsyListingConfig, Listing
 from etsy_listings.core.config.listing_validation import Issue
 from etsy_listings.core.config.media import MediaEntry, TemplateMediaEntry, media_kind
 from etsy_listings.core.engine.lock import Lockfile
@@ -35,6 +35,7 @@ from etsy_listings.core.workspace.workspace import (
 
 _SCHEMA = 2
 """Bumped when a saved shape changes, so an older build's answers are worked out again."""
+_GONE = "gone"
 
 
 @dataclass(frozen=True)
@@ -89,8 +90,7 @@ class ListingIndex:
 
     def __init__(self, workspace: Workspace, facts: WorkspaceFacts) -> None:
         self._workspace = workspace
-        root = str(workspace.root).casefold()
-        self._entries = _ENTRIES.get_or_compute(root, lambda: _load(workspace))
+        self._entries = _saved(workspace)
         self._shared = _shared(workspace, facts)
         self._stamps: dict[Path, str] = {}
         self._changed: dict[str, _Indexed] = {}
@@ -177,6 +177,26 @@ class ListingIndex:
         return {path: self._stamp(path) for path in paths}
 
 
+def etsy_copy(workspace: Workspace) -> Iterator[tuple[str, EtsyListingConfig]]:
+    """Every listing's name and ``etsy:`` block, which ``listing.yaml`` alone decides: a saved
+    row serves it whatever else about the listing changed, and none is worked out or replaced."""
+    entries = _saved(workspace)
+    for name in workspace.listing_directory_names():
+        file = workspace.listing_file(name)
+        stamp = _stamp(file)
+        if stamp == _GONE:
+            continue
+        entry = entries.get(name)
+        row = entry.row if entry is not None and entry.deps.get(file) == stamp else None
+        listing = row.listing if row is not None else None
+        yield name, (listing or workspace.load_listing(name)).etsy
+
+
+def _saved(workspace: Workspace) -> dict[str, _Indexed]:
+    root = str(workspace.root).casefold()
+    return _ENTRIES.get_or_compute(root, lambda: _load(workspace))
+
+
 def _read_for(workspace: Workspace, name: str, listing: Listing) -> Iterator[Path]:
     home = workspace.listing_dir(name)
     for ref in _file_refs(listing):
@@ -238,7 +258,7 @@ def _stamp(path: Path) -> str:
         folder = S_ISDIR(found.st_mode)
         return _digest(tree_version(path) if folder else file_version(path, found))
     except OSError:
-        return "gone"
+        return _GONE
 
 
 def _digest(value: object) -> str:

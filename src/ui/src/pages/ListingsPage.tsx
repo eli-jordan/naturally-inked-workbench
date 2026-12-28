@@ -344,7 +344,7 @@ export function ListingsPage() {
               row={row}
               count={row.kind === "custom" ? orders.get(row.name) : undefined}
               onGesture={(listing, gesture) => void runGesture(listing, gesture)}
-              eager={index < 12}
+              eager={index < 8}
             />
           ))}
         </PictureCards>

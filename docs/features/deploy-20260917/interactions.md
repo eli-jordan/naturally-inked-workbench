@@ -58,8 +58,9 @@ an unreviewed write.
 
 ### Writes remain sequential
 
-Apply runs one stage at a time, one listing at a time. The UI may update many
-aggregate counters, but it must not imply parallel writes.
+Apply makes one change at a time. While Printify publishes a listing, Apply starts
+the next, with at most three listings open at once (`ADR-0009`). The UI may update
+many aggregate counters, but it must not imply parallel writes.
 
 Why: this preserves the engine's sequential-write guarantee and makes progress,
 failures, and resumption understandable.
@@ -263,7 +264,7 @@ The page footer is the authorization point.
 
 | Interaction or state           | What happens                                                                                                      | Why it is there                                                                                                           |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Review is ready                | Show **Apply N listings** and the note **Apply runs exactly this plan, one listing at a time.**                   | The action names its scope, and the note states the two safety guarantees the seller is relying on.                       |
+| Review is ready                | Show **Apply N listings** and the note **Apply runs exactly this plan, up to three listings at a time.**          | The action names its scope, and the note states the two safety guarantees the seller is relying on.                       |
 | Previews are still rendering   | Keep Apply disabled and show preview progress.                                                                    | Apply must not upload an image the seller could not review.                                                               |
 | Activate **Apply N listings**  | Close any open drawer, submit the expected plan fingerprints, and start the all-listings apply run.               | Closing the drawer returns attention to run-level progress; fingerprints enforce that the approved plan is still current. |
 | Apply is running               | Replace the action with a disabled **Applying...** control. Update aggregate stages and listing rows from events. | A second apply must be impossible, while progress remains continuously visible.                                           |

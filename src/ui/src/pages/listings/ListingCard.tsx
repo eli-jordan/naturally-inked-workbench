@@ -23,15 +23,6 @@ import { deleteLabel, GESTURE_LABELS, type Gesture } from "../listingLifecycle";
 import { OrdersLink } from "./customListings";
 import { KIND_LABELS, type OrderCount } from "./listingKinds";
 
-/** A listing's detail, read once for every card part that needs it. */
-function useListingDetail(name: string, enabled: boolean, version: string) {
-  return useData({
-    queryKey: ["listing-card", name, version],
-    queryFn: () => getListing(name),
-    enabled,
-  }).data;
-}
-
 function slide(detail: ListingDetail, entry: MediaEntry, index: number) {
   return {
     id: `${mediaLabel(entry)}-${index}`,
@@ -42,7 +33,10 @@ function slide(detail: ListingDetail, entry: MediaEntry, index: number) {
 }
 
 function Slideshow({ name, onClose }: { name: string; onClose: () => void }) {
-  const detail = useListingDetail(name, true, "");
+  const { data: detail } = useData({
+    queryKey: ["listing-card", name],
+    queryFn: () => getListing(name),
+  });
   const [index, setIndex] = useState(0);
   const [actual, setActual] = useState(false);
   if (!detail) return null;
@@ -110,7 +104,7 @@ function DesignPicture({
   );
 }
 
-type Issue = ListingDetail["issues"][number];
+type Issue = ListingSummary["issues"][number];
 
 const ISSUE = "flex items-start gap-[6px] rounded-[8px] px-2 py-[6px] text-sm leading-[1.35]";
 const SEVERITY = {
@@ -145,11 +139,8 @@ const ISSUES = "m-0 flex list-none flex-col gap-[6px] self-stretch p-0";
 function ListingIssues({ listing }: { listing: ListingSummary }) {
   const { block, warn } = listing.issue_counts;
   const [open, setOpen] = useState(false);
-  const detail = useListingDetail(listing.name, block + warn > 0, `${block}/${warn}`);
   if (block + warn === 0) return null;
-  const issues = (detail?.issues ?? []).filter(
-    (issue) => issue.severity === "block" || issue.severity === "warn",
-  );
+  const issues = listing.issues;
   const only = issues.length === 1 ? issues[0] : undefined;
   if (only)
     return (

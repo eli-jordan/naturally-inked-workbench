@@ -73,3 +73,24 @@ it("switches to the lossless full-resolution scene when 1:1 is toggled", async (
     LAYERED.replace("&scale=editor", ""),
   );
 });
+
+it("words the listing's problems without asking for the listing", () => {
+  const { getListing } = fakeListings();
+  const untagged = {
+    severity: "warn",
+    tab: "details",
+    where: "Tags",
+    message: "No tags yet",
+  } as const;
+  const row = listingSummary({ issue_counts: { block: 0, warn: 1 }, issues: [untagged] });
+  render(
+    <MemoryRouter>
+      <ListingCard row={row} count={undefined} onGesture={vi.fn()} />
+    </MemoryRouter>,
+  );
+
+  const problems = screen.getByRole("list", { name: "Problems with this listing" });
+
+  expect(problems).toHaveTextContent("Tags No tags yet");
+  expect(getListing).not.toHaveBeenCalled();
+});

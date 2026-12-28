@@ -54,10 +54,11 @@ export function useAhead(
   listing: ReviewListing,
   reviewing: Pick<Reviewing, "review" | "skipped">,
   at: number,
-  /** For a phone, whose memory and connection are smaller: the next one that waits, and none of
-   * `listing`'s own. */
-  isFew = false,
+  /** For a phone, whose memory and connection are smaller: the next one that waits, its wall and
+   * its clips not before `walls`, and none of `listing`'s own. */
+  phone: { walls: boolean } | null = null,
 ): boolean {
+  const isFew = phone !== null;
   const { presses, beside } = near(reviewing, at, isFew);
   const loaded = useAllLoaded(listing.row);
   const firsts = beside.flatMap((each) => largeOf(each, [arranged(each).first]));
@@ -72,11 +73,12 @@ export function useAhead(
   const firstsReady = useHeldPictures(
     checked ? firsts.map((url, at) => addressNow(url, checks[at]?.data)) : null,
   );
-  const ready = useHeldPictures(firstsReady ? presses.flatMap(wallOf) : null, {
+  const wallsNow = firstsReady && (phone?.walls ?? true);
+  const ready = useHeldPictures(wallsNow ? presses.flatMap(wallOf) : null, {
     most: MOST_WALL,
     atOnce: WALL_AT_ONCE,
   });
-  useHeldStills(firstsReady ? [listing, ...presses].flatMap(clipsOf) : null);
+  useHeldStills(wallsNow ? [listing, ...presses].flatMap(clipsOf) : null);
   const { first, shown } = arranged(listing);
   const others = shown.filter((image) => image !== first);
   useHeldPictures(ready && !isFew ? largeOf(listing, others) : [], {

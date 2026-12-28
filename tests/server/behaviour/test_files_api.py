@@ -61,7 +61,7 @@ def test_serves_the_file_as_it_is_on_disk_and_a_small_thumbnail(
 ) -> None:
     """The file is what the preview pane and the lightbox show: the bytes Etsy would receive,
     not a re-encode. The thumbnail is small, since a list of full-size pictures would cost as
-    much as the page, and RGBA, so a transparent design keeps its background."""
+    much as the page."""
     source = workspace.root / file
     if not source.exists():
         _picture(source)
@@ -71,11 +71,10 @@ def test_serves_the_file_as_it_is_on_disk_and_a_small_thumbnail(
 
     assert (full.status_code, full.content) == (200, source.read_bytes())
     assert full.headers["content-type"] == f"image/{'jpeg' if file.endswith('.jpg') else 'png'}"
-    assert (thumbnail.status_code, thumbnail.headers["content-type"]) == (200, "image/png")
+    assert (thumbnail.status_code, thumbnail.headers["content-type"]) == (200, "image/webp")
     assert full.headers["cache-control"] == thumbnail.headers["cache-control"] == "no-cache"
     with Image.open(BytesIO(thumbnail.content)) as img:
         assert max(img.size) <= 160
-        assert img.mode == "RGBA"
 
 
 def test_a_preview_is_bigger_than_a_thumbnail_but_capped(
@@ -89,7 +88,7 @@ def test_a_preview_is_bigger_than_a_thumbnail_but_capped(
 
     preview = client.get(f"{FILES}/designs/shop/big", params={"preview": 1})
 
-    assert (preview.status_code, preview.headers["content-type"]) == (200, "image/png")
+    assert (preview.status_code, preview.headers["content-type"]) == (200, "image/webp")
     with Image.open(BytesIO(preview.content)) as img:
         assert img.size == (1000, 1200)
 

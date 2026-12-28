@@ -165,7 +165,7 @@ describe("an image counts as seen", () => {
   });
 
   it("never when it failed: the button goes past it, and there is nothing to approve", async () => {
-    const batch = await openOnPhone(two(), { pictures: false });
+    const batch = await openOnPhone(two());
     fail(CAFE);
     picturesCome();
     goesBy(CLIP, CRIMSON);
@@ -389,5 +389,43 @@ describe("Undo on a phone", () => {
     fireEvent.click(undo() as HTMLElement);
     expect(heading()).toBe("Moth");
     await waitFor(() => expect(batch.listings()[0]?.reviewed).toBe(false));
+  });
+});
+
+describe("on a slow connection", () => {
+  const onWall = () =>
+    [...document.querySelectorAll("[data-wall] img")].map((picture) => picture.hasAttribute("src"));
+  const held: string[] = [];
+  class Held {
+    set src(address: string) {
+      if (address) held.push(address);
+    }
+    decode() {
+      return Promise.resolve();
+    }
+  }
+  beforeEach(() => {
+    held.length = 0;
+    vi.stubGlobal("Image", Held);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const tilesOf = (name: string) =>
+    held.filter((address) => address.includes(`/${name}/`) && address.includes("scale=tile"));
+
+  it("asks for the first image before the others", async () => {
+    await openOnPhone(two(), { pictures: false });
+    expect(onWall()).not.toContain(true);
+    picturesCome();
+    expect(onWall()).not.toContain(false);
+  });
+
+  it("asks for the next listing's others once the seller goes down to this one's", async () => {
+    await openOnPhone(two());
+    await passes(1000);
+    expect(held.some((address) => address.includes("/rain/"))).toBe(true);
+    expect(tilesOf("rain")).toEqual([]);
+    scrolls(200);
+    await passes(1000);
+    expect(tilesOf("rain")).not.toEqual([]);
   });
 });

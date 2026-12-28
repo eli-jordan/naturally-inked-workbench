@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Generator, Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,7 +18,7 @@ from etsy_listings.core.engine.events import (
 )
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.plan import PlannedRun, StageState
-from etsy_listings.core.engine.stage import StageApplyResult
+from etsy_listings.core.engine.stage import StageApplyResult, StillWorking
 from etsy_listings.core.errors import INTERNAL_ERROR_MESSAGE, UserFacingError
 
 RecordSink = Callable[[Lockfile], None]
@@ -48,7 +48,7 @@ class _StageRun:
 
     def apply(
         self, state: StageState, remote: dict[str, Any], result_lock: Lockfile
-    ) -> StageApplyResult:
+    ) -> Generator[None, None, StageApplyResult]:
         listing, stage = self.listing, state.stage
         self.on_event(EngineStageApplying(listing, stage.name))
         stage_name = stage.name
@@ -56,18 +56,43 @@ class _StageRun:
         def forward_progress(event: Event, stage_name: str = stage_name) -> None:
             self.on_event(EngineProgress(listing, stage_name, event.message, event.swatches))
 
-        stage_ctx = self.ctx.with_event_sink(forward_progress)
+        so_far = result_lock.marked_incomplete(stage.name)
+
+        def save(remote: Mapping[str, Any]) -> None:
+            nonlocal so_far
+            so_far = so_far.with_remote(remote)
+            self.record(_stamp(so_far))
+
+        stage_ctx = replace(self.ctx.with_event_sink(forward_progress), record_remote=save)
         stage_ctx.emit(f"applying {stage.name}")
         live_lock = self.lock.model_copy(update={"remote": remote})
         try:
-            return stage.apply(stage_ctx, state.desired, state.applied, state.live, live_lock)
+            with telemetry.span("stage", f"apply {stage.name}", listing=listing):
+                result = stage.apply(stage_ctx, state.desired, state.applied, state.live, live_lock)
+            if isinstance(result, StillWorking):
+                # Outside the span: another listing's spans would become its children.
+                yield from _others_turn(result)
+                with telemetry.span("stage", f"await {stage.name}", listing=listing):
+                    result = result.finish()
+        except GeneratorExit:
+            self.record(_stamp(so_far))
+            raise
         except Exception as exc:
-            self.record(_stamp(result_lock.marked_incomplete(stage.name)))
+            self.record(_stamp(so_far))
             # Only a `UserFacingError`'s message is safe to show; a defect's
             # text may carry anything, so it is masked here, where it is decided.
             reported = str(exc) if isinstance(exc, UserFacingError) else INTERNAL_ERROR_MESSAGE
             self.on_event(EngineStageFailed(listing, stage.name, reported))
             raise
+        return result
+
+
+def _others_turn(waiting: StillWorking) -> Generator[None, None, None]:
+    try:
+        yield
+    except GeneratorExit:
+        waiting.give_up()
+        raise
 
 
 def execute(
@@ -78,6 +103,26 @@ def execute(
     hooks: RunHooks = RunHooks(),
     record: RecordSink = _ignore_record,
 ) -> Lockfile:
+    """One listing's whole apply, with nothing done while it waits."""
+    work = execute_in_turns(ctx, planned, lock, hooks=hooks, record=record)
+    while True:
+        try:
+            next(work)
+        except StopIteration as ended:
+            applied: Lockfile = ended.value
+            return applied
+
+
+def execute_in_turns(
+    ctx: RunContext,
+    planned: PlannedRun,
+    lock: Lockfile,
+    *,
+    hooks: RunHooks = RunHooks(),
+    record: RecordSink = _ignore_record,
+) -> Generator[None, None, Lockfile]:
+    """Yields where a stage is :class:`StillWorking`. Closed there, it records the
+    listing as incomplete."""
     on_event, should_stop = hooks.on_event, hooks.should_stop
     listing = planned.plan.listing
     run = _StageRun(ctx, listing, lock, on_event, record)
@@ -91,8 +136,7 @@ def execute(
         if should_stop():
             stopped = True
             break
-        with telemetry.span("stage", f"apply {state.stage.name}", listing=listing):
-            result = run.apply(state, remote, result_lock)
+        result = yield from run.apply(state, remote, result_lock)
         result_lock = result_lock.fold(state.stage.name, result)
         remote = {**remote, **result.remote}
         record(_stamp(result_lock))

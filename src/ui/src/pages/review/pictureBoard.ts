@@ -55,6 +55,10 @@ export const Board = createContext(newBoard());
 export const usePicturesOn = (board: PictureBoard): Pictures =>
   useSyncExternalStore(board.subscribe, board.state);
 
+/** Whether the listing's first image has come, or failed to. */
+export const useFirstCame = (board: PictureBoard): boolean =>
+  useSyncExternalStore(board.subscribe, () => ["loaded", "failed"].includes(board.of(FIRST) ?? ""));
+
 /** A clip counts once it can be played: whether its first frame is drawn, a browser may leave until
  * someone plays it. */
 const isThere = (element: HTMLImageElement | HTMLVideoElement) =>

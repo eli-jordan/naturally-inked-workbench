@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import override
 
@@ -10,10 +11,16 @@ from pydantic import BaseModel
 from etsy_listings.core.clients.etsy.listings import ImageUpload
 from etsy_listings.core.config.listing import Listing, TemplateMediaEntry
 from etsy_listings.core.config.media import MAX_IMAGES, MediaEntry, media_kind
+from etsy_listings.core.engine.background import InBackground
 from etsy_listings.core.engine.change import Action, Drift, MediaChange, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile, hash_file, to_workspace_relative_posix
-from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
+from etsy_listings.core.engine.stage import (
+    Stage,
+    StageApplyResult,
+    StageBlockedError,
+    StillWorking,
+)
 from etsy_listings.core.engine.stages.etsy_target import (
     EtsyListingTarget,
     etsy_listing_id,
@@ -30,6 +37,9 @@ from etsy_listings.core.engine.stages.variation_links import (
 IMAGE_IDS_KEY = "etsy_image_ids"
 """This stage's key in ``lock.remote`` -- keyed by manifest ref, so a
 reorder does not churn the ids."""
+
+IMAGE_HASHES_KEY = "etsy_image_hashes"
+"""What each image Etsy has holds, by its Etsy id: a ref's id changes with its image."""
 
 PENDING = "pending"
 """Stands in for a design's content hash when its render has not happened
@@ -204,7 +214,7 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
         listing_id = etsy_listing_id(lock)
         if listing_id is None:
             return None
-        live = ctx.read_etsy_listing(listing_id, include_images=True)
+        live = ctx.read_etsy_listing(listing_id)
         if live is None:
             return None
         live_ids = frozenset(image.listing_image_id for image in live.images)
@@ -267,46 +277,60 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
         applied: AppliedEtsyMedia | None,
         live: EtsyMediaLive | None,
         lock: Lockfile,
-    ) -> StageApplyResult:
+    ) -> StillWorking:
         client = ctx.require_etsy()
         listing_id = require_etsy_listing_id(lock, to="sync media")
         shop_id = ctx.workspace.defaults.etsy.require_shop_id()
 
-        known_ids: dict[str, int] = dict(lock.remote.get(IMAGE_IDS_KEY) or {})
         # Not the plan's `live`: Printify's publish, earlier in this apply, adds mockups.
         current = client.get_listing(listing_id, include_images=True)
         attached = [image.listing_image_id for image in current.images] if current else []
-        sent_hashes = _sent_hashes(desired)
-        image_ids = _reusable_image_ids(sent_hashes, applied, known_ids, frozenset(attached))
-        _upload_missing(
-            ctx, EtsyListingTarget(client, shop_id, listing_id), desired, image_ids, attached
+        target = EtsyListingTarget(client, shop_id, listing_id)
+        uploads = _Uploads(ctx, target, _sent_hashes(desired), _Known.of(lock, applied))
+        sending = InBackground(
+            "upload images", partial(uploads.send_missing, desired.manifest, attached)
+        )
+        return StillWorking(partial(_finish, desired, uploads, sending), sending.give_up)
+
+
+def _finish(
+    desired: EtsyMediaDesired, uploads: _Uploads, sending: InBackground[None]
+) -> StageApplyResult:
+    sending.result()
+    ctx, target = uploads.ctx, uploads.target
+    sent_hashes, image_ids = uploads.sent_hashes, uploads.image_ids
+
+    ctx.emit(f"setting image order ({len(image_ids)} images)")
+    target.client.update_listing(
+        target.shop_id,
+        target.listing_id,
+        {"image_ids": [image_ids[e.ref] for e in desired.manifest]},
+    )
+
+    if desired.variation_images_template is not None:
+        set_variation_images(
+            ctx,
+            target,
+            colours=desired.colours,
+            image_id_by_colour={
+                e.colour: image_ids[e.ref] for e in desired.manifest if e.colour is not None
+            },
         )
 
-        ctx.emit(f"setting image order ({len(image_ids)} images)")
-        client.update_listing(
-            shop_id, listing_id, {"image_ids": [image_ids[e.ref] for e in desired.manifest]}
-        )
-
-        if desired.variation_images_template is not None:
-            set_variation_images(
-                ctx,
-                EtsyListingTarget(client, shop_id, listing_id),
-                colours=desired.colours,
-                image_id_by_colour={
-                    e.colour: image_ids[e.ref] for e in desired.manifest if e.colour is not None
-                },
-            )
-
-        applied_doc = AppliedEtsyMedia(
-            manifest=tuple(
-                AppliedMediaEntry(ref=e.ref, hash=sent_hashes[e.ref], alt_text=e.alt_text)
-                for e in desired.manifest
-            ),
-            variation_images={e.colour: e.ref for e in desired.manifest if e.colour is not None},
-        )
-        return StageApplyResult(
-            applied=applied_doc.model_dump(mode="json"), remote={IMAGE_IDS_KEY: image_ids}
-        )
+    applied_doc = AppliedEtsyMedia(
+        manifest=tuple(
+            AppliedMediaEntry(ref=e.ref, hash=sent_hashes[e.ref], alt_text=e.alt_text)
+            for e in desired.manifest
+        ),
+        variation_images={e.colour: e.ref for e in desired.manifest if e.colour is not None},
+    )
+    return StageApplyResult(
+        applied=applied_doc.model_dump(mode="json"),
+        remote={
+            IMAGE_IDS_KEY: image_ids,
+            IMAGE_HASHES_KEY: {str(image_ids[ref]): sent for ref, sent in sent_hashes.items()},
+        },
+    )
 
 
 class MediaNotRenderedError(RuntimeError):
@@ -326,38 +350,64 @@ def _sent_hashes(desired: EtsyMediaDesired) -> dict[str, str]:
     return hashes
 
 
-def _reusable_image_ids(
-    sent_hashes: dict[str, str],
-    applied: AppliedEtsyMedia | None,
-    known_ids: dict[str, int],
-    live_ids: frozenset[int],
-) -> dict[str, int]:
-    applied_hashes = {e.ref: e.hash for e in applied.manifest} if applied is not None else {}
-    return {
-        ref: known_ids[ref]
-        for ref, sent in sent_hashes.items()
-        if known_ids.get(ref) in live_ids and sent == applied_hashes.get(ref)
-    }
+@dataclass(frozen=True)
+class _Known:
+    """The images the lockfile says Etsy has."""
+
+    ids: Mapping[str, int]
+    hashes: Mapping[str, str]
+
+    @classmethod
+    def of(cls, lock: Lockfile, applied: AppliedEtsyMedia | None) -> _Known:
+        """A lockfile from before :data:`IMAGE_HASHES_KEY` has the hashes only as applied."""
+        ids: dict[str, int] = lock.remote.get(IMAGE_IDS_KEY) or {}
+        manifest = applied.manifest if applied is not None else ()
+        as_applied = {str(ids[e.ref]): e.hash for e in manifest if e.ref in ids}
+        return cls(ids, as_applied | (lock.remote.get(IMAGE_HASHES_KEY) or {}))
+
+    def still_right(
+        self, sent_hashes: Mapping[str, str], attached: Sequence[int]
+    ) -> dict[str, int]:
+        return {
+            ref: self.ids[ref]
+            for ref, sent in sent_hashes.items()
+            if self.ids.get(ref) in attached and self.hashes.get(str(self.ids[ref])) == sent
+        }
 
 
-def _upload_missing(
-    ctx: RunContext,
-    target: EtsyListingTarget,
-    desired: EtsyMediaDesired,
-    image_ids: dict[str, int],
-    attached: list[int],
-) -> None:
-    """Etsy refuses an upload past 20 images, and the closing ``image_ids``
-    PATCH that detaches replaced ones comes after, so room is made here."""
-    for rank, entry in enumerate(desired.manifest, start=1):
-        if entry.ref in image_ids:
-            continue
-        if len(attached) >= MAX_IMAGES:
-            attached = _make_room(ctx, target, attached, keep=set(image_ids.values()))
-        ctx.emit(f"uploading {entry.ref}")
-        image = target.client.upload_listing_image(
-            target.shop_id,
-            target.listing_id,
+@dataclass
+class _Uploads:
+    ctx: RunContext
+    target: EtsyListingTarget
+    sent_hashes: Mapping[str, str]
+    known: _Known
+    image_ids: dict[str, int] = field(default_factory=dict)
+
+    def send_missing(
+        self, manifest: Sequence[ManifestEntry], attached: list[int], ended: Callable[[], bool]
+    ) -> None:
+        """One at a time: Etsy answers 409 while another image of the listing is on its way.
+        It also refuses an upload past 20 images, and the closing ``image_ids``
+        PATCH that detaches replaced ones comes after, so room is made here."""
+        self.image_ids = self.known.still_right(self.sent_hashes, attached)
+        for rank, entry in enumerate(manifest, start=1):
+            if entry.ref in self.image_ids:
+                continue
+            if ended():
+                return
+            if len(attached) >= MAX_IMAGES:
+                attached = _make_room(
+                    self.ctx, self.target, attached, keep=set(self.image_ids.values())
+                )
+            image_id = self._send(rank, entry)
+            self._landed(entry.ref, image_id)
+            attached.append(image_id)
+
+    def _send(self, rank: int, entry: ManifestEntry) -> int:
+        self.ctx.emit(f"uploading {entry.ref}")
+        image = self.target.client.upload_listing_image(
+            self.target.shop_id,
+            self.target.listing_id,
             ImageUpload(
                 file_name=entry.source.name,
                 contents=entry.source.read_bytes(),
@@ -365,8 +415,17 @@ def _upload_missing(
                 alt_text=entry.alt_text,
             ),
         )
-        image_ids[entry.ref] = image.listing_image_id
-        attached.append(image.listing_image_id)
+        return image.listing_image_id
+
+    def _landed(self, ref: str, image_id: int) -> None:
+        self.image_ids[ref] = image_id
+        landed = {str(id_): self.sent_hashes[ref] for ref, id_ in self.image_ids.items()}
+        self.ctx.record_remote(
+            {
+                IMAGE_IDS_KEY: {**self.known.ids, **self.image_ids},
+                IMAGE_HASHES_KEY: {**self.known.hashes, **landed},
+            }
+        )
 
 
 def _make_room(
