@@ -80,6 +80,7 @@ export function listingSummary(over: Partial<ListingSummary> = {}): ListingSumma
     kind: "stock",
     status: "draft",
     issue_counts: { block: 0, warn: 0 },
+    issues: [],
     gestures: [],
     ...over,
   };

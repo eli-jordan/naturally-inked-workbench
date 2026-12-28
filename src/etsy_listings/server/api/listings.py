@@ -166,6 +166,7 @@ def _representative_name(listing: Listing) -> str | None:
 
 def _summary(row: ListingRow) -> ListingSummary:
     listing = row.listing
+    issues = [issue for issue in row.issues if issue.severity != "info"]
     return from_object(
         ListingSummary,
         row,
@@ -173,9 +174,10 @@ def _summary(row: ListingRow) -> ListingSummary:
         design=_representative_name(listing) if listing is not None else None,
         colour_count=len(listing.colors) if listing is not None else 0,
         issue_counts=IssueCounts(
-            block=sum(1 for i in row.issues if i.severity == "block"),
-            warn=sum(1 for i in row.issues if i.severity == "warn"),
+            block=sum(1 for i in issues if i.severity == "block"),
+            warn=sum(1 for i in issues if i.severity == "warn"),
         ),
+        issues=issues,
         gestures=list(row.gestures),
         section=listing.etsy.section if listing is not None else None,
         kind=listing.kind if listing is not None else "stock",

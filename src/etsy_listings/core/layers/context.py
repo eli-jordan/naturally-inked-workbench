@@ -18,7 +18,7 @@ from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.media import CanvasMediaEntry, LayeredEntry, TemplateMediaEntry
 from etsy_listings.core.layers.files import EntryMissingError
 from etsy_listings.core.orders.samples import Sample, list_samples, preferred_proof, proof_file
-from etsy_listings.core.render.config import ColourMatrixTemplate
+from etsy_listings.core.render.config import AnyTemplate, ColourMatrixTemplate
 from etsy_listings.core.workspace.file_version import image_size
 from etsy_listings.core.workspace.listing_documents import Document, ListingDocuments
 from etsy_listings.core.workspace.template_state import template_state
@@ -126,9 +126,17 @@ def scene_size(workspace: Workspace, entry: LayeredEntry) -> tuple[int, int] | N
         return entry.size
     try:
         config = template_state(workspace, entry.template).config
-        if config is None:
-            return None
-        depicted = entry.colour if isinstance(config, ColourMatrixTemplate) else None
+    except (OSError, ValueError):
+        return None
+    return None if config is None else mockup_photo_size(workspace, entry, config)
+
+
+def mockup_photo_size(
+    workspace: Workspace, entry: TemplateMediaEntry, config: AnyTemplate
+) -> tuple[int, int] | None:
+    """:func:`scene_size` for a caller that has read the template's settings."""
+    depicted = entry.colour if isinstance(config, ColourMatrixTemplate) else None
+    try:
         return image_size(workspace.scene_photo(entry.template, depicted).path)
     except (OSError, ValueError):
         return None

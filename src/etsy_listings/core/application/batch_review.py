@@ -44,7 +44,7 @@ from etsy_listings.core.config.listing_validation import Issue, check_copy_is_co
 from etsy_listings.core.config.media import CanvasMediaEntry, MediaEntry, TemplateMediaEntry
 from etsy_listings.core.config.template_positions import TemplatePositions, layer_boxes
 from etsy_listings.core.errors import UserFacingError
-from etsy_listings.core.layers.context import scene_size
+from etsy_listings.core.layers.context import mockup_photo_size
 from etsy_listings.core.layers.images import digest
 from etsy_listings.core.render.config import AnyTemplate, SingleTemplate, scene_boxes
 from etsy_listings.core.wire import WIRE
@@ -344,7 +344,7 @@ class _Reading:
         self, entry: TemplateMediaEntry, config: AnyTemplate, positions: TemplatePositions | None
     ) -> PrintSpot | None:
         boxes = scene_boxes(config, layer_boxes(positions, entry.template))
-        photo = self._photo_size(entry) if len(boxes) == 1 else None
+        photo = self._photo_size(entry, config) if len(boxes) == 1 else None
         if photo is None:
             return None
         across, down = photo
@@ -357,8 +357,8 @@ class _Reading:
             width=round((right - left) / across * 100, 2),
         )
 
-    def _photo_size(self, entry: TemplateMediaEntry) -> tuple[int, int] | None:
+    def _photo_size(self, entry: TemplateMediaEntry, config: AnyTemplate) -> tuple[int, int] | None:
         photo = entry.template, entry.colour
         if photo not in self._photo_sizes:
-            self._photo_sizes[photo] = scene_size(self._workspace, entry)
+            self._photo_sizes[photo] = mockup_photo_size(self._workspace, entry, config)
         return self._photo_sizes[photo]

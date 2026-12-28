@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from io import BytesIO
@@ -130,6 +131,8 @@ class TestListListings:
         # The fixture design (360x432) is far short of the garment's print
         # area and the copy is still blank: both are real business blockers.
         assert listed["issue_counts"]["block"] >= 2
+        counted = Counter(issue["severity"] for issue in listed["issues"])
+        assert {kind: counted[kind] for kind in ("block", "warn")} == listed["issue_counts"]
 
     def test_says_where_the_time_went_in_a_server_timing_header(self, client: TestClient) -> None:
         """A slow table is diagnosed from the browser's network panel, so the

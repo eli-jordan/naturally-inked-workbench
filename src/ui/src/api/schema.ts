@@ -9099,6 +9099,11 @@ export interface components {
       gestures: ("delete" | "retire" | "un-retire" | "cancel" | "renew")[];
       issue_counts: components["schemas"]["IssueCounts"];
       /**
+       * Issues
+       * @description Those counted, so a list can word them without reading each listing.
+       */
+      issues: components["schemas"]["Issue"][];
+      /**
        * Kind
        * @description ``custom`` for a listing whose buyers send a photo (the Custom tag and Kind filter).
        * @default stock

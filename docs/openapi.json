@@ -9786,6 +9786,14 @@
           "issue_counts": {
             "$ref": "#/components/schemas/IssueCounts"
           },
+          "issues": {
+            "description": "Those counted, so a list can word them without reading each listing.",
+            "items": {
+              "$ref": "#/components/schemas/Issue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
           "kind": {
             "default": "stock",
             "description": "``custom`` for a listing whose buyers send a photo (the Custom tag and Kind filter).",
@@ -9844,7 +9852,8 @@
           "design",
           "colour_count",
           "status",
-          "issue_counts"
+          "issue_counts",
+          "issues"
         ],
         "title": "ListingSummary",
         "type": "object"
