@@ -12,6 +12,7 @@ from playwright.sync_api import expect
 from etsy_listings.core.orders import OrderStore
 
 from tests.support import orders
+from tests.support.browser import eventually
 from tests.support.mobile import PHONE_CONTEXT
 from tests.support.orders import delivered_regular_order, seed_custom_orders
 
@@ -55,6 +56,11 @@ def _open(page, server: str, receipt: int, width: int = 1440, height: int = 900)
     _strip(page).wait_for()
 
 
+def _escaped(page) -> bool:
+    page.keyboard.press("Escape")
+    return not _people(page).is_visible()
+
+
 def _middle(locator) -> tuple[float, float]:
     box = locator.bounding_box()
     return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -75,7 +81,8 @@ def test_next_stays_under_the_pointer_from_order_to_order(
     page.mouse.move(*_middle(page.get_by_role("link", name="Next: ")), steps=2)
     expect(_people(page)).to_be_visible()
     if panel == "closed":
-        page.keyboard.press("Escape")
+        # The panel is on screen a moment before it listens for the key.
+        eventually(page, lambda: _escaped(page), "the panel shut")
 
     for receipt in IN_TURN[1:]:
         expect(_people(page)).to_be_visible(visible=panel == "open")
