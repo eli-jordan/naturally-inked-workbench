@@ -152,10 +152,10 @@ async function openApp(request) {
 /** An address the app draws. The rest are the server's, and files with a name of their own. */
 const isPage = (path) => !path.startsWith("/api/") && !/\.\w+$/.test(path);
 
-self.addEventListener("fetch", (event) => {
+function answer(event) {
   const { request } = event;
   const { origin, pathname } = new URL(request.url);
-  if (!KEEPS || request.method !== "GET" || origin !== self.location.origin) return;
+  if (request.method !== "GET" || origin !== self.location.origin) return;
   if (request.mode === "navigate" && isPage(pathname)) {
     event.respondWith(openApp(request));
     const settled = new Promise((resolve) => setTimeout(resolve, AFTER_OPENING_MS));
@@ -164,7 +164,10 @@ self.addEventListener("fetch", (event) => {
   } else if (pathname.startsWith("/assets/")) {
     event.respondWith(keptFile(pathname).then((kept) => kept || fetch(request)));
   }
-});
+}
+
+// Where nothing is kept, not even a listener: every request of a page would pass by it.
+if (KEEPS) self.addEventListener("fetch", answer);
 
 // Admin, App files. The page waits for the answer on the port it sends.
 self.addEventListener("message", (event) => {
