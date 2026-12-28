@@ -77,7 +77,7 @@ describe("zooming all prints", () => {
     await openReview(printed("moth", "rain"));
     press("z");
     press("ArrowRight");
-    expect(within(left()).getByRole("img", { name: "Folded, Crimson" })).toBeInTheDocument();
+    expect(within(left()).getByRole("img", { name: "Woman at a cafe, Ivory" })).toBeInTheDocument();
     expect(closeUp()).toEqual(EVERY_PRINT);
   });
 

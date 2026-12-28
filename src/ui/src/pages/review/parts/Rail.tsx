@@ -50,11 +50,11 @@ function rowsOf(count: number): string {
   return `grid gap-[7px] ${count > 15 ? "grid-cols-6" : "grid-cols-5 min-[560px]:grid-cols-7"}`;
 }
 
-/** Every image of the listing, small, in the wall's order: as one row, with room between its groups
- * and smaller when there are many, or `inRows` for a phone. */
+/** Every image of the listing, small, in the listing's order: as one row, smaller when there are
+ * many, or `inRows` for a phone. */
 export function Rail({
   listing,
-  images: { shown, colours, shared },
+  images: { shown },
   now,
   onLook,
   inRows = false,
@@ -65,11 +65,6 @@ export function Rail({
   onLook: (id: string) => void;
   inRows?: boolean;
 }) {
-  const startsGroup = (image: ReviewImage) => image === colours[0] || image === shared[0];
-  const sizeOf = (image: ReviewImage, at: number) => {
-    if (inRows) return "w-full";
-    return `w-[52px] flex-[0_1_52px] ${at > 0 && startsGroup(image) ? "ml-[14px]" : ""}`;
-  };
   const nameOf = (image: ReviewImage) =>
     [
       describe(image),
@@ -85,14 +80,14 @@ export function Rail({
       aria-label="All images"
       className={inRows ? rowsOf(shown.length) : `flex ${ROW}`}
     >
-      {shown.map((image, at) => (
+      {shown.map((image) => (
         <button
           key={image.id}
           type="button"
           aria-label={nameOf(image)}
           aria-current={image === now ? "true" : undefined}
           onClick={() => onLook(image.id)}
-          className={`group relative aspect-square min-w-0 cursor-pointer border-0 bg-transparent p-0 ${sizeOf(image, at)}`}
+          className={`group relative aspect-square min-w-0 cursor-pointer border-0 bg-transparent p-0 ${inRows ? "w-full" : "w-[52px] flex-[0_1_52px]"}`}
         >
           <span
             className={`block size-full overflow-hidden rounded-md bg-surface ${image === now ? NOW : ""}`}

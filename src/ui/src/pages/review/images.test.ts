@@ -9,13 +9,13 @@ const cafe = image("photo", "Woman at a cafe", "Ivory");
 const crimson = image("colour", "Folded", "Crimson");
 const listing = reviewListing("after-rain", { images: [video, ivory, guide, cafe, crimson] });
 
-it("puts photos and videos before colours, and what every listing shares last", () => {
+it("keeps the listing's order, and tells photos and videos, colours and shared images apart", () => {
   const { first, photos, colours, shared, shown } = arranged(listing);
   expect(first).toBe(ivory);
   expect(photos).toEqual([video, cafe]);
   expect(colours).toEqual([ivory, crimson]);
   expect(shared).toEqual([guide]);
-  expect(shown).toEqual([video, cafe, ivory, crimson, guide]);
+  expect(shown).toEqual([video, ivory, guide, cafe, crimson]);
 });
 
 it("has a gallery of nothing but a video start with it", () => {

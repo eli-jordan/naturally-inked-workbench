@@ -22,7 +22,7 @@ it("says which image is at the left once it isn't the one the listing opened wit
   await openReview(two());
   expect(said()).toEqual(["Moth, 1 of 2"]);
   press("ArrowRight");
-  expect(said()).toEqual(["Folded, Crimson. Moth, 1 of 2"]);
+  expect(said()).toEqual(["Woman at a cafe, Ivory. Moth, 1 of 2"]);
   press("Escape");
   expect(said()).toEqual(["Moth, 1 of 2"]);
   press("j");
@@ -33,7 +33,7 @@ it("leaves that to the image open large while there is one", async () => {
   await openReview(two());
   press(" ");
   press("ArrowRight");
-  expect(said()).toEqual(["Moth, 1 of 2", "Moth, 4 of 5Crimson"]);
+  expect(said()).toEqual(["Moth, 1 of 2", "Moth, 2 of 5Woman at a cafe, Ivory"]);
 });
 
 it("says that words were saved, which only a sign shows", async () => {

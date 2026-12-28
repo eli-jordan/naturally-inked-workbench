@@ -997,7 +997,8 @@ def test_an_image_opens_as_large_as_the_window_allows(
     assert row["x"] + row["width"] < width
     assert row["y"] + row["height"] <= height
     place = dialog.locator("[style*='--shape']")
-    for _ in range(3):
+    # The second one is the video.
+    for presses in (2, 1, 1):
         picture = _box(place)
         shape = place.get_by_role("img").first.evaluate("it => it.naturalWidth / it.naturalHeight")
         assert picture["width"] / picture["height"] == pytest.approx(shape, abs=0.01)
@@ -1007,7 +1008,8 @@ def test_an_image_opens_as_large_as_the_window_allows(
         assert as_high or as_wide, picture
         assert picture["x"] + picture["width"] <= said["x"]
         assert said["x"] + said["width"] <= width
-        page.keyboard.press("ArrowRight")
+        for _ in range(presses):
+            page.keyboard.press("ArrowRight")
         page.wait_for_function(PICTURES_SHOWN)
         said = _box(dialog.get_by_role("status"))
 

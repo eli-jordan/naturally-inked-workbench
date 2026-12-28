@@ -76,7 +76,12 @@ drafted* while there are any, and they join at the end when they're ready.
   so the only thing left to see is whether the print stands out.
 - Everything shows without scrolling in the window sizes in the interactions document. Images
   keep the same place and size from one listing to the next, so the seller learns where to look.
-- Pressing an image shows it large at the left. ← and → go through all of them.
+- A listing opens on its first image, also when the seller comes back to it from another listing.
+  Coming back from *Edit*, and opening a flagged listing to fix it, show the image it is about.
+- Pressing an image shows it large at the left. ← and → go through all of them, and so does the
+  large view, in exactly the order the listing has them on Etsy: videos and shared images in their
+  places. The seller checks the order this way, which the wall can't show because it puts photos,
+  colours and shared images apart. The seller asked for this on 2026-12-28.
 - *Larger* opens the image as big as the window allows. *Zoom all prints* brings every print close
   at once.
 - Shared images aren't on the wall. Each is a small named link that opens it large. They have no

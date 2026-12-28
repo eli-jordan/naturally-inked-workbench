@@ -17,11 +17,12 @@ export function ImageName({
   count: number;
   className: string;
 }) {
+  const place = `${shown.indexOf(image) + 1} of ${shown.length}`;
   return (
     <p role="status" className={`m-0 text-md leading-[1.4] text-ink-muted ${className}`}>
       {image.kind === "shared" && count > 1
-        ? `The same on all ${count} listings`
-        : `${words(listing.name)}, ${shown.indexOf(image) + 1} of ${shown.length}`}
+        ? `${place}, the same on all ${count} listings`
+        : `${words(listing.name)}, ${place}`}
       <b className="block text-text [font:600_var(--text-lg)/1.2_var(--font-heading)]">
         {called(image, first)}
       </b>
