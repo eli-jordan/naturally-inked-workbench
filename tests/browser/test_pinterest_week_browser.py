@@ -3,6 +3,7 @@ a drag that swaps two pins, and the panel's Details tab, against the real server
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +19,18 @@ def app_options(workspace_root: Path, tmp_path: Path) -> dict[str, Any]:
     return seeded_simulator_options(workspace_root, tmp_path)
 
 
-def _slot_pins(page, url: str) -> list[str | None]:
+def _week(page, url: str) -> dict[str, Any]:
     [week] = page.request.get(f"{url}/api/pinterest/weeks").json()
-    return [None if slot["pin"] is None else slot["pin"]["id"] for slot in week["slots"]]
+    return week
+
+
+def _slot_pins(page, url: str) -> list[str | None]:
+    slots = _week(page, url)["slots"]
+    return [None if slot["pin"] is None else slot["pin"]["id"] for slot in slots]
+
+
+def _day(on: date) -> str:
+    return f"{on:%b} {on.day}"
 
 
 def test_the_week_lists_its_slots_swaps_two_by_drag_and_shows_a_pin_s_details(
@@ -29,26 +39,30 @@ def test_the_week_lists_its_slots_swaps_two_by_drag_and_shows_a_pin_s_details(
     page.goto(f"{calibrator_server}/pinterest")
 
     expect(page.locator(".pad-row")).to_have_count(7)
+    # The seeded week is always next week, so its dates move on with the calendar.
+    start = date.fromisoformat(_week(page, calibrator_server)["id"])
+    monday, tuesday, sunday = (_day(start + timedelta(days=n)) for n in (0, 1, 6))
     expect(
-        page.get_by_text("Dec 28 – Jan 3 · Every day, 8 pm ET · 0 of 7 approved")
+        page.get_by_text(f"{monday} – {sunday} · Every day, 8 pm ET · 0 of 7 approved")
     ).to_be_visible()
     first, second, *rest = _slot_pins(page, calibrator_server)
 
-    monday = page.get_by_role("button", name="Monday Dec 28:")
+    monday_pin = page.get_by_role("button", name=f"Monday {monday}:")
     with page.expect_response(lambda r: r.url.endswith("/move")) as moved:
-        monday.drag_to(page.get_by_role("button", name="Tuesday Dec 29:"))
+        monday_pin.drag_to(page.get_by_role("button", name=f"Tuesday {tuesday}:"))
 
     assert moved.value.ok
     assert _slot_pins(page, calibrator_server) == [second, first, *rest]
 
-    page.get_by_role("button", name="Tuesday Dec 29:").click()
+    page.get_by_role("button", name=f"Tuesday {tuesday}:").click()
     panel = page.get_by_role("complementary")
-    expect(panel.get_by_text("To review · Tue Dec 29")).to_be_visible()
+    expect(panel.get_by_text(f"To review · Tue {tuesday}")).to_be_visible()
     panel.get_by_role("tab", name="Details").click()
     expect(panel.get_by_text("Why this pin")).to_be_visible()
     panel.get_by_role("radio").first.focus()
     expect(panel.locator(".pp-variant").first).to_have_css("outline-style", "solid")
     expect(panel.get_by_role("button", name="Change image")).to_be_visible()
     expect(panel.get_by_role("combobox", name="Board")).to_be_visible()
-    expect(panel.get_by_text("Tue Dec 29, 8:00 pm ET")).to_be_visible()
-    expect(panel.get_by_role("button", name="Tue Dec 29")).to_have_attribute("aria-pressed", "true")
+    expect(panel.get_by_text(f"Tue {tuesday}, 8:00 pm ET")).to_be_visible()
+    chosen = panel.get_by_role("button", name=f"Tue {tuesday}")
+    expect(chosen).to_have_attribute("aria-pressed", "true")
