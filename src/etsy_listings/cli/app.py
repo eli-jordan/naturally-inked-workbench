@@ -42,6 +42,7 @@ from etsy_listings.core.engine.context import Event
 from etsy_listings.core.engine.events import (
     EngineListingFailed,
     EngineListingPlanned,
+    EngineProgress,
     EngineRunEvent,
     RunHooks,
 )
@@ -117,6 +118,27 @@ def _echo_event(event: Event) -> None:
         return
     swatch = "".join(typer.style(glyph, fg=colour) for colour in event.swatches)
     typer.echo(f"  {swatch} {event.message}", color=True)
+
+
+class _ApplyLines:
+    """What ``apply`` prints. Its listings take turns, so a line names the listing again
+    whenever the lines under it are another one's."""
+
+    def __init__(self) -> None:
+        self._shown: str | None = None
+
+    def __call__(self, event: EngineRunEvent) -> None:
+        if isinstance(event, EngineListingPlanned):
+            self._shown = event.listing
+            typer.echo(f"applying {event.listing}")
+            _echo_blocked(event.plan)
+        elif isinstance(event, EngineProgress):
+            if event.listing != self._shown:
+                self._shown = event.listing
+                typer.echo(f"continuing {event.listing}")
+            _echo_event(Event(event.message, event.swatches))
+        elif isinstance(event, EngineListingFailed):
+            _echo_failure(event.listing, event.error)
 
 
 def _echo_blocked(plan: Plan) -> None:
@@ -334,19 +356,12 @@ def apply(
     workspace = open_workspace(root)
     ensure_state_imported(workspace)
 
-    def announce(event: EngineRunEvent) -> None:
-        if isinstance(event, EngineListingPlanned):
-            typer.echo(f"applying {event.listing}")
-            _echo_blocked(event.plan)
-        elif isinstance(event, EngineListingFailed):
-            _echo_failure(event.listing, event.error)
-
     _exit_for(
         apply_listings(
-            connections.run_context(workspace, on_event=_echo_event),
+            connections.run_context(workspace),
             _target_listings(workspace, listing, every=all_),
             publishing_pipeline(STAGES, publish=publish),
-            hooks=RunHooks(on_event=announce),
+            hooks=RunHooks(on_event=_ApplyLines()),
         )
     )
 

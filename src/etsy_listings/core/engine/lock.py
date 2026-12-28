@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeVar
@@ -50,6 +51,14 @@ class StageApplyResult:
     applied: dict[str, Any]
     outputs: dict[str, str] = field(default_factory=dict)
     remote: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class StillWorking:
+    """What an ``apply`` sent takes the other side a while. ``finish`` waits for it, once
+    the engine has let other listings take their turn (ADR-0009)."""
+
+    finish: Callable[[], StageApplyResult]
 
 
 class IncompleteApply(BaseModel, extra="forbid"):

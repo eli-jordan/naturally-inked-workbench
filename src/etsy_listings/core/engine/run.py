@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import UTC, datetime
+from itertools import batched
 from typing import TYPE_CHECKING
 
 from etsy_listings import __about__
 from etsy_listings.core.ai import ProposalStore
 from etsy_listings.core.batches import BatchStore
 from etsy_listings.core.config.money import Money
-from etsy_listings.core.engine.apply import execute
+from etsy_listings.core.engine.apply import execute_in_turns
 from etsy_listings.core.engine.change import Plan
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.events import (
@@ -34,6 +35,9 @@ from etsy_listings.core.errors import UserFacingError
 
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
+
+LISTINGS_OPEN_TOGETHER = 3
+"""The owner's limit (ADR-0009): a deploy that dies leaves at most this many part-way."""
 
 
 @dataclass(frozen=True)
@@ -170,7 +174,7 @@ def _rendered(listing: str, work: ImageWork) -> EnginePreviewRendered:
 
 
 class _StopLatch:
-    """`execute` breaks out the first time ``should_stop`` answers True, so
+    """`execute_in_turns` breaks out the first time ``should_stop`` answers True, so
     remembering that answer is knowing it stopped."""
 
     def __init__(self, stop: Callable[[], bool]) -> None:
@@ -189,7 +193,7 @@ class _ApplyListing:
     hooks: RunHooks
     expect: Mapping[str, str] | None
 
-    def __call__(self, listing: str) -> PlannedRun:
+    def __call__(self, listing: str) -> Generator[None, None, PlannedRun]:
         ctx, on_event = self.ctx, self.hooks.on_event
         lock = _read_lock(ctx, listing)
         with ctx.reading_ahead(_remote_ids(ctx, [listing])) as plan_ctx:
@@ -198,7 +202,7 @@ class _ApplyListing:
         on_event(EngineListingPlanned(listing, planned.plan))
         lock_file = ctx.workspace.lock_file(listing)
         stop_here = _StopLatch(self.hooks.should_stop)
-        applied = execute(
+        applied = yield from execute_in_turns(
             ctx,
             planned,
             lock,
@@ -229,8 +233,50 @@ def apply_listings(
     hooks: RunHooks = RunHooks(),
     expect: Mapping[str, str] | None = None,
 ) -> RunReport:
-    work = _ApplyListing(ctx.with_run_caches(), stages, hooks, expect)
-    return _over(listings, work, hooks.on_event, should_stop=hooks.should_stop)
+    apply = _ApplyListing(ctx.with_run_caches(), stages, hooks, expect)
+    turns = [_Turn(listing, apply(listing), hooks.on_event) for listing in listings]
+    outcomes: list[ListingOutcome] = []
+    for group in batched(turns, LISTINGS_OPEN_TOGETHER):
+        outcomes += _together(group, hooks.should_stop)
+    return RunReport(outcomes=tuple(outcomes))
+
+
+@dataclass
+class _Turn:
+    listing: str
+    work: Generator[None, None, PlannedRun]
+    on_event: EngineEventSink
+    outcome: ListingOutcome | None = None
+
+    def until_it_waits(self) -> None:
+        try:
+            next(self.work)
+        except StopIteration as ended:
+            self.outcome = ListingOutcome(listing=self.listing, planned=ended.value)
+        except UserFacingError as exc:
+            self.on_event(EngineListingFailed(self.listing, exc))
+            self.outcome = ListingOutcome(listing=self.listing, error=exc)
+
+    def to_the_end(self) -> ListingOutcome:
+        while self.outcome is None:
+            self.until_it_waits()
+        return self.outcome
+
+
+def _together(turns: Iterable[_Turn], should_stop: Callable[[], bool]) -> list[ListingOutcome]:
+    """Every listing up to where it waits, then each to its end. A stop starts no more of
+    them, and a defect in one closes the others where they wait."""
+    started: list[_Turn] = []
+    try:
+        for turn in turns:
+            if should_stop():
+                break
+            started.append(turn)
+            turn.until_it_waits()
+        return [turn.to_the_end() for turn in started]
+    finally:
+        for turn in started:
+            turn.work.close()
 
 
 def _over(

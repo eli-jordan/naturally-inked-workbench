@@ -7,6 +7,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import override
 
 from pydantic import BaseModel
@@ -18,7 +19,7 @@ from etsy_listings.core.config.money import Money
 from etsy_listings.core.engine.change import Drift, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
+from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError, StillWorking
 from etsy_listings.core.engine.stages.etsy_target import ETSY_LISTING_ID_KEY, etsy_listing_id
 from etsy_listings.core.engine.stages.gates import refuse
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
@@ -249,7 +250,7 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
         applied: PublishApplied | None,
         live: PublishLive | None,
         lock: Lockfile,
-    ) -> StageApplyResult:
+    ) -> StillWorking:
         del applied
         client = ctx.require_printify()
         shop_id = _shop_id(ctx)
@@ -260,9 +261,14 @@ class PublishStage(Stage[PublishDesired, PublishApplied, PublishLive]):
         _match_etsy_visibility(ctx, client, shop_id, str(product_id), lock)
         ctx.emit(f"publishing product {product_id}")
         client.publish(shop_id, str(product_id), desired.sync_flags)
-        product = self._poll_until_unlocked(client, shop_id, str(product_id))
+        return StillWorking(partial(self._finish, ctx, desired, str(product_id)))
+
+    def _finish(
+        self, ctx: RunContext, desired: PublishDesired, product_id: str
+    ) -> StageApplyResult:
+        product = self._poll_until_unlocked(ctx.require_printify(), _shop_id(ctx), product_id)
         if product is None or product.external is None:
-            raise PublishTimeoutError(str(product_id))
+            raise PublishTimeoutError(product_id)
 
         ctx.emit(f"published as Etsy listing {product.external.id}")
         return StageApplyResult(
