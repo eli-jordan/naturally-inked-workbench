@@ -84,12 +84,15 @@ def _raw(client: TestClient, path: str, accepted: str) -> tuple[Headers, bytes]:
 
 
 def test_a_browser_that_takes_brotli_gets_the_builds_copy(client: TestClient) -> None:
+    plain, _ = _raw(client, "/assets/main-abc123.js", "identity")
     headers, body = _raw(client, "/assets/main-abc123.js", "gzip, deflate, br, zstd")
 
     assert body == BROTLI
     assert headers["content-encoding"] == "br"
     assert headers["vary"] == "Accept-Encoding"
-    assert headers["content-type"].startswith("text/javascript")
+    # Windows' own name for a script's type differs, for the file and its copy alike.
+    assert headers["content-type"] == plain["content-type"]
+    assert "javascript" in headers["content-type"]
     assert headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
