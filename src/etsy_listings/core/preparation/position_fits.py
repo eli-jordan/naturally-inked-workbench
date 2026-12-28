@@ -35,7 +35,7 @@ from etsy_listings.core.preparation.evidence_reader import (
     EvidenceReader,
     placement_key,
 )
-from etsy_listings.core.preparation.numerics import Placement, prepare
+from etsy_listings.core.preparation.numerics import Evidence, Placement, prepare
 from etsy_listings.core.render.config import (
     AnyTemplate,
     BoundingBox,
@@ -45,10 +45,11 @@ from etsy_listings.core.render.config import (
 )
 from etsy_listings.core.render.material import MaterialMaps
 from etsy_listings.core.render.positions import PositionLimits, padded_box
+from etsy_listings.core.render.types import RGB
 from etsy_listings.core.telemetry import timed
 from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.atomic import write_bytes_atomic
-from etsy_listings.core.workspace.calibration import CalibrationStore, json_bytes
+from etsy_listings.core.workspace.calibration import CalibrationStore, SavedMask, json_bytes
 from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.file_version import file_version
 from etsy_listings.core.workspace.locks import keyed_lock
@@ -279,6 +280,28 @@ class PositionFits:
                 raise ArtifactError("Position fit failed validation; prepare the template again")
             return found
 
+    @timed("position.approximate")
+    def approximate(self, request: FitRequest, base: RGB, *, max_edge: int) -> MaterialMaps:
+        """Maps for a small picture, on a coarser mesh. Never stored: a render needs
+        :meth:`ensure`'s. ``base`` is the template's main photo."""
+        mask = self.calibration.mask(request.inputs.template, request.inputs.placement.id)
+        if mask.checksum != request.inputs.placement.mask:
+            raise StalePreparationError("Template mask changed; ask for the picture again")
+        placement, evidence = self._placed(request, mask)
+        return prepare(base, placement, evidence, max_edge=max_edge).maps
+
+    def _placed(self, request: FitRequest, mask: SavedMask) -> tuple[Placement, Evidence]:
+        inputs = request.inputs
+        with Image.open(BytesIO(mask.edited)) as image:
+            visibility = np.array(image.convert("L"), np.float32) / np.float32(255)
+        evidence = self.evidence.load(
+            request.evidence,
+            PreparationInputs(
+                photo=inputs.photo, placements=(inputs.placement,), inference=inputs.inference
+            ),
+        )
+        return Placement(np.array(inputs.placement.quad, np.float32), visibility), evidence
+
     @timed("position.fit")
     def _fit(self, request: FitRequest) -> MaterialMaps:
         inputs = request.inputs
@@ -294,16 +317,7 @@ class PositionFits:
             or mask.checksum != placement.mask
         ):
             raise StalePreparationError("Template photo or mask changed; plan the listing again")
-        with Image.open(BytesIO(mask.edited)) as image:
-            visibility = np.array(image.convert("L"), np.float32) / np.float32(255)
-        evidence = self.evidence.load(
-            request.evidence,
-            PreparationInputs(
-                photo=inputs.photo, placements=(placement,), inference=inputs.inference
-            ),
-        )
-        quad = np.array(placement.quad, np.float32)
-        return prepare(base, Placement(quad, visibility), evidence).maps
+        return prepare(base, *self._placed(request, mask)).maps
 
     def _store(self, request: FitRequest, maps: MaterialMaps) -> None:
         key = request.key

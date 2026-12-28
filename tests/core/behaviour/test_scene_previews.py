@@ -177,7 +177,7 @@ class TestASavedPhotoWarpScene:
             assert picture.image.size == photo.size
 
 
-def test_a_saved_marigold_scene_has_one_size_and_names_its_generation(
+def test_a_saved_marigold_scene_is_drawn_small_or_full_and_names_its_generation(
     workspace_root: Path,
 ) -> None:
     workspace = listing_with_prepared_marigold(workspace_root)
@@ -187,7 +187,7 @@ def test_a_saved_marigold_scene_has_one_size_and_names_its_generation(
     editor = saved_scene(workspace, SHIRT, layers, size="editor", images=FakeDecoder(workspace))
 
     assert isinstance(full, RenderedScene)
-    assert editor == full
+    assert isinstance(editor, SceneFrame)
     assert full.generation_id
     assert full.config_revision == CalibrationStore(workspace).read(SHIRT).revision
 

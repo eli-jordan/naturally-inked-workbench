@@ -1,5 +1,7 @@
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -22,12 +24,14 @@ from etsy_listings.core.preparation.evidence_reader import (
     placement_key,
 )
 from etsy_listings.core.preparation.numerics import Placement, prepare
+from etsy_listings.core.preparation.position_fits import FitRequest, PositionFits
 from etsy_listings.core.render import (
     MaterialLayer,
     MaterialMaps,
     PreparationRequiredError,
     render_marigold_scene,
 )
+from etsy_listings.core.render.config import MarigoldAppearance
 from etsy_listings.core.render.types import RGB, RGBA, FloatMap
 from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.calibration import CalibrationStore
@@ -72,6 +76,47 @@ def _composite_target(
     if target.shape != image.shape:
         raise PreparationRequiredError("Colour photos must match the main photo dimensions")
     return target
+
+
+@dataclass(frozen=True)
+class ApproximateLayer:
+    request: FitRequest
+    artwork: RGBA
+    premultiplied: FloatMap
+
+
+def approximate_scene(
+    workspace: Workspace,
+    photo: RGB,
+    layers: Sequence[ApproximateLayer],
+    appearance: MarigoldAppearance,
+    *,
+    base: Callable[[Path], RGB],
+) -> Image.Image:
+    """A saved scene small. Its maps are fitted to the template's main photo, whichever
+    colour's ``photo`` it is drawn on."""
+    fits = PositionFits(workspace)
+
+    def maps(request: FitRequest) -> MaterialMaps:
+        name = request.inputs.template
+        config = fits.calibration.state(name).require()
+        main = base(workspace.template_main_photo(name, config))
+        return fits.approximate(request, main, max_edge=EDITOR_EDGE)
+
+    fitted = [
+        MaterialLayer(
+            layer.artwork,
+            _maps(("saved", layer.request.key), partial(maps, layer.request)),
+            layer.request.inputs.placement.id,
+            premultiplied=layer.premultiplied,
+        )
+        for layer in layers
+    ]
+    height, width = photo.shape[:2]
+    ratio = min(1.0, EDITOR_EDGE / max(width, height))
+    size = (max(1, round(width * ratio)), max(1, round(height * ratio)))
+    small = cast(RGB, cv2.resize(photo, size, interpolation=cv2.INTER_AREA))
+    return render_marigold_scene(small, fitted, appearance=appearance)
 
 
 def editor_preview(
