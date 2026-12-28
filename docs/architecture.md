@@ -2729,7 +2729,10 @@ placement, posed quad, mask, evidence identity, photo and inference settings, so
 listings with the same position share a fit. A per-fit lock makes plan and
 previews wait for a fit another caller is running. The scene's map identity
 combines the generation digest with each fit's digest, so only positioned
-scenes' lockfile entries change. Evidence that misses a posed quad refuses;
+scenes' lockfile entries change. A `tile` or `editor` size preview does not wait:
+until the full size is drawn it shows a coarser fit of the same quad
+(`PositionFits.approximate`), kept under an identity of its own and never as a
+fit. Evidence that misses a posed quad refuses;
 `Preparations.cover` queues a *coverage* job that infers only the padded quad's
 crop, retains it after the template's own evidence and publishes no maps.
 `application.position_coverage` decides when: saving a position, saving limits

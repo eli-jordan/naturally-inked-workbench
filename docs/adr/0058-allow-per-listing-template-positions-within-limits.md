@@ -106,3 +106,15 @@ the prediction files, which is most of the cost, and queueing still validates
 them. Asking to adjust a template that falls short queues its coverage through
 `POST /api/templates/{name}/coverage`: that click is an explicit request for the
 inference, as saving a position was.
+
+## Amendment (2026-12-28, proposed): a small picture need not wait for the fit
+
+Amends "a plan or preview waits for a missing or running fit". In live telemetry
+moving a print on a Marigold template kept its tile waiting 5.6 s (median), most
+of it for the full-size fit, though the tile is 360px wide. A `tile` or `editor`
+size preview whose full-size scene is not drawn yet is now fitted on the 17 by 17
+mesh ADR-0054 uses for drafts and drawn at 1024px. It is still fitted to the posed
+quad, never the template's own maps. It has its own identity, is never stored as a
+fit, and the browser asks again, so the picture shrunk from the full size replaces
+it on the next view after the warmer has drawn that. The full-size preview, plan
+and apply are unchanged and still wait for the exact fit.
