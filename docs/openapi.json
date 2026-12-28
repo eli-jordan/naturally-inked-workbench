@@ -15557,6 +15557,36 @@
         "title": "PositionReadiness",
         "type": "object"
       },
+      "PositionRequest": {
+        "properties": {
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoxPosition"
+              },
+              {
+                "$ref": "#/components/schemas/PlacementPositions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "``null``: where the template has it.",
+            "title": "Position"
+          },
+          "template": {
+            "description": "A mockup template in the listing's gallery.",
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template",
+          "position"
+        ],
+        "title": "PositionRequest",
+        "type": "object"
+      },
       "PositionScaleLimits": {
         "additionalProperties": false,
         "description": "Interactions' slider ranges guarantee min <= identity <= max (ADR-0058).",
@@ -17848,6 +17878,28 @@
             "title": "Tags",
             "type": "array"
           },
+          "template_positions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BoxPosition"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PlacementPositions"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "By mockup template, where the listing has its artwork, if that isn't the template's place.",
+            "title": "Template Positions"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -17866,7 +17918,8 @@
           "setup",
           "flags",
           "images",
-          "picture_versions"
+          "picture_versions",
+          "template_positions"
         ],
         "title": "ReviewListing",
         "type": "object"
@@ -24562,6 +24615,68 @@
           }
         },
         "summary": "Flag Image",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/batches/{batch_id}/rows/{row}/position": {
+      "put": {
+        "description": "Move the listing's artwork on a mockup template, which is every image of that template. An\napproval stays. A Marigold template's coverage is queued after the response, as when the\neditor saves a position (ADR-0058).",
+        "operationId": "place_artwork_api_batches__batch_id__rows__row__position_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "title": "Row",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Place Artwork",
         "tags": [
           "batches"
         ]

@@ -1,5 +1,6 @@
 import type { ReviewImage, ReviewListing } from "../../api/batches";
 import { mediaKind } from "../../media";
+import type { Adjusting } from "./useAdjusting";
 
 export interface Arranged {
   /** What buyers see first: Etsy shows a video after the first image. */
@@ -19,6 +20,7 @@ export interface LargeProps {
   count: number;
   zoomed: boolean;
   onZoom: () => void;
+  adjusting: Adjusting;
   onLook: (id: string) => void;
   onFlag: (id: string) => void;
   onClose: () => void;

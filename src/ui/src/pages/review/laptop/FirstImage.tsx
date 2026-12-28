@@ -1,16 +1,25 @@
 import { ArrowsOutIcon } from "@phosphor-icons/react/dist/csr/ArrowsOut";
 import { ArrowUUpLeftIcon } from "@phosphor-icons/react/dist/csr/ArrowUUpLeft";
+import { useState } from "react";
 import type { ReviewImage, ReviewListing } from "../../../api/batches";
 import { called, describe, isVideo } from "../images";
+import { AdjustPrint } from "../parts/AdjustPrint";
 import { RING_IN_PHOTO } from "../parts/buttons";
 import { Changed } from "../parts/Changed";
 import { ImageTools, PILL, PLAIN } from "../parts/ImageTools";
 import { Key } from "../parts/Key";
 import { LookedAt } from "../parts/LookedAt";
 import { hasChanged } from "../reviewRules";
+import type { Adjusting } from "../useAdjusting";
 
 const NAME = `${PILL} ${PLAIN} min-w-0`;
-const WHOLE = `inset-0 cursor-zoom-in rounded-md ${RING_IN_PHOTO}`;
+const LARGER = {
+  whole: `inset-0 cursor-zoom-in rounded-md ${RING_IN_PHOTO}`,
+  /** Clear of the clip's own controls. */
+  video: "right-[12px] bottom-[82px] cursor-pointer rounded-pill",
+  /** Clear of the print, which is dragged. */
+  adjusting: "right-[12px] bottom-[12px] cursor-pointer rounded-pill",
+};
 
 /** The large image at the left, with its name and the way back to the first one at its top. Nothing
  * covers its middle, where the print is, or its bottom left, where some photos name the colour. */
@@ -21,6 +30,7 @@ export function FirstImage({
   zoomed,
   side,
   covered,
+  adjusting,
   onLarge,
   onFirst,
   onFlag,
@@ -33,42 +43,56 @@ export function FirstImage({
   side: number;
   /** It is open large over the page. */
   covered: boolean;
+  adjusting: Adjusting;
   onLarge: () => void;
   onFirst: () => void;
   onFlag: (id: string) => void;
 }) {
   const name = called(image, first);
   const isFirst = image.id === first?.id;
+  const [tools, setTools] = useState<HTMLElement | null>(null);
+  const { on } = adjusting;
+  const larger = (on && "adjusting") || (isVideo(image) && "video") || "whole";
   return (
     <div
       role="group"
       aria-label="The image"
-      className="group/picture relative mb-[12px] aspect-square w-(--picture) overflow-hidden rounded-md bg-surface"
+      className="group/picture relative mb-[12px] aspect-square w-(--picture) overflow-hidden rounded-md bg-surface [container-type:inline-size]"
     >
       <LookedAt
         key={`${listing.row} ${image.id}`}
         listing={listing}
         image={image}
         isFirst={isFirst}
-        zoomed={zoomed}
+        zoomed={zoomed && !on}
         side={side}
         covered={covered}
       />
+      {!covered && (
+        <AdjustPrint
+          listing={listing}
+          image={image}
+          adjusting={adjusting}
+          side={side}
+          tools={tools}
+          pill={PILL}
+        />
+      )}
       {/* One button whatever the image is, so it is still there to get the focus back. */}
       <button
         type="button"
         aria-label={`${describe(image)}, larger`}
         onClick={onLarge}
-        className={`group/larger absolute border-0 bg-transparent p-0 ${isVideo(image) ? "right-[12px] bottom-[82px] cursor-pointer rounded-pill" : WHOLE}`}
+        className={`group/larger absolute border-0 bg-transparent p-0 ${LARGER[larger]}`}
       >
         <span
-          className={`${PLAIN} inline-flex items-center gap-[6px] rounded-pill px-[11px] py-[5px] opacity-0 [box-shadow:var(--shadow-sm)] [font:600_var(--text-sm)/1.3_var(--font-body)] group-hover/picture:opacity-100 group-focus-visible/larger:opacity-100 ${isVideo(image) ? "" : "absolute right-[12px] bottom-[12px]"}`}
+          className={`${PLAIN} inline-flex items-center gap-[6px] rounded-pill px-[11px] py-[5px] [box-shadow:var(--shadow-sm)] [font:600_var(--text-sm)/1.3_var(--font-body)] ${on ? "" : "opacity-0 group-hover/picture:opacity-100 group-focus-visible/larger:opacity-100"} ${larger === "whole" ? "absolute right-[12px] bottom-[12px]" : ""}`}
         >
           <ArrowsOutIcon weight="bold" aria-hidden="true" /> Larger <Key>Space</Key>
         </span>
       </button>
       <div className="absolute inset-[12px_12px_auto] flex items-start justify-between gap-[10px]">
-        {isFirst ? (
+        {isFirst || on ? (
           <span className={NAME}>
             <span className="truncate">{name}</span>
           </span>
@@ -90,9 +114,15 @@ export function FirstImage({
             </span>
           </button>
         )}
-        <ImageTools listing={listing} image={image} onFlag={onFlag} />
+        <ImageTools
+          listing={listing}
+          image={image}
+          onFlag={onFlag}
+          adjusting={adjusting}
+          tools={setTools}
+        />
       </div>
-      {hasChanged(listing, image.id) && (
+      {!on && hasChanged(listing, image.id) && (
         <Changed
           className={`${PILL} ${PLAIN} pointer-events-none absolute top-[48px] left-[12px]`}
         />

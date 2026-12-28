@@ -13,7 +13,9 @@ class PlacementPositions(BaseModel, extra="forbid", frozen=True):
     placements: dict[str, BoxPosition]
 
 
-TemplatePositions = dict[str, BoxPosition | PlacementPositions]
+TemplatePosition = BoxPosition | PlacementPositions
+
+TemplatePositions = dict[str, TemplatePosition]
 """Template name to one box (single/colour-matrix) or placement-ID boxes (multiple).
 
 No discriminator is written: these mutually exclusive shapes mirror template.yaml.

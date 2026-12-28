@@ -16,6 +16,7 @@ from etsy_listings.core.application.deploy.deployments import Deployments
 from etsy_listings.core.application.job_gate import JobGate
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.application.position_coverage import (
+    cover_listing_positions,
     cover_recalibrated,
     cover_widened_limits,
 )
@@ -95,6 +96,9 @@ class AfterResponse:
 
     def cover_recalibrated(self, template: str) -> None:
         self.background.add_task(cover_recalibrated, self.preparations, template)
+
+    def cover_positions(self, listing: str) -> None:
+        self.background.add_task(cover_listing_positions, self.preparations, listing)
 
     def cover_widened(self, saved: PositionLimits, limits: PositionLimits) -> None:
         self.background.add_task(cover_widened_limits, self.preparations, saved, limits)

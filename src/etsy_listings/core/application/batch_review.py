@@ -124,6 +124,8 @@ class ReviewListing:
     images: list[ReviewImage]
     """The whole gallery in its order: the first that isn't a video is what buyers see first."""
     picture_versions: dict[str, PictureVersions]
+    template_positions: TemplatePositions | None
+    """By mockup template, where the listing has its artwork, if that isn't the template's place."""
 
     def scenes_state(self) -> str:
         """Another one whenever a mockup's scene would be drawn differently. Its layers don't
@@ -280,6 +282,7 @@ class _Reading:
             flags=_flags(self._workspace, self._facts, row, view.listing),
             images=self._images(view.listing),
             picture_versions=view.pictures,
+            template_positions=view.listing.template_positions,
         )
 
     def _unreadable(self, row: BatchRow, message: str) -> ReviewListing:
@@ -307,6 +310,7 @@ class _Reading:
             flags=[],
             images=[],
             picture_versions={},
+            template_positions=None,
         )
 
     def _images(self, listing: Listing) -> list[ReviewImage]:

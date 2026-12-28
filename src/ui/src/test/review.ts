@@ -3,10 +3,13 @@ import { onTestFinished, vi } from "vitest";
 import type {
   BatchReview,
   BatchRow,
+  PrintPosition,
   ReviewImage,
   ReviewListing,
   ReviewSetupLine,
 } from "../api/batches";
+import { isMockup } from "../media";
+import { withoutPosition } from "../pages/editor/positions/document";
 import { withWords } from "../pages/review/reviewRules";
 import { fakeApi, refusal } from "./api";
 
@@ -93,6 +96,7 @@ export function reviewListing(name: string, over: Partial<ReviewListing> = {}): 
     picture_versions: Object.fromEntries(
       mockups.map(({ id }) => [id, { scene: `scene-${name}`, layered: null }]),
     ),
+    template_positions: null,
     ...over,
   };
 }
@@ -226,6 +230,26 @@ export function serveBatch(listings: ReviewListing[]) {
       const { part, choice } = body as { part: Part; choice: "batch" | "listing" | "ask" };
       return change(params["row"], (listing) => settled(listing, part, choice));
     });
+  let moves = 0;
+  server.on("PUT", "/api/batches/{batch_id}/rows/{row}/position", ({ params, body }) => {
+    const { template, position } = body as { template: string; position: PrintPosition | null };
+    moves += 1;
+    return change(params["row"], (listing) => {
+      const others = withoutPosition(listing.template_positions, template, null);
+      const redrawn = listing.images.filter(
+        ({ entry }) => isMockup(entry) && entry.template === template,
+      );
+      const scenes = redrawn.map(({ id }) => [
+        id,
+        { scene: `scene-${listing.name}-${moves}`, layered: null },
+      ]);
+      return {
+        ...listing,
+        template_positions: position ? { ...others, [template]: position } : others,
+        picture_versions: { ...listing.picture_versions, ...Object.fromEntries(scenes) },
+      };
+    });
+  });
   server.on("PUT", "/api/batches/{batch_id}/rows/{row}/words", ({ params, body }) =>
     change(params["row"], (listing) => withWords(listing, body as Partial<ReviewListing>)),
   );

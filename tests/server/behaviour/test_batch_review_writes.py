@@ -13,7 +13,10 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from etsy_listings.core.batches import Batch, BatchStore
+from etsy_listings.core.render.positions import Pose, compose
+from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import Workspace
+from etsy_listings.server.api.app import create_app
 
 from tests.support.batch_review import (
     CLIP,
@@ -25,6 +28,7 @@ from tests.support.batch_review import (
 )
 from tests.support.batch_reviewer import Reviewer
 from tests.support.builders import edit_listing, listing_file
+from tests.support.marigold import PreparationRuntime, prepare_template, small_print
 
 LISTING, APPROVED = "lake-days", "moth-and-moon"
 FOLDED, CAFE = "folded-with-hat-ivory", "woman-at-a-cafe"
@@ -441,3 +445,97 @@ def test_words_written_at_the_same_time_all_land_with_a_rename_between_them(
     assert review.setup(SOURDOUGH, "pricing")["state"] == "same"
     for listing in (lake, review.listing(SOURDOUGH)):
         assert listing["flags"] == [{"image": CAFE, "changed": False}]
+
+
+# ---------------------------------------------------------------- prints
+
+
+HAT = "folded-with-hat"
+"""A mockup template with five of the listing's images, one for each colour."""
+
+
+def _position(workspace: Workspace, template: str, scale: float = 0.9) -> dict[str, Any]:
+    box = template_state(workspace, template).require().bounding_box
+    return {"bounding_box": [p.model_dump() for p in compose(box, Pose(scale=scale))]}
+
+
+def _scenes(listing: dict[str, Any]) -> dict[str, str]:
+    return {image: version["scene"] for image, version in listing["picture_versions"].items()}
+
+
+def test_moving_a_print_writes_its_template_alone_and_changes_all_its_images(
+    review: Reviewer, workspace: Workspace, workspace_root: Path
+) -> None:
+    before = review.flag(APPROVED, CAFE)
+    review.client.put(
+        f"{review.url}/rows/{before['row']}/reviewed", json={"reviewed": True}
+    ).raise_for_status()
+    document, scenes = _document(workspace_root, APPROVED), _scenes(before)
+    hat, cafe = _position(workspace, HAT), _position(workspace, CAFE, 0.95)
+
+    answer = review.write(APPROVED, "position", {"template": HAT, "position": hat})
+
+    assert answer == review.listing(APPROVED)
+    assert answer["template_positions"] == {HAT: hat}
+    assert answer["reviewed"]
+    now = _scenes(answer)
+    changed = {image for image, scene in now.items() if scene != scenes[image]}
+    assert changed == {image for image in now if image.startswith(HAT)}
+    assert len(changed) == 5
+    review.write(APPROVED, "position", {"template": CAFE, "position": cafe})
+    assert _document(workspace_root, APPROVED) == {
+        **document,
+        "template_positions": {HAT: hat, CAFE: cafe},
+    }
+
+    review.write(APPROVED, "position", {"template": HAT, "position": None})
+    back = review.write(APPROVED, "position", {"template": CAFE, "position": None})
+
+    assert back["template_positions"] is None
+    assert _scenes(back) == scenes
+    assert _document(workspace_root, APPROVED) == document
+
+
+def test_a_flagged_image_whose_print_is_moved_has_changed(
+    review: Reviewer, workspace: Workspace
+) -> None:
+    review.flag(LISTING, CAFE)
+
+    answer = review.write(
+        LISTING, "position", {"template": CAFE, "position": _position(workspace, CAFE)}
+    )
+
+    assert answer["flags"] == [{"image": CAFE, "changed": True}]
+
+
+def test_a_print_is_moved_on_a_mockup_of_the_gallery_and_to_four_corners(
+    review: Reviewer, workspace: Workspace, workspace_root: Path
+) -> None:
+    before = listing_file(workspace_root, LISTING).read_bytes()
+    moved = _position(workspace, CAFE)
+
+    gone = review.put(LISTING, "position", {"template": "flat-lay-01", "position": moved})
+    three = {"bounding_box": moved["bounding_box"][:3]}
+    crooked = review.put(LISTING, "position", {"template": CAFE, "position": three})
+
+    assert (gone.status_code, crooked.status_code) == (404, 422)
+    assert gone.json()["detail"] == "That image isn't in the gallery any more"
+    assert listing_file(workspace_root, LISTING).read_bytes() == before
+
+
+def test_a_print_moved_past_what_was_measured_of_its_mockup_has_that_measured(
+    batch: Batch, workspace_root: Path
+) -> None:
+    """As when the editor saves a position (test_marigold_position_saves_api)."""
+    workspace = small_print(workspace_root)
+    prepare_template(workspace, "tee")
+    edit_listing(workspace_root, LISTING, media=[{"template": "tee"}])
+    app = create_app(workspace, preparation_runtime=PreparationRuntime())
+    review = Reviewer(TestClient(app), batch)
+
+    review.write(
+        LISTING, "position", {"template": "tee", "position": _position(workspace, "tee", 0.95)}
+    )
+
+    jobs = app.state.services.preparations.list_jobs(template="tee")
+    assert [job.kind for job in jobs if job.phase == "queued"] == ["coverage"]

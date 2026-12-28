@@ -7,6 +7,7 @@ const KEYS = [
   ["↵", "main button"],
   ["1 2", "first, second answer"],
   ["F", "flag"],
+  ["E", "adjust the print"],
   ["Z", "zoom all prints"],
   ["Space", "larger"],
   ["← →", "previous, next image"],

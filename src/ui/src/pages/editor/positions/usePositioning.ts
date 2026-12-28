@@ -112,12 +112,20 @@ const limitsQuery = queryOptions({
 });
 const useLimits = () => useData(limitsQuery).data ?? null;
 
+const configQuery = (template: string | null) => ({
+  queryKey: ["template-config", template],
+  queryFn: () => getTemplateConfig(template ?? ""),
+  enabled: template !== null,
+});
 const useConfig = (template: string | null): TemplateConfigState | null =>
-  useData({
-    queryKey: ["template-config", template],
-    queryFn: () => getTemplateConfig(template ?? ""),
-    enabled: template !== null,
-  }).data?.config ?? null;
+  useData(configQuery(template)).data?.config ?? null;
+
+/** Whether what the tool needs of `template` couldn't be read, so it never comes. */
+export function useIsUnreadable(template: string): boolean {
+  const settings = useData(limitsQuery);
+  const config = useData(configQuery(template));
+  return settings.isError || config.isError || config.data === null;
+}
 
 export function useSavedPositions(detail: ListingDetail): Positions | null | undefined {
   const [saved, setSaved] = useState({

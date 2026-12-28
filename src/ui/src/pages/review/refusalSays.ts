@@ -11,6 +11,7 @@ const HERE: Record<Deed, string> = {
   ask: "Not asked again.",
   tag: "Not added:",
   untag: "Not taken out:",
+  place: "The print wasn't moved.",
 };
 const ELSEWHERE: Record<Deed, string> = {
   approve: "wasn't approved.",
@@ -22,6 +23,7 @@ const ELSEWHERE: Record<Deed, string> = {
   ask: "is still settled.",
   tag: "didn't get",
   untag: "still has",
+  place: "still has its print where it was.",
 };
 
 /** What a press the server didn't take left as it was, and why: on the listing itself, or by its

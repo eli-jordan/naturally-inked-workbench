@@ -104,7 +104,7 @@ Three things in the mockup are wrong on purpose or out of date, and the document
 
 - The name of the image is a pill at its top left: *First image, Ivory*. On another image the pill has
   a back arrow, and pointing at it shows *Back to the first image*. Pressing it, or Esc, goes back.
-- *Edit* and *Flag* are at its top right, and *Larger* at the bottom right when pointed at. Nothing
+- *Adjust*, *Edit* and *Flag* are at its top right, and *Larger* at the bottom right when pointed at. Nothing
   covers the middle, where the print is, or the bottom left, where some photos name the colour. It has
   no arrow buttons: ← and → are keys, and a press on the wall shows any image.
 - The image that is large at the left has a ring on the wall. The first image has the word *First* on
@@ -114,7 +114,7 @@ Three things in the mockup are wrong on purpose or out of date, and the document
 - The order for ← and → is the listing's own, as on Etsy, and not the wall's: a video or a shared
   image comes where the listing has it. After the last comes the first.
 - A video on the wall is a still with *Video* on it. At the left and in the large view it plays,
-  muted and looping, with its own controls. It has no *Edit* and no *Zoom*. On the last screen
+  muted and looping, with its own controls. It has no *Adjust*, *Edit* or *Zoom*. On the last screen
   its card offers *Open in full editor*.
 - *Zoom all prints* scales each image round the middle of its print until the print fills about half
   the tile's width, at most 2.1 times, and never past the photo's edge. It zooms the first image the
@@ -128,7 +128,7 @@ Three things in the mockup are wrong on purpose or out of date, and the document
 - It covers the page. The image keeps its shape, with its name and place beside it: *Plant Person, 4
   of 15*, then *Woman in an elevator, Butter*. A shared image reads *3 of 15, the same on all 10
   listings*.
-- *Edit* and *Flag* are beside the image, *Zoom* and *Close* at the top right, all images in a row at
+- *Adjust*, *Edit* and *Flag* are beside the image, *Zoom* and *Close* at the top right, all images in a row at
   the bottom between two arrows. The row and the arrows have the listing's own order, so the first
   image is 1 and its video 2. On a phone the swipe and the row have it too.
 - Space, Enter and Esc close it. The image that was large stays the one at the left.
@@ -188,18 +188,41 @@ Three things in the mockup are wrong on purpose or out of date, and the document
   lead is being edited.
 - After *Undo* the listing is on screen again, not approved.
 
+## Adjusting a print
+
+- E or *Adjust* puts the editor's box round the print: drag it to move, a corner to resize, the handle
+  over it to tilt. *Adjust* becomes *Done*, and *Edit*, *Flag* and *Zoom* go meanwhile.
+- E, Enter, Esc and *Done* end it. Enter approves only when pressed again, and Esc then does what it
+  does on any image.
+- ← → ↑ ↓ nudge the print, further with Shift, whatever has the focus. The box has it at first.
+- Each move is saved as it is made. *Reset to template* puts the print back where the mockup has it, and
+  *Fit within limits* shows for one that is outside them.
+- *Moves on all 5 colours* stands at the bottom left of an image whose mockup has more of the listing's
+  images. A mockup that has to be prepared first says so there, is prepared, and can be adjusted by
+  itself once it is.
+- The image is whole while it is adjusted, also when prints are zoomed.
+- Space opens the large view and closes it, and the adjusting goes on. Another image, another listing or
+  anything else that opens over the page ends it.
+- An image without a print of the listing's has no *Adjust*, and E does nothing there: a video, a photo of
+  one's own, a canvas and a shared image.
+- While the changed pictures are on their way, the main button waits for them as for any others. A move
+  the server refuses goes back, and reads *The print wasn't moved.* with the reason.
+- On a phone *Adjust* is under the image that is open. A finger on the image then moves the print and
+  brings no other image. *Done* ends the adjusting first, and closes the image when pressed again.
+
 ## Keys
 
 | Key | Does | Where |
 |---|---|---|
 | Enter | presses the main button | a listing |
 | F | flags the image on screen, or takes the flag off | a listing, the large view |
+| E | adjusts the print on screen, or ends that | a listing, the large view |
 | 1, 2 | the first or second answer | while a question shows |
 | Z | zooms all prints, or shows whole shirts | a listing, the large view |
-| ← → | previous, next image | a listing, the large view |
+| ← → | previous, next image. With ↑ ↓, nudge a print that is adjusted | a listing, the large view |
 | Space | opens the large view, or closes it | a listing, the large view |
 | J, K | next, previous listing in the batch, whatever its state, going round | a listing |
-| Esc | closes what is open, else back to the first image | everywhere |
+| Esc | ends adjusting, else closes what is open, else back to the first image | everywhere |
 | ? | opens the whole batch with this list | a listing |
 
 They are on the laptop layout. None works while the cursor is in a field, with Ctrl, Alt or ⌘ held, or

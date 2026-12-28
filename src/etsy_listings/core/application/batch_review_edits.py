@@ -27,6 +27,7 @@ from etsy_listings.core.batches.reviewing import (
     with_setup_fields,
 )
 from etsy_listings.core.config.errors import ConfigLoadError
+from etsy_listings.core.config.template_positions import TemplatePosition
 from etsy_listings.core.errors import ConflictError, MissingError
 from etsy_listings.core.workspace.facts import WorkspaceFacts
 from etsy_listings.core.workspace.listing_documents import Document, ListingDocuments
@@ -139,12 +140,36 @@ class ReviewedRow:
         with self._held() as (_, row):
             self._change(row, words.put_on)
 
+    def place(self, template: str, position: TemplatePosition | None) -> None:
+        """``None`` puts the artwork back where the mockup template has it."""
+
+        def put(document: Document) -> Document:
+            if template not in _templates(document):
+                raise MissingError("That image isn't in the gallery any more")
+            positions = dict(as_mapping(document.get("template_positions")))
+            positions.pop(template, None)
+            if position is not None:
+                positions[template] = position.model_dump(mode="json")
+            placed = {**document, "template_positions": positions}
+            if not positions:
+                del placed["template_positions"]
+            return placed
+
+        with self._held() as (_, row):
+            self._change(row, put)
+
     def _change(self, row: BatchRow, change: Callable[[Document], Document]) -> None:
         # Never the gallery or the lifecycle: change_listing locks every batch of a listing whose
         # images or deletion changed, and one batch is locked already.
         refused = change_listing(self.workspace, row.name, change, batches=self.batches)
         if refused is not None:
             raise InvalidDocumentEditError(refused.field_errors)
+
+
+def _templates(document: Document) -> set[object]:
+    media = document.get("media")
+    entries = media if isinstance(media, list) else []
+    return {entry.get("template") for entry in entries if isinstance(entry, dict)}
 
 
 def _is_batchs(batch: Batch, document: Document, part: SetupPart) -> bool:

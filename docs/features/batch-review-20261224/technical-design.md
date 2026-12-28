@@ -186,6 +186,7 @@ The other addresses are writes, and each answers with the listing's new `ReviewL
 | `PUT /api/batches/{batch_id}/rows/{row}/flags` | `{image, flagged}` |
 | `PUT /api/batches/{batch_id}/rows/{row}/setup` | `{part, choice: batch, listing or ask}` |
 | `PUT /api/batches/{batch_id}/rows/{row}/words` | `{title?, lead?, tags?}` |
+| `PUT /api/batches/{batch_id}/rows/{row}/position` | `{template, position or null}` |
 
 `PUT …/rows/{row}/reviewed` stays as it is and answers `BatchDetail`. The page takes `reviewed` and
 `deployable` for its row from it. Deploy reviewed (scope `batch`, ADR-0059) is unchanged too.
@@ -195,6 +196,12 @@ autosave needs, and because a lead must be written together with the description
 reads and writes the document under one lock, through `change_listing`, and what it leaves out stays. It
 checks the document it is about to write and not the one it read, so a title over 140 characters in the
 file can be mended here. Until it is, a new lead or new tags are refused unless they come with it.
+
+`position` writes one mockup template's entry of `template_positions` and leaves the others, so a page
+that read the listing before an editor changed another mockup doesn't put that one back. Like the editor's
+save it asks `SceneWarmer` for the scenes and queues a Marigold template's coverage. On the page
+`AdjustPrint.tsx` lays the editor's `PositionStage` over the image, which stays mounted, so what waits for
+its picture still does. `useAdjusting.ts` keeps which image is adjusted, for the left and the large view.
 
 A write answers a refusal with the status and `detail` every route uses: 404 for a batch, row or image
 that isn't there, 409 for a row that can't be reviewed, a shared image or a batch's choice that isn't
