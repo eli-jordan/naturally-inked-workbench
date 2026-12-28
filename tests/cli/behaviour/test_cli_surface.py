@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from etsy_listings.cli import app as cli
 from etsy_listings.cli.app import app
 from etsy_listings.core.engine.context import Event
+from etsy_listings.core.engine.events import EngineProgress
 
 from tests.support.scripted import Scripted
 
@@ -208,6 +209,23 @@ def test_each_swatch_is_styled_with_the_colour_the_stage_sampled(plain_env, caps
 def test_an_event_with_no_swatch_is_printed_plainly(capsys) -> None:
     cli._echo_event(Event(message="applying render"))
     assert capsys.readouterr().out == "  applying render\n"
+
+
+def test_apply_names_a_listing_again_when_its_lines_follow_another_one_s(capsys) -> None:
+    show = cli._ApplyLines()
+
+    for listing, message in (("a", "one"), ("a", "two"), ("b", "three"), ("a", "four")):
+        show(EngineProgress(listing, "publish", message))
+
+    assert capsys.readouterr().out.splitlines() == [
+        "continuing a",
+        "  one",
+        "  two",
+        "continuing b",
+        "  three",
+        "continuing a",
+        "  four",
+    ]
 
 
 @pytest.fixture

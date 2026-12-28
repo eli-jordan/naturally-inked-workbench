@@ -1,10 +1,10 @@
 import hashlib
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol, Self
+from typing import ClassVar, Literal, Protocol, Self
 
 from PIL import Image
 
@@ -22,7 +22,13 @@ from etsy_listings.core.application.preparation.draft_rules import (
     check_prepared_geometry,
     prepared_renderer,
 )
-from etsy_listings.core.application.preparation.previews import editor_preview
+from etsy_listings.core.application.preparation.previews import (
+    EDITOR_ARTWORK_EDGE,
+    QUICK_ARTWORK_EDGE,
+    ApproximateLayer,
+    approximate_scene,
+    editor_preview,
+)
 from etsy_listings.core.bounded_cache import BoundedCache
 from etsy_listings.core.errors import MissingError, UserFacingError
 from etsy_listings.core.preparation.artifacts import (
@@ -37,6 +43,7 @@ from etsy_listings.core.preparation.position_fits import (
     PositionFits,
     positioned_quads,
     scene_map_content,
+    template_boxes,
 )
 from etsy_listings.core.preparation.predictions import PredictionError
 from etsy_listings.core.preparation.readiness import check_colour_photo_sizes
@@ -60,6 +67,7 @@ from etsy_listings.core.render import (
     prepare_material_artwork,
     scene_colours,
 )
+from etsy_listings.core.render.config import BoundingBox, MarigoldAppearance
 from etsy_listings.core.render.identity import (
     PHOTO_WARP_PNG_COMPRESSION,
     photo_warp_scene_identity,
@@ -117,8 +125,9 @@ class SceneImages(Protocol):
 
     def canvas(self, scene: PreviewScene) -> EditorCanvas: ...
 
-    def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
-        """A design as a Marigold editor frame prints it, with its linear samples."""
+    def artwork(self, path: Path, max_edge: int) -> tuple[RGBA, FloatMap]:
+        """A design as a Marigold frame prints it, with its linear samples. It may be shrunk to
+        ``max_edge``."""
         ...
 
 
@@ -133,7 +142,11 @@ class _DiskImages:
         base = load_template_base(scene.photo.path)
         return EditorCanvas(base, 1.0, DerivedMaps(scene.derived_dir, scene.photo.map_key, base))
 
-    def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
+    def artwork(
+        self,
+        path: Path,
+        max_edge: int,  # noqa: ARG002 -- the protocol lets it shrink; this one never does
+    ) -> tuple[RGBA, FloatMap]:
         design = load_design(path)
         return design, prepare_material_artwork(design)
 
@@ -160,9 +173,25 @@ class SceneDraft:
     design: Callable[[], Path]
 
 
+class QuickScene(Protocol):
+    """The scene drawn small, for a tile or canvas wanted before the full size is drawn."""
+
+    approximate: ClassVar[bool]
+    """Not what shrinking the full size gives, so it is shown only until that is drawn."""
+
+    def frame(self) -> SceneFrame: ...
+
+    def identity(self) -> str | None:
+        """By file versions, for a frame wanted before the full scene's pixels are known.
+        ``None`` when it can't be drawn small."""
+        ...
+
+
 @dataclass(frozen=True)
 class EditorScene:
     """A photo-warp scene at the decoder's canvas size."""
+
+    approximate: ClassVar[bool] = False
 
     scene: PreviewScene
     images: SceneImages
@@ -180,7 +209,6 @@ class EditorScene:
         )
 
     def identity(self) -> str | None:
-        """By file versions, for a frame wanted before the full scene's pixels are known."""
         scene = self.scene
         try:
             photo_stamp = file_version(scene.photo.path)
@@ -217,8 +245,7 @@ class FullScene:
     identify: Callable[[str, list[str]], str | None]
     """From the photo's digest and each design's; ``None`` while a position fit is unknown."""
     draw: Callable[[Decoded], tuple[str, bytes]]
-    editor: EditorScene | None = None
-    """``None`` for a Marigold scene, which has one size."""
+    editor: QuickScene | None = None
     generation_id: str | None = None
     config_revision: str | None = None
     render_identity: str | None = field(default=None, init=False)
@@ -317,7 +344,7 @@ def _scene(workspace: Workspace, name: str, layers: SceneLayers, images: SceneIm
     require_template(workspace, name)
     config = CalibrationStore(workspace).state(name).require()
     if isinstance(config.renderer, MarigoldRenderer):
-        return _prepared(workspace, name, None, layers)
+        return _prepared(workspace, name, None, layers, images)
     scene = saved_preview(
         workspace, name, colour=layers.colour, design=layers.design, boxes=layers.boxes
     )
@@ -358,7 +385,7 @@ def draft_scene(
     if draft.mask_edits:
         raise PreparationRequiredError("Save draft mask edits before full preview")
     layers = SceneLayers(draft.geometry.colour, lambda _colour: draft.design())
-    return _sized(_prepared(workspace, name, config, layers), size)
+    return _sized(_prepared(workspace, name, config, layers, images), size)
 
 
 def _editor_frame(
@@ -370,7 +397,7 @@ def _editor_frame(
             name,
             EditorDraft(config, draft.revision, draft.mask_edits, draft.geometry.colour),
             base=images.photo,
-            artwork=lambda: images.artwork(draft.design()),
+            artwork=lambda: images.artwork(draft.design(), EDITOR_ARTWORK_EDGE),
         )
     return SceneFrame(image, interactive=True)
 
@@ -476,8 +503,66 @@ def _stored_fits(
     return {key: fit for key, fit in found.items() if fit is not None}
 
 
+@dataclass(frozen=True)
+class PreparedEditorScene:
+    """A Marigold scene at canvas size, each layer's maps fitted small to its own position."""
+
+    approximate: ClassVar[bool] = True
+
+    workspace: Workspace
+    template: str
+    inputs: PreparationInputs
+    quads: Mapping[str | None, BoundingBox]
+    photo: Path
+    sources: Sequence[tuple[Path, str | None]]
+    appearance: MarigoldAppearance
+    images: SceneImages
+
+    def frame(self) -> SceneFrame:
+        with _unusable_files_need_preparation(ArtifactError, PredictionError, OSError):
+            return SceneFrame(
+                approximate_scene(
+                    self.workspace,
+                    self.images.photo(self.photo),
+                    [
+                        ApproximateLayer(request, *self.images.artwork(path, QUICK_ARTWORK_EDGE))
+                        for path, request in self._layers()
+                    ],
+                    self.appearance,
+                    base=self.images.photo,
+                )
+            )
+
+    def identity(self) -> str | None:
+        try:
+            layers = [
+                [request.key, str(path.resolve()).casefold(), list(file_version(path))]
+                for path, request in self._layers()
+            ]
+            photo = [str(self.photo.resolve()).casefold(), list(file_version(self.photo))]
+        except (ArtifactError, PredictionError, OSError):
+            return None
+        payload = {
+            "kind": "marigold-preview-v1",
+            "photo": photo,
+            "layers": layers,
+            "appearance": self.appearance.model_dump(mode="json"),
+        }
+        digest = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
+        return f"sha256:{digest}"
+
+    def _layers(self) -> list[tuple[Path, FitRequest]]:
+        shown = {placement: self.quads[placement] for _, placement in self.sources}
+        requests = PositionFits(self.workspace).requests(self.template, self.inputs, shown)
+        return [(path, requests[placement]) for path, placement in self.sources]
+
+
 def _prepared(
-    workspace: Workspace, name: str, draft: AnyTemplate | None, painted: SceneLayers
+    workspace: Workspace,
+    name: str,
+    draft: AnyTemplate | None,
+    painted: SceneLayers,
+    images: SceneImages,
 ) -> FullScene:
     saved, inputs, manifest = _verified_template(workspace, name)
     config = draft if draft is not None else saved.config
@@ -492,10 +577,9 @@ def _prepared(
         if (path := painted.design(colour)) is not None
     ]
     appearance = renderer.config.appearance
+    positioned = positioned_quads(saved.config, painted.boxes)
     with _unusable_files_need_preparation(ArtifactError):
-        requests = PositionFits(workspace).requests(
-            name, inputs, positioned_quads(saved.config, painted.boxes)
-        )
+        requests = PositionFits(workspace).requests(name, inputs, positioned)
 
     def identify(photo_pixels: str, designs: list[str]) -> str | None:
         fits = _stored_fits(workspace, requests)
@@ -533,6 +617,16 @@ def _prepared(
         DISK_IMAGES,
         identify,
         draw,
+        editor=PreparedEditorScene(
+            workspace,
+            name,
+            inputs,
+            {**template_boxes(saved.config), **positioned},
+            photo,
+            sources,
+            appearance,
+            images,
+        ),
         generation_id=manifest.generation_id,
         config_revision=saved.revision,
     )

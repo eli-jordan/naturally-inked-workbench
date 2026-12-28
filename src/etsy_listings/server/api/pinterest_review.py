@@ -124,9 +124,12 @@ def _view_pin(pin: Pin, titles: dict[str, str]) -> ReviewPin:
 
 
 def _view_week(request: Request, week: PinWeek) -> PinWeekView:
+    return _titled_week(request, week, _titles(request))
+
+
+def _titled_week(request: Request, week: PinWeek, titles: dict[str, str]) -> PinWeekView:
     pins = review.week_pins(app_state.workspace(request), week)
     held = {pin.slot_at: pin for pin in pins}
-    titles = _titles(request)
     slots = [
         WeekSlot(slot=n, at=at, pin=None if at not in held else _view_pin(held[at], titles))
         for n, at in enumerate(week.slots, start=1)
@@ -146,7 +149,8 @@ def _view_week(request: Request, week: PinWeek) -> PinWeekView:
 @router.get("/weeks")
 def active_weeks(request: Request, workspace: Shop) -> list[PinWeekView]:
     """Every week building, ready for review or posting, the earliest first."""
-    return [_view_week(request, week) for week in review.active_weeks(workspace)]
+    titles = _titles(request)
+    return [_titled_week(request, week, titles) for week in review.active_weeks(workspace)]
 
 
 @router.get("/weeks/{week}")
