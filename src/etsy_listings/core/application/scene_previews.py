@@ -23,6 +23,8 @@ from etsy_listings.core.application.preparation.draft_rules import (
     prepared_renderer,
 )
 from etsy_listings.core.application.preparation.previews import (
+    EDITOR_ARTWORK_EDGE,
+    QUICK_ARTWORK_EDGE,
     ApproximateLayer,
     approximate_scene,
     editor_preview,
@@ -123,8 +125,9 @@ class SceneImages(Protocol):
 
     def canvas(self, scene: PreviewScene) -> EditorCanvas: ...
 
-    def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
-        """A design as a Marigold editor frame prints it, with its linear samples."""
+    def artwork(self, path: Path, max_edge: int) -> tuple[RGBA, FloatMap]:
+        """A design as a Marigold frame prints it, with its linear samples. It may be shrunk to
+        ``max_edge``."""
         ...
 
 
@@ -139,7 +142,11 @@ class _DiskImages:
         base = load_template_base(scene.photo.path)
         return EditorCanvas(base, 1.0, DerivedMaps(scene.derived_dir, scene.photo.map_key, base))
 
-    def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
+    def artwork(
+        self,
+        path: Path,
+        max_edge: int,  # noqa: ARG002 -- the protocol lets it shrink; this one never does
+    ) -> tuple[RGBA, FloatMap]:
         design = load_design(path)
         return design, prepare_material_artwork(design)
 
@@ -390,7 +397,7 @@ def _editor_frame(
             name,
             EditorDraft(config, draft.revision, draft.mask_edits, draft.geometry.colour),
             base=images.photo,
-            artwork=lambda: images.artwork(draft.design()),
+            artwork=lambda: images.artwork(draft.design(), EDITOR_ARTWORK_EDGE),
         )
     return SceneFrame(image, interactive=True)
 
@@ -518,7 +525,7 @@ class PreparedEditorScene:
                     self.workspace,
                     self.images.photo(self.photo),
                     [
-                        ApproximateLayer(request, *self.images.artwork(path))
+                        ApproximateLayer(request, *self.images.artwork(path, QUICK_ARTWORK_EDGE))
                         for path, request in self._layers()
                     ],
                     self.appearance,

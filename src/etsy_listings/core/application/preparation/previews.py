@@ -40,6 +40,9 @@ from etsy_listings.core.workspace.calibration import CalibrationStore
 
 EDITOR_EDGE = 1024
 EDITOR_ARTWORK_EDGE = 3072
+QUICK_ARTWORK_EDGE = 1024
+"""A quick picture is as many pixels, so its print has more of them than it shows, and a
+design's samples take 18 MB where the editor's take 150 MB."""
 
 
 def _maps_bytes(value: MaterialMaps) -> int:
@@ -47,8 +50,9 @@ def _maps_bytes(value: MaterialMaps) -> int:
 
 
 _MAP_CACHE: BoundedCache[tuple[str, ...], MaterialMaps] = BoundedCache(
-    64 * 1024 * 1024, size=_maps_bytes
+    256 * 1024 * 1024, size=_maps_bytes
 )
+"""One position's take about 11 MB, and a batch's listings share some twenty positions."""
 
 
 def _maps(key: tuple[str, ...], compute: Callable[[], MaterialMaps]) -> MaterialMaps:

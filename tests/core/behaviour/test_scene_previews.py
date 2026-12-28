@@ -84,7 +84,7 @@ class FakeDecoder:
             base, HALF, SimpleNamespace(height=lambda: flat, luminance=lambda: flat)
         )
 
-    def artwork(self, path: Path) -> tuple[RGBA, FloatMap]:
+    def artwork(self, path: Path, max_edge: int) -> tuple[RGBA, FloatMap]:
         design = self.design(path)
         return design, prepare_material_artwork(design)
 
@@ -297,7 +297,7 @@ class TestAMarigoldDraftFrame:
         saved = store.read(SHIRT)
         images = FakeDecoder(workspace)
 
-        def gone(_path: Path) -> tuple[RGBA, FloatMap]:
+        def gone(_path: Path, _max_edge: int) -> tuple[RGBA, FloatMap]:
             raise OSError("artwork changed repeatedly")
 
         monkeypatch.setattr(images, "artwork", gone)
