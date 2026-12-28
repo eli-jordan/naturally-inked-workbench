@@ -3,16 +3,20 @@
 import {
   type BatchDetail,
   batchPath,
+  type PrintPosition,
   type ReviewListing,
   rowPath,
   type SetupChoice,
   type SetupPart,
 } from "./batches";
-import { $api, apiQuery, client, dataOf } from "./client";
+import { $api, apiQuery, client, dataOf, type Widened, withTuples } from "./client";
 
 /** The browser sends a press even after the page has gone. Behind slow pictures it can wait seconds
  * for a connection, and a phone drops a page without asking. */
 const OUTLIVES_PAGE = { keepalive: true };
+
+const listingOf = async (call: Promise<{ data?: Widened<ReviewListing> }>) =>
+  withTuples<ReviewListing>(await dataOf(call));
 
 /** Everything the review shows of a batch, in one answer. */
 export const reviewQuery = (id: string) => ({
@@ -37,7 +41,7 @@ export const flagImage = (
   image: string,
   flagged: boolean,
 ): Promise<ReviewListing> =>
-  dataOf(
+  listingOf(
     client.PUT("/api/batches/{batch_id}/rows/{row}/flags", {
       ...rowPath(id, row),
       ...OUTLIVES_PAGE,
@@ -51,11 +55,27 @@ export const writeWords = (
   row: string,
   words: Partial<Pick<ReviewListing, "title" | "lead" | "tags">>,
 ): Promise<ReviewListing> =>
-  dataOf(
+  listingOf(
     client.PUT("/api/batches/{batch_id}/rows/{row}/words", {
       ...rowPath(id, row),
       ...OUTLIVES_PAGE,
       body: words,
+    }),
+  );
+
+/** Moves a listing's artwork on a mockup template, or with `null` puts it back where the template
+ * has it. */
+export const placePrint = (
+  id: string,
+  row: string,
+  template: string,
+  position: PrintPosition | null,
+): Promise<ReviewListing> =>
+  listingOf(
+    client.PUT("/api/batches/{batch_id}/rows/{row}/position", {
+      ...rowPath(id, row),
+      ...OUTLIVES_PAGE,
+      body: { template, position },
     }),
   );
 
@@ -66,7 +86,7 @@ export const answerSetup = (
   part: SetupPart,
   choice: SetupChoice,
 ): Promise<ReviewListing> =>
-  dataOf(
+  listingOf(
     client.PUT("/api/batches/{batch_id}/rows/{row}/setup", {
       ...rowPath(id, row),
       ...OUTLIVES_PAGE,

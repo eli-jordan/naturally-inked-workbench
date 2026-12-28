@@ -1,10 +1,7 @@
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { templatePhotoUrl } from "../../api/calibrator";
-import { listingSceneArtworkUrl } from "../../api/listings";
 import { client, dataOf } from "../../api/client";
-import { maskUrl } from "../../api/preparation";
 import { templatesQuery } from "../../api/queries";
 import { Lightbox } from "../../components/Lightbox";
 import { useCheckedPicture } from "../../hooks/useCheckedPicture";
@@ -44,6 +41,7 @@ import type { TemplateActions } from "./LocatorTemplate";
 import { type GalleryEdits, galleryEdits } from "./mediaEdits";
 import { type Adjusting, PhoneImages } from "./phone/PhoneImages";
 import { useImagePage } from "./phone/phoneAddress";
+import { liveSourceOf } from "./positions/liveSource";
 import type { LiveSource } from "./positions/useLiveScene";
 import {
   paneOf,
@@ -498,14 +496,7 @@ function liveSource(
   const { template, colour } = focus;
   const entry = reelIndex === null ? undefined : detail.media[reelIndex];
   const id = typeof entry === "object" ? entry.id : undefined;
-  const saved = id === undefined ? undefined : detail.picture_versions[id];
-  const version = saved?.scene ?? detail.design_content_hash ?? "";
-  return {
-    photo: templatePhotoUrl(template, colour),
-    artwork: (placement) =>
-      listingSceneArtworkUrl(detail.name, template, colour, placement, version, id ?? null),
-    mask: (placement) => maskUrl(template, placement),
-  };
+  return liveSourceOf(detail, { template, colour, id }, detail.design_content_hash ?? "");
 }
 
 function reelOpener(view: FocusView | null, onOpen: (index: number) => void): PaneOpener {

@@ -1,13 +1,13 @@
 import { type MouseEvent, useEffect, useEffectEvent } from "react";
 
 /** What each key does, by `KeyboardEvent.key`, with letters in lower case. */
-export type Keys = Readonly<Record<string, () => void>>;
+export type Keys = Readonly<Record<string, (event: KeyboardEvent) => void>>;
 
 /** A video has keys for its own controls. */
 const FIELD = "textarea, input, select, [contenteditable], video";
 const PRESSABLE = "button, a, summary";
 /** Those that go on for as long as they are held down. */
-const REPEATS = /^(ArrowLeft|ArrowRight|[jk])$/i;
+const REPEATS = /^(Arrow(Left|Right|Up|Down)|[jk])$/i;
 
 const on = (event: KeyboardEvent, what: string) =>
   event.target instanceof Element && event.target.closest(what) !== null;
@@ -33,7 +33,7 @@ export function useKeys(keys: Keys): void {
     const run = keys[event.key.length === 1 ? event.key.toLowerCase() : event.key];
     if (run === undefined) return;
     event.preventDefault();
-    run();
+    run(event);
   });
   useEffect(() => {
     const listen = (event: KeyboardEvent) => press(event);

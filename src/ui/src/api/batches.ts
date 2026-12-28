@@ -22,6 +22,8 @@ export type ListingBatch = components["schemas"]["ListingBatch"];
 export type BatchReview = components["schemas"]["BatchReview"];
 export type ReviewListing = components["schemas"]["ReviewListing"];
 export type ReviewImage = components["schemas"]["ReviewImage"];
+/** Where a listing has its artwork on one mockup template. */
+export type PrintPosition = NonNullable<components["schemas"]["PositionRequest"]["position"]>;
 export type ReviewSetupLine = components["schemas"]["ReviewSetupLine"];
 /** The garment, the description or the price of a listing. */
 export type SetupPart = ReviewSetupLine["part"];

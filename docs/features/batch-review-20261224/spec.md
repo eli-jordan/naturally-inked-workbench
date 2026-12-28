@@ -84,8 +84,12 @@ drafted* while there are any, and they join at the end when they're ready.
   colours and shared images apart. The seller asked for this on 2026-12-28.
 - *Larger* opens the image as big as the window allows. *Zoom all prints* brings every print close
   at once.
+- *Adjust* moves, resizes or tilts the print on the image itself, at the left and in the large view, so
+  a print that sits wrong is put right without the editor. It is the editor's *Adjust position*, with the
+  same limits, and saves by itself. A move is for every image of that mockup, so for all its colours, and
+  the image says how many. An approval stays (C6). The seller asked for this on 2026-12-28.
 - Shared images aren't on the wall. Each is a small named link that opens it large. They have no
-  *Flag* and no *Edit*, because they are the same on every listing.
+  *Flag*, *Edit* or *Adjust*, because they are the same on every listing.
 
 ### Title and lead
 
@@ -240,8 +244,8 @@ An image counts as seen once three quarters of it has been on screen and it has 
 read once their end has been on screen. What was seen stays seen while the review is open, unless it
 changes. An approved listing doesn't ask for this again.
 
-Pressing an image opens it across the screen, and a swipe brings the next. Edit, Flag and Zoom are
-under it. The count at the top opens the whole batch.
+Pressing an image opens it across the screen, and a swipe brings the next. Adjust, Edit, Flag and
+Zoom are under it. The count at the top opens the whole batch.
 
 The review is laid out for an upright phone. Held sideways, it keeps that layout.
 
@@ -306,17 +310,17 @@ which are built as they stand here.
 
 | # | Choice | If the answer is no |
 |---|---|---|
-| C1 | A flagged listing is passed over and fixed at the end, not on the spot. *Edit* on the image is there for fixing it at once | *Flag* would open the editor. PR 4 and PR 8 change |
+| C1 | A flagged listing is passed over and fixed at the end, not on the spot. *Adjust* and *Edit* on the image are there for fixing it at once | *Flag* would open the editor. PR 4 and PR 8 change |
 | C2 | Approved listings can be sent while others are held back | The button waits until nothing is left. PR 8 changes |
 | C3 | *Send* opens today's deploy page, where the seller sees the plan and presses Deploy | Deploying from the review itself is a feature of its own |
-| C4 | Title, lead and tags change in place, and everything else in the full editor | PR 6 changes |
+| C4 | Title, lead, tags and where a print sits change in place, and everything else in the full editor | PR 6 changes |
 | C5 | Shared images can only be looked at. The mockup had *Edit in the template*, but a change to a listing template doesn't reach listings that are already made, so the button would promise something that doesn't happen | Changing one shared image on every listing of a batch is a feature of its own |
 | C6 | Editing an image of an approved listing leaves it approved, which is today's rule. The mockup took the approval away | PR 7 clears it when the seller comes back from *Edit* |
 | C7 | The app says *Approve* and *Approved* everywhere instead of *Mark reviewed* and *Reviewed* | Leave out PR 11 |
 
 ## Out of scope
 
-- Editing images in the review. *Edit* opens today's tools.
+- Editing images in the review, apart from where the print sits. *Edit* opens today's tools.
 - Accepting AI proposals, or asking for new ones.
 - Deploying from the review, and publishing drafts.
 - Changing a shared image, or keeping a different price, for the whole batch at once.
@@ -352,3 +356,4 @@ The plan names the criteria each PR meets.
 | A20 | The review works by keyboard alone and with a screen reader: every control has a name, the count and the notes are announced, and focus returns where it was when something closes |
 | A21 | R1 to R8 are met |
 | A22 | *Send* starts today's plan. Nothing else in the review plans, deploys or writes to Etsy or Printify |
+| A23 | *Adjust* moves the print of the image on screen on a laptop, in the large view and on a phone, saves that mockup's position alone, and never leaves the review, approves or goes to another image by a key or a finger meant for the print |

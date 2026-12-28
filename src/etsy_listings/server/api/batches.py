@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Request, UploadFile
 from fastapi.responses import Response
 
 from etsy_listings.core.application import batch_review, batch_staging, batch_workflow
@@ -51,6 +51,7 @@ from etsy_listings.server.api.schemas import (
     BatchSectionRequest,
     FlagRequest,
     ListingBatch,
+    PositionRequest,
     ReviewedRequest,
     SetupRequest,
     StagingDetail,
@@ -437,6 +438,25 @@ def write_words(request: Request, batch_id: str, row: str, body: Words) -> Revie
     """The title, the description's lead and the tags. The rest of the description stays, and so
     does an approval. Words Etsy wouldn't take are a 422 with the editor's ``field_errors``."""
     return _review_write(request, batch_id, row, lambda reviewed: reviewed.write_words(body))
+
+
+@router.put("/api/batches/{batch_id}/rows/{row}/position")
+def place_artwork(
+    request: Request,
+    after: Annotated[app_state.AfterResponse, Depends(app_state.after_response)],
+    batch_id: str,
+    row: str,
+    body: PositionRequest,
+) -> ReviewListing:
+    """Move the listing's artwork on a mockup template, which is every image of that template. An
+    approval stays. A Marigold template's coverage is queued after the response, as when the
+    editor saves a position (ADR-0058)."""
+    answer = _review_write(
+        request, batch_id, row, lambda reviewed: reviewed.place(body.template, body.position)
+    )
+    app_state.services(request).scene_warmer.request(answer.name)
+    after.cover_positions(answer.name)
+    return answer
 
 
 @router.get("/api/listings/{name}/batch")

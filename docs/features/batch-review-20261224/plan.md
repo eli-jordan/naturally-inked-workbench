@@ -5,7 +5,7 @@ Written 2026-12-24 from the [spec](spec.md), the [interactions document](interac
 review on three real batches and had PRs 0–10e landed on 2026-12-26, then said yes to C7, which is PR 11.
 This plan owns the delivery sequence:
 
-- **spec.md** owns what the feature does, the acceptance criteria A1–A22, the speed limits R1–R8 and
+- **spec.md** owns what the feature does, the acceptance criteria A1–A23, the speed limits R1–R8 and
   the choices C1–C7 the seller still has to confirm;
 - **interactions.md** owns UI behaviour, and its *What to copy and what not to* says which mockup code
   to lift;

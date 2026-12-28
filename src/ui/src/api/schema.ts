@@ -614,6 +614,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/batches/{batch_id}/rows/{row}/position": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Place Artwork
+     * @description Move the listing's artwork on a mockup template, which is every image of that template. An
+     *     approval stays. A Marigold template's coverage is queued after the response, as when the
+     *     editor saves a position (ADR-0058).
+     */
+    put: operations["place_artwork_api_batches__batch_id__rows__row__position_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/batches/{batch_id}/rows/{row}/retry": {
     parameters: {
       query?: never;
@@ -11513,6 +11535,20 @@ export interface components {
       /** Ready */
       ready: boolean;
     };
+    /** PositionRequest */
+    PositionRequest: {
+      /**
+       * Position
+       * @description ``null``: where the template has it.
+       */
+      position:
+        components["schemas"]["BoxPosition"] | components["schemas"]["PlacementPositions"] | null;
+      /**
+       * Template
+       * @description A mockup template in the listing's gallery.
+       */
+      template: string;
+    };
     /**
      * PositionScaleLimits
      * @description Interactions' slider ranges guarantee min <= identity <= max (ADR-0058).
@@ -12611,6 +12647,14 @@ export interface components {
       setup: components["schemas"]["ReviewSetupLine"][];
       /** Tags */
       tags: string[];
+      /**
+       * Template Positions
+       * @description By mockup template, where the listing has its artwork, if that isn't the template's place.
+       */
+      template_positions: {
+        [key: string]:
+          components["schemas"]["BoxPosition"] | components["schemas"]["PlacementPositions"];
+      } | null;
       /** Title */
       title: string;
     };
@@ -15912,6 +15956,42 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["FlagRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReviewListing"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  place_artwork_api_batches__batch_id__rows__row__position_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        batch_id: string;
+        row: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PositionRequest"];
       };
     };
     responses: {

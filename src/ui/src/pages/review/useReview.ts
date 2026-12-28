@@ -1,10 +1,18 @@
 import { type Mutation, useMutationState } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { answerSetup, approveRow, flagImage, reviewQuery, writeWords } from "../../api/batchReview";
+import {
+  answerSetup,
+  approveRow,
+  flagImage,
+  placePrint,
+  reviewQuery,
+  writeWords,
+} from "../../api/batchReview";
 import {
   type BatchDetail,
   batchQuery,
   type BatchReview,
+  type PrintPosition,
   type ReviewListing,
   type ReviewSetupLine,
   type SetupChoice,
@@ -13,6 +21,7 @@ import {
 import { errorMessage } from "../../errors";
 import { useClosingWarning } from "../../hooks/useUnsavedWarning";
 import { queryClient, showAnswer } from "../../shell/query";
+import { withoutPosition } from "../editor/positions/document";
 import { type Field, skip, type Skipped, withWords } from "./reviewRules";
 
 const UNDO_MS = 8_000;
@@ -20,7 +29,8 @@ const UNDO_MS = 8_000;
 /** What a write makes of its listing. */
 type Change = (listing: ReviewListing) => ReviewListing;
 
-export type Deed = "approve" | "unapprove" | "flag" | "unflag" | "tag" | "untag" | SetupChoice;
+export type Deed =
+  "approve" | "unapprove" | "flag" | "unflag" | "tag" | "untag" | "place" | SetupChoice;
 
 interface Write {
   row: string;
@@ -81,6 +91,16 @@ const withLine =
     setup: listing.setup.map((each) => (each.part === line.part ? line : each)),
   });
 
+const placed =
+  (template: string, position: PrintPosition | null): Change =>
+  (listing) => {
+    const others = withoutPosition(listing.template_positions, template, null);
+    return {
+      ...listing,
+      template_positions: position === null ? others : { ...others, [template]: position },
+    };
+  };
+
 const changeRow = (review: BatchReview, row: string, change: Change): BatchReview => ({
   ...review,
   listings: review.listings.map((listing) => (listing.row === row ? change(listing) : listing)),
@@ -99,7 +119,7 @@ const isDeed = (deeds: readonly Write["deed"][]) => (write: Mutation) =>
   deeds.includes((write.state.variables as Write).deed);
 
 /** What changes the listing itself, which an approval goes by. */
-const CHANGES: Deed[] = ["batch", "listing", "ask", "tag", "untag"];
+const CHANGES: Deed[] = ["batch", "listing", "ask", "tag", "untag", "place"];
 
 /** The server names the field first, for a program to read. */
 export const reasonOf = (failure: unknown) =>
@@ -281,6 +301,14 @@ export function useReview(
     },
     [id, write],
   );
+  const place = useCallback(
+    (listing: ReviewListing, template: string, position: PrintPosition | null) =>
+      write(listing, "place", placed(template, position), async () => {
+        const answer = await placePrint(id, listing.row, template, position);
+        return () => answer;
+      }),
+    [id, write],
+  );
   const saveWords = useCallback(
     ({ row }: ReviewListing, words: Partial<Record<Field, string>>) =>
       run(id, {
@@ -306,6 +334,12 @@ export function useReview(
     settle,
     /** Gives a listing these tags. */
     tag,
+    /** Moves a listing's print on a mockup template; `null` puts it back where the template has
+     * it. */
+    place,
+    /** Where the server has a listing's prints, whatever is on its way there. */
+    savedPositions: ({ row }: ReviewListing) =>
+      served.listings.find((listing) => listing.row === row)?.template_positions,
     /** Saves a title, a lead or both. Rejects when the server refuses them. */
     saveWords,
     skipped,

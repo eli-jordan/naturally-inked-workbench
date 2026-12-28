@@ -10,6 +10,7 @@ import { LargeView } from "../parts/LargeView";
 import { NoImages } from "../parts/NoImages";
 import { Words } from "../parts/Words";
 import { canFlag, hasFlag } from "../reviewRules";
+import { type Adjusting, useAdjusting } from "../useAdjusting";
 import { useAhead } from "../useAhead";
 import { keepEnterFree, type Keys, useKeys } from "../useKeys";
 import { useLook } from "../useLook";
@@ -35,6 +36,7 @@ function Left({
   zoomed,
   side,
   covered,
+  adjusting,
   onLarge,
   onFlag,
 }: {
@@ -46,6 +48,7 @@ function Left({
   side: number;
   /** The image is open large. */
   covered: boolean;
+  adjusting: Adjusting;
   onLarge: () => void;
   onFlag: (id: string) => void;
 }) {
@@ -63,6 +66,7 @@ function Left({
           zoomed={zoomed}
           side={side}
           covered={covered}
+          adjusting={adjusting}
           onLarge={onLarge}
           onFirst={() => lookAt(null)}
           onFlag={onFlag}
@@ -141,7 +145,12 @@ export function LaptopReview({
   // Going to another listing uncovers it, by the browser's Back too.
   const open = cover?.row === listing.row ? cover.is : null;
   const uncover = useCallback(() => setCover(null), []);
-  const showBatch = (on: boolean) => setCover(on ? { row: listing.row, is: "batch" } : null);
+  const adjusting = useAdjusting(reviewing, listing, now);
+  const show = (is: "batch" | "tags", on: boolean) => {
+    adjusting.stop();
+    setCover(on ? { row: listing.row, is } : null);
+  };
+  const showBatch = (on: boolean) => show("batch", on);
   const showLarge = () => setCover({ row: listing.row, is: "large" });
   const choose = useCallback(
     (row: string) => {
@@ -155,21 +164,22 @@ export function LaptopReview({
     large: {},
     tags: {},
   };
-  useKeys(
-    open
-      ? covering[open]
-      : {
-          "?": () => showBatch(true),
-          j: () => go(1),
-          k: () => go(-1),
-          ArrowLeft: () => step(-1),
-          ArrowRight: () => step(1),
-          ...(now && { " ": showLarge }),
-          ...(now && canFlag(now) && { f: () => flag(now.id) }),
-          ...(onZoom && { z: onZoom }),
-          ...(look.look && { Escape: () => lookAt(null) }),
-        },
-  );
+  const always: Keys = {
+    "?": () => showBatch(true),
+    j: () => go(1),
+    k: () => go(-1),
+    ...(now && { " ": showLarge }),
+    ...(onZoom && { z: onZoom }),
+  };
+  /** What the keys do while no print is adjusted, which has some of them for itself. */
+  const looking: Keys = {
+    ArrowLeft: () => step(-1),
+    ArrowRight: () => step(1),
+    ...(now && canFlag(now) && { f: () => flag(now.id) }),
+    ...(adjusting.toggle && { e: adjusting.toggle }),
+    ...(look.look && { Escape: () => lookAt(null) }),
+  };
+  useKeys(open ? covering[open] : { ...always, ...(!adjusting.on && looking) });
 
   useOpening(page, listing.row);
 
@@ -209,6 +219,7 @@ export function LaptopReview({
               zoomed={zoomed}
               side={sizes.picture}
               covered={open === "large"}
+              adjusting={adjusting}
               onLarge={showLarge}
               onFlag={flag}
             />
@@ -228,11 +239,14 @@ export function LaptopReview({
               }}
               onFlag={flag}
             />
-            <footer className="sticky bottom-0 flex items-center gap-[16px] bg-bg text-md whitespace-nowrap max-[1360px]:gap-[12px]">
+            <footer
+              data-covered={adjusting.on || undefined}
+              className="sticky bottom-0 flex items-center gap-[16px] bg-bg text-md whitespace-nowrap max-[1360px]:gap-[12px]"
+            >
               <TagsButton
                 tags={listing.tags}
                 open={open === "tags"}
-                onOpen={(on) => setCover(on ? { row: listing.row, is: "tags" } : null)}
+                onOpen={(on) => show("tags", on)}
                 onChange={(tags) => reviewing.tag(listing, tags)}
               />
               <Link
@@ -249,7 +263,7 @@ export function LaptopReview({
                 reviewing={reviewing}
                 editor={editor}
                 wording={wording}
-                covered={open !== null}
+                covered={open !== null || adjusting.on}
                 pointed={pointed}
                 onPoint={point}
                 onGo={onGo}
@@ -264,6 +278,7 @@ export function LaptopReview({
             count={listings.length}
             zoomed={zoomed}
             onZoom={toggle}
+            adjusting={adjusting}
             onLook={lookAt}
             onFlag={flag}
             onClose={uncover}

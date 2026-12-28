@@ -2,6 +2,7 @@ import { type ComponentProps, type ReactNode, useCallback, useEffect, useState }
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { reviewQuery } from "../../api/batchReview";
 import type { BatchReview, ReviewListing } from "../../api/batches";
+import { withTuples } from "../../api/client";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { EmptyState, LoadingLine } from "../../components/ui/EmptyState";
 import { ErrorText } from "../../components/ui/ErrorText";
@@ -242,7 +243,15 @@ export function ReviewPage() {
   useEffect(() => reviewLeaving.whenQuiet(), []);
 
   if (read.data)
-    return <Opened id={id} served={read.data} row={row} batchUrl={batchUrl} isNarrow={isNarrow} />;
+    return (
+      <Opened
+        id={id}
+        served={withTuples<BatchReview>(read.data)}
+        row={row}
+        batchUrl={batchUrl}
+        isNarrow={isNarrow}
+      />
+    );
   const failure = loadFailure(read);
   return (
     <div className="p-6">

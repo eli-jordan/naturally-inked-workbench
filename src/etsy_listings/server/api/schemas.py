@@ -47,6 +47,7 @@ from etsy_listings.core.config.settings import (
     RetentionSettings,
     TemplatePositionLimits,
 )
+from etsy_listings.core.config.template_positions import TemplatePosition
 from etsy_listings.core.engine.status import DeployChange, ListingGesture, ListingStatus
 from etsy_listings.core.orders.events import Classification
 from etsy_listings.core.orders.model import Status as OrderStatus
@@ -613,6 +614,13 @@ class FlagRequest(ApiModel):
     image: str
     """A gallery image's ``id``."""
     flagged: bool
+
+
+class PositionRequest(ApiModel):
+    template: str
+    """A mockup template in the listing's gallery."""
+    position: TemplatePosition | None
+    """``null``: where the template has it."""
 
 
 class BatchIndexEntry(ApiModel):

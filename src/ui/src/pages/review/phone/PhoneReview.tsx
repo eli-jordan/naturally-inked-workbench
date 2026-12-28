@@ -16,6 +16,7 @@ import { PartLine } from "../parts/PartLine";
 import { Words } from "../parts/Words";
 import { countOf, hasFlag } from "../reviewRules";
 import type { SeenImages } from "../seenImages";
+import { useAdjusting } from "../useAdjusting";
 import { useAhead } from "../useAhead";
 import { useNextWait } from "../useNextWait";
 import { useOpening } from "../useOpening";
@@ -75,6 +76,7 @@ export function PhoneReview({
 
   const covers = useCovers(listing, images, page);
   const { image, covered, close } = covers;
+  const adjusting = useAdjusting(reviewing, listing, image);
   const { step, down } = useWalk({
     listing: wording.listing ?? listing,
     images,
@@ -253,6 +255,7 @@ export function PhoneReview({
           count={listings.length}
           zoomed={zoomed}
           onZoom={toggle}
+          adjusting={adjusting}
           onLook={covers.lookAt}
           onFlag={flag}
           onEdit={edit}

@@ -1,4 +1,4 @@
-import { type CSSProperties, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ReviewImage, ReviewListing } from "../../../api/batches";
 import { useModal } from "../../../hooks/useModal";
@@ -6,6 +6,7 @@ import { useCarousel } from "../../../phone/useCarousel";
 import { usePhoneModal } from "../../../phone/usePhoneModal";
 import { useSheetDrag } from "../../../phone/useSheetDrag";
 import { arranged, describe, type LargeProps } from "../images";
+import { AdjustPrint } from "../parts/AdjustPrint";
 import { NEXT } from "../parts/buttons";
 import { Changed } from "../parts/Changed";
 import { ImageName } from "../parts/ImageName";
@@ -17,7 +18,7 @@ import { FOOT, MAIN, NO_KEYS, PILL } from "./look";
 import { ZoomIcon } from "../parts/ZoomIcon";
 
 const TOOL =
-  "inline-flex min-h-[48px] flex-1 items-center justify-center gap-[7px] rounded-md border-0 px-[8px] py-[5px] whitespace-nowrap [box-shadow:var(--shadow-sm)] [font:600_var(--text-md)/1.3_var(--font-body)]";
+  "inline-flex min-h-[48px] flex-1 items-center justify-center gap-[5px] rounded-md border-0 px-[4px] py-[5px] whitespace-nowrap [box-shadow:var(--shadow-sm)] [font:600_var(--text-md)/1.3_var(--font-body)]";
 
 const PLACES = {
   "-1": "[transform:translateX(calc(-100%_-_var(--lightbox-gap)))]",
@@ -31,14 +32,18 @@ function Slide({
   image,
   zoomed,
   from,
+  children,
 }: {
   listing: ReviewListing;
   image: ReviewImage;
   zoomed: boolean;
   /** Its place from the one on screen: that one, or the one a swipe brings. */
   from: -1 | 0 | 1;
+  /** Gives what lies over the image, whose longer side has at most so many CSS pixels. */
+  children: (side: number) => ReactNode;
 }) {
   const [shape, setShape] = useState(1);
+  const side = Math.min(window.innerHeight * Math.max(shape, 1), window.innerWidth);
   return (
     <div
       inert={from !== 0}
@@ -53,11 +58,12 @@ function Slide({
           listing={listing}
           image={image}
           zoomed={zoomed}
-          side={Math.min(window.innerHeight * Math.max(shape, 1), window.innerWidth)}
+          side={side}
           large
           beside={from !== 0}
           onShape={setShape}
         />
+        {children(side)}
       </div>
       {from === 0 && hasChanged(listing, image.id) && (
         <Changed
@@ -75,6 +81,7 @@ export function OneImage({
   count,
   zoomed,
   onZoom,
+  adjusting,
   onLook,
   onFlag,
   onEdit,
@@ -90,18 +97,22 @@ export function OneImage({
   const images = arranged(listing);
   const { shown } = images;
   const at = shown.indexOf(image);
-  useModal(panel, onClose);
+  const { on, stop } = adjusting;
+  const [tools, setTools] = useState<HTMLElement | null>(null);
+  const finish = on ? stop : onClose;
+  useModal(panel, finish);
   usePhoneModal(panel, { onClose });
   const track = useCarousel(strip, {
     count: shown.length,
     index: at,
-    enabled: true,
+    // A finger on the image moves the print then.
+    enabled: !on,
     onIndexChange: (next) => {
       const to = shown[next];
       if (to) onLook(to.id);
     },
   });
-  useSheetDrag(stage, { fade: true, onDismiss: onClose });
+  useSheetDrag(stage, { fade: true, enabled: !on, onDismiss: onClose });
   const slides = ([-1, 0, 1] as const).flatMap((from) => {
     const each = shown[at + from];
     return each ? [{ from, each }] : [];
@@ -131,18 +142,32 @@ export function OneImage({
           <div ref={strip} className="absolute inset-0">
             <div ref={track} className="absolute inset-0 [--lightbox-gap:16px]">
               {slides.map(({ from, each }) => (
-                <Slide key={each.id} listing={listing} image={each} zoomed={zoomed} from={from} />
+                <Slide
+                  key={each.id}
+                  listing={listing}
+                  image={each}
+                  zoomed={zoomed && !on}
+                  from={from}
+                >
+                  {(side) =>
+                    from === 0 && (
+                      <AdjustPrint {...{ listing, image, adjusting, side, tools }} pill={TOOL} />
+                    )
+                  }
+                </Slide>
               ))}
             </div>
           </div>
         </div>
         <div className="grid content-start gap-[12px] px-[16px] pt-[14px] pb-[12px] phone-landscape:overflow-y-auto">
-          {image.kind !== "shared" && (
+          {on && <div ref={setTools} className="flex min-h-[48px] gap-[8px]" />}
+          {!on && image.kind !== "shared" && (
             <div className="flex gap-[8px] [&>div]:contents">
               <ImageTools
                 listing={listing}
                 image={image}
                 onFlag={onFlag}
+                adjusting={adjusting}
                 pill={TOOL}
                 onEdit={onEdit}
               />
@@ -163,7 +188,7 @@ export function OneImage({
           )}
         </div>
         <footer className={`${FOOT} phone-landscape:col-start-2`}>
-          <button type="button" onClick={onClose} className={`${MAIN} ${NEXT}`}>
+          <button type="button" onClick={finish} className={`${MAIN} ${NEXT}`}>
             Done
           </button>
         </footer>
