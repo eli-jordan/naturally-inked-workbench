@@ -22,3 +22,18 @@ still working, and the engine starts the next listing before it comes back to wa
   run as before, and marks every listing that was still waiting incomplete.
 - A stop starts no further listing. Those already published are waited for first,
   so their Etsy ids are recorded.
+
+## Amendment (2026-12-28): two images of one listing upload together
+
+Uploading 109 images took 270 of that deploy's 694 seconds, about 2.4 seconds each,
+while the machine's own connection had ten times the room. Two of one listing's
+images may now upload at the same time.
+
+- Their order needs no sequence: the `image_ids` patch that ends the stage sets it.
+- Each image's Etsy id and content hash reach the lockfile as it lands, so an apply
+  that dies sends only the images that are missing. This is what the original
+  decision's "complicate recovery" is answered by.
+- Room is made before a group of uploads, never between them, so two uploads cannot
+  both take the twentieth place.
+- Every other write stays sequential. More than two at a time waits for a live
+  deploy to show that Etsy takes two without refusing any.
