@@ -14,6 +14,7 @@ from PIL import Image
 
 from etsy_listings.core.application import listing_index, listing_reads
 from etsy_listings.core.application.design_backdrops import wait_for_measuring
+from etsy_listings.core.application.listing_index import etsy_copy
 from etsy_listings.core.application.listing_reads import list_listings, listing_lead_picture
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.workspace.derived import LISTING_INDEX, Derived
@@ -22,7 +23,13 @@ from etsy_listings.core.workspace.sqlite import close_workspace_dbs
 from etsy_listings.core.workspace.trees import remove_tree
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.builders import FIXTURE_LISTING, a_lock, edit_listing
+from tests.support.builders import (
+    FIXTURE_LISTING,
+    a_lock,
+    copy_listing,
+    edit_listing,
+    set_copy,
+)
 
 
 def _states(mapping: Mapping[int, str | None]):
@@ -516,3 +523,37 @@ def test_custom_listing_round_trips_identically_across_cold_start(
     assert cold_rows == warm_rows
     assert cold_lead == warm_lead
     assert recomputed == []
+
+
+def test_reading_the_shop_s_copy_leaves_the_saved_rows_standing(
+    workspace_root: Path, monkeypatch
+) -> None:
+    workspace = Workspace.discover(root_override=workspace_root)
+    set_copy(workspace_root, title="Trail Tee", description="A tee.")
+    a_lock(remote={"etsy_listing_id": 42}, stages_completed=["etsy_listing"]).write(
+        workspace.lock_file(FIXTURE_LISTING)
+    )
+    live = _states({42: "active"})
+    assert list_listings(workspace, etsy_states=live)[0].status == "live"
+
+    def recomputed(*_args, **_kwargs):
+        raise AssertionError("worked the row out again")
+
+    monkeypatch.setattr(listing_reads, "row_and_lead", recomputed)
+    assert [(name, etsy.title) for name, etsy in etsy_copy(workspace)] == [
+        (FIXTURE_LISTING, "Trail Tee")
+    ]
+    assert list_listings(workspace, etsy_states=live)[0].status == "live"
+
+
+def test_the_shop_s_copy_follows_each_listing_s_file(workspace_root: Path) -> None:
+    workspace = Workspace.discover(root_override=workspace_root)
+    list_listings(workspace, etsy_states=_states({}))
+    set_copy(workspace_root, title="Edited on disk", description="A tee.")
+    copy_listing(workspace_root, "added", etsy={"title": "Added"})
+    (workspace_root / "listings" / "empty").mkdir()
+    a_lock().write(workspace.lock_file("only-a-lockfile"))
+
+    titles = {name: etsy.title for name, etsy in etsy_copy(workspace)}
+
+    assert titles == {FIXTURE_LISTING: "Edited on disk", "added": "Added"}
