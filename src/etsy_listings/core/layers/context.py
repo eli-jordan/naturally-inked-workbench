@@ -7,6 +7,7 @@ layer stores it, whose file :func:`~etsy_listings.core.layers.pictures.picture_f
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -128,16 +129,24 @@ def scene_size(workspace: Workspace, entry: LayeredEntry) -> tuple[int, int] | N
         config = template_state(workspace, entry.template).config
     except (OSError, ValueError):
         return None
-    return None if config is None else mockup_photo_size(workspace, entry, config)
+    return (
+        None
+        if config is None
+        else mockup_photo_size(
+            lambda template, colour: workspace.scene_photo(template, colour).path, entry, config
+        )
+    )
 
 
 def mockup_photo_size(
-    workspace: Workspace, entry: TemplateMediaEntry, config: AnyTemplate
+    scene_photo: Callable[[str, str | None], Path],
+    entry: TemplateMediaEntry,
+    config: AnyTemplate,
 ) -> tuple[int, int] | None:
     """:func:`scene_size` for a caller that has read the template's settings."""
     depicted = entry.colour if isinstance(config, ColourMatrixTemplate) else None
     try:
-        return image_size(workspace.scene_photo(entry.template, depicted).path)
+        return image_size(scene_photo(entry.template, depicted))
     except (OSError, ValueError):
         return None
 

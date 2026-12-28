@@ -331,3 +331,28 @@ class TestVideos:
         )
         assert isinstance(failure, ProbeFailure)
         assert "'..' is not allowed" in failure.reason
+
+
+class TestScenePhotos:
+    def test_a_folder_is_listed_once_for_all_of_its_colours(
+        self, workspace_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A batch review asks for over a hundred scenes of some eighteen templates."""
+        workspace = Workspace.discover(root_override=workspace_root)
+        folder = workspace.template_dir("flat-lay-01")
+        for colour in ("black", "moss", "ivory"):
+            (folder / f"{colour}.png").rename(folder / f"cc1717-flat-lay-{colour}.png")
+        colours = ["black", "moss", "ivory", "blue-jean", "no-such-colour", None]
+        expected = [workspace.scene_photo("flat-lay-01", colour).path for colour in colours]
+        listed: list[str] = []
+        real = Workspace.template_photos
+
+        def counting(self: Workspace, template: str) -> list[Path]:
+            listed.append(template)
+            return real(self, template)
+
+        monkeypatch.setattr(Workspace, "template_photos", counting)
+        facts = WorkspaceFacts.for_files(workspace)
+
+        assert [facts.scene_photo("flat-lay-01", colour) for colour in colours] == expected
+        assert listed == ["flat-lay-01"]

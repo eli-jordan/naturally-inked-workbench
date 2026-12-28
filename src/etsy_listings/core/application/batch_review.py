@@ -220,7 +220,7 @@ class _Reading:
         self._choices = SetupChoices(workspace, self._facts)
         self.setup = self._choices.of(
             self._template,
-            pricing_summary(workspace, self._facts, self._template, resolve=self._frozen_file)[1],
+            pricing_summary(self._facts, self._template, resolve=self._frozen_file)[1],
         )
 
     def _frozen_file(self, ref: str) -> Path:
@@ -360,5 +360,5 @@ class _Reading:
     def _photo_size(self, entry: TemplateMediaEntry, config: AnyTemplate) -> tuple[int, int] | None:
         photo = entry.template, entry.colour
         if photo not in self._photo_sizes:
-            self._photo_sizes[photo] = mockup_photo_size(self._workspace, entry, config)
+            self._photo_sizes[photo] = mockup_photo_size(self._facts.scene_photo, entry, config)
         return self._photo_sizes[photo]
