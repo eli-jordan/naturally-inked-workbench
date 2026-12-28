@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import override
 
@@ -10,10 +11,16 @@ from pydantic import BaseModel
 from etsy_listings.core.clients.etsy.listings import ImageUpload
 from etsy_listings.core.config.listing import Listing, TemplateMediaEntry
 from etsy_listings.core.config.media import MAX_IMAGES, MediaEntry, media_kind
+from etsy_listings.core.engine.background import InBackground
 from etsy_listings.core.engine.change import Action, Drift, MediaChange, Verdict
 from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile, hash_file, to_workspace_relative_posix
-from etsy_listings.core.engine.stage import Stage, StageApplyResult, StageBlockedError
+from etsy_listings.core.engine.stage import (
+    Stage,
+    StageApplyResult,
+    StageBlockedError,
+    StillWorking,
+)
 from etsy_listings.core.engine.stages.etsy_target import (
     EtsyListingTarget,
     etsy_listing_id,
@@ -270,7 +277,7 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
         applied: AppliedEtsyMedia | None,
         live: EtsyMediaLive | None,
         lock: Lockfile,
-    ) -> StageApplyResult:
+    ) -> StillWorking:
         client = ctx.require_etsy()
         listing_id = require_etsy_listing_id(lock, to="sync media")
         shop_id = ctx.workspace.defaults.etsy.require_shop_id()
@@ -280,38 +287,50 @@ class EtsyMediaStage(Stage[EtsyMediaDesired, AppliedEtsyMedia, EtsyMediaLive]):
         attached = [image.listing_image_id for image in current.images] if current else []
         target = EtsyListingTarget(client, shop_id, listing_id)
         uploads = _Uploads(ctx, target, _sent_hashes(desired), _Known.of(lock, applied))
-        uploads.send_missing(desired, attached)
-        sent_hashes, image_ids = uploads.sent_hashes, uploads.image_ids
-
-        ctx.emit(f"setting image order ({len(image_ids)} images)")
-        client.update_listing(
-            shop_id, listing_id, {"image_ids": [image_ids[e.ref] for e in desired.manifest]}
+        sending = InBackground(
+            "upload images", partial(uploads.send_missing, desired.manifest, attached)
         )
+        return StillWorking(partial(_finish, desired, uploads, sending), sending.give_up)
 
-        if desired.variation_images_template is not None:
-            set_variation_images(
-                ctx,
-                target,
-                colours=desired.colours,
-                image_id_by_colour={
-                    e.colour: image_ids[e.ref] for e in desired.manifest if e.colour is not None
-                },
-            )
 
-        applied_doc = AppliedEtsyMedia(
-            manifest=tuple(
-                AppliedMediaEntry(ref=e.ref, hash=sent_hashes[e.ref], alt_text=e.alt_text)
-                for e in desired.manifest
-            ),
-            variation_images={e.colour: e.ref for e in desired.manifest if e.colour is not None},
-        )
-        return StageApplyResult(
-            applied=applied_doc.model_dump(mode="json"),
-            remote={
-                IMAGE_IDS_KEY: image_ids,
-                IMAGE_HASHES_KEY: {str(image_ids[ref]): sent for ref, sent in sent_hashes.items()},
+def _finish(
+    desired: EtsyMediaDesired, uploads: _Uploads, sending: InBackground[None]
+) -> StageApplyResult:
+    sending.result()
+    ctx, target = uploads.ctx, uploads.target
+    sent_hashes, image_ids = uploads.sent_hashes, uploads.image_ids
+
+    ctx.emit(f"setting image order ({len(image_ids)} images)")
+    target.client.update_listing(
+        target.shop_id,
+        target.listing_id,
+        {"image_ids": [image_ids[e.ref] for e in desired.manifest]},
+    )
+
+    if desired.variation_images_template is not None:
+        set_variation_images(
+            ctx,
+            target,
+            colours=desired.colours,
+            image_id_by_colour={
+                e.colour: image_ids[e.ref] for e in desired.manifest if e.colour is not None
             },
         )
+
+    applied_doc = AppliedEtsyMedia(
+        manifest=tuple(
+            AppliedMediaEntry(ref=e.ref, hash=sent_hashes[e.ref], alt_text=e.alt_text)
+            for e in desired.manifest
+        ),
+        variation_images={e.colour: e.ref for e in desired.manifest if e.colour is not None},
+    )
+    return StageApplyResult(
+        applied=applied_doc.model_dump(mode="json"),
+        remote={
+            IMAGE_IDS_KEY: image_ids,
+            IMAGE_HASHES_KEY: {str(image_ids[ref]): sent for ref, sent in sent_hashes.items()},
+        },
+    )
 
 
 class MediaNotRenderedError(RuntimeError):
@@ -364,14 +383,18 @@ class _Uploads:
     known: _Known
     image_ids: dict[str, int] = field(default_factory=dict)
 
-    def send_missing(self, desired: EtsyMediaDesired, attached: list[int]) -> None:
+    def send_missing(
+        self, manifest: Sequence[ManifestEntry], attached: list[int], ended: Callable[[], bool]
+    ) -> None:
         """One at a time: Etsy answers 409 while another image of the listing is on its way.
         It also refuses an upload past 20 images, and the closing ``image_ids``
         PATCH that detaches replaced ones comes after, so room is made here."""
         self.image_ids = self.known.still_right(self.sent_hashes, attached)
-        for rank, entry in enumerate(desired.manifest, start=1):
+        for rank, entry in enumerate(manifest, start=1):
             if entry.ref in self.image_ids:
                 continue
+            if ended():
+                return
             if len(attached) >= MAX_IMAGES:
                 attached = _make_room(
                     self.ctx, self.target, attached, keep=set(self.image_ids.values())

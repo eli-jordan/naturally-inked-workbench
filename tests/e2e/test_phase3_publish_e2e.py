@@ -64,8 +64,14 @@ from etsy_listings.core.clients.printify import CatalogClient
 from etsy_listings.core.clients.printify import Transport as PrintifyTransport
 from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.engine.context import RunContext
+from etsy_listings.core.engine.events import EngineProgress, EngineRunEvent, RunHooks
 from etsy_listings.core.engine.lock import Lockfile
-from etsy_listings.core.engine.run import RunReport, apply_listings, plan_listings
+from etsy_listings.core.engine.run import (
+    LISTINGS_OPEN_TOGETHER,
+    RunReport,
+    apply_listings,
+    plan_listings,
+)
 from etsy_listings.core.engine.stages import STAGES
 from etsy_listings.core.engine.stages.etsy_target import ETSY_LISTING_ID_KEY
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
@@ -82,6 +88,7 @@ from tests.support.builders import (
 
 pytestmark = pytest.mark.e2e
 
+OPEN_TOGETHER = [f"{LISTING}-{number}" for number in range(1, LISTINGS_OPEN_TOGETHER + 1)]
 VIDEOS = Path(__file__).parent.parent / "fixtures" / "video"
 FEATURED_VIDEO = "common-media/size-guide.mp4"
 SECOND_VIDEO = "./how-it-fits.mp4"
@@ -197,7 +204,7 @@ def ctx(
 def cleanup_product(
     workspace: Workspace, printify_client: PrintifyClient, copy: tuple[str, str]
 ) -> Iterator[None]:
-    """Deletes the Printify product the journey created, whichever milestone
+    """Deletes every Printify product the test created, whichever milestone
     it stopped at. Deleting it also removes its Etsy draft (module docstring).
 
     The lockfile names the product once a run has written it; a failure
@@ -207,12 +214,18 @@ def cleanup_product(
         yield
     finally:
         shop_id = workspace.defaults.printify.require_shop_id()
-        existing = Lockfile.read(workspace.lock_file(LISTING))
-        product_id = existing.remote.get(PRODUCT_ID_KEY) if existing is not None else None
-        if not product_id:
-            product_id = printify_client.product_ids_by_copy(shop_id).get(copy)
-        if product_id:
-            printify_client.delete_product(shop_id, str(product_id))
+        title, description = copy
+        copies = {LISTING: copy} | {
+            name: (f"{title} {name}", description) for name in OPEN_TOGETHER
+        }
+        locks = {name: Lockfile.read(workspace.lock_file(name)) for name in copies}
+        made = {name: lock.remote.get(PRODUCT_ID_KEY) for name, lock in locks.items() if lock}
+        by_copy: dict[tuple[str, str], str] = {}
+        if not all(made.get(name) for name in copies):
+            by_copy = printify_client.product_ids_by_copy(shop_id)
+        for name, listing_copy in copies.items():
+            if product_id := made.get(name) or by_copy.get(listing_copy):
+                printify_client.delete_product(shop_id, str(product_id))
 
 
 # ------------------------------------------------------------- the full cycle
@@ -452,3 +465,36 @@ def test_the_full_cycle_from_nothing_to_a_media_complete_draft(
     _two_videos_are_placed_and_their_ids_recorded(ctx, workspace)
     _moving_the_second_video_re_attaches_it_without_an_upload(ctx, workspace)
     _re_applying_the_videos_unchanged_writes_nothing(ctx, workspace)
+
+
+def test_the_open_listings_upload_their_images_at_the_same_time(
+    ctx: RunContext, workspace: Workspace, copy: tuple[str, str]
+) -> None:
+    """Etsy locks a listing while it takes an image, and only that listing (ADR-0009)."""
+    title, description = copy
+    for name in OPEN_TOGETHER:
+        shutil.copytree(workspace.listing_dir(LISTING), workspace.listing_dir(name))
+        set_copy(workspace.root, title=f"{title} {name}", description=description, listing=name)
+    uploading: list[str] = []
+
+    def note(event: EngineRunEvent) -> None:
+        if isinstance(event, EngineProgress) and event.message.startswith("uploading "):
+            uploading.append(event.listing)
+
+    report = apply_listings(ctx, OPEN_TOGETHER, STAGES, hooks=RunHooks(note))
+
+    assert not report.failed, [o.error for o in report.failures]
+    in_a_row = [name for name in OPEN_TOGETHER for _ in range(4)]
+    assert sorted(uploading) == in_a_row
+    assert uploading != in_a_row, "each listing's images waited for the listing before it"
+    for name in OPEN_TOGETHER:
+        lock = Lockfile.read(workspace.lock_file(name))
+        assert lock is not None
+        live = ctx.require_etsy().get_listing(
+            int(lock.remote[ETSY_LISTING_ID_KEY]), include_images=True
+        )
+        assert live is not None
+        assert live.title == f"{title} {name}"
+        assert {image.listing_image_id for image in live.images} == set(
+            lock.remote["etsy_image_ids"].values()
+        )

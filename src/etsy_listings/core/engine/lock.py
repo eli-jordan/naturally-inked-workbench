@@ -55,10 +55,12 @@ class StageApplyResult:
 
 @dataclass(frozen=True)
 class StillWorking:
-    """What an ``apply`` sent takes the other side a while. ``finish`` waits for it, once
-    the engine has let other listings take their turn (ADR-0009)."""
+    """What an ``apply`` sent takes a while. ``finish`` waits for it, once the engine has let
+    other listings take their turn (ADR-0009). ``give_up`` is called instead when the run
+    ends first; after it the stage records nothing more."""
 
     finish: Callable[[], StageApplyResult]
+    give_up: Callable[[], None] = lambda: None
 
 
 class IncompleteApply(BaseModel, extra="forbid"):

@@ -71,7 +71,7 @@ class _StageRun:
                 result = stage.apply(stage_ctx, state.desired, state.applied, state.live, live_lock)
             if isinstance(result, StillWorking):
                 # Outside the span: another listing's spans would become its children.
-                yield
+                yield from _others_turn(result)
                 with telemetry.span("stage", f"await {stage.name}", listing=listing):
                     result = result.finish()
         except GeneratorExit:
@@ -85,6 +85,14 @@ class _StageRun:
             self.on_event(EngineStageFailed(listing, stage.name, reported))
             raise
         return result
+
+
+def _others_turn(waiting: StillWorking) -> Generator[None, None, None]:
+    try:
+        yield
+    except GeneratorExit:
+        waiting.give_up()
+        raise
 
 
 def execute(

@@ -254,6 +254,11 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
         self._sections = list(sections or [])
         self._policies = list(policies or [])
         self._next_image_id = 0
+        self._guard = threading.Lock()
+        self._taking_an_image: set[int] = set()
+        """Etsy locks a listing while it takes an image (measured, ADR-0009)."""
+        self.during_upload: Callable[[int], None] = lambda _listing_id: None
+        """Called with the listing's id while an image is on its way."""
         self._shop_videos: dict[int, ListingVideo] = {}
         """Every video the shop has, in upload order. Etsy keeps a deleted
         video's file, which is what makes re-attaching by id possible."""
@@ -403,6 +408,22 @@ class FakeEtsyListingClient(_FakeShopMetadata, EtsyListingClient):
     def upload_listing_image(
         self, shop_id: int, listing_id: int, upload: ImageUpload
     ) -> ListingImage:
+        with self._guard:
+            if listing_id in self._taking_an_image:
+                raise EtsyApiError(
+                    HTTP_CONFLICT,
+                    error=f"The Listing with listing_id {listing_id}"
+                    " is being edited by another process. Please try again in a few moments.",
+                )
+            self._taking_an_image.add(listing_id)
+        try:
+            self.during_upload(listing_id)
+            with self._guard:
+                return self._take_image(listing_id, upload)
+        finally:
+            self._taking_an_image.discard(listing_id)
+
+    def _take_image(self, listing_id: int, upload: ImageUpload) -> ListingImage:
         contents, rank = upload.contents, upload.rank
         alt_text, overwrite = upload.alt_text, upload.overwrite
         listing_image_id = upload.listing_image_id

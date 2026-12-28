@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, fields, is_dataclass, replace
@@ -19,6 +20,7 @@ from etsy_listings.core.engine.events import (
     EngineListingFailed,
     EngineListingPlanned,
     EnginePreviewRendered,
+    EngineRunEvent,
     RunHooks,
     ignore_engine_event,
 )
@@ -233,12 +235,24 @@ def apply_listings(
     hooks: RunHooks = RunHooks(),
     expect: Mapping[str, str] | None = None,
 ) -> RunReport:
+    hooks = replace(hooks, on_event=_one_at_a_time(hooks.on_event))
     apply = _ApplyListing(ctx.with_run_caches(), stages, hooks, expect)
     turns = [_Turn(listing, apply(listing), hooks.on_event) for listing in listings]
     outcomes: list[ListingOutcome] = []
     for group in batched(turns, LISTINGS_OPEN_TOGETHER):
         outcomes += _together(group, hooks.should_stop)
     return RunReport(outcomes=tuple(outcomes))
+
+
+def _one_at_a_time(on_event: EngineEventSink) -> EngineEventSink:
+    """The images of the listings in a group report from threads of their own."""
+    reporting = threading.Lock()
+
+    def report(event: EngineRunEvent) -> None:
+        with reporting:
+            on_event(event)
+
+    return report
 
 
 @dataclass
@@ -257,15 +271,10 @@ class _Turn:
             self.on_event(EngineListingFailed(self.listing, exc))
             self.outcome = ListingOutcome(listing=self.listing, error=exc)
 
-    def to_the_end(self) -> ListingOutcome:
-        while self.outcome is None:
-            self.until_it_waits()
-        return self.outcome
-
 
 def _together(turns: Iterable[_Turn], should_stop: Callable[[], bool]) -> list[ListingOutcome]:
-    """Every listing up to where it waits, then each to its end. A stop starts no more of
-    them, and a defect in one closes the others where they wait."""
+    """Each listing in turn up to where it next waits, round after round. A stop starts no
+    more of them, and a defect in one closes the others where they wait."""
     started: list[_Turn] = []
     try:
         for turn in turns:
@@ -273,7 +282,10 @@ def _together(turns: Iterable[_Turn], should_stop: Callable[[], bool]) -> list[L
                 break
             started.append(turn)
             turn.until_it_waits()
-        return [turn.to_the_end() for turn in started]
+        while waiting := [turn for turn in started if turn.outcome is None]:
+            for turn in waiting:
+                turn.until_it_waits()
+        return [turn.outcome for turn in started if turn.outcome is not None]
     finally:
         for turn in started:
             turn.work.close()
