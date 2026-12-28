@@ -35,6 +35,7 @@ export function Tile({
   now,
   side,
   near,
+  waits = false,
   sharpen,
   onLook,
   onFlag,
@@ -49,6 +50,8 @@ export function Tile({
   side: number;
   /** How near its print is brought, or `null` for the whole image. */
   near: Near | null;
+  /** Its picture isn't asked for yet. */
+  waits?: boolean;
   /** Larger pictures may be asked for. */
   sharpen: boolean;
   onLook: (id: string) => void;
@@ -76,16 +79,18 @@ export function Tile({
         onClick={() => onLook(image.id)}
         className={`relative block aspect-square w-full cursor-pointer overflow-hidden rounded-md border-0 bg-surface p-0 font-body text-text after:absolute after:inset-0 after:rounded-md after:content-[''] ${edgeOf(now, isFlagged)}`}
       >
-        {plays ? (
+        {plays && !waits && (
           <ClipStill
             key={picture.key}
             url={picture.src}
             place={image.id}
             onError={picture.onError}
           />
-        ) : (
+        )}
+        {!plays && (
           <GrowingPicture
             picture={picture}
+            waits={waits}
             watch={watch}
             alt=""
             fit="cover"

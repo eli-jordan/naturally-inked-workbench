@@ -76,6 +76,19 @@ describe("the files every page loads", () => {
     expect(everyPageLoads().size).toBeLessThanOrEqual(5);
   });
 
+  // A file that imports another is renamed with it, so a phone would fetch it again.
+  it("keep the libraries apart from what a release changes", () => {
+    const libraries = [...chunks.values()].find((file) => file.name === "libraries");
+    const app = [...chunks.values()].filter((file) =>
+      file.moduleIds.some((id) => id.startsWith(`${root}src/`)),
+    );
+    expect(modulesIn([libraries?.fileName ?? ""])).toEqual(
+      expect.arrayContaining([expect.stringMatching(/\/react-dom\//)]),
+    );
+    expect(app.map((file) => file.fileName)).not.toContain(libraries?.fileName);
+    expect(libraries?.imports.filter((file) => app.some((of) => of.fileName === file))).toEqual([]);
+  });
+
   it("hold the pages themselves, so reloading one takes no extra round trip", () => {
     expect(modulesIn(everyPageLoads())).toEqual(
       expect.arrayContaining([

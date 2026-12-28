@@ -193,6 +193,8 @@ class ListingSummary(ApiModel):
     colour_count: int
     status: ListingStatus
     issue_counts: IssueCounts
+    issues: list[Issue]
+    """Those counted, so a list can word them without reading each listing."""
     etsy_listing_id: int | None = None
     printify_product_id: str | None = None
     gestures: list[ListingGesture] = []

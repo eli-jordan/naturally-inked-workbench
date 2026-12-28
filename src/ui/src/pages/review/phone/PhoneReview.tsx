@@ -10,7 +10,7 @@ import { words } from "../../../words";
 import { OVER_REVIEW } from "../../editor/wayBack";
 import { useEditorLinks } from "../editorUrls";
 import { arranged } from "../images";
-import { Board, newBoard } from "../pictureBoard";
+import { Board, newBoard, useFirstCame } from "../pictureBoard";
 import { NoImages } from "../parts/NoImages";
 import { PartLine } from "../parts/PartLine";
 import { Words } from "../parts/Words";
@@ -70,7 +70,12 @@ export function PhoneReview({
   const images = arranged(listing);
   const { first, photos, colours, shared, shown } = images;
   const editor = useEditorLinks(listing, first?.id ?? null);
-  const sharpen = useAhead(listing, reviewing, at, true);
+  /** The listing whose images the seller has gone down to. */
+  const [wentDown, setWentDown] = useState("");
+  const sharpen = useAhead(listing, reviewing, at, { walls: wentDown === listing.row });
+  const firstCame = useFirstCame(board);
+  // Nobody is told how an image that every listing has comes.
+  const firstWaits = first !== undefined && first.kind !== "shared" && !firstCame;
   const { zoomed, toggle } = useZoom(listing.row);
   const flag = (id: string) => reviewing.flag(listing, id, !hasFlag(listing, id));
 
@@ -85,7 +90,10 @@ export function PhoneReview({
     page,
     covered,
     large: image?.id ?? null,
-    onMoved: forgetLast,
+    onMoved: () => {
+      forgetLast();
+      setWentDown(listing.row);
+    },
   });
   const goDown = () => {
     forgetLast();
@@ -198,6 +206,7 @@ export function PhoneReview({
               listing={listing}
               images={images}
               zoomed={zoomed}
+              waits={firstWaits}
               sharpen={sharpen}
               onZoom={shown.some(({ print }) => print) ? toggle : null}
               onLarge={covers.enlarge}

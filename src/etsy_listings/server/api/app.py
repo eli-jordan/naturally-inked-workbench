@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
 from starlette.middleware.gzip import GZipResponder, IdentityResponder
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -56,6 +57,8 @@ from etsy_listings.core.push.sender import NoSender, PushSender
 from etsy_listings.core.workspace.sqlite import close_all_dbs
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.airuns import router as ai_runs_router
+from etsy_listings.server.api.app_files import APP_FILES
+from etsy_listings.server.api.app_files import router as app_files_router
 from etsy_listings.server.api.app_state import Services
 from etsy_listings.server.api.backup import router as backup_router
 from etsy_listings.server.api.batches import router as batches_router
@@ -257,7 +260,7 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
     if simulator is not None:
         add_pages(app, simulator)
     if FRONTEND_DIST.is_dir():
-        _serve_frontend(app, FRONTEND_DIST)
+        _serve_frontend(app, FRONTEND_DIST, kept_by_devices=simulator is None)
 
     return app
 
@@ -332,6 +335,7 @@ API_ROUTERS = (
     simulator_orders_router,
     app_config_router,
     client_telemetry_router,
+    app_files_router,
 )
 
 
@@ -377,42 +381,61 @@ async def _name_taken(_request: Request, exc: Exception) -> Response:
 
 
 _ROOT_FILE_TYPES = {".webmanifest": "application/manifest+json", ".js": "text/javascript"}
-_REVALIDATED = {"sw.js"}
-"""The service worker: a phone revalidates it on every load, so a new one reaches it at once
-(technical design, *Service worker*)."""
+_REVALIDATED = {"sw.js", APP_FILES}
+"""The service worker and the list of what it keeps: a phone revalidates them, so a release
+reaches it at once (ADR-0081)."""
 
 
 class _HashedAssets(StaticFiles):
-    """Vite names every file under ``dist/assets`` by its content hash, so one never changes."""
+    """Vite names every file under ``dist/assets`` by its content hash, so one never changes.
+    The build leaves a Brotli copy beside every script and style (``src/ui/appFiles.ts``)."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
-        response = await super().get_response(path, scope)
+        response = await self._brotli(path, scope) or await super().get_response(path, scope)
         if response.status_code in (200, 304):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
+    async def _brotli(self, path: str, scope: Scope) -> Response | None:
+        accepted = Headers(scope=scope).get("Accept-Encoding", "").split(",")
+        if "br" not in {coding.strip() for coding in accepted}:
+            return None
+        try:
+            response = await super().get_response(f"{path}.br", scope)
+        except HTTPException:
+            return None
+        response.headers["Content-Encoding"] = "br"
+        response.headers["Vary"] = "Accept-Encoding"
+        return response
 
-def _serve_frontend(app: FastAPI, dist: Path) -> None:
+
+def _serve_frontend(app: FastAPI, dist: Path, *, kept_by_devices: bool) -> None:
     """Built assets under /assets; the files Vite copies from public/ (the web
     app manifest, the Home Screen icons) at the root; everything else falls back
     to index.html so client-side routing survives a hard refresh. Needs
     `npm run build`. Root HTML pages are never served by name: index.html is the
-    fallback, and simulator.html belongs to the simulator alone."""
+    fallback, and simulator.html belongs to the simulator alone. A simulator has pages the app's
+    worker must not answer, so its devices keep nothing."""
     app.mount("/assets", _HashedAssets(directory=dist / "assets"), name="assets")
-    root_files = {
-        path.name: path for path in dist.iterdir() if path.is_file() and path.suffix != ".html"
-    }
+    root_files = _root_files(dist)
+    left_out = set() if kept_by_devices else {APP_FILES}
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(full_path: str) -> Response:
-        if full_path.startswith("api/"):
+        if full_path.startswith("api/") or full_path in left_out:
             return JSONResponse(status_code=404, content={"detail": "not found"})
         if (root_file := root_files.get(full_path)) is not None:
-            headers = {"Cache-Control": "no-cache"} if full_path in _REVALIDATED else None
-            return FileResponse(
-                root_file, media_type=_ROOT_FILE_TYPES.get(root_file.suffix), headers=headers
-            )
+            return _root_file(root_file)
         return FileResponse(dist / "index.html")
+
+
+def _root_files(dist: Path) -> dict[str, Path]:
+    return {path.name: path for path in dist.iterdir() if path.is_file() and path.suffix != ".html"}
+
+
+def _root_file(path: Path) -> Response:
+    headers = {"Cache-Control": "no-cache"} if path.name in _REVALIDATED else None
+    return FileResponse(path, media_type=_ROOT_FILE_TYPES.get(path.suffix), headers=headers)
 
 
 def _is_event_stream(message: Message) -> bool:

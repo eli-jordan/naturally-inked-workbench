@@ -259,9 +259,7 @@ def _page(products: list[dict], *, page: int = 1, last: int = 1) -> dict:
 
 
 def _find(handler, *, description: str = "A retro sunset.") -> str | None:
-    return _client(handler).find_product_by_copy(
-        SHOP_ID, title="Take A Hike Tee", description=description
-    )
+    return _client(handler).product_ids_by_copy(SHOP_ID).get(("Take A Hike Tee", description))
 
 
 @pytest.mark.parametrize(

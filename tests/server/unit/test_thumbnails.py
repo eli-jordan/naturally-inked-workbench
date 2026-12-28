@@ -67,7 +67,7 @@ def test_thumbnail_reuses_disk_cache_after_memory_eviction(tmp_path: Path) -> No
     source = _design(tmp_path / "design.png")
     cache_dir = tmp_path / "thumb-cache"
     first = thumbnail_response(source, caching=Caching(cache_dir=cache_dir))
-    cached_files = list(cache_dir.glob("*.png"))
+    cached_files = list(cache_dir.glob("*.webp"))
     assert len(cached_files) == 1
 
     pictures._KEPT.clear()

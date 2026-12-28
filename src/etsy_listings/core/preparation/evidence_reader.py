@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from uuid import uuid4
@@ -30,8 +32,10 @@ from etsy_listings.core.preparation.predictions import (
     read_prediction,
     validate_prediction_file,
 )
+from etsy_listings.core.single_flight import SingleFlight
 from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.calibration import json_bytes
+from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.file_version import file_version
 
 
@@ -114,6 +118,8 @@ _EVIDENCE: BoundedCache[tuple[Any, ...], Evidence] = BoundedCache(
     ),
 )
 
+_CHECKS: SingleFlight[str, None] = SingleFlight()
+
 
 class EvidenceReader:
     def __init__(self, workspace: Workspace) -> None:
@@ -124,17 +130,30 @@ class EvidenceReader:
         return cache_path(self.root, relative, suffix=suffix)
 
     def valid(self, value: CropEvidence) -> bool:
+        """Checking a file reads and unpacks all of it, so one found sound stays so, across
+        restarts too, until the file changes."""
         try:
-            for prediction in value.predictions:
-                validate_prediction_file(
-                    self.path(prediction.path),
-                    role=prediction.role,
-                    checksum=prediction.checksum,
-                    size=value.size,
-                )
+            files = {self._file_key(p, value.size): p for p in value.predictions}
+            stamps = {key: repr(file_version(self.path(p.path))) for key, p in files.items()}
+            sound = Derived.of(self.workspace, "evidence")
+            for key in stamps.keys() - sound.get_many(stamps).keys():
+                _CHECKS.run(key, partial(self._check, files[key], value.size))
+                sound.put(key, "sound", stamps[key])
             return {p.role for p in value.predictions} == {"normals", "lighting", "depth"}
         except (OSError, ValueError):
             return False
+
+    def _file_key(self, prediction: Prediction, size: tuple[int, int]) -> str:
+        path = str(self.path(prediction.path)).casefold()
+        return json.dumps([path, prediction.role, prediction.checksum, size])
+
+    def _check(self, prediction: Prediction, size: tuple[int, int]) -> None:
+        validate_prediction_file(
+            self.path(prediction.path),
+            role=prediction.role,
+            checksum=prediction.checksum,
+            size=size,
+        )
 
     def select(
         self,

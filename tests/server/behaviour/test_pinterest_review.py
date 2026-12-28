@@ -5,6 +5,7 @@ routes against a week the build made and the agent filled, with renders made for
 from __future__ import annotations
 
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -110,9 +111,30 @@ def test_a_pin_serves_its_image_or_its_mp4_and_cover(pinned: PinWorld) -> None:
     assert [answer.status_code for answer in served] == [200, 200, 200]
     kinds = [answer.headers["content-type"] for answer in served]
     assert kinds == ["video/mp4", "image/jpeg", "image/jpeg"]
+    whole = [answer.headers["cache-control"] for answer in served]
+    assert all("immutable" in kept for kept in whole), "the address names the version"
     assert SECOND in second["media_url"]
     assert second["cover_url"] is None
     assert pinned.client.get(f"/api/pinterest/pins/{SECOND}/cover").status_code == 404
+
+
+def test_a_list_gets_a_small_copy_of_a_pin_which_the_browser_keeps(pinned: PinWorld) -> None:
+    image = pinned.workspace.root / f"{MEDIA}.jpg"
+    Image.new("RGB", (1000, 1500), (90, 60, 30)).save(image)
+    pinned.store.put_pin(
+        pinned.pin(FIRST).model_copy(update={"media": PinMedia(file=f"{MEDIA}.jpg", render="done")})
+    )
+    address = _slots(pinned)[0]["pin"]["picture_url"]
+
+    small = pinned.client.get(address)
+
+    assert small.headers["content-type"] == "image/webp"
+    assert "immutable" in small.headers["cache-control"]
+    with Image.open(BytesIO(small.content)) as picture:
+        assert picture.size == (240, 360)
+
+    Image.new("RGB", (1000, 1500), (30, 60, 90)).save(image)
+    assert _slots(pinned)[0]["pin"]["picture_url"] != address, "rendered again, asked for again"
 
 
 # Approve, skip, undo, remove

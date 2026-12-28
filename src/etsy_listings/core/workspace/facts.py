@@ -17,6 +17,7 @@ from etsy_listings.core.config.garment_profile import GarmentProfile
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.listing_validation import TemplateInfo
 from etsy_listings.core.config.media import ProbeFailure, VideoFacts, media_kind
+from etsy_listings.core.config.pricing_plan import PricingPlan
 from etsy_listings.core.config.settings import Settings, SettingsProblem
 from etsy_listings.core.render.config import (
     AnyTemplate,
@@ -84,6 +85,10 @@ class WorkspaceFacts:
         self._profiles: dict[str, GarmentProfile | None] = {}
         self._probes: dict[Path, VideoFacts | ProbeFailure] = {}
         self._scene_files: dict[tuple[str, str | None], SceneFiles] = {}
+        self._scene_photos: dict[tuple[str, str | None], Path] = {}
+        self._template_photos: dict[str, list[Path]] = {}
+        self._template_files: dict[str, SceneFiles] = {}
+        self._pricing_plans: dict[Path, PricingPlan] = {}
         self._settings: Settings | SettingsProblem | None = None
 
     def settings(self) -> Settings | SettingsProblem:
@@ -96,13 +101,40 @@ class WorkspaceFacts:
         and its photo."""
         scene = template, colour
         if scene not in self._scene_files:
+            photo = _version_if_there(self.scene_photo(template, colour))
+            self._scene_files[scene] = (*self._settings_and_maps(template), photo)
+        return self._scene_files[scene]
+
+    def _settings_and_maps(self, template: str) -> SceneFiles:
+        if template not in self._template_files:
             workspace = self._workspace
-            self._scene_files[scene] = (
+            self._template_files[template] = (
                 _version_if_there(workspace.template_config_file(template)),
                 _version_if_there(workspace.template_map_current(template)),
-                _version_if_there(workspace.scene_photo(template, colour).path),
             )
-        return self._scene_files[scene]
+        return self._template_files[template]
+
+    def scene_photo(self, template: str, colour: str | None) -> Path:
+        """``Workspace.scene_photo``'s path. A template's folder is listed once, whichever of its
+        colours are asked for."""
+        scene = template, colour
+        if scene not in self._scene_photos:
+            self._scene_photos[scene] = self._find_scene_photo(template, colour)
+        return self._scene_photos[scene]
+
+    def _find_scene_photo(self, template: str, colour: str | None) -> Path:
+        workspace = self._workspace
+        if colour is None:
+            return workspace.scene_photo(template, None).path
+        if template not in self._template_photos:
+            self._template_photos[template] = workspace.template_photos(template)
+        photos = self._template_photos[template]
+        return workspace.template_base_image(template, colour, photos=photos)
+
+    def pricing_plan(self, path: Path) -> PricingPlan:
+        if path not in self._pricing_plans:
+            self._pricing_plans[path] = self._workspace.load_pricing_plan(path)
+        return self._pricing_plans[path]
 
     @classmethod
     @timed("facts.gather")

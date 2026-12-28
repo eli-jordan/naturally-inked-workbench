@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { appFiles } from "./appFiles.ts";
 import { everyPageFiles } from "./everyPageFiles.ts";
 import { iconWeights } from "./iconWeights.ts";
 import { preloadLayers } from "./preloadLayers.ts";
@@ -10,7 +11,7 @@ import { preloadLayers } from "./preloadLayers.ts";
 // production build's dist/ is served by that same FastAPI app with an SPA
 // fallback, so no proxy is needed there.
 export default defineConfig({
-  plugins: [react(), tailwindcss(), iconWeights(), preloadLayers()],
+  plugins: [react(), tailwindcss(), iconWeights(), preloadLayers(), appFiles()],
   server: {
     proxy: {
       "/api": {

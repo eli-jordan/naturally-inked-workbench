@@ -428,8 +428,8 @@ describe("PinterestPage: the desktop week", () => {
     const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     renderWeek(pinWeek([videoPin({ id: "p1" }), ...sevenPins().slice(1)]));
     const cover = "/api/pinterest/pins/p1/cover?v=1";
-    // The row's thumbnail is the cover, not the video.
-    expect((await card(MON)).querySelector(`img[src='${cover}']`)).not.toBeNull();
+    const small = "/api/pinterest/pins/p1/picture?v=1";
+    expect((await card(MON)).querySelector(`img[src='${small}']`)).not.toBeNull();
     const clip = must(panel().querySelector("video"));
     expect(clip).toHaveAttribute("src", "/api/pinterest/pins/p1/media?v=1");
     expect(clip).toHaveAttribute("poster", cover);

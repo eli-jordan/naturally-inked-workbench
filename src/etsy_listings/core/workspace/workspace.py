@@ -9,7 +9,7 @@ import hashlib
 import json
 import logging
 import os
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PureWindowsPath
@@ -856,13 +856,16 @@ class Workspace:
     def template_derived_dir(self, template: str) -> Path:
         return self.template_renderer_dir(template) / layout.DERIVED_DIR
 
-    def template_base_image(self, template: str, colour: str) -> Path:
+    def template_base_image(
+        self, template: str, colour: str, *, photos: Sequence[Path] | None = None
+    ) -> Path:
+        """``photos``: the folder's, for a caller that has listed them."""
         exact = self.template_dir(template) / f"{_segment(colour)}.png"
         if exact.is_file():
             return exact
         matches = [
             photo
-            for photo in self.template_photos(template)
+            for photo in (self.template_photos(template) if photos is None else photos)
             if _ends_with_colour_segments(photo.stem, colour)
         ]
         if len(matches) > 1:

@@ -21,6 +21,7 @@ describe("PhoneSections", () => {
       "AI",
       "Template rendering",
       "Custom designs",
+      "App files",
       "Backupoff",
     ]);
 

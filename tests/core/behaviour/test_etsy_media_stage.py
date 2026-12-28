@@ -15,10 +15,14 @@ import pytest
 
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyListingClient
 from etsy_listings.core.clients.etsy.listings import ImageUpload
+from etsy_listings.core.clients.etsy.models import ListingImage
 from etsy_listings.core.config.media import MAX_IMAGES
+from etsy_listings.core.engine.apply import execute
 from etsy_listings.core.engine.change import MediaChange
+from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.stages.etsy_media import EtsyMediaStage, MediaNotRenderedError
 from etsy_listings.core.engine.stages.etsy_target import EtsyListingNotMintedError
+from etsy_listings.core.errors import UserFacingError
 
 from tests.support.builders import a_context, a_lock, set_etsy_shop_id
 from tests.support.pipeline import (
@@ -324,3 +328,85 @@ def test_a_shared_jpeg_uploads_like_a_png(
     render, sent = [call.args[2] for call in upload.call_args_list]
     assert (render.file_name, render.rank) == ("black.png", 1)
     assert (sent.file_name, sent.rank, sent.contents) == (name, 2, b"jpeg-bytes")
+
+
+# ------------------------------------------------------------ an interrupted apply
+
+
+def _refused_at(
+    run: StageRun, etsy: FakeEtsyListingClient, monkeypatch: pytest.MonkeyPatch, colour: str
+) -> None:
+    """An apply Etsy refuses at ``colour``, the lockfile it left on disk carried into the
+    next."""
+    real = etsy.upload_listing_image
+
+    def upload(shop_id: int, listing_id: int, sent: ImageUpload) -> ListingImage:
+        if Path(sent.file_name).stem == colour:
+            raise UserFacingError("Etsy refused it")
+        return real(shop_id, listing_id, sent)
+
+    written: list[Lockfile] = []
+    with monkeypatch.context() as refusing:
+        refusing.setattr(etsy, "upload_listing_image", upload)
+        with pytest.raises(UserFacingError, match="refused"):
+            execute(run.ctx, run.planned(), run.lock, record=written.append)
+    run.lock = written[-1]
+
+
+def test_an_apply_that_failed_part_way_sends_only_what_is_missing(
+    etsy: FakeEtsyListingClient, media: StageRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refused_at(media, etsy, monkeypatch, "ivory")
+    landed = dict(media.lock.remote["etsy_image_ids"])
+    assert media.lock.incomplete is not None
+    assert set(landed) == {BLACK, BLUE_JEAN}
+
+    media.apply()
+
+    assert len(etsy.uploads) == len(REFS), "no image went twice"
+    assert _ours(media, [BLACK, BLUE_JEAN]) == list(landed.values())
+    assert _live_image_ids(etsy) == _ours(media)
+    assert media.plan().will_run is False
+
+
+def test_a_picture_changed_after_a_failed_apply_is_sent_again(
+    etsy: FakeEtsyListingClient, media: StageRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refused_at(media, etsy, monkeypatch, "moss")
+    before = _ours(media, [BLACK])
+    write_renders(media.ctx.workspace, "black", content=b"another picture")
+
+    media.apply()
+
+    assert _ours(media, [BLACK]) != before
+    assert etsy.uploads[-2:] == [b"another pictureblack", b"png-bytesmoss"]
+
+
+def test_a_lockfile_from_before_the_hashes_were_kept_uploads_nothing_again(
+    etsy: FakeEtsyListingClient, uploaded: StageRun
+) -> None:
+    remote = {k: v for k, v in uploaded.lock.remote.items() if k != "etsy_image_hashes"}
+    uploaded.lock = uploaded.lock.model_copy(update={"remote": remote})
+    uploaded.edit(media=_media(*reversed(COLOURS)))
+
+    uploaded.apply()
+
+    assert len(etsy.uploads) == len(REFS)
+
+
+def test_an_image_dropped_from_an_older_lockfile_is_forgotten(
+    etsy: FakeEtsyListingClient, uploaded: StageRun
+) -> None:
+    applied = uploaded.lock.applied["etsy_media"]
+    manifest = [entry for entry in applied["manifest"] if entry["ref"] != MOSS]
+    remote = {k: v for k, v in uploaded.lock.remote.items() if k != "etsy_image_hashes"}
+    uploaded.lock = uploaded.lock.model_copy(
+        update={"remote": remote, "applied": {"etsy_media": {**applied, "manifest": manifest}}}
+    )
+    uploaded.edit(media=_media("ivory", "black"))
+
+    uploaded.apply()
+
+    assert set(uploaded.lock.remote["etsy_image_ids"]) == {IVORY, BLACK}
+    assert _live_image_ids(etsy) == _ours(uploaded, [IVORY, BLACK])
+    assert len(etsy.uploads) == len(REFS)

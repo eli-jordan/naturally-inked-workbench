@@ -320,3 +320,34 @@ def test_material_artwork_larger_than_the_budget_is_served_without_retention(tmp
     assert images.held_bytes == pixels.nbytes
     assert not first.flags.writeable
     assert not second.flags.writeable
+
+
+def test_pictures_asked_for_together_prepare_a_design_once(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import etsy_listings.server.api.imagecache as cache_module
+
+    path = tmp_path / "shared.png"
+    Image.new("RGBA", (64, 32), "red").save(path)
+    images = PreviewImages()
+    prepared = []
+    real = cache_module.prepare_material_artwork
+
+    def slowly(design):
+        prepared.append(design)
+        threading.Event().wait(0.05)
+        return real(design)
+
+    monkeypatch.setattr(cache_module, "prepare_material_artwork", slowly)
+    together = threading.Barrier(6)
+
+    def ask(_):
+        together.wait(10)
+        return images.artwork(path, 32)[1]
+
+    with ThreadPoolExecutor(6) as pool:
+        samples = list(pool.map(ask, range(6)))
+
+    assert len(prepared) == 1
+    assert all(sample is samples[0] for sample in samples)
