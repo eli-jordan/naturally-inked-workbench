@@ -63,9 +63,8 @@ export function AppShell() {
   const matches = useMatches();
   const warning = useBackupStatus({ polls: true }).view.banner;
   const isPhone = useIsPhone();
-  const loadedNeedsYou = useOrderList({ page: false }).list?.needs_you;
-  const needsYou = loadedNeedsYou ?? 0;
-  useAppBadge(loadedNeedsYou ?? null);
+  const needsYou = useOrderList({ page: false }).list?.needs_you ?? 0;
+  useAppBadge();
   useOpenFromPush();
   const refreshable = useRefreshable();
 

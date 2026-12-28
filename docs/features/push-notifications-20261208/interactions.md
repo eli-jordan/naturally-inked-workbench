@@ -151,13 +151,16 @@ or restore), they are disabled like the rest of Admin.
 
 ## The badge in the app
 
-While the app is open on a subscribed iPhone it keeps the badge equal to the needs-you count:
+While the app is open on a subscribed device it keeps the badge equal to the needs-you count:
 
-- on start, and whenever the shell's needs-you count changes (the shell already loads the
-  orders list for its nav count; the refresh signal reloads it on coming back to the front and
-  on a pull down);
+- on start, and every time the shell's orders list loads, even when the count is the same as
+  before, since a push may have changed the badge in between (the shell already loads the list
+  for its nav count; the refresh signal reloads it on coming back to the front and on a pull
+  down);
+- every minute in an installed desktop app, also while it is behind other windows, so an order
+  dealt with on another device leaves the badge. An iPhone or iPad doesn't do this;
 - `navigator.setAppBadge(count)`, or `navigator.clearAppBadge()` at 0; both are skipped where
-  unsupported, and never called on the desktop.
+  unsupported, and never called from a browser tab.
 
 ## Where a push opens
 
