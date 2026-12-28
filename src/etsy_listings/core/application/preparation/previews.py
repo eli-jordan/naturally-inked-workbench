@@ -1,4 +1,5 @@
 import hashlib
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -33,6 +34,7 @@ from etsy_listings.core.render import (
 )
 from etsy_listings.core.render.config import MarigoldAppearance
 from etsy_listings.core.render.types import RGB, RGBA, FloatMap
+from etsy_listings.core.single_flight import SingleFlight
 from etsy_listings.core.workspace import Workspace
 from etsy_listings.core.workspace.calibration import CalibrationStore
 
@@ -58,6 +60,28 @@ def _maps(key: tuple[str, ...], compute: Callable[[], MaterialMaps]) -> Material
         return value
 
     return _MAP_CACHE.get_or_compute(key, frozen)
+
+
+MAX_CONCURRENT_QUICK_FITS = 2
+"""A page asks for all its small pictures at once. Fits mostly hold the interpreter, so twelve
+together finish at about the same late moment, where two at a time deliver the first eight times
+sooner and the last no later."""
+
+_QUICK_FIT_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_QUICK_FITS)
+_QUICK_FITS: SingleFlight[tuple[str, ...], MaterialMaps] = SingleFlight()
+
+
+def quick_maps(key: str, compute: Callable[[], MaterialMaps]) -> MaterialMaps:
+    """A saved position's small maps. Listings and colours that share the position share one
+    fit, however many of their pictures are asked for together."""
+    cache_key = ("saved", key)
+
+    def in_turn() -> MaterialMaps:
+        with _QUICK_FIT_SLOTS:
+            return compute()
+
+    held = _MAP_CACHE.get(cache_key)
+    return held or _QUICK_FITS.run(cache_key, lambda: _maps(cache_key, in_turn))
 
 
 def _composite_target(
@@ -106,7 +130,7 @@ def approximate_scene(
     fitted = [
         MaterialLayer(
             layer.artwork,
-            _maps(("saved", layer.request.key), partial(maps, layer.request)),
+            quick_maps(layer.request.key, partial(maps, layer.request)),
             layer.request.inputs.placement.id,
             premultiplied=layer.premultiplied,
         )
