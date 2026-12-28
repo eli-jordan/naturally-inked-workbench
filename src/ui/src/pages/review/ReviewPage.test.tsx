@@ -238,18 +238,21 @@ describe("going through the batch", () => {
 describe("the image at the left", () => {
   const shown = () => imgIn(large()).alt;
 
-  it("steps through the wall's order with the arrow keys, round the ends", async () => {
+  it("steps through the listing's order with the arrow keys, round the ends", async () => {
     await opened(three());
+    expect(shown()).toBe("Folded, Ivory");
+    press("ArrowRight");
+    expect(shown()).toBe("Woman at a cafe, Ivory");
+    press("ArrowRight");
+    expect(within(large()).getByLabelText("Clip").tagName).toBe("VIDEO");
     press("ArrowRight");
     expect(shown()).toBe("Folded, Crimson");
     press("ArrowRight");
     expect(shown()).toBe("Size guide");
     press("ArrowRight");
-    expect(shown()).toBe("Woman at a cafe, Ivory");
-    press("ArrowRight");
-    expect(within(large()).getByLabelText("Clip").tagName).toBe("VIDEO");
+    expect(shown()).toBe("Folded, Ivory");
     press("ArrowLeft");
-    expect(shown()).toBe("Woman at a cafe, Ivory");
+    expect(shown()).toBe("Size guide");
   });
 
   it("is the one pressed on the wall, until its name or Esc brings the first back", async () => {
@@ -269,11 +272,13 @@ describe("the image at the left", () => {
     expect(shown()).toBe("Folded, Ivory");
   });
 
-  it("is the first again on another listing", async () => {
+  it("is the first again on another listing, and on the way back", async () => {
     await opened(three());
     press("ArrowRight");
-    expect(shown()).toBe("Folded, Crimson");
+    expect(shown()).toBe("Woman at a cafe, Ivory");
     press("j");
+    expect(shown()).toBe("Folded, Ivory");
+    press("k");
     expect(shown()).toBe("Folded, Ivory");
   });
 });

@@ -69,8 +69,8 @@ Three things in the mockup are wrong on purpose or out of date, and the document
 
 - *Edit* in the mockup changes the picture on the spot. In the app it opens the editor.
 - In the mockup editing an image takes the listing's approval away. In the app it doesn't (C6).
-- *Size and info* on the phone is one link for all shared images. It opens the first of them, and a
-  swipe brings the others.
+- *Size and info* on the phone is one link for all shared images. It opens the first of them. A swipe
+  goes on in the listing's order, and the row below has the others.
 
 ## The header
 
@@ -111,8 +111,8 @@ Three things in the mockup are wrong on purpose or out of date, and the document
   the wall, or after its colour's name.
 - Each image on the wall has a small flag in its corner when pointed at or focused. Pressing it flags
   that image without opening it. A flagged image has the flag always, and an amber edge.
-- The order for ← and → is the wall's, row by row, then the shared images. After the last comes the
-  first.
+- The order for ← and → is the listing's own, as on Etsy, and not the wall's: a video or a shared
+  image comes where the listing has it. After the last comes the first.
 - A video on the wall is a still with *Video* on it. At the left and in the large view it plays,
   muted and looping, with its own controls. It has no *Edit* and no *Zoom*. On the last screen
   its card offers *Open in full editor*.
@@ -126,9 +126,11 @@ Three things in the mockup are wrong on purpose or out of date, and the document
 ## The large view
 
 - It covers the page. The image keeps its shape, with its name and place beside it: *Plant Person, 4
-  of 15*, then *Woman in an elevator, Butter*. A shared image reads *The same on all 10 listings*.
+  of 15*, then *Woman in an elevator, Butter*. A shared image reads *3 of 15, the same on all 10
+  listings*.
 - *Edit* and *Flag* are beside the image, *Zoom* and *Close* at the top right, all images in a row at
-  the bottom between two arrows.
+  the bottom between two arrows. The row and the arrows have the listing's own order, so the first
+  image is 1 and its video 2. On a phone the swipe and the row have it too.
 - Space, Enter and Esc close it. The image that was large stays the one at the left.
 - Focus moves in when it opens and back to what opened it when it closes.
 

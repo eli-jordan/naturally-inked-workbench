@@ -54,6 +54,7 @@ describe("Edit", () => {
     expect(edit()).toBeInTheDocument();
     press(" ");
     press("ArrowLeft");
+    press("ArrowLeft");
     expect(screen.getByRole("dialog", { name: "Size guide" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   });
@@ -77,7 +78,7 @@ it("opens the full editor with the way back to the image that is looked at", asy
   expect(pathname).toBe("/listings/moth");
   await act(() => router.navigate(-1));
   expect(at(router)).toBe(reviewPlace(search)?.to);
-  expect(search).toContain("image=folded-crimson");
+  expect(search).toContain("image=woman-at-a-cafe-ivory");
 });
 
 describe("the editor's addresses", () => {

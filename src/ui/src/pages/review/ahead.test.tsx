@@ -58,8 +58,8 @@ const pictureOf = (listing: typeof moth, at: number, size: "editor" | "tile") =>
   galleryPicture(listing, IMAGES[at]?.entry ?? "", { size });
 const large = (listing: typeof moth) => pictureOf(listing, 0, "editor");
 const wall = (listing: typeof moth) => [
-  pictureOf(listing, 2, "tile"),
   pictureOf(listing, 0, "tile"),
+  pictureOf(listing, 2, "tile"),
 ];
 
 async function opened(changed: string[] = [], batch = listings) {

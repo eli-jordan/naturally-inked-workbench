@@ -200,11 +200,11 @@ describe("an image across the phone", () => {
   it("opens on a press, with its name and its place, and closes by Done and by Back", async () => {
     await openOnPhone(two());
     await press("Look at Woman at a cafe, Ivory");
-    expect(says()).toBe("Moth, 1 of 5Woman at a cafe, Ivory");
+    expect(says()).toBe("Moth, 2 of 5Woman at a cafe, Ivory");
     await press("Done");
     expect(open()).toBeNull();
     await press("Folded, Ivory, larger");
-    expect(says()).toBe("Moth, 3 of 5First image, Ivory");
+    expect(says()).toBe("Moth, 1 of 5First image, Ivory");
     await goBack();
     expect(open()).toBeNull();
     expect(heading()).toBe("Moth");
@@ -212,13 +212,15 @@ describe("an image across the phone", () => {
 
   it("changes by a swipe and by the row, and stops at both ends", async () => {
     await openOnPhone(two());
-    await press("Look at Woman at a cafe, Ivory");
+    await press("Folded, Ivory, larger");
     await swipe("right");
     expect(says()).toContain("1 of 5");
     await swipe("left");
-    expect(says()).toBe("Moth, 2 of 5Clip");
+    expect(says()).toBe("Moth, 2 of 5Woman at a cafe, Ivory");
+    await swipe("left");
+    expect(says()).toBe("Moth, 3 of 5Clip");
     fireEvent.click(row().getByRole("button", { name: "Size guide" }));
-    expect(says()).toBe("The same on all 2 listingsSize guide");
+    expect(says()).toBe("5 of 5, the same on all 2 listingsSize guide");
     await swipe("left");
     expect(says()).toContain("Size guide");
   });

@@ -7,7 +7,7 @@ export interface Arranged {
   photos: ReviewImage[];
   colours: ReviewImage[];
   shared: ReviewImage[];
-  /** All of them in the order they are on the page, which is the arrow keys' order. */
+  /** All of them in the listing's own order, which is what buyers see on Etsy. */
   shown: ReviewImage[];
 }
 
@@ -27,7 +27,7 @@ export interface LargeProps {
 /** Whether it plays. Its `kind` doesn't say so of a file every listing has, which is `shared`. */
 export const isVideo = ({ entry }: ReviewImage) => mediaKind(entry) === "video";
 
-/** A listing's gallery by what there is to check in it. */
+/** A listing's gallery, whole and by what there is to check in it. */
 export function arranged({ images }: Pick<ReviewListing, "images">): Arranged {
   const of = (...kinds: string[]) => images.filter((image) => kinds.includes(image.kind));
   const photos = of("photo", "video");
@@ -38,7 +38,7 @@ export function arranged({ images }: Pick<ReviewListing, "images">): Arranged {
     photos,
     colours,
     shared,
-    shown: [...photos, ...colours, ...shared],
+    shown: images,
   };
 }
 

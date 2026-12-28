@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ReviewListing } from "../../api/batches";
+import type { ReviewImage, ReviewListing } from "../../api/batches";
 import { image, lookedAt, passes, reviewListing, sharedVideo } from "../../test/review";
 import { openReview, press } from "../../test/reviewPage";
 
@@ -33,13 +33,45 @@ describe("the large view", () => {
     fireEvent.click(within(left()).getByRole("button", { name: "Folded, Ivory, larger" }));
     expect(large()).toHaveFocus();
     expect(inLarge().getByRole("img", { name: "Folded, Ivory" })).toBeInTheDocument();
-    expect(says()).toBe("Slow Mornings, 3 of 5First image, Ivory");
+    expect(says()).toBe("Slow Mornings, 1 of 5First image, Ivory");
     press("ArrowRight");
-    expect(says()).toBe("Slow Mornings, 4 of 5Crimson");
+    expect(says()).toBe("Slow Mornings, 2 of 5Woman at a cafe, Ivory");
+  });
+
+  it("goes through everything in the listing's order, wherever a shared image or a video is", async () => {
+    const [ivory, cafe, clip, crimson, guide] = IMAGES as [
+      ReviewImage,
+      ReviewImage,
+      ReviewImage,
+      ReviewImage,
+      ReviewImage,
+    ];
+    await openReview(two({ images: [ivory, clip, guide, crimson, cafe] }));
+    press(SPACE);
+    const places = [
+      "Slow Mornings, 1 of 5First image, Ivory",
+      "Slow Mornings, 2 of 5Clip",
+      "3 of 5, the same on all 2 listingsSize guide",
+      "Slow Mornings, 4 of 5Crimson",
+      "Slow Mornings, 5 of 5Woman at a cafe, Ivory",
+    ];
+    for (const place of places) {
+      expect(says()).toBe(place);
+      press("ArrowRight");
+    }
+    expect(says()).toBe(places[0]);
     press("ArrowLeft");
-    press("ArrowLeft");
-    press("ArrowLeft");
-    expect(says()).toBe("Slow Mornings, 1 of 5Woman at a cafe, Ivory");
+    expect(says()).toBe(places[4]);
+    const names = row()
+      .getAllByRole("button")
+      .map((each) => each.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Folded, Ivory",
+      "Clip, video",
+      "Size guide",
+      "Folded, Crimson",
+      "Woman at a cafe, Ivory",
+    ]);
   });
 
   it.each([SPACE, "Enter", "Escape"])("opens by Space and closes by '%s'", async (key) => {
@@ -83,16 +115,16 @@ describe("the large view", () => {
     expect(within(left()).getByRole("img", { name: "Woman at a cafe, Ivory" })).toBeVisible();
   });
 
-  it("has every image in one row, in the wall's order, with a sign on a flagged one", async () => {
+  it("has every image in one row, with a sign on a flagged one", async () => {
     await openReview(two({ flags: [{ image: "folded-crimson", changed: false }] }));
     press(SPACE);
     const names = row()
       .getAllByRole("button")
       .map((each) => each.getAttribute("aria-label"));
     expect(names).toEqual([
+      "Folded, Ivory",
       "Woman at a cafe, Ivory",
       "Clip, video",
-      "Folded, Ivory",
       "Folded, Crimson, flagged",
       "Size guide",
     ]);
@@ -106,7 +138,7 @@ describe("the large view", () => {
     const flag = inLarge().getByRole("button", { name: "Flagged" });
     expect(flag).toHaveAttribute("aria-pressed", "true");
     await waitFor(() => expect(batch.listings()[0]?.flags).toHaveLength(1));
-    expect(batch.listings()[0]?.flags[0]?.image).toBe("folded-crimson");
+    expect(batch.listings()[0]?.flags[0]?.image).toBe("woman-at-a-cafe-ivory");
     fireEvent.click(flag);
     await waitFor(() => expect(batch.listings()[0]?.flags).toEqual([]));
   });
@@ -119,7 +151,8 @@ describe("the large view", () => {
     expect(closeUp()).toBe(true);
     press("z");
     expect(closeUp()).toBe(false);
-    press("ArrowLeft");
+    press("ArrowRight");
+    press("ArrowRight");
     expect(says()).toContain("Clip");
     expect(inLarge().queryByRole("button", { name: "Zoom" })).toBeNull();
     press("z");
@@ -154,7 +187,7 @@ describe("an image every listing has", () => {
   it("opens large from its link, without a flag, and F does nothing on it", async () => {
     const batch = await openReview(two());
     fireEvent.click(wall().getByRole("button", { name: "Size guide" }));
-    expect(says()).toBe("The same on all 2 listingsSize guide");
+    expect(says()).toBe("5 of 5, the same on all 2 listingsSize guide");
     expect(inLarge().queryByRole("button", { name: /^Flag/ })).toBeNull();
     press("f");
     await passes(50);
@@ -195,7 +228,7 @@ describe("a video every listing has", () => {
     await openReview(batch());
     fireEvent.click(wall().getByRole("button", { name: "Size film" }));
     expect(inLarge().getByLabelText("Size film", { selector: "video" })).toBeInTheDocument();
-    expect(inLarge().getByText("The same on all 2 listings")).toBeInTheDocument();
+    expect(inLarge().getByText("6 of 6, the same on all 2 listings")).toBeInTheDocument();
     expect(inLarge().queryByRole("button", { name: /^Flag/ })).toBeNull();
     expect(row().getByRole("button", { current: true })).toHaveAccessibleName("Size film, video");
   });
