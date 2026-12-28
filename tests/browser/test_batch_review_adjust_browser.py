@@ -183,7 +183,7 @@ def test_a_finger_moves_a_print_on_a_phone(
 
     image.get_by_role("button", name="Done").tap()
     expect(_print(image)).to_have_count(0)
-    assert _picture(image) != before
+    eventually(phone, lambda: _picture(image) != before, "the picture of the print there")
     if not device.webkit:
         x, y = centre(image.get_by_role("img", name="Folded with hat, Ivory"))
         swipe(phone, (x + 60, y), (x - 60, y))
