@@ -72,7 +72,7 @@ from etsy_listings.core.engine.run import (
     apply_listings,
     plan_listings,
 )
-from etsy_listings.core.engine.stages import STAGES
+from etsy_listings.core.engine.stages import STAGES, EtsyMediaStage
 from etsy_listings.core.engine.stages.etsy_target import ETSY_LISTING_ID_KEY
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
 from etsy_listings.core.workspace.workspace import Workspace
@@ -470,35 +470,47 @@ def test_the_full_cycle_from_nothing_to_a_media_complete_draft(
 def test_the_open_listings_upload_their_images_at_the_same_time(
     ctx: RunContext, workspace: Workspace, copy: tuple[str, str]
 ) -> None:
-    """Etsy locks a listing while it takes an image, and only that listing (ADR-0009)."""
+    """Etsy locks a listing while it takes an image, and only that listing (ADR-0009). All are
+    published first: Printify ends one well before the next, which can be all its images take."""
     title, description = copy
     for name in OPEN_TOGETHER:
         shutil.copytree(workspace.listing_dir(LISTING), workspace.listing_dir(name))
         set_copy(workspace.root, title=f"{title} {name}", description=description, listing=name)
-    uploading: list[str] = []
+    before_images = [stage for stage in STAGES if stage.name not in ("etsy_media", "etsy_videos")]
+    published = apply_listings(ctx, OPEN_TOGETHER, before_images)
+    assert not published.failed, [o.error for o in published.failures]
+    events: list[EngineRunEvent] = []
 
-    def note(event: EngineRunEvent) -> None:
-        if (
-            isinstance(event, EngineProgress)
-            and event.stage == "etsy_media"
-            and event.message.startswith("uploading ")
-        ):
-            uploading.append(event.listing)
-
-    report = apply_listings(ctx, OPEN_TOGETHER, STAGES, hooks=RunHooks(note))
+    report = apply_listings(ctx, OPEN_TOGETHER, [EtsyMediaStage()], hooks=RunHooks(events.append))
 
     assert not report.failed, [o.error for o in report.failures]
+    uploading = _uploads(events)
     in_a_row = [name for name in OPEN_TOGETHER for _ in range(4)]
     assert sorted(uploading) == in_a_row
     assert uploading != in_a_row, "each listing's images waited for the listing before it"
     for name in OPEN_TOGETHER:
-        lock = Lockfile.read(workspace.lock_file(name))
-        assert lock is not None
-        live = ctx.require_etsy().get_listing(
-            int(lock.remote[ETSY_LISTING_ID_KEY]), include_images=True
-        )
-        assert live is not None
-        assert live.title == f"{title} {name}"
-        assert {image.listing_image_id for image in live.images} == set(
-            lock.remote["etsy_image_ids"].values()
-        )
+        _its_draft_has_its_own_images(ctx, workspace, name, f"{title} {name}")
+
+
+def _uploads(events: list[EngineRunEvent]) -> list[str]:
+    """Whose image each upload was, in the order they were sent."""
+    return [
+        event.listing
+        for event in events
+        if isinstance(event, EngineProgress) and event.message.startswith("uploading ")
+    ]
+
+
+def _its_draft_has_its_own_images(
+    ctx: RunContext, workspace: Workspace, name: str, title: str
+) -> None:
+    lock = Lockfile.read(workspace.lock_file(name))
+    assert lock is not None
+    live = ctx.require_etsy().get_listing(
+        int(lock.remote[ETSY_LISTING_ID_KEY]), include_images=True
+    )
+    assert live is not None
+    assert live.title == title
+    assert {image.listing_image_id for image in live.images} == set(
+        lock.remote["etsy_image_ids"].values()
+    )
