@@ -14,6 +14,7 @@ from etsy_listings.core.application.backup_coordinator import BackupCoordinator
 from etsy_listings.core.application.dependencies import ClientFactories, ContextFactory
 from etsy_listings.core.application.deploy.deployments import Deployments
 from etsy_listings.core.application.job_gate import JobGate
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.application.position_coverage import (
     cover_listing_positions,
@@ -61,6 +62,8 @@ class Services:
     pin_renders: PinRenders
     pin_t3: T3Client
     """The pin weeks' T3 Code: the remake route sends its turns, as the jobs send theirs."""
+    pinterest_connection: PinterestConnection
+    """Pinterest API tokens, needs-you state and tracked clients (D1, ADR-0082)."""
 
 
 def services(request: Request) -> Services:

@@ -16,8 +16,13 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, Response
 
+from etsy_listings.core import connections
 from etsy_listings.core.application.custom_design_jobs import RECEIPTS_JOB
 from etsy_listings.core.application.follow_up_jobs import FOLLOW_UPS_JOB
+from etsy_listings.core.application.pinterest.connection import (
+    PinterestAuthIssue,
+    write_auth_issue,
+)
 from etsy_listings.core.application.receipts import shown as receipts
 from etsy_listings.core.application.receipts.receipt import Phase
 from etsy_listings.core.application.simulator import conversations, purchases, shop
@@ -25,14 +30,17 @@ from etsy_listings.core.application.simulator.clients import (
     UPLOADS_PATH,
     StoredPrintifyOrderClient,
     StoredReceiptClient,
+    seed_simulator_pinterest_tokens,
 )
 from etsy_listings.core.application.simulator.order_controls import Controls, add_stock_order
 from etsy_listings.core.application.simulator.state import SimMessage, SimulatorState
 from etsy_listings.core.application.simulator.workspace_copy import read_record
+from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.orders.transitions import Deadline
 from etsy_listings.core.telemetry import active
 from etsy_listings.server.api import app_state
 from etsy_listings.server.api.app_state import App, Shop
+from etsy_listings.server.api.pinterest import PinterestConnectionView, connection_view
 from etsy_listings.server.api.schemas import from_object
 
 DEADLINES_JOB = "deadlines"
@@ -185,6 +193,14 @@ class MarkConversations(BaseModel):
 class DeadlineSkipped(BaseModel):
     deadline: Deadline
     ran: bool
+
+
+class SimPinterestAuth(BaseModel):
+    """Switch the simulator's Pinterest connection state for testing and screenshots (P2)."""
+
+    state: Literal["connected", "needs_auth", "unconnected"]
+    environment: Environment = Environment.PRODUCTION
+    reason: str = "The Pinterest refresh token expired."
 
 
 def _state(request: Request) -> SimulatorState:
@@ -395,6 +411,29 @@ def skip_deadline(request: Request, workspace: Shop, receipt: int, _mode: Mode) 
     """Moves the order's next reply deadline to now and runs the deadlines job."""
     deadline = conversations.skip_to_next_deadline(workspace, receipt, now=datetime.now(UTC))
     return DeadlineSkipped(deadline=deadline, ran=_run(request, DEADLINES_JOB))
+
+
+@router.post("/pinterest/auth")
+def set_pinterest_auth(
+    workspace: Shop, services: App, body: SimPinterestAuth, _mode: Mode
+) -> PinterestConnectionView:
+    """Set the simulator's Pinterest connection state (connected, needs_auth or unconnected)."""
+    now = datetime.now(UTC)
+    if body.state == "connected":
+        seed_simulator_pinterest_tokens(workspace, now=now)
+        return connection_view(services.pinterest_connection.refresh())
+    if body.state == "needs_auth":
+        seed_simulator_pinterest_tokens(workspace, now=now)
+        write_auth_issue(
+            workspace,
+            PinterestAuthIssue(
+                environment=body.environment, reason=body.reason, at=now, pushed_at=now
+            ),
+        )
+        return connection_view(services.pinterest_connection.status())
+    for env in (Environment.PRODUCTION, Environment.SANDBOX):
+        connections.pinterest_tokens_file(workspace.root, env).unlink(missing_ok=True)
+    return connection_view(services.pinterest_connection.forget())
 
 
 def _run(request: Request, job: str) -> bool:

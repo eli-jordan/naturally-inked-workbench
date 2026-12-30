@@ -3082,6 +3082,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/pinterest/connection": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read Connection
+     * @description Pinterest API connection state for the needs-you banner and Settings section.
+     */
+    get: operations["read_connection_api_pinterest_connection_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/pinterest/connection/forget": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Forget Connection
+     * @description Called by ``etsy-listings pinterest disconnect`` to drop needs-you state and cached stats.
+     */
+    post: operations["forget_connection_api_pinterest_connection_forget_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/pinterest/connection/refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Refresh Connection
+     * @description Called by ``etsy-listings pinterest auth`` after writing fresh tokens.
+     */
+    post: operations["refresh_connection_api_pinterest_connection_refresh_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pinterest/listings/{listing}/mockup": {
     parameters: {
       query?: never;
@@ -4212,6 +4272,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/simulator/pinterest/auth": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Set Pinterest Auth
+     * @description Set the simulator's Pinterest connection state (connected, needs_auth or unconnected).
+     */
+    post: operations["set_pinterest_auth_api_simulator_pinterest_auth_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/simulator/purchases": {
     parameters: {
       query?: never;
@@ -5268,6 +5348,20 @@ export interface components {
         | "closed"
         | "cancelled"
         | "blocked";
+    };
+    /**
+     * AuthIssueView
+     * @description Why Pinterest needs a fresh sign-in from the CLI.
+     */
+    AuthIssueView: {
+      /**
+       * At
+       * Format: date-time
+       */
+      at: string;
+      environment: components["schemas"]["Environment"];
+      /** Reason */
+      reason: string;
     };
     /**
      * AutomaticView
@@ -7453,6 +7547,12 @@ export interface components {
       /** Path */
       path: string;
     };
+    /**
+     * Environment
+     * @description Pinterest's two APIs. Neither takes the other's tokens.
+     * @enum {string}
+     */
+    Environment: "production" | "sandbox";
     /** EtsyActivateStagePlan */
     EtsyActivateStagePlan: {
       /**
@@ -11317,6 +11417,41 @@ export interface components {
        */
       timed_out: boolean;
     };
+    /**
+     * PinterestConnectionView
+     * @description Whether Pinterest is connected, any refresh failure, access tier and stats freshness.
+     */
+    PinterestConnectionView: {
+      /**
+       * Access
+       * @enum {string}
+       */
+      access: "trial" | "standard";
+      needs_auth?: components["schemas"]["AuthIssueView"] | null;
+      /** Production */
+      production: boolean;
+      /** Sandbox */
+      sandbox: boolean;
+      /** Sandbox Shadow Until */
+      sandbox_shadow_until?: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "connected" | "unconnected" | "needs_auth";
+      /**
+       * Stats Loading
+       * @default false
+       */
+      stats_loading: boolean;
+      /**
+       * Stats Pins
+       * @default 0
+       */
+      stats_pins: number;
+      /** Stats Read At */
+      stats_read_at?: string | null;
+    };
     /** PinterestSettingsChanges */
     PinterestSettingsChanges: {
       /** Agent */
@@ -13966,6 +14101,24 @@ export interface components {
       follow_up: components["schemas"]["SimFollowUp"] | null;
       /** Printify */
       printify: string | null;
+    };
+    /**
+     * SimPinterestAuth
+     * @description Switch the simulator's Pinterest connection state for testing and screenshots (P2).
+     */
+    SimPinterestAuth: {
+      /** @default production */
+      environment: components["schemas"]["Environment"];
+      /**
+       * Reason
+       * @default The Pinterest refresh token expired.
+       */
+      reason: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "connected" | "needs_auth" | "unconnected";
     };
     /** SimQuestion */
     SimQuestion: {
@@ -20426,6 +20579,66 @@ export interface operations {
       };
     };
   };
+  read_connection_api_pinterest_connection_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PinterestConnectionView"];
+        };
+      };
+    };
+  };
+  forget_connection_api_pinterest_connection_forget_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PinterestConnectionView"];
+        };
+      };
+    };
+  };
+  refresh_connection_api_pinterest_connection_refresh_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PinterestConnectionView"];
+        };
+      };
+    };
+  };
   listing_mockup_api_pinterest_listings__listing__mockup_get: {
     parameters: {
       query: {
@@ -22451,6 +22664,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ActionDone"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  set_pinterest_auth_api_simulator_pinterest_auth_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SimPinterestAuth"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PinterestConnectionView"];
         };
       };
       /** @description Validation Error */

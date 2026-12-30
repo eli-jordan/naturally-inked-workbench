@@ -12,7 +12,13 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import Field
 
 from etsy_listings.core.application.pinterest import config, suggest
+from etsy_listings.core.application.pinterest.connection import (
+    AccessLevel,
+    ConnectionState,
+    ConnectionStatus,
+)
 from etsy_listings.core.application.yaml_documents import DocumentView
+from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import (
     AgentSettings,
@@ -335,3 +341,66 @@ def suggest_sections_and_keywords(
     except suggest.SuggestFailedError as exc:
         raise HTTPException(502, detail=str(exc)) from exc
     return SuggestResponse(sections=list(found.sections), keywords=list(found.keywords))
+
+
+class AuthIssueView(ApiModel):
+    """Why Pinterest needs a fresh sign-in from the CLI."""
+
+    environment: Environment
+    reason: str
+    at: datetime
+
+
+class PinterestConnectionView(ApiModel):
+    """Whether Pinterest is connected, any refresh failure, access tier and stats freshness."""
+
+    state: ConnectionState
+    production: bool
+    sandbox: bool
+    needs_auth: AuthIssueView | None = None
+    access: AccessLevel
+    sandbox_shadow_until: date | None = None
+    stats_loading: bool = False
+    stats_read_at: datetime | None = None
+    stats_pins: int = 0
+
+
+def connection_view(status: ConnectionStatus) -> PinterestConnectionView:
+    issue = (
+        None
+        if status.needs_auth is None
+        else AuthIssueView(
+            environment=status.needs_auth.environment,
+            reason=status.needs_auth.reason,
+            at=status.needs_auth.at,
+        )
+    )
+    return PinterestConnectionView(
+        state=status.state,
+        production=status.production,
+        sandbox=status.sandbox,
+        needs_auth=issue,
+        access=status.access,
+        sandbox_shadow_until=status.sandbox_shadow_until,
+        stats_loading=status.stats_loading,
+        stats_read_at=status.stats_read_at,
+        stats_pins=status.stats_pins,
+    )
+
+
+@router.get("/connection")
+def read_connection(services: App) -> PinterestConnectionView:
+    """Pinterest API connection state for the needs-you banner and Settings section."""
+    return connection_view(services.pinterest_connection.status())
+
+
+@router.post("/connection/refresh")
+def refresh_connection(services: App) -> PinterestConnectionView:
+    """Called by ``etsy-listings pinterest auth`` after writing fresh tokens."""
+    return connection_view(services.pinterest_connection.refresh())
+
+
+@router.post("/connection/forget")
+def forget_connection(services: App) -> PinterestConnectionView:
+    """Called by ``etsy-listings pinterest disconnect`` to drop needs-you state and cached stats."""
+    return connection_view(services.pinterest_connection.forget())
