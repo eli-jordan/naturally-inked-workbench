@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Final, Literal, Protocol, override
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.config import read_shadow
@@ -34,7 +34,7 @@ from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
-from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH
+from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH, KV_PINTEREST_SHADOW
 from etsy_listings.core.workspace.state_kv import KvStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -65,6 +65,18 @@ class ConnectionStatus(BaseModel, extra="forbid", frozen=True):
 
 _AUTH_STORE = KvStore(
     KV_PINTEREST_AUTH, PinterestAuthIssue, warn="ignoring the Pinterest needs-you record"
+)
+
+
+class ShadowFailures(BaseModel, extra="forbid", frozen=True):
+    """``KV_PINTEREST_SHADOW``: why each shadow copy still being tried has failed so far."""
+
+    failing: dict[str, str] = Field(default_factory=dict)
+    """By pin id."""
+
+
+SHADOW_FAILURES = KvStore(
+    KV_PINTEREST_SHADOW, ShadowFailures, warn="ignoring why the shadow copies failed so far"
 )
 
 
@@ -115,6 +127,7 @@ def disconnect_workspace(workspace: Workspace) -> None:
     workspace.pinterest_stats_file().unlink(missing_ok=True)
     if workspace.state_db_file().is_file():
         _AUTH_STORE.delete(workspace)
+        SHADOW_FAILURES.delete(workspace)
         PinterestStore(workspace).forget_pinterest()
 
 

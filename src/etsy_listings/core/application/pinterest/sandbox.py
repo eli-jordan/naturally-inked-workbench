@@ -10,16 +10,23 @@ import logging
 import threading
 from collections.abc import Iterable
 from datetime import datetime, timedelta
+from http import HTTPStatus
 from typing import Any, Final
 
 from etsy_listings.core.application.pinterest.config import read_shadow, shop_listings
-from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.connection import (
+    SHADOW_FAILURES,
+    PinterestConnection,
+    ShadowFailures,
+)
 from etsy_listings.core.clients.pinterest import (
     Environment,
     NewBoard,
     PinterestAuthError,
     PinterestClient,
     PinterestError,
+    PinterestRateLimitedError,
+    PinterestUnreachableError,
 )
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest.model import Pin, PinStatus, SandboxKind, SandboxTest
@@ -39,12 +46,15 @@ _MAKING = threading.Lock()
 
 
 def shadow_pins(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
-    """Makes a copy of each uploaded pin whose slot has come, once. While the sandbox needs a
-    sign-in the pins wait; any other failure is the pin's one result."""
+    """Makes a copy of each uploaded pin whose slot has come, once. A pin waits for a later tick
+    of its hour while the sandbox needs a sign-in or its failure may pass; one still failing when
+    the hour is over has failed."""
     shadow = read_shadow(workspace)
     if shadow.start is None:
         return
     store = PinterestStore(workspace)
+    failing = SHADOW_FAILURES.read(workspace, ShadowFailures()).failing
+    left = _without_ended(store, failing, now)
     due = [
         pin
         for pin in store.pins_with(_UPLOADED)
@@ -53,35 +63,89 @@ def shadow_pins(workspace: Workspace, connection: PinterestConnection, *, now: d
         and shadow.covers(eastern_day(pin.slot_at))
         and "shadow" not in store.sandbox_kinds(pin.id)
     ]
-    if not due or not connection.can_read(Environment.SANDBOX):
-        return
-    client = connection.client(Environment.SANDBOX)
-    try:
-        for pin in due:
+    if due and connection.can_read(Environment.SANDBOX):
+        left = _try_each(workspace, connection.client(Environment.SANDBOX), due, left, now)
+    if left != failing:
+        SHADOW_FAILURES.write(workspace, ShadowFailures(failing=left), updated_at=now)
+
+
+def _without_ended(store: PinterestStore, failing: dict[str, str], now: datetime) -> dict[str, str]:
+    """``failing`` without the pins whose hour is over, each now on record as failed."""
+    left: dict[str, str] = {}
+    for pin_id, error in failing.items():
+        pin = store.pin(pin_id)
+        if pin is None or pin.slot_at is None:
+            continue
+        if now < pin.slot_at + SHADOW_FOR:
+            left[pin_id] = error
+        else:
+            _record(store, pin, "shadow", now, {"status": "failed", "error": error})
+    return left
+
+
+def _try_each(
+    workspace: Workspace,
+    client: PinterestClient,
+    due: list[Pin],
+    failing: dict[str, str],
+    now: datetime,
+) -> dict[str, str]:
+    """Why each pin still to be tried again has failed so far."""
+    left = dict(failing)
+    for pin in due:
+        try:
             make_pin(workspace, client, pin, "shadow", now=now)
-    except PinterestAuthError as exc:
-        _log.warning("shadow posting waits for a sign-in: %s", exc)
+        except PinterestAuthError as exc:
+            _log.warning("shadow posting waits for a sign-in: %s", exc)
+            break
+        except PinterestError as exc:
+            _log.warning("pin %s is tried in the sandbox again: %s", pin.id, exc)
+            left[pin.id] = str(exc)
+        else:
+            left.pop(pin.id, None)
+    return left
 
 
 def make_pin(
     workspace: Workspace, client: PinterestClient, pin: Pin, kind: SandboxKind, *, now: datetime
 ) -> SandboxTest:
     """Makes ``pin``, its board first when the sandbox hasn't one of that name, and records how
-    it went. A refused sign-in is raised, with nothing recorded."""
+    it went. A refused sign-in is raised, with nothing recorded, and so is a shadow copy's
+    failure that may pass."""
     if client.environment is not Environment.SANDBOX:
         raise ValueError("test copies are made in the sandbox only")
     store = PinterestStore(workspace)
     with _MAKING:
-        result = _made(workspace, store, client, pin, now)
-        test = SandboxTest(
-            id=f"{pin.id}-{len(store.sandbox_kinds(pin.id)) + 1}",
-            pin_id=pin.id,
-            kind=kind,
-            created_at=now,
-            board=pin.board,
-            **result,
-        )
-        store.put_sandbox_test(test)
+        try:
+            result = _made(workspace, store, client, pin, now)
+        except (PinterestError, MissingError) as exc:
+            if kind == "shadow" and _may_pass(exc):
+                raise
+            result = {"status": "failed", "error": str(exc)}
+        return _record(store, pin, kind, now, result)
+
+
+def _may_pass(exc: Exception) -> bool:
+    """Pinterest was busy, down or out of reach. Not an answer that couldn't be read: Pinterest
+    may have made the pin."""
+    if isinstance(exc, PinterestRateLimitedError | PinterestUnreachableError):
+        return True
+    status = exc.status if isinstance(exc, PinterestError) else None
+    return status is not None and status >= HTTPStatus.INTERNAL_SERVER_ERROR
+
+
+def _record(
+    store: PinterestStore, pin: Pin, kind: SandboxKind, now: datetime, result: dict[str, Any]
+) -> SandboxTest:
+    test = SandboxTest(
+        id=f"{pin.id}-{len(store.sandbox_kinds(pin.id)) + 1}",
+        pin_id=pin.id,
+        kind=kind,
+        created_at=now,
+        board=pin.board,
+        **result,
+    )
+    store.put_sandbox_test(test)
     if test.status == "failed":
         _log.warning("pin %s wasn't made in the sandbox: %s", pin.id, test.error)
     return test
@@ -96,13 +160,10 @@ def _made(
 ) -> dict[str, Any]:
     if pin.pattern == "video":
         return {"status": "skipped", "error": NO_VIDEO}
-    try:
-        jpeg, title = _picture(workspace, pin), _etsy_title(workspace, pin)
-        board_id = _board_id(store, client, pin.board, now)
-        body = new_pin(pin, board_id=board_id, etsy_title=title, jpeg=jpeg)
-        made = client.create_pin(body)
-    except (PinterestError, MissingError) as exc:
-        return {"status": "failed", "error": str(exc)}
+    jpeg, title = _picture(workspace, pin), _etsy_title(workspace, pin)
+    board_id = _board_id(store, client, pin.board, now)
+    body = new_pin(pin, board_id=board_id, etsy_title=title, jpeg=jpeg)
+    made = client.create_pin(body)
     sent = body.model_dump(exclude={"media_source"})
     return {"status": "made", "sandbox_pin_id": made.id, "sent": sent}
 

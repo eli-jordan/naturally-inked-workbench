@@ -313,8 +313,12 @@ In each `pinterest_turns` tick, while `today` is inside `[start, start + days)`:
   `uploading`, `scheduled` or `posted` (it was approved and went to an upload), and which has no
   `shadow` row: make it in the sandbox (*Making a pin*) and write a `shadow` row.
 - Video pins get a `skipped` row with "Videos can't go in the sandbox".
-- A failure writes a `failed` row with Pinterest's message. It is not retried; it counts against
-  the "3 clean days".
+- A 429, a 5xx or no answer is tried again on each tick of the pin's hour, with nothing written
+  but `KV_PINTEREST_SHADOW`, `{failing: {pin id: why}}`. When the hour is over a pin in it gets a
+  `failed` row with the last message.
+- Any other failure writes a `failed` row with Pinterest's message at once and is not retried:
+  a refusal would be refused again, and after an answer the app couldn't read the pin may exist.
+- A `failed` row counts against the "3 clean days".
 
 ### Post now
 

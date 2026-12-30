@@ -253,7 +253,8 @@ Exit when:
   and a `shows_model` video, not for a plain mockup); a new board created in the sandbox once and
   reused; shadow posting at the slot time and not before, once per pin, only inside
   `[start, start + 14 days)`, none with `start: null`; a video recorded as skipped; a sandbox
-  refusal recorded as failed and not retried; the pin's status, the week's counts and the stats
+  refusal recorded as failed and not retried; a 429, 5xx or timeout retried within the hour
+  after the slot, and failed only when still failing at its end; the pin's status, the week's counts and the stats
   route unchanged by any sandbox row; the sandbox client used, never production;
 - Vitest covers the sandbox line's made, failed and skipped texts and its absence outside the
   window;

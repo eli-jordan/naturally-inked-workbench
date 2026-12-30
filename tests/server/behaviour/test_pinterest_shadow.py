@@ -22,6 +22,8 @@ from etsy_listings.core.clients.pinterest import (
     NewBoard,
     PinterestAuthError,
     PinterestError,
+    PinterestRateLimitedError,
+    PinterestUnreachableError,
 )
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, SandboxTest
 
@@ -248,6 +250,68 @@ def test_a_pin_waits_while_the_sandbox_needs_a_sign_in(world: PinWorld) -> None:
     world.post("connection/refresh")
     world.run(at=T0 + 2 * MINUTE)
     assert _test(world, pin).status == "made"
+
+
+PASSING = [
+    PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
+    PinterestError("Pinterest is down", status=503),
+    PinterestUnreachableError("The app couldn't reach Pinterest: timed out"),
+]
+"""What a later try may get past."""
+
+
+@pytest.mark.parametrize("error", PASSING, ids=["429", "5xx", "timeout"])
+def test_a_passing_failure_is_tried_again_within_the_hour(
+    world: PinWorld, error: PinterestError
+) -> None:
+    pin = _pin(world, **TRAILS)
+    world.sandbox.fail(error, times=2)
+
+    world.run(at=T0)
+    world.run(at=T0 + MINUTE)
+    assert _tests(world, pin) == []
+    world.run(at=T0 + 59 * MINUTE)
+
+    assert (_test(world, pin).status, _test(world, pin).error) == ("made", None)
+    world.run(at=T0 + HOUR)
+    assert _test(world, pin).status == "made"
+
+
+@pytest.mark.parametrize("error", PASSING, ids=["429", "5xx", "timeout"])
+def test_a_pin_still_failing_when_its_hour_is_over_has_failed(
+    world: PinWorld, error: PinterestError
+) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(error, times=2)
+    world.run(at=T0)
+    world.run(at=T0 + 59 * MINUTE)
+    assert _tests(world, pin) == []
+
+    for later in (HOUR, HOUR + MINUTE):
+        world.run(at=T0 + later)
+
+    test = _test(world, pin)
+    assert (test.status, test.error, test.created_at) == ("failed", str(error), T0 + HOUR)
+    assert world.sandbox.calls == ["create_board"] * 2
+
+
+def test_an_answer_that_can_t_be_read_is_not_tried_again(world: PinWorld) -> None:
+    """Pinterest may have made the pin."""
+    pin = _pin(world)
+    world.sandbox.fail(PinterestError("Pinterest sent an answer the app couldn't read"))
+
+    world.run(at=T0)
+
+    assert _test(world, pin).status == "failed"
+
+
+def test_production_is_never_asked_to_make_a_test_copy(world: PinWorld) -> None:
+    pin = _pin(world)
+
+    with pytest.raises(ValueError, match="sandbox only"):
+        sandbox.make_pin(world.workspace, world.api, pin, "post_now", now=T0)
+
+    assert (world.api.calls, _tests(world, pin)) == ([], [])
 
 
 # Signing out and in again
