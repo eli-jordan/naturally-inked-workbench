@@ -2,18 +2,41 @@
 no globals.
 
 Etsy requires PKCE on every flow and compares the redirect URI exactly, so
-:data:`REDIRECT_URI` is the constant :mod:`callback` takes its port and path
-from."""
+:data:`REDIRECT_URI` is the constant the loopback callback takes its port and
+path from."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import secrets as _secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlencode
+
+from etsy_listings.core.clients.oauth_grant import (
+    OAuthError,
+    b64url,
+    check_state,
+    new_state,
+    optional_str,
+    require_str,
+)
+
+__all__ = [
+    "AUTHORIZE_URL",
+    "REDIRECT_URI",
+    "SCOPES",
+    "TOKEN_URL",
+    "OAuthError",
+    "Pkce",
+    "TokenResponse",
+    "authorization_code_form",
+    "authorize_url",
+    "check_state",
+    "new_state",
+    "refresh_form",
+]
 
 AUTHORIZE_URL = "https://www.etsy.com/oauth/connect"
 
@@ -56,22 +79,6 @@ VERIFIER_BYTES = 32
 """32 random bytes is 43 base64url characters -- the shortest verifier RFC
 7636 allows, and what Etsy's own example generator produces."""
 
-STATE_BYTES = 16
-
-
-class OAuthError(RuntimeError):
-    """Etsy refused, or answered with something this module cannot read;
-    :attr:`is_grant_failure` says whether re-running `auth` can fix it."""
-
-    def __init__(self, error: str, description: str | None = None) -> None:
-        self.error = error
-        self.description = description
-        super().__init__(f"{error}: {description}" if description else error)
-
-    @property
-    def is_grant_failure(self) -> bool:
-        return self.error == "invalid_grant"
-
 
 @dataclass(frozen=True)
 class Pkce:
@@ -80,13 +87,9 @@ class Pkce:
 
     @classmethod
     def generate(cls, *, entropy: Callable[[int], bytes] = _secrets.token_bytes) -> Pkce:
-        verifier = _b64url(entropy(VERIFIER_BYTES))
-        challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+        verifier = b64url(entropy(VERIFIER_BYTES))
+        challenge = b64url(hashlib.sha256(verifier.encode("ascii")).digest())
         return cls(verifier=verifier, challenge=challenge)
-
-
-def new_state(*, entropy: Callable[[int], bytes] = _secrets.token_bytes) -> str:
-    return _b64url(entropy(STATE_BYTES))
 
 
 def authorize_url(
@@ -114,15 +117,6 @@ def authorize_url(
         safe=":/",
     )
     return f"{AUTHORIZE_URL}?{query}"
-
-
-def check_state(*, sent: str, received: str | None) -> None:
-    if received != sent:
-        raise OAuthError(
-            "state_mismatch",
-            "the redirect did not carry back the value this flow sent. Nothing was "
-            "stored. Run `auth` again, and do not reuse an old browser tab.",
-        )
 
 
 def authorization_code_form(
@@ -176,36 +170,20 @@ class TokenResponse:
         if "error" in payload:
             raise OAuthError(
                 str(payload.get("error")),
-                _optional_str(payload.get("error_description")),
+                optional_str(payload.get("error_description")),
             )
         try:
             return cls(
-                access_token=_require_str(payload, "access_token"),
-                refresh_token=_require_str(payload, "refresh_token"),
+                access_token=require_str(payload, "access_token"),
+                refresh_token=require_str(payload, "refresh_token"),
                 expires_in=int(payload["expires_in"]),
                 # A token exchange always reports its scopes; a token-exchange
                 # grant (OAuth 1.0 migration) documents no `scope` at all, so
                 # its absence is recorded as unknown rather than refused.
-                scope=_optional_str(payload.get("scope")) or "",
+                scope=optional_str(payload.get("scope")) or "",
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise OAuthError(
                 "unexpected_response",
                 f"the token endpoint's answer was missing or malformed: {exc}",
             ) from exc
-
-
-def _b64url(raw: bytes) -> str:
-    """Unpadded base64url, the alphabet RFC 7636 permits for a verifier."""
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-
-def _require_str(payload: dict[str, Any], key: str) -> str:
-    value = payload[key]
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"{key} was not a non-empty string")
-    return value
-
-
-def _optional_str(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None

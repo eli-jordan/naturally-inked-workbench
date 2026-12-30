@@ -19,10 +19,10 @@ from etsy_listings.cli import credentials, prompts
 from etsy_listings.core import connections
 from etsy_listings.core.application import credentials as core_credentials
 from etsy_listings.core.application.credentials import TokenSummary
-from etsy_listings.core.clients.etsy import callback as callback_module
 from etsy_listings.core.clients.etsy import oauth
 from etsy_listings.core.clients.etsy.tokens import TokenStore, utcnow
 from etsy_listings.core.clients.etsy.transport import OAuthClient, Transport
+from etsy_listings.core.clients.oauth_callback import Callback, wait_for_redirect
 from etsy_listings.core.clients.printify import PrintifyAuthError
 from etsy_listings.core.clients.printify.models import Shop
 from etsy_listings.core.clients.printify.products import PrintifyClient
@@ -33,12 +33,16 @@ from etsy_listings.core.config.secrets import (
 )
 
 
+def _etsy_redirect() -> Callback:
+    return wait_for_redirect(redirect_uri=oauth.REDIRECT_URI)
+
+
 @dataclass(frozen=True)
 class Backends:
     printify_client: Callable[[str], PrintifyClient] = connections.printify_client_for
     etsy_transport: Callable[[EtsyAppKey], Transport] = Transport
     oauth_client: Callable[[str], OAuthClient] = OAuthClient
-    wait_for_redirect: Callable[[], callback_module.Callback] = callback_module.wait_for_redirect
+    wait_for_redirect: Callable[[], Callback] = _etsy_redirect
     open_browser: Callable[[str], bool] = webbrowser.open
     now: Callable[[], datetime] = utcnow
 

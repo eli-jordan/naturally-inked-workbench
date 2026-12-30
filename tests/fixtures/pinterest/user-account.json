@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "id": "100000000000000001",
+    "username": "examplestudio",
+    "account_type": "BUSINESS",
+    "business_name": "Example Studio",
+    "about": "",
+    "profile_image": "https://i.pinimg.com/600x600_R/00/00/00/example.jpg",
+    "website_url": "https://example.test",
+    "board_count": 2,
+    "pin_count": 3,
+    "follower_count": 0,
+    "following_count": 0,
+    "monthly_views": 0
+  }
+}
