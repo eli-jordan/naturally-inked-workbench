@@ -65,9 +65,11 @@ returns a new refresh token.
 | `core/clients/oauth_callback.py` | The one-request loopback server, moved from `core/clients/etsy/callback.py` (its `wait_for_redirect` already takes the redirect URI); Etsy imports it from here |
 | `core/clients/pinterest/oauth.py` | Pure functions: `AUTHORIZE_URL`, `REDIRECT_URI`, `SCOPES`, `Environment` (`production`, `sandbox`) with each base URL, `authorize_url`, the code and refresh forms, `TokenResponse` |
 | `core/clients/pinterest/tokens.py` | `PinterestTokens` and `PinterestTokenStore`: the token file, persist before use, the refresh lock (ADR-0027) |
-| `core/clients/pinterest/transport.py` | `PinterestTransport`: httpx per environment, the bearer token, 429 backoff, the daily call count |
+| `core/clients/oauth_grant.py` | What both vendors' OAuth modules share: `OAuthError`, the `state` round trip |
+| `core/clients/pinterest/transport.py` | `PinterestTransport`: httpx per environment, the bearer token, 429 backoff; `PinterestOAuthClient`: the token endpoint |
+| `core/clients/pinterest/budget.py` | `DailyCalls`: the daily call count and the analytics limit |
 | `core/clients/pinterest/models.py` | `ApiPin`, `ApiBoard`, `PinDay` (one day's metrics and its `data_status`), `NewPin`, `NewBoard`, `PinterestError` |
-| `core/clients/pinterest/client.py` | `PinterestClient`: `boards()`, `pins()` (all pages), `pin_analytics(pin_id, start, end)`, `create_board(NewBoard)`, `create_pin(NewPin)` |
+| `core/clients/pinterest/client.py` | `PinterestClient`: `user_account()`, `boards()`, `pins()` (all pages), `pin_analytics(pin_id, start, end)`, `create_board(NewBoard)`, `create_pin(NewPin)` |
 | `core/clients/pinterest/fakes.py` | `FakePinterest`: in-memory boards, pins and daily metrics, scripted failures and 429s; used by tests and the simulator |
 | `core/config/secrets.py` | `PINTEREST_APP_ID_VAR`, `PINTEREST_APP_SECRET_VAR` in `.env` |
 | `core/workspace/layout.py` | `PINTEREST_TOKENS_FILE`, `PINTEREST_SANDBOX_TOKENS_FILE` (in `AUTH_DIR`), `PINTEREST_STATS_FILE` (in `CACHE_DIR`) |
@@ -147,8 +149,8 @@ and boards, which the app also learned from its own uploads. Sandbox records are
 `PinterestTransport` wraps one `httpx.Client` per environment, with the bearer token from its
 store for each request.
 
-- **429:** wait `Retry-After` when given, else 2, 4, 8, 16, 32 seconds; at most 5 tries, then
-  `PinterestRateLimited`. The job that called gives up for this run and tries on its next.
+- **429:** wait `Retry-After` when given, else 2, 4, 8, 16 seconds between tries; at most 5 tries, then
+  `PinterestRateLimitedError`. A `Retry-After` over 2 minutes (the day's limit) gives up at once. The job that called gives up for this run and tries on its next.
 - **Analytics pacing:** the stats read spaces its calls at least 1.1 seconds apart (under 60 a
   minute), so 90 pins take about 1 min 40 s.
 - **Daily budget:** a call count per UTC day in `kv_state` (`KV_PINTEREST_CALLS`, `{day,
