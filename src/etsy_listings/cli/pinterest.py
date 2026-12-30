@@ -20,6 +20,8 @@ from etsy_listings.cli import design, prompts
 from etsy_listings.cli.design import DEFAULT_SERVER, SERVER_ENV_VAR
 from etsy_listings.cli.options import RootOption, open_workspace
 from etsy_listings.cli.pinterest_auth import run_pinterest_auth, run_pinterest_disconnect
+from etsy_listings.core.clients.oauth_callback import CallbackError
+from etsy_listings.core.clients.oauth_grant import OAuthError
 from etsy_listings.core.errors import UserFacingError
 
 _TIMEOUT_SECONDS: Final = 120.0
@@ -146,6 +148,9 @@ def auth(
         )
     except prompts.Cancelled as exc:
         typer.echo("cancelled", err=True)
+        raise typer.Exit(code=1) from exc
+    except (OAuthError, CallbackError) as exc:
+        typer.echo(f"The Pinterest sign-in didn't work: {exc}", err=True)
         raise typer.Exit(code=1) from exc
     except UserFacingError as exc:
         typer.echo(str(exc), err=True)

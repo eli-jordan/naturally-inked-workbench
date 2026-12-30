@@ -85,6 +85,10 @@ needs-you record on disk and the server picks up the tokens when it starts.
 To redo one half without touching the other, pass `--production-only` or `--sandbox-only`. The
 app counts as connected only when both halves are signed in.
 
+If Pinterest has limited the app's calls, the command says when to run it again and doesn't open
+the consent page. If the first half worked and the second didn't, the first is kept: run
+`etsy-listings pinterest auth --sandbox-only`.
+
 The sign-ins renew themselves. Each lasts 30 days and can be renewed for 60 days after its last
 renewal, so a server that keeps running never needs the command again unless Pinterest refuses.
 

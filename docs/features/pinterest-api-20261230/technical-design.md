@@ -171,6 +171,14 @@ loopback port (`cli/auth.py`'s shape):
 5. Tell the running server, if any, with `POST /api/pinterest/connection/refresh`, which starts a
    stats read. If no server answers, the next job run picks the tokens up from disk.
 
+It keeps to the pause the server recorded (*Transport, limits and errors*): while one stands it
+opens no consent page and exchanges no code, and says until when. A 429 here pauses the server too.
+
+A failure is one line and exit code 1. What a redirect says went wrong is never repeated: anything
+that can open the callback address writes it, so only OAuth's own error names are recognised and
+the rest is the app's wording. A sign-in that was stored stays when a later step fails, and the
+server is told of it.
+
 `--production-only` and `--sandbox-only` redo one half. After Standard the sandbox half goes.
 
 ## `etsy-listings pinterest disconnect`

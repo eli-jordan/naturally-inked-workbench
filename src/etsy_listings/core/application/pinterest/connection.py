@@ -293,6 +293,9 @@ class PinterestConnection:
 
     def check_may_call(self, environment: Environment, generation: int) -> None:
         self._check_signed_in(environment, generation, sent=False)
+        self.check_not_paused(environment)
+
+    def check_not_paused(self, environment: Environment) -> None:
         now = self.clock()
         if (until := self.paused_until(environment, now)) is not None:
             raise PinterestPausedError(
