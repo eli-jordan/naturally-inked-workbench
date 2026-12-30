@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated, Final, Literal
 from urllib.parse import quote
@@ -16,6 +16,7 @@ from starlette.responses import Response
 from etsy_listings.core.application.pinterest import checks, posting, remakes, review
 from etsy_listings.core.application.pinterest.config import (
     read_pinterest,
+    read_shadow,
     shop_listings,
 )
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
@@ -28,6 +29,8 @@ from etsy_listings.core.application.pinterest.review import (
     PinChanges,
     Swatch,
 )
+from etsy_listings.core.application.pinterest.sandbox import shown_test
+from etsy_listings.core.clients.pinterest import AiDisclosure
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest.model import (
     Pattern,
@@ -37,7 +40,9 @@ from etsy_listings.core.pinterest.model import (
     SeoVariant,
     WeekStatus,
 )
+from etsy_listings.core.pinterest.pin_payload import ai_disclosures
 from etsy_listings.core.pinterest.scenes import scene_budget
+from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.stats import (
     DAYS,
     Granularity,
@@ -70,6 +75,14 @@ class PinNumbers(ApiModel):
     outbound_clicks: int = 0
 
 
+class SandboxTestView(ApiModel):
+    """The pin's latest copy in Pinterest's sandbox, or why there is none."""
+
+    status: Literal["made", "failed", "skipped"]
+    at: datetime
+    error: str | None
+
+
 class ReviewPin(Pin):
     locked: bool
     """Gone to Pinterest, missed or removed: it doesn't move and nothing on it changes."""
@@ -81,8 +94,12 @@ class ReviewPin(Pin):
     """A small copy of what the pin looks like, a slideshow's by its cover, for a list."""
     listing_title: str
     """The listing's title, for Links to; its name when the listing index has none."""
+    ai_labels: list[AiDisclosure]
+    """What Pinterest is told of the pin's making."""
     stats: PinNumbers | None = None
     """``None`` unless posted, and for a pin the last read of Pinterest didn't have."""
+    sandbox: SandboxTestView | None = None
+    """The latest copy, while shadow posting runs or once the seller has made one."""
 
 
 class WeekSlot(ApiModel):
@@ -139,13 +156,31 @@ class MoveRequest(ApiModel):
 _TO_POST: Final[frozenset[PinStatus]] = frozenset({"approved", "scheduled"})
 
 
-def _titles(request: Request) -> dict[str, str]:
-    """Every listing's title by name, from the listing index (no Etsy call)."""
-    return {
-        listing.name: listing.title
-        for listing in shop_listings(app_state.workspace(request))
-        if listing.title
-    }
+@dataclass(frozen=True)
+class _Shown:
+    """What showing any pin needs, read once a request."""
+
+    titles: dict[str, str]
+    """Every listing's by name, from the listing index (no Etsy call)."""
+    shadowing: bool
+    """Pins are being made in Pinterest's sandbox too."""
+
+
+def _shown(request: Request) -> _Shown:
+    workspace = app_state.workspace(request)
+    today = eastern_day(datetime.now(UTC))
+    return _Shown(
+        {each.name: each.title for each in shop_listings(workspace) if each.title},
+        shadowing=read_shadow(workspace).covers(today),
+    )
+
+
+def _sandbox_view(workspace: Workspace, pin: Pin, shown: _Shown) -> SandboxTestView | None:
+    tests = PinterestStore(workspace).sandbox_tests(pin.id)
+    test = shown_test(tests, shadowing=shown.shadowing)
+    if test is None:
+        return None
+    return SandboxTestView(status=test.status, at=test.created_at, error=test.error)
 
 
 def _picture_version(workspace: Workspace, pin: Pin, file: str) -> str:
@@ -174,7 +209,7 @@ def _numbers(live: LiveStats, pin: Pin) -> PinNumbers | None:
     return None
 
 
-def _view_pin(services: Services, pin: Pin, titles: dict[str, str]) -> ReviewPin:
+def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
     workspace = services.workspace
 
     def url(part: str, file: str | None) -> str | None:
@@ -189,25 +224,25 @@ def _view_pin(services: Services, pin: Pin, titles: dict[str, str]) -> ReviewPin
         media_url=url("media", pin.media.file),
         cover_url=url("cover", pin.media.cover),
         picture_url=url("picture", review.picture_of(pin)),
-        listing_title=titles.get(pin.listing_name, pin.listing_name),
+        listing_title=shown.titles.get(pin.listing_name, pin.listing_name),
+        ai_labels=list(ai_disclosures(pin)),
         stats=_numbers(services.live_stats, pin),
+        sandbox=_sandbox_view(workspace, pin, shown),
     )
 
 
 def _view_week(request: Request, week: PinWeek) -> PinWeekView:
-    return _titled_week(request, week, _titles(request))
+    return _titled_week(request, week, _shown(request))
 
 
-def _titled_week(request: Request, week: PinWeek, titles: dict[str, str]) -> PinWeekView:
+def _titled_week(request: Request, week: PinWeek, shown: _Shown) -> PinWeekView:
     pins = review.week_pins(app_state.workspace(request), week)
     held = {pin.slot_at: pin for pin in pins}
     slots = [
         WeekSlot(
             slot=n,
             at=at,
-            pin=None
-            if at not in held
-            else _view_pin(app_state.services(request), held[at], titles),
+            pin=None if at not in held else _view_pin(app_state.services(request), held[at], shown),
         )
         for n, at in enumerate(week.slots, start=1)
     ]
@@ -227,8 +262,8 @@ def _titled_week(request: Request, week: PinWeek, titles: dict[str, str]) -> Pin
 @router.get("/weeks")
 def active_weeks(request: Request, workspace: Shop) -> list[PinWeekView]:
     """Every week building, ready for review or posting, the earliest first."""
-    titles = _titles(request)
-    return [_titled_week(request, week, titles) for week in review.active_weeks(workspace)]
+    shown = _shown(request)
+    return [_titled_week(request, week, shown) for week in review.active_weeks(workspace)]
 
 
 @router.get("/weeks/{week}")
@@ -241,7 +276,7 @@ def edit_pin(request: Request, workspace: Shop, pin: str, body: PinChanges) -> R
     """Approve, Skip, Undo, Remove; the wording, a variant's wording, the board."""
     now = datetime.now(UTC)
     changed = review.edit_pin(workspace, pin, body, now=now)
-    return _view_pin(app_state.services(request), changed, _titles(request))
+    return _view_pin(app_state.services(request), changed, _shown(request))
 
 
 @router.post("/pins/{pin}/move")
@@ -254,7 +289,7 @@ def move_pin(request: Request, workspace: Shop, pin: str, body: MoveRequest) -> 
 def change_image(request: Request, services: App, pin: str, body: ImageChange) -> ReviewPin:
     """Another mockup, or artwork alone on a colour; the pin re-renders and waits for review."""
     changed = review.change_image(services.workspace, services.pin_renders, pin, body)
-    return _view_pin(app_state.services(request), changed, _titles(request))
+    return _view_pin(app_state.services(request), changed, _shown(request))
 
 
 @router.post("/pins/{pin}/remake")
@@ -262,7 +297,7 @@ def remake_pin(request: Request, services: App, pin: str, body: RemakeRequest) -
     """A new AI model shot or flat lay: a ``remake`` turn to the week's agent; the pin shows
     Remaking… and waits for review again."""
     made = remakes.remake(services.workspace, services.pin_t3, pin, body, now=datetime.now(UTC))
-    return _view_pin(app_state.services(request), made, _titles(request))
+    return _view_pin(app_state.services(request), made, _shown(request))
 
 
 @router.get("/pins/{pin}/media")
@@ -294,7 +329,7 @@ def pin_picture(request: Request, workspace: Shop, pin: str, v: str | None = Non
 def fill(request: Request, services: App, week: date, body: Fill) -> ReviewPin:
     """An app-made pin for an empty slot, from any eligible listing."""
     made = review.fill(services.workspace, services.pin_renders, week, body, now=datetime.now(UTC))
-    return _view_pin(app_state.services(request), made, _titles(request))
+    return _view_pin(app_state.services(request), made, _shown(request))
 
 
 @router.get("/weeks/{week}/listings")
@@ -355,7 +390,7 @@ def retry_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
 def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
     """Try again on a pin Pinterest refused: approved again, for the next post turn."""
     return _view_pin(
-        app_state.services(request), posting.retry_pin(workspace, pin), _titles(request)
+        app_state.services(request), posting.retry_pin(workspace, pin), _shown(request)
     )
 
 
@@ -365,7 +400,7 @@ def check_pin(request: Request, services: App, pin: str) -> ReviewPin:
     found = checks.check_again(
         services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
     )
-    return _view_pin(services, found, _titles(request))
+    return _view_pin(services, found, _shown(request))
 
 
 class ClicksBar(ApiModel):
@@ -458,7 +493,9 @@ def read_stats(
 
 
 def _top_pin(services: Services, pin: Pin, clicks: int) -> TopPin:
-    view = _view_pin(services, pin, {})  # for its image URL only: no titles needed
+    view = _view_pin(
+        services, pin, _Shown({}, shadowing=False)
+    )  # for its image URL only: no titles needed
     return TopPin(
         id=pin.id,
         week_id=pin.week_id,

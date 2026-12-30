@@ -19,6 +19,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestBudgetSpentError,
     PinterestError,
     PinterestRateLimitedError,
+    PinterestUnreachableError,
     tokens,
 )
 from etsy_listings.core.workspace.workspace import Workspace
@@ -253,6 +254,8 @@ def test_anything_else_is_a_pinterest_error_after_one_call(
         pinterest.client.boards()
 
     assert refused.value.status == status
+    unanswered = isinstance(answer, httpx.TransportError)
+    assert isinstance(refused.value, PinterestUnreachableError) is unanswered
     assert (pinterest.api.calls, pinterest.slept) == (1, [])
 
 

@@ -25,6 +25,10 @@ class PinterestRateLimitedError(PinterestError):
     """Still refused with a 429 after every try."""
 
 
+class PinterestUnreachableError(PinterestError):
+    """No answer: no connection, or none in time."""
+
+
 class PinterestBudgetSpentError(PinterestError):
     """Today's calls are used up to the part kept for upload checks and posting."""
 

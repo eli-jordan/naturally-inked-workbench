@@ -17,8 +17,9 @@ Before applying:
 - [ ] **Post now** made a sandbox pin from the desktop week and from the phone.
 - [ ] Stats loaded after a restart ("Loading Pinterest stats…", then numbers), and the cache file
       was gone the next day before the new read.
-- [ ] `etsy-listings pinterest disconnect` deleted both tokens, the stats and the sandbox records,
-      cleared the pins' Pinterest ids and links, and `auth` connected again.
+- [ ] `etsy-listings pinterest disconnect` deleted both tokens and the stats, emptied the sandbox
+      records down to their ids, cleared the pins' Pinterest ids and links, and `auth` connected
+      again; afterwards no sandbox copy was taken for a live pin.
 - [ ] Every live pin of those days went Posted through the publish check, and no sandbox pin was
       taken for a live one.
 - [ ] Every sandbox pin carries `AI_MODIFIED`, and model shots also `SYNTHETIC_PERFORMER`.

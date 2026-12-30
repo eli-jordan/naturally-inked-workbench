@@ -52,6 +52,7 @@ from etsy_listings.core.application.simulator.pin_week import (
     RecordingT3,
     seed_pin_days,
     seed_pin_week,
+    seed_sandbox_boards,
 )
 from etsy_listings.core.application.simulator.state import SimulatorState
 from etsy_listings.core.application.state_import import ensure_state_imported
@@ -335,6 +336,9 @@ def _seed_simulator(
         fake = clients.pinterest(workspace, Environment.PRODUCTION)
         if isinstance(fake, FakePinterest):
             seed_pin_days(workspace, fake, now=now)
+        sandbox = clients.pinterest(workspace, Environment.SANDBOX)
+        if isinstance(sandbox, FakePinterest):
+            seed_sandbox_boards(workspace, sandbox)
 
 
 def _timed_jobs(

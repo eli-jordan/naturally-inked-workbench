@@ -13,7 +13,11 @@ from etsy_listings.core.clients.call_span import call_span
 from etsy_listings.core.clients.oauth_grant import OAuthError
 from etsy_listings.core.clients.pinterest import oauth
 from etsy_listings.core.clients.pinterest.budget import DailyCalls
-from etsy_listings.core.clients.pinterest.models import PinterestError, PinterestRateLimitedError
+from etsy_listings.core.clients.pinterest.models import (
+    PinterestError,
+    PinterestRateLimitedError,
+    PinterestUnreachableError,
+)
 from etsy_listings.core.clients.pinterest.oauth import Environment, TokenResponse
 from etsy_listings.core.clients.pinterest.tokens import PinterestAuthError, PinterestTokenStore
 from etsy_listings.core.clients.retry import TOO_MANY_REQUESTS, retry_after_seconds, with_retries
@@ -177,8 +181,8 @@ def _refusal(response: httpx.Response, call: str) -> PinterestError:
     return PinterestError(message, status=status, code=code if isinstance(code, int) else None)
 
 
-def _unreachable(exc: httpx.TransportError) -> PinterestError:
-    return PinterestError(f"The app couldn't reach Pinterest: {exc}")
+def _unreachable(exc: httpx.TransportError) -> PinterestUnreachableError:
+    return PinterestUnreachableError(f"The app couldn't reach Pinterest: {exc}")
 
 
 def _json(response: httpx.Response) -> Any:

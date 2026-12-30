@@ -24,14 +24,19 @@ from etsy_listings.core.application.pinterest.jobs import TURNS_JOB, PinterestPu
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
-from etsy_listings.core.clients.pinterest import ApiPin
+from etsy_listings.core.clients.pinterest import ApiPin, Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
-from etsy_listings.core.pinterest.model import MockupSource, Pin, PinWeek, SeoVariant
+from etsy_listings.core.pinterest.model import (
+    MockupSource,
+    Pin,
+    PinWeek,
+    SandboxTest,
+    SeoVariant,
+)
 from etsy_listings.core.pinterest.slots import EASTERN
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.push.devices import DeviceStore, Subscription, SubscriptionKeys
 from etsy_listings.core.push.sender import Push, RecordingSender
-from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.simulator import SimulatorMode
@@ -100,17 +105,25 @@ def record_sandbox(
     workspace: Workspace, *, pins: Sequence[str] = (), boards: Sequence[str] = ()
 ) -> None:
     """The pins and boards, by Pinterest's ids, that the app made in the sandbox."""
-    db, at = state_db(workspace), PREPARE.isoformat()
-    for found in pins:
-        payload = json.dumps({"status": "made", "sandbox_pin_id": found})
-        db.execute(
-            "INSERT INTO pinterest_sandbox VALUES (?, ?, 'shadow', ?, ?)",
-            (f"sandbox-{found}", pin_id(1), at, payload),
-        )
+    store = PinterestStore(workspace)
+    for n, found in enumerate(pins, start=1):
+        store.put_sandbox_test(sandbox_test(n, sandbox_pin_id=found))
     for found in boards:
-        db.execute(
-            "INSERT INTO pinterest_sandbox_boards VALUES (?, ?, ?)", (f"b{found}", found, at)
-        )
+        store.put_sandbox_board(f"b{found}", found, now=PREPARE)
+
+
+def sandbox_test(n: int = 1, *, pin: str | None = None, **changes: Any) -> SandboxTest:
+    """The pin's ``n``-th copy in the sandbox, a shadow one."""
+    of = pin or pin_id(1)
+    values = {
+        "id": f"{of}-{n}",
+        "pin_id": of,
+        "kind": "shadow",
+        "created_at": PREPARE,
+        "status": "made",
+        "board": "Hiking Shirts",
+    }
+    return SandboxTest.model_validate(values | changes)
 
 
 def variant(name: str, title: str = "t", description: str = "d", **fields: Any) -> SeoVariant:
@@ -150,6 +163,8 @@ class PinWorld:
     client: TestClient
     api: FakePinterest
     """Pinterest's production account. Nothing reads it until ``sign_in``."""
+    sandbox: FakePinterest
+    """The same account's sandbox, whose pins and boards ``api`` lists too."""
     now: datetime = PREPARE
 
     def run(self, job: str = TURNS_JOB, *, at: datetime | None = None) -> None:
@@ -257,11 +272,14 @@ class PinWorld:
         return json.loads((self.run_folder / name).read_text(encoding="utf-8"))
 
 
+_FLAGS = ("new-board", "shows-model")
+
+
 def _options(given: dict[str, str]) -> list[str]:
     found: list[str] = []
     for name, value in given.items():
         if value:
-            found += [f"--{name}"] if name == "new-board" else [f"--{name}", value]
+            found += [f"--{name}"] if name in _FLAGS else [f"--{name}", value]
     return found
 
 
@@ -278,7 +296,9 @@ def pin_world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld
         },
     )
     sender = RecordingSender()
+    sandbox = FakePinterest(Environment.SANDBOX)
     api = FakePinterest()
+    api.share_account(sandbox)
     DeviceStore(workspace).add(
         Subscription(
             endpoint="https://web.push.apple.com/device",
@@ -291,13 +311,16 @@ def pin_world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld
     server = create_app(
         workspace,
         clients=FakeClients(
-            cli_host=host, etsy_market=market, pinterest_production=api
+            cli_host=host,
+            etsy_market=market,
+            pinterest_production=api,
+            pinterest_sandbox=sandbox,
         ).factories(),
         push_sender=sender,
         pin_renders=SynchronousPinRenders(workspace),
     )
     monkeypatch.setattr(pinterest_cli, "connect", lambda _url: TestClient(server))
-    return PinWorld(workspace, host, market, sender, TestClient(server), api)
+    return PinWorld(workspace, host, market, sender, TestClient(server), api, sandbox)
 
 
 def pin_shop(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:

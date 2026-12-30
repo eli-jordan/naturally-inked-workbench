@@ -11515,6 +11515,11 @@
             ],
             "title": "Prompt"
           },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
+          },
           "slot": {
             "title": "Slot",
             "type": "integer"
@@ -14362,6 +14367,11 @@
               }
             ]
           },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
+          },
           "slot_at": {
             "anyOf": [
               {
@@ -14592,6 +14602,11 @@
               }
             ],
             "title": "Prompt"
+          },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
           },
           "title": {
             "title": "Title",
@@ -17970,6 +17985,17 @@
       "ReviewPin": {
         "additionalProperties": false,
         "properties": {
+          "ai_labels": {
+            "items": {
+              "enum": [
+                "AI_MODIFIED",
+                "SYNTHETIC_PERFORMER"
+              ],
+              "type": "string"
+            },
+            "title": "Ai Labels",
+            "type": "array"
+          },
           "approved_at": {
             "anyOf": [
               {
@@ -18149,6 +18175,21 @@
               }
             ]
           },
+          "sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SandboxTestView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
+          },
           "slot_at": {
             "anyOf": [
               {
@@ -18249,7 +18290,8 @@
           "media_url",
           "cover_url",
           "picture_url",
-          "listing_title"
+          "listing_title",
+          "ai_labels"
         ],
         "title": "ReviewPin",
         "type": "object"
@@ -19349,6 +19391,43 @@
           "max_spend"
         ],
         "title": "SamplesPage",
+        "type": "object"
+      },
+      "SandboxTestView": {
+        "description": "The pin's latest copy in Pinterest's sandbox, or why there is none.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "status": {
+            "enum": [
+              "made",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "at",
+          "error"
+        ],
+        "title": "SandboxTestView",
         "type": "object"
       },
       "SceneCheckResponse": {

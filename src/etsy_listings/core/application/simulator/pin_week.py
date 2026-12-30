@@ -14,7 +14,8 @@ from PIL import ImageOps
 
 from etsy_listings.core.ai.host import LOCAL_CLI_HOST
 from etsy_listings.core.application.pinterest.checks import NOT_POSTED, PUBLISH_CHECKS
-from etsy_listings.core.application.pinterest.config import read_pinterest
+from etsy_listings.core.application.pinterest.config import edit_pinterest_settings, read_pinterest
+from etsy_listings.core.application.pinterest.sandbox import NO_VIDEO
 from etsy_listings.core.application.pinterest.weeks import (
     Renders,
     coming_week,
@@ -38,6 +39,7 @@ from etsy_listings.core.pinterest.model import (
     PinSource,
     PinWeek,
     Readback,
+    SandboxTest,
     SceneSource,
     SeoVariant,
     ShortlistEntry,
@@ -161,7 +163,18 @@ def seed_pin_week(workspace: Workspace, renders: Renders, *, now: datetime) -> P
         renders.submit(pin.id)
     _seed_posted_weeks(store, week)
     _seed_this_week(store, week, now)
+    _shadow_from(workspace, week.id - timedelta(weeks=1))
     return week
+
+
+def _shadow_from(workspace: Workspace, monday: date) -> None:
+    """Shadow posting this week and the seeded one."""
+    window = {"start": monday.isoformat(), "days": 14}
+    edit_pinterest_settings(
+        workspace,
+        expected_revision=read_pinterest(workspace).revision,
+        changes={"api": {"sandbox_shadow": window}},
+    )
 
 
 _POSTED_WEEKS: Final = 4
@@ -226,8 +239,41 @@ def _seed_this_week(store: PinterestStore, week: PinWeek, now: datetime) -> None
     slots = tuple(clock - ago for ago, _state in states)
     store.put_week(PinWeek(id=this_week, status="running", created_at=now, slots=slots))
     pins = _renderable(store, week)
-    for n, (slot, (_ago, state)) in enumerate(zip(slots, states, strict=True), start=1):
-        store.put_pin(_again(pins[(n - 1) % len(pins)], this_week, n, slot, **state))
+    slideshow = next((pin for pin in pins if pin.pattern == "video"), pins[2 % len(pins)])
+    shown = [pins[0], pins[1 % len(pins)], slideshow]
+    for n, (pin, slot, (_ago, state)) in enumerate(zip(shown, slots, states, strict=True), start=1):
+        store.put_pin(_again(pin, this_week, n, slot, **state))
+    _seed_sandbox_tests(store, store.pins(this_week))
+
+
+def _seed_sandbox_tests(store: PinterestStore, pins: list[Pin]) -> None:
+    """The first pin's copy made, the second's refused, and a third that is a slideshow skipped;
+    any other third is the turns job's to make."""
+    results: list[dict[str, Any]] = [
+        {"status": "made", "sandbox_pin_id": "sim-sandbox-pin-1"},
+        {"status": "failed", "error": "Pinterest refused it: board name too long"},
+        {"status": "skipped", "error": NO_VIDEO},
+    ]
+    for pin, result in zip(pins, results, strict=True):
+        if result["status"] == "skipped" and pin.pattern != "video":
+            continue
+        assert pin.slot_at is not None
+        test: dict[str, Any] = {
+            "id": f"{pin.id}-1",
+            "pin_id": pin.id,
+            "kind": "shadow",
+            "board": pin.board,
+        }
+        store.put_sandbox_test(SandboxTest(**test, created_at=pin.slot_at, **result))
+    made = pins[0]
+    if store.sandbox_board(made.board) is None and made.slot_at is not None:
+        store.put_sandbox_board(made.board, "sim-sandbox-board-1", now=made.slot_at)
+
+
+def seed_sandbox_boards(workspace: Workspace, fake: FakePinterest) -> None:
+    """Gives ``fake`` the sandbox boards on record, which it forgets across a restart."""
+    for name, board_id in PinterestStore(workspace).sandbox_boards().items():
+        fake.put_board(ApiBoard(id=board_id, name=name))
 
 
 def _done_readback(week: PinWeek) -> Readback:

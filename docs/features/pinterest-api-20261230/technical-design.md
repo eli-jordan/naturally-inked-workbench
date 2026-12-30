@@ -143,10 +143,16 @@ where the production token file is gone, so a server that missed the call still 
 minute.
 
 It also clears `pinterest_id` and `url` on every pin record (one `UPDATE` over `pinterest_pins`
-with `json_remove`) and deletes the sandbox records (`pinterest_sandbox`,
-`pinterest_sandbox_boards`). Pin records keep their board names, which the seller chose in the
-app. Statuses stay as they are: a `posted` pin stays posted, without its link, and a later
-read-back after `auth` fills the id and link again.
+with `json_remove`). Pin records keep their board names, which the seller chose in the app.
+Statuses stay as they are: a `posted` pin stays posted, without its link, and a later read-back
+after `auth` fills the id and link again.
+
+Of the sandbox records it keeps only what tells the test pins apart: `pinterest_sandbox_boards`
+(name and board id), and in each `pinterest_sandbox` row only `sandbox_pin_id`. The rest of the
+payload goes, and Pin details show nothing for such a row. The ids stay because the copies do:
+disconnecting deletes nothing at Pinterest, and after a new `auth` the production pin and board
+lists show the copies again. Without the ids the publish check and the read-back would take a
+copy for the real pin, and a sandbox board of the same name would be created twice.
 
 ## Transport, limits and errors
 
@@ -346,8 +352,12 @@ In each `pinterest_turns` tick, while `today` is inside `[start, start + days)`:
   `uploading`, `scheduled` or `posted` (it was approved and went to an upload), and which has no
   `shadow` row: make it in the sandbox (*Making a pin*) and write a `shadow` row.
 - Video pins get a `skipped` row with "Videos can't go in the sandbox".
-- A failure writes a `failed` row with Pinterest's message. It is not retried; it counts against
-  the "3 clean days".
+- A 429, a 5xx or no answer is tried again on each tick of the pin's hour, with nothing written
+  but `KV_PINTEREST_SHADOW`, `{failing: {pin id: why}}`. When the hour is over a pin in it gets a
+  `failed` row with the last message.
+- Any other failure writes a `failed` row with Pinterest's message at once and is not retried:
+  a refusal would be refused again, and after an answer the app couldn't read the pin may exist.
+- A `failed` row counts against the "3 clean days".
 
 ### Post now
 

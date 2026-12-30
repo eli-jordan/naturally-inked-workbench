@@ -227,6 +227,7 @@ def test_the_agent_s_new_scene_ends_the_remake_and_uses_one(pinned: PinWorld) ->
 
     assert (pin["status"], pin["remaking"], pin["pattern"]) == ("pending", None, "model")
     assert pin["history"] == [{"mockup": MOCKUP}]
+    assert pin["shows_model"] is True
     assert (_budget(pinned).used, _budget(pinned).left) == (1, 14)
 
 

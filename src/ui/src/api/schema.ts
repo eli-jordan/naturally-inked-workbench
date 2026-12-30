@@ -9991,6 +9991,11 @@ export interface components {
       pattern: "model" | "flatlay" | "mockup" | "artwork" | "video";
       /** Prompt */
       prompt?: string | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Slot */
       slot: number;
       /** Title */
@@ -11167,6 +11172,11 @@ export interface components {
        */
       reasons: components["schemas"]["ShortlistReasons"];
       remaking?: components["schemas"]["Remaking"] | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Slot At */
       slot_at: string | null;
       /** Source */
@@ -11243,6 +11253,11 @@ export interface components {
       pattern: "model" | "flatlay" | "mockup" | "artwork" | "video";
       /** Prompt */
       prompt?: string | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Title */
       title: string;
       /** Variant */
@@ -12790,6 +12805,8 @@ export interface components {
     };
     /** ReviewPin */
     ReviewPin: {
+      /** Ai Labels */
+      ai_labels: ("AI_MODIFIED" | "SYNTHETIC_PERFORMER")[];
       /** Approved At */
       approved_at?: string | null;
       /** Board */
@@ -12857,6 +12874,12 @@ export interface components {
        */
       reasons: components["schemas"]["ShortlistReasons"];
       remaking?: components["schemas"]["Remaking"] | null;
+      sandbox?: components["schemas"]["SandboxTestView"] | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Slot At */
       slot_at: string | null;
       /** Source */
@@ -13356,6 +13379,24 @@ export interface components {
        *     exists.
        */
       thread: components["schemas"]["AgentThread"] | null;
+    };
+    /**
+     * SandboxTestView
+     * @description The pin's latest copy in Pinterest's sandbox, or why there is none.
+     */
+    SandboxTestView: {
+      /**
+       * At
+       * Format: date-time
+       */
+      at: string;
+      /** Error */
+      error: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "made" | "failed" | "skipped";
     };
     /**
      * SceneCheckResponse

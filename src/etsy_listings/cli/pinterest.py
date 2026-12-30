@@ -34,6 +34,7 @@ _PIN_FIELDS: Final = (
     "variant",
     "board",
     "new_board",
+    "shows_model",
 )
 
 app = typer.Typer(
@@ -105,6 +106,10 @@ Board = Annotated[str, typer.Option("--board", help="The board's name.")]
 NewBoard = Annotated[
     bool, typer.Option("--new-board", help="The board isn't in boards.json: propose it.")
 ]
+ShowsModel = Annotated[
+    bool,
+    typer.Option("--shows-model", help="For video: a person is in any of its photos."),
+]
 
 
 def connect(server: str) -> httpx.Client:
@@ -170,6 +175,7 @@ def add(  # noqa: PLR0913 -- the pin's fields
     prompt: Prompt = None,
     variant: Variant = None,
     new_board: NewBoard = False,
+    shows_model: ShowsModel = False,
     server: Server = DEFAULT_SERVER,
 ) -> None:
     """Add a pin to an empty slot; the app checks it and queues its image."""
@@ -191,6 +197,7 @@ def replace(  # noqa: PLR0913 -- the pin's fields
     variant: Variant = None,
     board: Board,
     new_board: NewBoard = False,
+    shows_model: ShowsModel = False,
     server: Server = DEFAULT_SERVER,
 ) -> None:
     """Replace a pin's image and wording; it keeps its slot and goes back to review."""

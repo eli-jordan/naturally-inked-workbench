@@ -27,7 +27,7 @@ Fill every slot, then end the turn.
    - `artwork`: the print alone on a flat colour, for a design that reads well without a shirt; give `--colour #rrggbb`, usually the shirt colour of its first mockup.
    - `model`: a person wearing the shirt in a setting, for a design with a clear audience (a hiker, a teacher, a dad at a barbecue).
    - `flatlay`: the shirt laid flat with one prop that names the occasion or hobby. Make both in Kittl (*Making an AI scene*).
-   - `video`: a slideshow the app makes from up to 6 of the listing's mockup photos (its `mockups` without size guides or info cards), for a listing with at least 4 whose photos differ (models, colours, settings). Pass `--mockup` for the photo it opens on, which is also its cover; the rest follow in the gallery's order. The app refuses a listing with fewer than 4.
+   - `video`: a slideshow the app makes from up to 6 of the listing's mockup photos (its `mockups` without size guides or info cards), for a listing with at least 4 whose photos differ (models, colours, settings). Pass `--mockup` for the photo it opens on, which is also its cover; the rest follow in the gallery's order. The app refuses a listing with fewer than 4. Look at the photos it takes: when a person is in any of them, even only their torso or hands, pass `--shows-model`, which Pinterest needs for its AI label (the app labels a `model` pin itself).
 3. **Word the pin from a variant.** Give the pin one of the listing's `variants`: its `id` as `--variant`, its `title` and `description` word for word. Pick the variant whose phrase fits the pin's occasion and image best. When the listing has `needs_variants: true`, run the `pinterest-seo` skill for it first and use one of the variants its `seo set` answer prints. The app refuses a variant already used on an earlier pin, and marks the one you give used when the pin is uploaded.
 4. **Pick the board.** Prefer a board in `boards.json` whose name fits the pin's occasion, section or theme. Propose a new board only when several shortlisted listings share a theme no board covers, named the way people search ("Valentines Day Shirts"), and pass `--new-board` with it. Pass `--new-board` on every pin you put on a board that isn't in `boards.json`, and never on one that is.
 5. **Add the pin**, one command a slot:
@@ -110,7 +110,7 @@ Done when Pinterest accepted the CSV and `week uploaded` answered `ok: true`. A 
 etsy-listings pinterest pin replace 2026-12-28-1 --pattern artwork --colour "#1d3b2a" --title "Retro Hiking Shirt for National Park Lovers" --description "A retro hiking shirt for national park trips." --board "Hiking Shirts"
 ```
 
-The pin keeps its slot, gets the new image and words, and goes back to the seller for review. It takes the same fields as `pin add`, without `--week`, `--slot` and `--listing`.
+The pin keeps its slot, gets the new image and words, and goes back to the seller for review. It takes the same fields as `pin add`, `--shows-model` for a slideshow included, without `--week`, `--slot` and `--listing`.
 
 ## Ending a turn
 

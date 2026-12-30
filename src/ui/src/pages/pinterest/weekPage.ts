@@ -84,15 +84,38 @@ export const notFound = (pin: Pin) => pin.status === "scheduled" && pin.error !=
 export const didntPost = (pin: Pin) =>
   notFound(pin) || (pin.status === "approved" && pin.error != null);
 
+const readerTime = (at: Date) =>
+  at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
+
+/** "Dec 30, 9:14 pm", on the reader's clock. */
+function readerDayTime(at: Date): string {
+  const day = at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return `${day}, ${readerTime(at)}`;
+}
+
 /** "9:14 pm" today, else "Dec 30, 9:14 pm", on the reader's clock: when the app looked. */
 export function lookedAt(at: string, now: number): string {
   const looked = new Date(at);
-  const time = looked
-    .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
-    .toLowerCase();
-  if (looked.toDateString() === new Date(now).toDateString()) return time;
-  return `${looked.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+  const today = looked.toDateString() === new Date(now).toDateString();
+  return today ? readerTime(looked) : readerDayTime(looked);
 }
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** How the pin's latest copy in Pinterest's sandbox went. */
+export function sandboxResult({ status, at, error }: NonNullable<Pin["sandbox"]>): string {
+  if (status === "skipped") return `Skipped: ${lowerFirst(error ?? "")}`;
+  const when = readerDayTime(new Date(at));
+  return status === "made" ? `Made ${when}` : `Failed ${when}: ${error}`;
+}
+
+const AI_LABELS: Record<Pin["ai_labels"][number], string> = {
+  AI_MODIFIED: "AI-modified",
+  SYNTHETIC_PERFORMER: "synthetic performer",
+};
+
+/** "AI-modified, synthetic performer": what Pinterest is told of the pin's making. */
+export const aiLabel = (pin: Pin) => pin.ai_labels.map((label) => AI_LABELS[label]).join(", ");
 
 /** The pin's image is the one to approve: rendered, and no new scene on its way. */
 export const canApprove = (pin: Pin) => pin.media.render === "done" && pin.remaking == null;

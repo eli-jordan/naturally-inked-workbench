@@ -4,6 +4,7 @@ listings get pinned*, *What a pin looks like*)."""
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -73,3 +74,20 @@ def _on(month: int, day: int) -> dict[str, Any]:
 def test_settings_that_don_t_fit_together_are_refused(document: dict[str, Any], why: str) -> None:
     with pytest.raises(ValidationError, match=why):
         PinterestSettings.model_validate(document)
+
+
+@pytest.mark.parametrize("document", [{}, {"api": None}, {"api": {"sandbox_shadow": None}}])
+def test_shadow_posting_is_off_until_it_has_a_start(document: dict[str, Any]) -> None:
+    shadow = PinterestSettings.model_validate(document).api.sandbox_shadow
+
+    assert (shadow.start, shadow.days, shadow.last_day) == (None, 14, None)
+    assert not shadow.covers(date(2027, 1, 4))
+
+
+def test_shadow_posting_runs_its_days_from_the_start() -> None:
+    document = {"api": {"sandbox_shadow": {"start": "2027-01-04"}}}
+    shadow = PinterestSettings.model_validate(document).api.sandbox_shadow
+
+    assert shadow.last_day == date(2027, 1, 17)
+    days = [date(2027, 1, 3), date(2027, 1, 4), date(2027, 1, 17), date(2027, 1, 18)]
+    assert [shadow.covers(day) for day in days] == [False, True, True, False]

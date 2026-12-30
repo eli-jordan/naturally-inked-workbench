@@ -13,6 +13,10 @@ EASTERN: Final = ZoneInfo("America/New_York")
 """Posting times are US Eastern, when US pinners browse (spec)."""
 
 
+def eastern_day(at: datetime) -> date:
+    return at.astimezone(EASTERN).date()
+
+
 def _spread(days: tuple[Weekday, ...], count: int) -> list[Weekday]:
     """``count`` of ``days``, evenly apart from the first: 3 of 7 is Monday, Wednesday,
     Friday."""

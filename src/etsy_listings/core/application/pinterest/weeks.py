@@ -81,6 +81,7 @@ PROMPT_MAX: Final = 2000
 NO_SCENES: Final = "No AI scenes left this month: use mockup or artwork"
 APP_MADE: Final[frozenset[Pattern]] = frozenset({"mockup", "artwork"})
 AI_SCENES: Final[frozenset[Pattern]] = frozenset({"model", "flatlay"})
+_MAY_SHOW_A_MODEL: Final[frozenset[Pattern]] = frozenset({"model", "video"})
 _PREPARE_DAYS: Final = {"fri": 3, "sat": 2, "sun": 1}
 """How many days before the week's Monday each ``schedule.prepare`` day is."""
 HEX: Final = re.compile(r"#[0-9a-fA-F]{6}")
@@ -112,6 +113,8 @@ class PinFields(PinModel):
     board: str
     new_board: bool = False
     """Set exactly when ``board`` isn't one of the account's boards yet."""
+    shows_model: bool = False
+    """A person is in any of a slideshow's photos; a model shot needs no saying."""
 
 
 class NewPin(PinFields):
@@ -459,6 +462,7 @@ def add_pin(
             status="pending",
             pattern=new.pattern,
             source=source,
+            shows_model=new.shows_model or new.pattern == "model",
             reasons=entry.reasons,
             title=new.title.strip(),
             description=new.description.strip(),
@@ -500,6 +504,7 @@ def replace_pin(
                 "variant_id": fields.variant or _kept_variant(own, fields),
                 "board": fields.board.strip(),
                 "new_board": fields.new_board,
+                "shows_model": fields.shows_model or fields.pattern == "model",
                 "remaking": None,
             }
         )
@@ -522,9 +527,16 @@ def to_review(pin: Pin) -> Pin:
 
 
 def with_image(pin: Pin, pattern: Pattern, source: PinSource) -> Pin:
-    """The pin back to review with another source, its media still to render."""
+    """The pin back to review with another source, its media still to render. Nobody is taken to
+    be in the new picture."""
     history = (*pin.history, pin.source) if source != pin.source else pin.history
-    update = {"pattern": pattern, "source": source, "media": PinMedia(), "history": history}
+    update = {
+        "pattern": pattern,
+        "source": source,
+        "shows_model": False,
+        "media": PinMedia(),
+        "history": history,
+    }
     return to_review(pin).model_copy(update=update)
 
 
@@ -596,6 +608,8 @@ def _checked(  # noqa: PLR0913 -- the week, its pins and the pin's fields
     source = _source(workspace, week, entry, fields, refused)
     _wording_refusals(store, listing, fields, refused)
     _board_refusal(store, fields, refused)
+    if fields.shows_model and fields.pattern not in _MAY_SHOW_A_MODEL:
+        refused["shows_model"] = "--shows-model is for a video"
     if refused or source is None:
         return [FieldError(field=name, message=message) for name, message in refused.items()]
     assert entry is not None  # a source is only found from the listing's entry

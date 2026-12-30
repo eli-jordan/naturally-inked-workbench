@@ -22,7 +22,7 @@ The seller's decisions of 2026-12-30, not to be reopened:
 
 | Id | Decision |
 |---|---|
-| D1 | Connecting is CLI only. `etsy-listings pinterest auth` runs Pinterest's consent twice during Trial, production then sandbox (same authorize URL; the sandbox code is exchanged at the sandbox token URL). Tokens are stored outside git like the Etsy token, persisted before use (ADR-0027), refreshed automatically and **not backed up**. `disconnect` deletes both tokens, the stats cache file and the sandbox records, and clears `pinterest_id` and `url` on pin records (board names stay). A failed refresh shows "Pinterest needs you: run `etsy-listings pinterest auth`" and pushes. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. |
+| D1 | Connecting is CLI only. `etsy-listings pinterest auth` runs Pinterest's consent twice during Trial, production then sandbox (same authorize URL; the sandbox code is exchanged at the sandbox token URL). Tokens are stored outside git like the Etsy token, persisted before use (ADR-0027), refreshed automatically and **not backed up**. `disconnect` deletes both tokens and the stats cache file, clears `pinterest_id` and `url` on pin records (board names stay), and keeps only the sandbox pin and board ids of the sandbox records. A failed refresh shows "Pinterest needs you: run `etsy-listings pinterest auth`" and pushes. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. |
 | D2 | Stats: a daily job reads `GET /v5/pins/{pin_id}/analytics` for every pin published in the last 90 days (IMPRESSION, SAVE, PIN_CLICK, OUTBOUND_CLICK, today − 89 to today), held in memory and in one `.cache/` file replaced daily, deleted when a day old, on disconnect and on a failed or partial read, and excluded from backups. Startup loads a fresh file or re-reads with "Loading Pinterest stats…". No history: the Chrome read-back's snapshots are deleted. Stats views stop at 90 days back. PROCESSING days show as pending. Auto-adjust (8 weeks) uses memory. |
 | D3 | The weekly agent's brief gets rankings only (strong / average / weak per listing and per pin type, and board names), never Pinterest numbers. |
 | D4 | During Trial the bulk CSV stays the live path and the agent keeps uploading it in Chrome. The agent's upload turn, reporting which pins Pinterest accepted, confirms the upload (pins go `scheduled`). The app then confirms **each pin when it publishes**: from its slot time it looks for the pin in `GET /v5/pins` at slot + 20 s, 1, 10, 30, 60 and 120 min; found → `posted` with its id and link; not found by slot + 2 h → the pin needs you ("Didn't post", push, **Check again**). This replaces the verify turns; Monday's read-back becomes an app job too. The production pin and board lists skip the account's sandbox pins and boards everywhere (seller's decision and live probe, 2026-12-30). |
@@ -230,7 +230,9 @@ Exit when:
   `pinterest_sandbox` (same link, board name and title as a live pin) and a pin on a board in
   `pinterest_sandbox_boards`: the publish check and the read-back match neither and record no id
   or link from them; the board replacement leaves out the sandbox board; the stats job never
-  reads a sandbox pin id; `disconnect` empties both sandbox tables;
+  reads a sandbox pin id; `disconnect` keeps only the sandbox pin and board ids, and after a new
+  `auth` the publish check, the read-back and the board replacement still leave those pins and
+  boards out;
 - Vitest covers "Checking Pinterest…", Posted with the link, and "Didn't post" with **Check
   again** and its busy state;
 - the skill no longer mentions verify or readback turns;
@@ -277,11 +279,12 @@ Exit when:
   and a `shows_model` video, not for a plain mockup); a new board created in the sandbox once and
   reused; shadow posting at the slot time and not before, once per pin, only inside
   `[start, start + 14 days)`, none with `start: null`; a video recorded as skipped; a sandbox
-  refusal recorded as failed and not retried; the pin's status, the week's counts and the stats
-  route unchanged by any sandbox row; the sandbox client used, never production; end to end with
-  one fake account serving both lists, a shadow pin made at a slot then listed by production
-  `pins` is skipped by the publish check (the live pin found instead), the read-back and the
-  stats job, and its sandbox board never enters `pinterest_boards`;
+  refusal recorded as failed and not retried; a 429, 5xx or timeout retried within the hour
+  after the slot, and failed only when still failing at its end; the pin's status, the week's
+  counts and the stats route unchanged by any sandbox row; the sandbox client used, never
+  production; end to end with one fake account serving both lists, a shadow pin made at a slot
+  then listed by production `pins` is skipped by the publish check (the live pin found instead),
+  the read-back and the stats job, and its sandbox board never enters `pinterest_boards`;
 - Vitest covers the sandbox line's made, failed and skipped texts and its absence outside the
   window;
 - G1, G2 and G3 pass.
