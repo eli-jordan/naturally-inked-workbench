@@ -41,7 +41,7 @@ PINTEREST: YamlDocument[PinterestSettings] = YamlDocument(
     sequence_keys={("occasions",): "id"},
 )
 
-SECTIONS: Final = ("schedule", "balance", "mix", "scenes", "agent", "posting")
+SECTIONS: Final = ("schedule", "balance", "mix", "scenes", "agent", "posting", "api")
 """The settings a save names part of; each key it sends replaces that key's value whole, so
 ``balance.shares`` and ``agent.options`` arrive complete."""
 LOGO: Final = "logo"

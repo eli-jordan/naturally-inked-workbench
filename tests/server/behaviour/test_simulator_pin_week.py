@@ -27,10 +27,14 @@ from etsy_listings.core.application.pinterest.jobs import (
 )
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.weeks import build_week
-from etsy_listings.core.application.simulator.pin_week import RecordingT3
+from etsy_listings.core.application.simulator.clients import simulator_clients
+from etsy_listings.core.application.simulator.pin_week import RecordingT3, seed_sandbox_boards
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
+from etsy_listings.core.clients.pinterest import Environment
+from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.pinterest.signals import refresh_signals
+from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.push.devices import DeviceStore
 from etsy_listings.core.push.sender import RecordingSender
 from etsy_listings.core.workspace.workspace import Workspace
@@ -41,7 +45,7 @@ from tests.support.builders import set_etsy_shop_id
 from tests.support.cli_host import ScriptedCliHost
 from tests.support.clients import FakeClients
 from tests.support.listings import applied
-from tests.support.pinterest import HIKE, MOCKUP, PREPARE, SHOP_ID, SynchronousPinRenders
+from tests.support.pinterest import HIKE, MOCKUP, PREPARE, SHOP_ID, SynchronousPinRenders, photo
 
 LABEL = (255, 0, 255)
 
@@ -188,6 +192,39 @@ def test_this_week_shows_each_way_a_pin_s_time_can_pass(
     assert (again["status"], again["checked_again_at"] is None) == ("scheduled", False)
     # The minute job keeps them so.
     assert [slot["pin"]["status"] for slot in now["slots"]] == ["posted", "scheduled", "scheduled"]
+
+
+def test_this_week_shows_each_way_a_sandbox_test_can_go(
+    workspace: Workspace, tmp_path: Path
+) -> None:
+    """Made, failed, and a slideshow skipped, while shadow posting runs (P2)."""
+    for colour in ("black", "blue-jean", "ivory"):
+        photo(workspace.render_file("take-a-hike", "flat-lay-01", colour))
+
+    with _simulator(workspace, tmp_path) as client:
+        pins = [slot["pin"] for slot in client.get("/api/pinterest/weeks").json()[0]["slots"]]
+        until = client.get("/api/pinterest/connection").json()["sandbox_shadow_until"]
+        _turns_at(workspace, datetime.now(UTC))
+        after = client.get("/api/pinterest/weeks").json()
+
+    assert [pin["sandbox"]["status"] for pin in pins] == ["made", "failed", "skipped"]
+    assert pins[2]["pattern"] == "video"
+    assert date.fromisoformat(until) >= date.fromisoformat(after[-1]["slots"][-1]["at"][:10])
+    # The minute job adds nothing to them.
+    assert [slot["pin"]["sandbox"] for slot in after[0]["slots"]] == [p["sandbox"] for p in pins]
+
+
+def test_the_sandbox_keeps_its_boards_across_a_restart(workspace: Workspace) -> None:
+    PinterestStore(workspace).put_sandbox_board("Trail Shirts", "sb-1", now=PREPARE)
+    clients = simulator_clients(workspace.root, "http://localhost:8100")
+    production, sandbox = (clients.pinterest(workspace, env) for env in Environment)
+
+    assert isinstance(sandbox, FakePinterest)
+    seed_sandbox_boards(workspace, sandbox)
+
+    assert [(board.name, board.id) for board in sandbox.boards()] == [("Trail Shirts", "sb-1")]
+    # As Pinterest does, the account's own list has them too (D4).
+    assert "sb-1" in {board.id for board in production.boards()}
 
 
 def test_a_restart_keeps_the_seeded_week_as_it_is(workspace: Workspace, tmp_path: Path) -> None:

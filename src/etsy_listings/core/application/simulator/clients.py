@@ -197,11 +197,8 @@ def simulator_clients(root: Path, base_url: str) -> ClientFactories:
         username="simulator-studio",
         boards=[ApiBoard(id="sim-board-1", name="Graphic Tees")],
     )
-    pinterest_sandbox = FakePinterest(
-        Environment.SANDBOX,
-        username="simulator-studio",
-        boards=[ApiBoard(id="sim-sandbox-board-1", name="Graphic Tees")],
-    )
+    pinterest_sandbox = FakePinterest(Environment.SANDBOX, username="simulator-studio")
+    pinterest_prod.share_account(pinterest_sandbox)
     return replace(
         DEFAULT_CLIENTS,
         etsy_listing=lambda _root: listings,
