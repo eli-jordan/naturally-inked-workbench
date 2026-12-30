@@ -121,13 +121,15 @@ def repair_locked(workspace: Workspace) -> None:
         _log.warning("a board of Pinterest's sandbox was saved as the account's")
     for pin in store.pins_linked_to(identity.sandbox_pin_ids()):
         _log.warning("pin %s was linked to a copy in Pinterest's sandbox", pin.id)
-        unlinked = {
+        unlinked: dict[str, object] = {
             "status": "scheduled",
             "pinterest_id": None,
             "id_verified": False,
             "url": None,
             "checks": 0,
         }
+        if pin.dispatch is not None:  # the seller chose the copy
+            unlinked["dispatch"] = pin.dispatch.model_copy(update={"chosen": None})
         store.put_pin(pin.model_copy(update=unlinked))
         week = store.week(pin.week_id)
         if week is not None and week.status == "done":

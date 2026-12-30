@@ -328,11 +328,14 @@ def _chosen_id(workspace: Workspace, sent: Dispatch | None, address: str | None)
 
 
 def _with_chosen(pin: Pin, chosen: str) -> Pin:
+    """What was known when it was sent stays until Pinterest lists the pin under that id."""
+    assert pin.dispatch is not None
+    dispatch = pin.dispatch.model_copy(update={"chosen": chosen, "candidates": ()})
     return pin.model_copy(
         update={
             "pinterest_id": chosen,
             "id_verified": False,
             "url": _address_of(chosen),
-            "dispatch": None,
+            "dispatch": dispatch,
         }
     )

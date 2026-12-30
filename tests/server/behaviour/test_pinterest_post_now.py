@@ -21,6 +21,7 @@ from etsy_listings.core.application.pinterest.connection import (
     PinterestConnection,
     disconnect_workspace,
 )
+from etsy_listings.core.application.pinterest.jobs import STATS_JOB
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
@@ -41,6 +42,7 @@ from tests.support.pinterest import (
     make_pin,
     pin_world,
     published,
+    record_sandbox,
     saved_by_an_earlier_version,
     variant,
 )
@@ -470,7 +472,10 @@ def test_the_seller_picks_the_confirmed_post_of_several(world: PinWorld, standar
     assert [answer.status_code for answer in answers] == [422] * 3
     picked = world.post(f"pins/{pin.id}/posted", {"posted": True, "address": f"{there}/103/"})
     assert picked.json()["url"] == f"{there}/103/"
-    assert world.pin(pin.id).dispatch is None
+    dispatch = world.pin(pin.id).dispatch
+    assert dispatch is not None
+    assert (dispatch.chosen, dispatch.candidates) == ("103", ())
+    assert picked.json()["ask_posted"] is None
 
 
 def test_the_seller_pastes_the_address_of_a_lost_post(world: PinWorld, standard: None) -> None:
@@ -480,6 +485,46 @@ def test_the_seller_pastes_the_address_of_a_lost_post(world: PinWorld, standard:
     answer = world.post(f"pins/{pin.id}/posted", {"posted": True, "address": address})
 
     assert (answer.json()["status"], answer.json()["pinterest_id"]) == ("posted", "102")
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["both listed", "only the older one"])
+def test_a_pasted_address_is_never_swapped_for_a_pin_like_it(
+    world: PinWorld, standard: None, *, listed: bool
+) -> None:
+    """101 was there before the post, and 102 is the seller's word."""
+    pin = _pin(world)
+    before = datetime.now(UTC) - timedelta(seconds=2)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=before))
+    _lost(world)
+    pasted = {"posted": True, "address": "https://www.pinterest.com/pin/102/"}
+    assert world.post(f"pins/{pin.id}/posted", pasted).status_code == 200
+    if listed:
+        world.api.put_pin(published(pin, "102", HIKING, created_at=datetime.now(UTC)))
+
+    # The wait after the lost answer is over.
+    auth_state.update(world.workspace, Environment.PRODUCTION, lambda _held: {"paused_until": None})
+    world.live.refresh()
+    world.run(STATS_JOB)
+
+    kept = world.pin(pin.id)
+    assert (kept.pinterest_id, kept.id_verified) == ("102", listed)
+    assert _shown(world)["ask_posted"] is None
+
+
+def test_a_picked_pin_that_is_the_sandbox_s_is_looked_for_again(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _lost(world)
+    copy = {"posted": True, "address": "https://www.pinterest.com/pin/901/"}
+    assert world.post(f"pins/{pin.id}/posted", copy).status_code == 200
+    record_sandbox(world.workspace, pins=["901"])
+
+    world.run(at=datetime.now(UTC) + 12 * MINUTE)
+
+    freed = world.pin(pin.id)
+    assert (freed.status, freed.pinterest_id) == ("scheduled", None)
+    assert freed.dispatch is not None
+    assert freed.dispatch.chosen is None
 
 
 def test_a_disconnect_leaves_a_lost_post_to_the_seller(world: PinWorld, standard: None) -> None:

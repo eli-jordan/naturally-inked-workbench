@@ -117,7 +117,7 @@ class _Listing:
             return False
         if found.id == pin.pinterest_id:
             return True
-        if found.board_id is None:
+        if found.board_id is None or _chosen(pin) is not None:
             return False
         board = self.unsure.get(found.board_id, pin.board)
         return same_words(board, pin.board) and _same_words(pin, found) and _in_time(pin, found)
@@ -556,9 +556,16 @@ def _matches(pins: Sequence[Pin], listing: _Listing, recorded: frozenset[str]) -
 
 
 def _is_same(pin: Pin, found: ApiPin, listing: _Listing, recorded: frozenset[str]) -> bool:
+    if (chosen := _chosen(pin)) is not None:
+        return found.id == chosen and found.board_id in listing.boards
     if found.id in recorded:
         return found.id == pin.pinterest_id and found.board_id in listing.boards
     return _in_time(pin, found) and listing.is_alike(pin, found)
+
+
+def _chosen(pin: Pin) -> str | None:
+    """The one id the seller said it has, whatever else looks like it."""
+    return None if pin.dispatch is None else pin.dispatch.chosen
 
 
 def _apart(pin: Pin, found: ApiPin) -> timedelta:

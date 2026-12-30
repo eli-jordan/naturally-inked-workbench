@@ -186,7 +186,8 @@ def forget_in(conn: sqlite3.Connection) -> None:
     conn.execute(
         "UPDATE pinterest_pins SET payload_json = "
         "json_remove(payload_json, '$.pinterest_id', '$.id_verified', '$.url', "
-        "'$.dispatch.board_id', '$.dispatch.before', '$.dispatch.candidates')"
+        "'$.dispatch.board_id', '$.dispatch.before', '$.dispatch.candidates', "
+        "'$.dispatch.chosen')"
     )
     conn.execute(
         "UPDATE pinterest_sandbox SET payload_json = json_object("

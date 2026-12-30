@@ -711,7 +711,8 @@ look on Pinterest and to say **It's on Pinterest** or **It isn't there**
 address, what the attempt knew (when the create left, its board, and `before`) stays on the pin as
 `Pin.dispatch` until the id is known, and the next read-back looks by the same rules for a
 candidate, not for the pin closest to the slot. Several then are the seller's to pick from again.
-A pasted address is refused when that pin was there
+With an address, `Pin.dispatch` stays too, with the id as `chosen`, until Pinterest lists the pin
+under that id: no pin like it is taken instead. A pasted address is refused when that pin was there
 before, is on record for another, or is the sandbox's.
 
 ### Post now
