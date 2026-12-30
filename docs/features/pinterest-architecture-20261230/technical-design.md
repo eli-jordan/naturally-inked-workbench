@@ -299,6 +299,8 @@ class PostingLedger:
     def listed(self, attempt: Attempt, pins: Iterable[ApiPin]) -> Attempt: ...
     def sending(self, attempt: Attempt, *, now: datetime, board_id: str | None = None) -> Attempt: ...
     def unanswered(self, attempt: Attempt, why: str) -> Attempt: ...
+    def ask_seller(self, attempt: Attempt, why: str, pins: Iterable[ApiPin] = ()) -> Attempt:
+        """The app looks no more: the seller says what became of it, and which of ``pins`` it is."""
     def judge(self, attempt: Attempt, listing: Listed, *, may_repeat: bool) -> Verdict: ...
 
     # Ending it
@@ -306,7 +308,10 @@ class PostingLedger:
         """``write`` and the end of the attempt in one transaction. False, writing nothing, when
         this attempt has already ended."""
     def release(self, attempt: Attempt) -> bool: ...
-    def finish_together(self, upload: str, pin_ids: Iterable[str], write: InTransaction) -> None: ...
+    def finish_together(
+        self, upload: str | None, pin_ids: Iterable[str], write: InTransaction
+    ) -> None:
+        """``None`` is an upload sent before uploads had ids, until PR 3 gives those one."""
 
     # Asking
     def open(self, environment: Environment, kind: AttemptKind | None = None) -> list[Attempt]: ...
@@ -339,17 +344,23 @@ attempt it doesn't hold.
 ```python
 class CreateRoute(Protocol):
     """Where a pin is created: what differs between the sandbox and the account."""
+    workspace: Workspace
     environment: Environment
     kind: AttemptKind
     may_repeat: bool
     """The app may decide by itself that a create made nothing."""
 
+    def body(self, pin: Pin) -> Body:
+        """The pin as it is sent once its board's id is known, or raises when it can't be."""
     def list_pins(self, *, since: datetime) -> list[ApiPin]: ...
     def taken(self) -> frozenset[str]: ...
     def board_id(self, name: str, *, sending: Callable[[], None]) -> str:
         """The board's id, made first when there is none. ``sending`` is called before that."""
     def create(self, new: NewPin) -> ApiPin: ...
     def committing(self) -> AbstractContextManager[None]: ...
+    def is_recorded(self, attempt: Attempt, exc: Exception) -> bool:
+        """Whether a failure that made nothing is the pin's outcome. Otherwise the pin is free
+        again and the caller hears of it."""
     def record_locked(self, ledger: PostingLedger, attempt: Attempt, outcome: Outcome) -> None:
         """Saves the outcome through ``ledger.finish``."""
 
@@ -382,7 +393,7 @@ place of a button. PR 2 doesn't build it.
 
 `SandboxCreate` also has the rule for a failure that may pass: a shadow copy refused for a busy
 service is released and tried on a later run, and one the seller asked for is recorded as failed.
-That is `_is_final()` today.
+That is `_is_final()` today, and `is_recorded()` after.
 
 ### The live pin is never written from the attempt
 

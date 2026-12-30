@@ -52,6 +52,7 @@ from etsy_listings.core.pinterest.model import (
 )
 from etsy_listings.core.pinterest.pin_payload import ai_disclosures
 from etsy_listings.core.pinterest.scenes import scene_budget
+from etsy_listings.core.pinterest.shadow_copies import ShadowCopies
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.stats import (
     DAYS,
@@ -269,7 +270,7 @@ def _shown(request: Request) -> _Shown:
         shadowing=read_shadow(workspace).covers(today),
         overdue={
             copy.pin.id: copy
-            for copy in PostingLedger(workspace).copies()
+            for copy in ShadowCopies(workspace).all()
             if copy.state == "waiting" and copy.missed is not None
         },
         boards=AccountIdentity(workspace).upload_check(sign_ins(connection)),
@@ -330,9 +331,9 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
         version = _picture_version(workspace, pin, file)
         return f"/api/pinterest/pins/{quote(pin.id)}/{part}?v={version}"
 
-    claim = PostingLedger(workspace).claim_on(Environment.PRODUCTION, pin.id)
+    attempt = PostingLedger(workspace).on(Environment.PRODUCTION, pin.id)
     reason = lock_reason(workspace, pin.id)
-    asked, candidates = asked_about(claim, pin)
+    asked, candidates = asked_about(attempt, pin)
     return ReviewPin(
         **pin.model_dump(),
         locked=pin.status not in EDITABLE or reason is not None,

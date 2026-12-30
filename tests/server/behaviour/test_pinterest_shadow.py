@@ -31,7 +31,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestUnreachableError,
 )
 from etsy_listings.core.pinterest.clean_days import CleanDays
-from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
+from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
     Pin,
     PinWeek,
@@ -39,6 +39,7 @@ from etsy_listings.core.pinterest.model import (
     SandboxTest,
     ShadowCopy,
 )
+from etsy_listings.core.pinterest.shadow_copies import ShadowCopies
 from etsy_listings.core.workspace.sqlite import state_db
 
 from tests.support.builders import edit_listing
@@ -106,7 +107,7 @@ def _test(world: PinWorld, pin: Pin) -> SandboxTest:
 
 
 def _copies(world: PinWorld) -> list[ShadowCopy]:
-    return PostingLedger(world.workspace).copies()
+    return ShadowCopies(world.workspace).all()
 
 
 def _copy(world: PinWorld, pin: Pin) -> ShadowCopy:
@@ -344,7 +345,7 @@ def test_a_copy_made_without_an_answer_is_found_not_made_again(
     test = _test(world, pin)
     assert (test.status, test.sandbox_pin_id, test.created_at) == ("made", made.id, T0)
     assert world.sandbox.creates == ["create_board", "create_pin"]
-    assert PostingLedger(world.workspace).claims(Environment.SANDBOX) == []
+    assert PostingLedger(world.workspace).open(Environment.SANDBOX) == []
 
 
 def test_a_copy_made_as_the_seller_disconnects_is_kept_out_by_its_id_alone(
@@ -468,8 +469,8 @@ def test_a_copy_the_app_stopped_in_the_middle_of_is_looked_for_first(world: PinW
     pin = _pin(world)
     ledger = PostingLedger(world.workspace)
     world.sandbox.put_board(ApiBoard(id="sb-9", name="Sandbox · Hiking Shirts"))
-    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=T0)
-    assert ledger.claim(claim.model_copy(update={"sent_at": T0, "board_id": "sb-9"}))
+    copy = ledger.attempt("shadow", Environment.SANDBOX, pin, now=T0)
+    ledger.sending(copy, now=T0, board_id="sb-9")
     world.sandbox.put_pin(published(pin, "901", "sb-9"))
 
     world.run(at=T0 + MINUTE)
@@ -796,7 +797,7 @@ def test_a_copy_nobody_answered_for_keeps_only_its_id_after_a_disconnect(world: 
     kept = state_db(world.workspace).rows("SELECT payload_json FROM pinterest_sandbox")
     assert [json.loads(payload) for (payload,) in kept] == [{"sandbox_pin_id": made.id}]
     assert (_tests(world, pin), world.store.sandbox_copy_ids()) == ([], {made.id})
-    assert PostingLedger(world.workspace).claims(Environment.SANDBOX) == []
+    assert PostingLedger(world.workspace).open(Environment.SANDBOX) == []
 
 
 # What it leaves alone
@@ -936,7 +937,7 @@ def test_after_the_window_a_late_copy_is_shown_with_the_reason(world: PinWorld) 
 
 def test_the_trial_s_history_says_how_each_copy_went(world: PinWorld) -> None:
     pins = [_pin(world, n, slot_at=T0 + n * HOUR, title=f"Shirt {n}") for n in range(4)]
-    ledger = PostingLedger(world.workspace)
+    copies = ShadowCopies(world.workspace)
     for pin, changes in zip(
         pins,
         (
@@ -948,7 +949,7 @@ def test_the_trial_s_history_says_how_each_copy_went(world: PinWorld) -> None:
         strict=True,
     ):
         assert pin.slot_at is not None
-        ledger.put_copy(ShadowCopy(pin=pin, slot_at=pin.slot_at, **changes))
+        copies.put(ShadowCopy(pin=pin, slot_at=pin.slot_at, **changes))
 
     shown = world.get("shadow-history")
 

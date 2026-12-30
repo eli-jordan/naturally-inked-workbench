@@ -15,11 +15,11 @@ from typing import Final
 from pydantic import BaseModel
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
+from etsy_listings.core.application.pinterest.locks import WEEK_LOCK
 from etsy_listings.core.application.pinterest.review import PinRefusedError, editable
 from etsy_listings.core.application.pinterest.weeks import (
     FAILED_TITLES,
     NO_SCENES,
-    WEEK_LOCK,
     PinterestPushes,
     design_ref,
     existing_pin,

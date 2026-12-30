@@ -278,6 +278,11 @@ _SENT: Final = {
 }
 
 
+def as_sent(live: Pin, sent: Pin) -> Pin:
+    """``live`` with what Pinterest was sent of ``sent``, an earlier copy of it."""
+    return live.model_copy(update={field: getattr(sent, field) for field in _SENT})
+
+
 def moved(pin: Pin, status: PinStatus) -> Pin:
     """``pin`` at ``status``, or :class:`IllegalPinMoveError` off the status diagram."""
     if status not in _MOVES[pin.status]:

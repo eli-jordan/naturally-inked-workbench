@@ -15,12 +15,11 @@ from pathlib import Path
 from typing import Final, Literal
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
-from etsy_listings.core.application.pinterest.locks import lock_reason
+from etsy_listings.core.application.pinterest.locks import WEEK_LOCK, lock_reason
 from etsy_listings.core.application.pinterest.weeks import (
     DESCRIPTION_MAX,
     HEX,
     TITLE_MAX,
-    WEEK_LOCK,
     Renders,
     candidates,
     design_ref,

@@ -1,43 +1,65 @@
-"""Who is posting each pin, and the copies shadow posting owes, in ``state.db`` (ADR-0082).
+"""Every attempt at posting a pin, from before it is sent until its outcome is saved (ADR-0083).
 
 Pinterest's Create Pin has no idempotency key, so a create whose answer never came may have made
-the pin. The claim is on record before the request leaves and until the app knows how it went."""
+the pin: what is about to be sent is on record before it goes."""
 
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable, Sequence
-from datetime import datetime
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Final, Literal
+from uuid import uuid4
 
-from etsy_listings.core.clients.pinterest import Environment
+from etsy_listings.core.clients.pinterest import ApiPin, Environment
+from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest.model import (
     Candidate,
+    Dispatch,
     Pin,
     PinModel,
-    PinWeek,
-    SandboxTest,
-    ShadowCopy,
-    Upload,
+    as_sent,
+    same_words,
 )
-from etsy_listings.core.pinterest.store import write_sandbox_test
+from etsy_listings.core.pinterest.store import pin_in, write_pin
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
-ClaimKind = Literal["shadow", "post_now", "csv"]
+AttemptKind = Literal["shadow", "post_now", "csv"]
+type InTransaction = Callable[[sqlite3.Connection], None]
 
+SETTLE: Final = timedelta(minutes=5)
+"""How long after a create left its pin may have been made. An attempt older than this without an
+outcome is one the app stopped in the middle of."""
+CLOCKS_APART: Final = timedelta(seconds=10)
+"""How far Pinterest's clock may be behind this PC's."""
+LOOKS_APART: Final = timedelta(seconds=30)
+"""Pinterest lists a new pin within about 2 seconds, but one listing without it proves little."""
 LOST_TRACK: Final = (
     "Pinterest was disconnected before the app knew whether this was posted. Look on Pinterest"
 )
 
 
-class Claim(PinModel):
-    """The one poster a pin has in an environment, until its outcome is known."""
+class ClaimedError(RefusedError):
+    """Another poster has the pin, or nobody knows yet whether the last one posted it."""
 
+    def __init__(self, pin_id: str) -> None:
+        super().__init__(
+            f"The app is still finding out whether Pinterest already has pin {pin_id}. "
+            "Try again in a few minutes."
+        )
+
+
+class Attempt(PinModel):
+    """One try at posting one pin in one environment, until its outcome is known."""
+
+    id: str
+    """Its own for good. Only this ends it."""
     environment: Environment
-    kind: ClaimKind
+    kind: AttemptKind
     pin: Pin
-    """Exactly what is being posted."""
+    """What was sent. It is never written over the live pin."""
     claimed_at: datetime
     sent_at: datetime | None = None
     """When a create left for Pinterest; none has while it is unset."""
@@ -59,99 +81,226 @@ class Claim(PinModel):
     forgotten: bool = False
     """Its sign-in was given up: of a copy it made, only the id is kept."""
 
+    @property
+    def dispatch(self) -> Dispatch:
+        """What tells its pin from others like it, once the attempt is over."""
+        return Dispatch(
+            sent_at=self.sent_at or self.claimed_at, board_id=self.board_id, before=self.before
+        )
 
-class _TakenError(Exception):
-    """Rolls the transaction back."""
+    def is_unsettled(self, now: datetime) -> bool:
+        """A create whose poster has gone, whether it heard no answer or the app stopped before
+        one came, and that the app can still look for."""
+        if self.kind == "csv" or self.review is not None:
+            return False
+        return self.unanswered is not None or now >= self.dispatch.sent_at + SETTLE
+
+
+@dataclass(frozen=True)
+class Listed:
+    """What Pinterest has, to judge an attempt by."""
+
+    pins: Sequence[ApiPin]
+    looked_at: datetime
+    """Before the listing was asked for."""
+    taken: frozenset[str]
+    """Ids that some other pin of this environment is already known by."""
+
+
+@dataclass(frozen=True)
+class Made:
+    pin: ApiPin
+
+
+@dataclass(frozen=True)
+class Several:
+    """Nothing tells which of ``pins`` it made."""
+
+    pins: tuple[ApiPin, ...]
+
+
+@dataclass(frozen=True)
+class NotMade:
+    pass
+
+
+@dataclass(frozen=True)
+class NotYet:
+    """One look without it, so it needs another."""
+
+
+@dataclass(frozen=True)
+class AskSeller:
+    """One look without it, on a route that may not repeat."""
+
+
+type Verdict = Made | Several | NotMade | NotYet | AskSeller
 
 
 class PostingLedger:
     def __init__(self, workspace: Workspace) -> None:
         self._db = state_db(workspace)
 
-    # -- claims
-
-    def claim(self, claim: Claim) -> bool:
-        """Takes the pin for one poster; false, changing nothing, while another has it."""
-        with self._db.write() as conn:
-            return _claim(conn, claim)
-
-    def update(self, claim: Claim) -> None:
-        self._db.execute(
-            "UPDATE pinterest_claims SET payload_json = ? WHERE environment = ? AND pin_id = ?",
-            (claim.model_dump_json(), claim.environment, claim.pin.id),
+    def attempt(
+        self, kind: AttemptKind, environment: Environment, pin: Pin, *, now: datetime
+    ) -> Attempt:
+        """Takes the pin for one poster, or raises :class:`ClaimedError`."""
+        attempt = Attempt(
+            id=uuid4().hex, environment=environment, kind=kind, pin=pin, claimed_at=now
         )
-
-    def release(self, claim: Claim) -> None:
         with self._db.write() as conn:
-            _release(conn, claim.environment, [claim.pin.id])
+            _open(conn, attempt)
+        return attempt
 
-    def claim_on(self, environment: Environment, pin_id: str) -> Claim | None:
-        sql = "SELECT payload_json FROM pinterest_claims WHERE environment = ? AND pin_id = ?"
-        return self._db.record(Claim, sql, environment, pin_id)
-
-    def claims(self, environment: Environment) -> list[Claim]:
-        """The oldest first."""
-        sql = "SELECT payload_json FROM pinterest_claims WHERE environment = ? ORDER BY rowid"
-        return self._db.records(Claim, sql, environment)
-
-    # -- a CSV upload: its week and its pins' claims change together or not at all
-
-    def begin_upload(self, week: PinWeek, claims: Sequence[Claim]) -> bool:
-        """Saves the week with its upload and claims every pin in it; false, changing nothing,
-        when another poster has one of them."""
+    def attempt_together(
+        self, upload: str, pins: Sequence[Pin], *, now: datetime, also: InTransaction
+    ) -> bool:
+        """Every pin of a CSV and ``also``, or nothing when another poster has one of them."""
         try:
             with self._db.write() as conn:
-                for claim in claims:
-                    _claim_or_undo(conn, claim)
-                _put_week(conn, week)
-        except _TakenError:
+                for pin in pins:
+                    attempt = Attempt(
+                        id=uuid4().hex,
+                        environment=Environment.PRODUCTION,
+                        kind="csv",
+                        pin=pin,
+                        claimed_at=now,
+                        sent_at=now,
+                        upload=upload,
+                    )
+                    _open(conn, attempt)
+                also(conn)
+        except ClaimedError:
             return False
         return True
 
-    def end_upload(
-        self, week: PinWeek, pins: Iterable[Pin] = (), *, released: Upload | None
-    ) -> None:
-        """Saves the week and ``pins`` as they are now, and gives up the claims of the
-        ``released`` upload, and of no other."""
-        with self._db.write() as conn:
-            _put_week(conn, week)
-            for pin in pins:
-                _put_pin(conn, pin)
-            if released is not None:
-                conn.executemany(
-                    "DELETE FROM pinterest_claims WHERE environment = ? AND pin_id = ? "
-                    "AND json_extract(payload_json, '$.upload') IS ?",
-                    [(Environment.PRODUCTION, of, released.id) for of in released.pin_ids],
-                )
+    # -- what is known of it, saved before and after each call
 
-    def finish_post(self, claim: Claim, pin: Pin) -> None:
-        """The claimed pin, posted."""
-        with self._db.write() as conn:
-            _put_pin(conn, pin)
-            _release(conn, claim.environment, [claim.pin.id])
-
-    # -- sandbox copies
-
-    def finish_copy(self, claim: Claim, test: SandboxTest) -> None:
-        with self._db.write() as conn:
-            write_sandbox_test(conn, test, forgotten=claim.forgotten)
-            _release(conn, claim.environment, [claim.pin.id])
-
-    def put_copy(self, copy: ShadowCopy) -> None:
-        self._db.execute(
-            "INSERT INTO pinterest_shadow (pin_id, slot_at, state, payload_json) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT(pin_id) DO UPDATE SET slot_at = excluded.slot_at, "
-            "state = excluded.state, payload_json = excluded.payload_json",
-            (copy.pin.id, copy.slot_at.isoformat(), copy.state, copy.model_dump_json()),
+    def listed(self, attempt: Attempt, pins: Iterable[ApiPin]) -> Attempt:
+        """What is on Pinterest before anything is sent."""
+        return self._update(
+            attempt, before=tuple(pin.id for pin in pins if _is_alike(attempt, pin))
         )
 
-    def cancel_copy(self, pin_id: str) -> None:
-        self._db.execute("DELETE FROM pinterest_shadow WHERE pin_id = ?", (pin_id,))
+    def sending(self, attempt: Attempt, *, now: datetime, board_id: str | None = None) -> Attempt:
+        """Called before each create: the board's, then with ``board_id`` the pin's."""
+        return self._update(attempt, sent_at=now, board_id=board_id)
 
-    def copies(self) -> list[ShadowCopy]:
-        """Every copy owed or done, the earliest slot first."""
-        found = self._db.records(ShadowCopy, "SELECT payload_json FROM pinterest_shadow")
-        return sorted(found, key=lambda copy: (copy.slot_at, copy.pin.id))
+    def unanswered(self, attempt: Attempt, why: str) -> Attempt:
+        return self._update(attempt, unanswered=why)
+
+    def ask_seller(self, attempt: Attempt, why: str, pins: Iterable[ApiPin] = ()) -> Attempt:
+        """The app looks no more: the seller says what became of it, and which of ``pins`` it is."""
+        return self._update(attempt, review=why, candidates=candidates_of(pins))
+
+    def judge(self, attempt: Attempt, listing: Listed, *, may_repeat: bool) -> Verdict:
+        """What became of a create without an answer. Only with ``may_repeat`` may the app decide
+        by itself that a pin that was sent wasn't made: after a second listing without it,
+        :data:`LOOKS_APART` after the first."""
+        if attempt.sent_at is None:
+            return NotMade()
+        found = _made_by(attempt, listing)
+        if found:
+            return Made(found[0]) if len(found) == 1 else Several(found)
+        if not may_repeat:
+            # The pin itself never left while its board had no answer.
+            return NotMade() if attempt.board_id is None else AskSeller()
+        if attempt.absent_at is None:
+            self._update(attempt, absent_at=listing.looked_at)
+            return NotYet()
+        return NotMade() if listing.looked_at >= attempt.absent_at + LOOKS_APART else NotYet()
+
+    def _update(self, attempt: Attempt, **changes: object) -> Attempt:
+        """``attempt`` as it is on record, changed: a disconnect meanwhile may have altered what
+        becomes of it. One that has ended stays so."""
+        with self._db.write() as conn:
+            row = conn.execute(f"{_SELECT} WHERE {_THIS_ONE}", _key(attempt)).fetchone()
+            held = attempt if row is None else Attempt.model_validate_json(row[0])
+            changed = held.model_copy(update=changes)
+            conn.execute(
+                f"UPDATE pinterest_claims SET payload_json = ? WHERE {_THIS_ONE}",
+                (changed.model_dump_json(), *_key(attempt)),
+            )
+        return changed
+
+    # -- ending it
+
+    def finish(self, attempt: Attempt, write: InTransaction) -> bool:
+        """``write`` and the end of the attempt in one transaction. False, writing nothing, when
+        this attempt has already ended."""
+        with self._db.write() as conn:
+            if not _end(conn, attempt):
+                return False
+            write(conn)
+        return True
+
+    def release(self, attempt: Attempt) -> bool:
+        """Gives the pin up, with nothing to save of it."""
+        return self.finish(attempt, lambda _conn: None)
+
+    def finish_together(
+        self, upload: str | None, pin_ids: Iterable[str], write: InTransaction
+    ) -> None:
+        """``write``, and the end of what ``upload`` took of ``pin_ids``, in one transaction.
+        ``None`` is an upload sent before uploads had ids."""
+        with self._db.write() as conn:
+            conn.executemany(
+                "DELETE FROM pinterest_claims WHERE environment = ? AND pin_id = ? "
+                "AND json_extract(payload_json, '$.upload') IS ?",
+                [(Environment.PRODUCTION, pin_id, upload) for pin_id in pin_ids],
+            )
+            write(conn)
+
+    # -- asking
+
+    def open(self, environment: Environment, kind: AttemptKind | None = None) -> list[Attempt]:
+        """The oldest first."""
+        sql = f"{_SELECT} WHERE environment = ? ORDER BY rowid"
+        found = self._db.records(Attempt, sql, environment)
+        return [attempt for attempt in found if kind is None or attempt.kind == kind]
+
+    def on(self, environment: Environment, pin_id: str) -> Attempt | None:
+        sql = f"{_SELECT} WHERE environment = ? AND pin_id = ?"
+        return self._db.record(Attempt, sql, environment, pin_id)
+
+
+def save_outcome(conn: sqlite3.Connection, attempt: Attempt, change: Callable[[Pin], Pin]) -> None:
+    """``change`` to the pin as it is now, with what Pinterest was sent: the pin may have lost its
+    ids or its new board since the attempt began."""
+    if (live := pin_in(conn, attempt.pin.id)) is not None:
+        write_pin(conn, change(as_sent(live, attempt.pin)))
+
+
+def candidates_of(pins: Iterable[ApiPin]) -> tuple[Candidate, ...]:
+    return tuple(Candidate(id=pin.id, created_at=pin.created_at) for pin in pins)
+
+
+def may_have_made(sent: Dispatch, pin: ApiPin) -> bool:
+    """Whether ``pin``, if it has the same words, may be what a create without an answer made."""
+    if pin.created_at is None or pin.id in sent.before:
+        return False
+    if sent.board_id is not None and pin.board_id != sent.board_id:
+        return False
+    return sent.sent_at - CLOCKS_APART <= pin.created_at <= sent.sent_at + SETTLE
+
+
+def _made_by(attempt: Attempt, listing: Listed) -> tuple[ApiPin, ...]:
+    """The pins it may have made: on its board, with its title and link, made just after it left,
+    and neither there before nor another's. None when only its board was sent."""
+    if attempt.board_id is None:
+        return ()
+    return tuple(
+        pin
+        for pin in listing.pins
+        if pin.id not in listing.taken
+        and may_have_made(attempt.dispatch, pin)
+        and _is_alike(attempt, pin)
+    )
+
+
+def _is_alike(attempt: Attempt, pin: ApiPin) -> bool:
+    sent = attempt.pin
+    return pin.link == sent.link and same_words(pin.title or "", sent.title)
 
 
 def forget_in(conn: sqlite3.Connection) -> None:
@@ -172,38 +321,25 @@ def forget_in(conn: sqlite3.Connection) -> None:
     )
 
 
-def _claim(conn: sqlite3.Connection, claim: Claim) -> bool:
-    values = (claim.environment, claim.pin.id, claim.model_dump_json())
+_SELECT: Final = "SELECT payload_json FROM pinterest_claims"
+_THIS_ONE: Final = "environment = ? AND pin_id = ? AND json_extract(payload_json, '$.id') = ?"
+
+
+def _key(attempt: Attempt) -> tuple[str, str, str]:
+    return (attempt.environment, attempt.pin.id, attempt.id)
+
+
+def _open(conn: sqlite3.Connection, attempt: Attempt) -> None:
+    """Raises :class:`ClaimedError`, which rolls the transaction back, when the pin has one."""
+    values = (attempt.environment, attempt.pin.id, attempt.model_dump_json())
     sql = (
         "INSERT INTO pinterest_claims (environment, pin_id, payload_json) VALUES (?, ?, ?) "
         "ON CONFLICT(environment, pin_id) DO NOTHING"
     )
-    return conn.execute(sql, values).rowcount == 1
+    if conn.execute(sql, values).rowcount == 0:
+        raise ClaimedError(attempt.pin.id)
 
 
-def _claim_or_undo(conn: sqlite3.Connection, claim: Claim) -> None:
-    if not _claim(conn, claim):
-        raise _TakenError
-
-
-def _release(conn: sqlite3.Connection, environment: Environment, pins: Iterable[str]) -> None:
-    conn.executemany(
-        "DELETE FROM pinterest_claims WHERE environment = ? AND pin_id = ?",
-        [(environment, pin_id) for pin_id in pins],
-    )
-
-
-def _put_week(conn: sqlite3.Connection, week: PinWeek) -> None:
-    conn.execute(
-        "UPDATE pinterest_weeks SET status = ?, thread_id = ?, payload_json = ? WHERE id = ?",
-        (week.status, week.thread_id, week.model_dump_json(), week.id.isoformat()),
-    )
-
-
-def _put_pin(conn: sqlite3.Connection, pin: Pin) -> None:
-    slot = None if pin.slot_at is None else pin.slot_at.isoformat()
-    conn.execute(
-        "UPDATE pinterest_pins SET slot_at = ?, listing_name = ?, status = ?, payload_json = ? "
-        "WHERE id = ?",
-        (slot, pin.listing_name, pin.status, pin.model_dump_json(), pin.id),
-    )
+def _end(conn: sqlite3.Connection, attempt: Attempt) -> bool:
+    sql = f"DELETE FROM pinterest_claims WHERE {_THIS_ONE}"
+    return conn.execute(sql, _key(attempt)).rowcount == 1

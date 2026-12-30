@@ -14,13 +14,19 @@ import etsy_listings
 SOURCE = Path(etsy_listings.__file__).parent
 MIGRATIONS = "core/workspace/sqlite.py"
 IDENTITY = "core/pinterest/identity.py"
+LEDGER = "core/pinterest/ledger.py"
+SHADOW_COPIES = "core/pinterest/shadow_copies.py"
 OWNERS = {
     "pinterest_boards": IDENTITY,
     "pinterest_own_boards": IDENTITY,
     "pinterest_excluded": IDENTITY,
     "pinterest_sandbox_boards": IDENTITY,
     "pinterest_unresolved_boards": IDENTITY,
+    "pinterest_claims": LEDGER,
+    "pinterest_shadow": SHADOW_COPIES,
 }
+SAME_WORD = {"pinterest_shadow": {"core/application/pinterest/jobs.py"}}
+"""Modules that name something else the same: the timed job is called what its table is."""
 
 
 def _naming(table: str) -> set[str]:
@@ -36,4 +42,4 @@ def _naming(table: str) -> set[str]:
 
 @pytest.mark.parametrize(("table", "owner"), OWNERS.items())
 def test_only_its_owner_and_the_migrations_name_a_table(table: str, owner: str) -> None:
-    assert _naming(table) == {owner, MIGRATIONS}
+    assert _naming(table) - SAME_WORD.get(table, set()) == {owner, MIGRATIONS}

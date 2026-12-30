@@ -95,7 +95,7 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            11,
+            12,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
@@ -648,7 +648,9 @@ def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_pat
 
     [(environment, pin_id, payload)] = db.rows("SELECT * FROM pinterest_claims")
     assert (environment, pin_id) == ("production", "open")
-    assert json.loads(payload) == {
+    claim = json.loads(payload)
+    assert claim.pop("id")
+    assert claim == {
         "environment": "production",
         "kind": "csv",
         "pin": {"id": "open", "slides": [1, 2]},
@@ -657,6 +659,28 @@ def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_pat
     }
     # The old record of a failed copy, which had the pin's details in it.
     assert db.rows("SELECT key FROM kv_state") == [("kept",)]
+
+
+def test_the_upgrade_gives_each_claim_an_id_of_its_own(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "randomblob" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    saved = [
+        ("production", "p1", {"kind": "csv", "pin": {"id": "p1"}, "upload": "u1"}),
+        ("sandbox", "p1", {"kind": "shadow", "pin": {"id": "p1"}, "before": []}),
+    ]
+    for environment, pin_id, claim in saved:
+        old.execute(
+            "INSERT INTO pinterest_claims VALUES (?, ?, ?)",
+            (environment, pin_id, json.dumps(claim)),
+        )
+    close_all_dbs()
+
+    rows = state_db_at(path).rows("SELECT * FROM pinterest_claims ORDER BY rowid")
+
+    claims = [(environment, pin_id, json.loads(payload)) for environment, pin_id, payload in rows]
+    ids = {claim.pop("id") for *_key, claim in claims}
+    assert (len(ids), claims) == (2, saved)
 
 
 @pytest.mark.parametrize("used_the_api", [False, True])

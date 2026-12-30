@@ -168,7 +168,8 @@ def _send_back(workspace: Workspace) -> None:
     store, identity = PinterestStore(workspace), AccountIdentity(workspace)
     kept = {board.name for board in identity.lasting()}
     gone = identity.fleeting_names()
-    sent = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.PRODUCTION)}
+    attempts = PostingLedger(workspace).open(Environment.PRODUCTION)
+    sent = {attempt.pin.id for attempt in attempts}
     for pin in store.pins_with(("approved",)):
         astray = pin.board in gone or not (pin.new_board or pin.board in kept)
         if astray and pin.id not in sent:

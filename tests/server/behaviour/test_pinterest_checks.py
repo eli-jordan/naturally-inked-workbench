@@ -27,7 +27,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.config.pinterest import Shares
 from etsy_listings.core.pinterest.adjust import read_auto
-from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
+from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
 from etsy_listings.core.workspace.sqlite import state_db
 
@@ -662,8 +662,7 @@ def test_a_pin_being_copied_at_the_sign_in_is_found_all_the_same(world: PinWorld
     now = datetime.now(UTC)
     pin = _old_pin(world, 1, slot_at=now - timedelta(days=42))
     world.api.put_pin(published(pin, "101", HIKING), [day(now.date(), 7)])
-    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=now)
-    PostingLedger(world.workspace).claim(claim)
+    PostingLedger(world.workspace).attempt("shadow", Environment.SANDBOX, pin, now=now)
     world.live.refresh()
 
     world.run(STATS_JOB, at=now)
@@ -1039,9 +1038,9 @@ def test_a_copy_nobody_answered_for_doesn_t_keep_the_real_pin_waiting(world: Pin
     """The real one is on the account's own board, where no copy can be."""
     pin = _pin(world)
     _only_production(world, pin)
-    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=T0)
-    unanswered = {"sent_at": T0, "board_id": "sb-9", "unanswered": "timed out"}
-    assert PostingLedger(world.workspace).claim(claim.model_copy(update=unanswered))
+    ledger = PostingLedger(world.workspace)
+    copy = ledger.attempt("shadow", Environment.SANDBOX, pin, now=T0)
+    ledger.unanswered(ledger.sending(copy, now=T0, board_id="sb-9"), "timed out")
     world.api.put_pin(published(pin, "101", HIKING))
 
     for minutes in range(1, 11):

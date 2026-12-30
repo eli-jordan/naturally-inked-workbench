@@ -13,7 +13,6 @@ import json
 import logging
 import os
 import re
-import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -26,7 +25,7 @@ from PIL import Image, UnidentifiedImageError
 from etsy_listings.core.ai.listing_inputs import stock_design_image
 from etsy_listings.core.application.orders.t3_project import SERVER_VAR, own_checkout
 from etsy_listings.core.application.pinterest.config import read_pinterest, shop_listings
-from etsy_listings.core.application.pinterest.locks import lock_reason
+from etsy_listings.core.application.pinterest.locks import WEEK_LOCK, lock_reason
 from etsy_listings.core.clients.t3 import T3Client, ThreadRun, ThreadStart
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.media import media_kind
@@ -63,7 +62,7 @@ from etsy_listings.core.pinterest.shortlist import Candidate, build_shortlist
 from etsy_listings.core.pinterest.signals import has_signals, listing_signals
 from etsy_listings.core.pinterest.slots import week_slots
 from etsy_listings.core.pinterest.stats import monday
-from etsy_listings.core.pinterest.store import PinterestStore
+from etsy_listings.core.pinterest.store import PinterestStore, write_week
 from etsy_listings.core.pinterest.video import TooFewSlidesError, pick_slides
 from etsy_listings.core.push.devices import DeviceStore
 from etsy_listings.core.push.needs import needs_you
@@ -91,9 +90,6 @@ HEX: Final = re.compile(r"#[0-9a-fA-F]{6}")
 _SCENE_SUFFIXES: Final = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 _REPLACEABLE: Final = frozenset({"pending", "approved", "skipped"})
 """A remake puts the pin back to review; one already going to Pinterest stays as it is."""
-WEEK_LOCK = threading.Lock()
-"""One pin week change at a time in this process (the server is the only writer), so two
-``pin add`` calls never fill one slot."""
 
 
 class PinFields(PinModel):
@@ -950,7 +946,7 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
             if (upload := open_upload(week, upload_id)) is None:
                 refusal = FieldError(field="upload", message=upload_refusal(week, upload_id))
                 return _answer(store, week_id, errors=[refusal])
-            fail_post(workspace, week, upload, words, now)
+            fail_post_locked(workspace, week, upload, words, now)
     pushes.send(workspace, FAILED_TITLES[kind], words, now=now)
     return _answer(store, week_id)
 
@@ -1006,7 +1002,7 @@ def sending_upload(week: PinWeek) -> Upload | None:
     return last
 
 
-def use_variant(store: PinterestStore, pin: Pin, now: datetime) -> None:
+def use_variant_locked(store: PinterestStore, pin: Pin, now: datetime) -> None:
     variants = store.seo(pin.listing_name)
     if not any(v.id == pin.variant_id and v.used_at is None for v in variants):
         return
@@ -1016,7 +1012,7 @@ def use_variant(store: PinterestStore, pin: Pin, now: datetime) -> None:
     store.put_seo(pin.listing_name, marked)
 
 
-def fail_post(
+def fail_post_locked(
     workspace: Workspace, week: PinWeek, failed: Upload, reason: str, now: datetime
 ) -> PinWeek:
     """The week after a post turn that uploaded nothing: the reason on the page, its upload
@@ -1027,7 +1023,9 @@ def fail_post(
     if week.turn is None or "turn" in update:
         update["needs_you"] = NeedsYou(reason=reason, at=now)
     week = week.model_copy(update=update)
-    PostingLedger(workspace).end_upload(week, released=failed)
+    PostingLedger(workspace).finish_together(
+        failed.id, failed.pin_ids, lambda conn: write_week(conn, week)
+    )
     return week
 
 
