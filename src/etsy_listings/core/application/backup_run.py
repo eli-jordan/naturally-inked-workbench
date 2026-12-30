@@ -80,6 +80,9 @@ EXCLUDES: tuple[str, ...] = (
     # tests/core/behaviour/test_backup_excludes.py pins each to its writer.
     "*.tmp",
     ".*.npz.*",
+    ".auth/pinterest-tokens.json",
+    ".auth/pinterest-sandbox-tokens.json",
+    ".cache/pinterest-stats.json",
     ".cache/position-fits/.*",
     ".*.renaming.png",
     ".cache/staging/*/uploads/incoming.png",
