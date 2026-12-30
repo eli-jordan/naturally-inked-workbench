@@ -115,7 +115,8 @@ before the first sign-in):
 - The banner goes on the next page load after a successful sign-in.
 
 The same text goes out once as a push ("Pinterest needs you", body "Run etsy-listings pinterest
-auth on the PC.", or with `--sandbox-only`), opening `/pinterest`.
+auth on the PC.", or with `--sandbox-only`), opening `/pinterest`. Before the first
+sign-in it goes out only once the app key is stored.
 
 On the phone the banner sits under the tabs the same way, wrapped:
 

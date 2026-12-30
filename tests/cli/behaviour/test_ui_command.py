@@ -83,7 +83,7 @@ def test_the_served_app_runs_custom_orders_follow_ups_pinterest_and_push_timed_j
         return {name for name in scheduler.job_names if scheduler.last_completed(name) is not None}
 
     with TestClient(seen["app"]):
-        wait_for(lambda: len(completed()) == 14)
+        wait_for(lambda: len(completed()) == 16)
     assert completed() == {
         "etsy_receipts",
         "printify_orders",
@@ -97,7 +97,9 @@ def test_the_served_app_runs_custom_orders_follow_ups_pinterest_and_push_timed_j
         "pinterest_signals",
         "pinterest_build",
         "pinterest_turns",
+        "pinterest_shadow",
         "pinterest_stats",
+        "pinterest_sign_in",
         PUSH_JOB,
     }
     assert not (workspace_root / ".state" / "schedule.json").exists()

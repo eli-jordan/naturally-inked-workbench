@@ -144,8 +144,10 @@ signed in to again; the other's is left alone.
 
 **Telling the seller.** A refusal, or a sign-in that was never made, pushes "Pinterest needs you"
 to `/pinterest` once: "Run etsy-listings pinterest auth on the PC.", or with `--sandbox-only` when
-only the sandbox needs it. The sandbox adds no push of its own while production's is unanswered,
-since one command signs in to both. Nothing is pushed after `disconnect`, which the seller chose.
+only the sandbox needs it. A missing sign-in pushes only where Pinterest was set up: the app key is
+stored, or there has been a sign-in. A shop that doesn't use Pinterest hears nothing. The sandbox
+adds no push of its own while production's is unanswered, since one command signs in to both.
+Nothing is pushed after `disconnect`, which the seller chose.
 
 **Unused sign-ins.** `pinterest_sign_in` runs daily and renews any token with 2 days or less left.
 The sandbox is idle once its 14 days are over, and would otherwise pass its 60 days unnoticed.
