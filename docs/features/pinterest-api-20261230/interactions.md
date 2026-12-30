@@ -103,14 +103,18 @@ before the first sign-in):
 ![Needs auth](mockups/desktop-05-needs-auth.png)
 
 - Text: "Pinterest needs you: run `etsy-listings pinterest auth` on the PC." and a second line:
-  "Until then the app can't check uploads, read Monday's links or load stats."
+  "Until then the app can't check that pins posted, read Monday's links or load stats." With the
+  sandbox missing too it ends "…, or make test copies."
+- When only the sandbox needs a sign-in, the command is `etsy-listings pinterest auth
+  --sandbox-only` and the second line "Until then the app can't make test copies in Pinterest's
+  sandbox. Posting, checks and stats still work."
 - The command is in `<code>` with a small copy button (an `IconButton` that writes it to the
   clipboard).
 - No button to sign in from the page: connecting is CLI only.
 - The banner goes on the next page load after a successful sign-in.
 
 The same text goes out once as a push ("Pinterest needs you", body "Run etsy-listings pinterest
-auth on the PC."), opening `/pinterest`.
+auth on the PC.", or with `--sandbox-only`), opening `/pinterest`.
 
 On the phone the banner sits under the tabs the same way, wrapped:
 
@@ -173,6 +177,7 @@ The status chip and Pin details follow the publish check:
 | Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
+| Pinterest takes no calls for now | The same with **Check again** off and "Pinterest is busy. Check again after 3:12 pm." **Post now** does the same |
 | A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one |
 | The post turn is uploading it | Locked: the edit controls, Undo and Remove are off, with "It's being uploaded to Pinterest" |
 | The upload never answered | Locked with "It may be on Pinterest already" until **Try again** in the week's banner, or its time comes and the check finds it |
@@ -192,6 +197,7 @@ A fourth section at the top of Settings, read only:
   last day), or after Standard "Standard";
 - **Sandbox tests**: "Every copy made on time for 3 posting days in a row", or "The last posting
   day had a late or failed copy"; gone after Standard;
+- **Next call**, only while the app waits: "Waiting until 3:12 pm before it calls Pinterest again";
 - **Stats**: "Read today at 6:02 am · 87 pins" or "Loading…";
 - a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in, the
   stats and the pins' Pinterest links."

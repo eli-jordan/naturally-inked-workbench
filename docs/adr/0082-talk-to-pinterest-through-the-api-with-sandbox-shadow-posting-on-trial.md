@@ -25,6 +25,14 @@ data the guidelines say an app may not store.
   stats, and clears the Pinterest pin ids and links on pin records; pins keep their board names.
   Of the sandbox records it keeps only the sandbox pin and board ids: the copies stay on
   Pinterest, whose production lists show them.
+- **A sign-in owns what it reads.** The CLI signs in and disconnects beside a running server. So
+  each environment's sign-in has a number that both raise, and what was read from Pinterest is
+  saved only while the number is the one it was read under, checked in a lock the CLI takes too.
+  Otherwise a check under way would put back the ids and links `disconnect` had just cleared. The
+  two environments' refusals, pushes and pauses are kept apart.
+- **Nobody sleeps on a rate limit.** After a 429 or a failure, no call goes to that environment
+  before a saved time: Pinterest's own when it gives one, else 10 minutes on. A restart keeps it,
+  and the seller's Check again and Post now respect it and say when they will work.
 - **During Trial the CSV stays the live posting path.** The agent keeps uploading it in Chrome.
   Its upload turn's report of the pins Pinterest accepted confirms the upload. `GET /v5/pins`
   doesn't list a CSV pin until it publishes, so the app then confirms **each pin when it
@@ -86,9 +94,7 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
 - *Back up the tokens like the Etsy token* (the 2026-12-23 plan). The published privacy page
   promises keys are kept private and says nothing of backups; re-running `auth` after a restore
   is cheap.
-
-- *Retry a timed-out create on the next run.* Simpler, and what was first built, but Pinterest may
-  have made the pin: the second one is a duplicate, and nothing records the first.
+- *Retry a timed-out create on the next run.* Simpler, but Pinterest may have made the pin: the second one is a duplicate, and nothing records the first.
 - *Skip sandbox pins only by the ids the app recorded when it made them.* A lost answer, a restored
   database or a board made by hand leaves an object without a record, and the app then takes it for
   a real one.

@@ -32,7 +32,8 @@ real account, then for the sandbox.
 
 Look at:
 
-- `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` written to the workspace's `.env`;
+- `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` written to the workspace's `.env`, and the secret
+  not shown in the terminal as it was typed;
 - `.auth/pinterest-tokens.json` and `.auth/pinterest-sandbox-tokens.json` created on disk;
 - the terminal printing `Connected to Pinterest as <username> (business account)` and
   `Connected to Pinterest sandbox (<n> board(s)).`;
