@@ -1,15 +1,21 @@
 # Weekly Pinterest pins
 
 Each week an agent picks next week's pins, you review them on the Pinterest page, and the
-agent puts the approved ones on Pinterest's schedule with a bulk CSV. See the
-[spec](../features/pinterest-pins-20261220/spec.md) for what the feature does and the
-[technical design](../features/pinterest-pins-20261220/technical-design.md) for how.
+agent puts the approved ones on Pinterest's schedule with a bulk CSV. The app talks to
+Pinterest's API for publish checks, Monday board and link refreshes, daily stats, and Trial
+sandbox tests ([ADR-0082](../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)).
+See the [weekly pins spec](../features/pinterest-pins-20261220/spec.md), the
+[Pinterest API spec](../features/pinterest-api-20261230/spec.md), the
+[technical design](../features/pinterest-api-20261230/technical-design.md), and the
+[Trial go-live check](../features/pinterest-api-20261230/check.md).
 
 You need:
 
 - the live server running on the PC (the Servy service `etsy-listings-server`, port 8000);
 - T3 Code, with the T3 project custom designs use set up (Admin → Custom designs → **T3
   project setup** reads Ready);
+- Pinterest app credentials (`PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` from
+  `developers.pinterest.com/apps`), connected on the PC with `etsy-listings pinterest auth`;
 - Chrome with Claude in Chrome, signed in to the shop's Pinterest account;
 - the Kittl connector in T3 Code, for AI scenes;
 - a local clone of the GitHub Pages repo `eli-jordan/naturallyinkedstudio-pins`, with git
@@ -37,6 +43,8 @@ occasions. Set these keys in the file by hand:
 | `agent.t3_project` | the custom designs project | The T3 project the week's thread starts in. Empty means the workspace folder. |
 | `agent.provider`, `agent.model`, `agent.options` | copied from custom designs | The agent that runs the week. |
 | `agent.timeout_minutes` | `60` | How long a turn may run before the app stops waiting. |
+| `api.sandbox_shadow.start` | `null` | The day you deploy. It is the first day of [shadow posting](#shadow-posting-and-post-now-during-trial), in US Eastern. `null` turns it off. |
+| `api.sandbox_shadow.days` | `14` | How many days shadow posting runs, counting the first. |
 | `logo` | `common-media/pinterest-logo.png` | The logo file, relative to the workspace. |
 
 The app reads the file on each use, so there is no restart.
@@ -48,20 +56,72 @@ points). Each pin gets it 120 × 120 px, 40 px from the top-left corner, fitted 
 square, so a square PNG with a transparent background works best. Without the file, pins go
 out with no logo.
 
-### 3. Sign Chrome in to Pinterest
+### 3. Connect Pinterest with `etsy-listings pinterest auth`
 
-The agent uses Claude in Chrome to upload the CSV, check the scheduled pins, read Pinterest
-Analytics and look up search suggestions. Sign in to the shop's Pinterest account in that
-Chrome and stay signed in. The agent never signs in or types a password. When Chrome is
-signed out, its turn fails and you get a push saying so.
+Connecting is CLI only. There is no connect button in the web app. On the PC, run:
 
-### 4. Check the agent can push to the Pages repo
+```sh
+etsy-listings pinterest auth
+```
+
+The first time you run it, the command asks for `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET`
+from `developers.pinterest.com/apps` (for Naturally Inked Workbench, App ID `1662703`) and
+writes them into the workspace's gitignored `.env`. Later runs reuse them.
+
+During Trial, the command opens Pinterest's consent page in your browser twice. Accept it both
+times. Each time Pinterest sends you back to `http://localhost:8518/pinterest/callback`, where the
+command is waiting:
+
+1. **Production**, for the real account. It writes `.auth/pinterest-tokens.json` and checks
+   `GET /v5/user_account`.
+2. **Sandbox**, for private test copies. It exchanges the code at Pinterest's sandbox token
+   endpoint, writes `.auth/pinterest-sandbox-tokens.json`, and checks `GET /v5/boards`.
+
+Both halves request `boards:read`, `boards:write`, `pins:read`, `pins:write`, and
+`user_accounts:read`. When sign-in finishes, the command notifies the running server so it
+clears any needs-you banner and starts reading stats. If the server is stopped, it clears the
+needs-you record on disk and the server picks up the tokens when it starts.
+
+To redo one half without touching the other, pass `--production-only` or `--sandbox-only`. The
+app counts as connected only when both halves are signed in.
+
+The sign-ins renew themselves. Each lasts 30 days and can be renewed for 60 days after its last
+renewal, so a server that keeps running never needs the command again unless Pinterest refuses.
+
+Until both halves are signed in, and whenever Pinterest refuses a renewal, the Pinterest page
+shows the banner "Pinterest needs you: run `etsy-listings pinterest auth` on the PC", with a
+copy button. Settings → **Pinterest connection** shows **Needs you**. A refused renewal also
+sends one push, and no more until you sign in again. Meanwhile, the jobs that need that sign-in
+wait. A pin never fails because you were signed out.
+
+### 4. Set the shadow posting start date
+
+In `pinterest.yaml`, set `api.sandbox_shadow.start` to the day you deploy, in US Eastern:
+
+```yaml
+api:
+  sandbox_shadow:
+    start: 2027-01-04
+```
+
+Settings → **Pinterest connection** then shows the last day of the 14, as "sandbox tests until
+Jan 17". See [Shadow posting](#shadow-posting-and-post-now-during-trial) for what it does.
+
+### 5. Sign Chrome in to Pinterest
+
+During Trial, the agent still uses Claude in Chrome to upload the bulk CSV and look up
+Pinterest search suggestions for `pinterest-seo`. Publish checks, Monday's read-back, and stats
+go through Pinterest's API instead. Sign in to the shop's Pinterest account in that Chrome and
+stay signed in. The agent never signs in or types a password. When Chrome is signed out, its
+turn fails and you get a push saying so.
+
+### 6. Check the agent can push to the Pages repo
 
 In a terminal, run `git -C "<pages_clone>" pull --ff-only` and `git -C "<pages_clone>" push`.
 Both must work without a prompt. The agent pushes with the shell's own git credentials; the
 app holds no GitHub token.
 
-### 5. Turn on Pinterest pushes
+### 7. Turn on Pinterest pushes
 
 Admin → Notifications → **Pinterest pins** is on by default. It applies to every device that
 has notifications on (see [Notifications on the iPhone](iphone-notifications.md)).
@@ -83,17 +143,105 @@ message names both `SKILL.md` files in the checkout that runs the server, and ho
    Until Sunday's pin posts, this week's last pins stay on show above next week's.
 4. About 10 minutes after your last approval, the agent copies the images to the Pages repo
    and uploads the CSV. The pins Pinterest accepts show Scheduled.
-5. Each pin posts at its slot time (8 pm US Eastern by default). The app then looks for it on
-   Pinterest, six times over 2 hours, and marks it Posted with its link once it's there.
+5. Each pin posts at its slot time (8 pm US Eastern by default). The app then checks
+   Pinterest for it and marks it **Posted** with its link once it appears.
 6. Monday at 9:00 the app reads your boards, and fills in any link still missing from the last
    4 weeks.
 
 Steps 5 and 6 need Pinterest connected. Until it is, the pins stay Scheduled.
 
-While Pinterest is connected, the app reads the last 90 days of numbers from it once a day, and
-Pin stats shows them.
-
 A pin that isn't approved more than 3 hours before its slot doesn't post that week.
+
+### The publish check
+
+The agent uploads the bulk CSV in Chrome and reports which pins Pinterest accepted. Those pins
+show **Scheduled**.
+
+Pinterest's API lists a scheduled pin only once it is live. So the app looks for each pin from
+its slot time: after 20 seconds, then 1, 10, 30, 60 and 120 minutes. It looks once a minute at
+most, so the first look can come up to a minute late. Until the pin turns up, Pin details show
+"Checking Pinterest…". When the app finds it, the pin shows **Posted** with its
+**On Pinterest ↗** link. The time passing is never enough to mark a pin Posted.
+
+A pin still missing after 2 hours shows **Didn't post** and you get a push. Pin details say
+"Not on Pinterest 2 hours after its time." Tap **Check again** for one more look now. Monday's
+read-back also looks for it, for 4 weeks after its slot.
+
+The account's pin list includes the test copies the app makes in the sandbox. The app keeps
+their ids and ignores them, so a copy never passes for the real pin.
+
+### Shadow posting and Post now during Trial
+
+Pinterest's sandbox is a private copy of Pinterest. Only your account sees the pins in it, and
+they never count in Pin stats. Trial access can create pins only there
+([ADR-0082](../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)).
+A sandbox copy never changes the real pin's status or the week's counts.
+
+**Shadow posting** runs for 14 days from `api.sandbox_shadow.start`. At each uploaded pin's slot
+time the app also makes that pin in the sandbox, with its board first if the sandbox hasn't got
+it. Pin details show how it went under **Sandbox test**:
+
+- "Made", with the time.
+- "Failed", with Pinterest's reason. If Pinterest is busy or unreachable, the app keeps trying
+  for an hour after the slot before it says this. It doesn't retry a refusal.
+- "Skipped" for a video. The sandbox doesn't take video.
+- No row. The server was off, or the sandbox signed out, for the whole hour after the slot. The
+  app doesn't make that copy later.
+
+After 3 clean days, apply for [Standard access](../features/pinterest-api-20261230/standard-access.md).
+A clean day is one where every image pin says "Made".
+
+**Post now** is on every Approved pin, under the image on desktop and under the status chip on
+the phone. During Trial it makes a sandbox copy at once and leaves the pin Approved. The real pin
+still posts from the CSV at its time. The button goes when the pin uploads, about 10 minutes
+after your last approval, so press it soon after approving. It is off for videos, and while the
+sandbox is signed out.
+
+### Pin stats
+
+Once a day the app reads the impressions, saves, pin clicks and outbound clicks of every pin
+posted in the last 90 days. **Pin stats** shows the last 7, 30 or 90 days, or custom dates inside
+those 90. There is no older history. Up to 31 days you get a bar a day, and past that a bar a
+week. Striped **Pending** bars are days Pinterest is still counting.
+
+The app keeps one day's read, in memory and in `.cache/pinterest-stats.json`, and deletes it once
+it is a day old
+([ADR-0082](../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)).
+After a restart, a file less than a day old loads at once. Without one the app reads Pinterest
+again. That takes 1 to 2 minutes, and the page says "Loading Pinterest stats…". A read that fails
+deletes the file, and the app tries again after 30 minutes.
+
+The weekly agent never sees these numbers. Its brief gets board names and a ranking for each
+listing and pin type: strong, average, weak or unknown.
+
+## Disconnecting
+
+```sh
+etsy-listings pinterest disconnect
+```
+
+This deletes:
+
+- both sign-ins;
+- the stats, in memory and in the cache file;
+- the sandbox test records, except the ids of the sandbox pins and boards;
+- the Pinterest ids and **On Pinterest ↗** links saved on pins, and the ids of your boards.
+
+It deletes nothing on Pinterest. Your boards and live pins stay up, and so do the sandbox copies.
+That is why the app keeps the sandbox ids: after you sign in again, they still tell a test copy
+from a real pin. Pins in the app keep their status, board name, image and wording. The app key
+stays in `.env`.
+
+To reconnect, run `etsy-listings pinterest auth`. The next Monday read-back fills in the ids and
+links of the last 4 weeks' pins. Older pins don't get theirs back, so their numbers are missing
+from Pin stats from then on. Pin stats also has no numbers for the others until that read-back.
+
+## After restoring a backup
+
+Backups leave out both sign-ins and the stats file. They include `.env`, so the app key comes
+back. After you switch to a [restored workspace](restore-a-backup.md), run
+`etsy-listings pinterest auth` again, both halves. The app then reads the last 90 days of stats
+from Pinterest.
 
 ## What each push means
 
@@ -104,6 +252,7 @@ A push about one pin opens that pin's page; the others open the Pinterest page.
 | Pinterest | Next week's 7 pins are ready | The agent finished the build. Review the week. |
 | Pinterest | 5 of 7 pins ready, 2 days to fill | The build ran past `agent.timeout_minutes`. Review what's there and fill the empty days. It says "slots" instead of "days" when some days have two pins. |
 | Pinterest | 3 Pinterest pins still to review | Sunday 6 pm on the PC's clock, once, while any pin still waits for you. |
+| Pinterest needs you | Run etsy-listings pinterest auth on the PC. | Pinterest refused a token refresh in production or the sandbox. Sent once, until you sign in again. |
 | Didn't post | *Pin title*: Pinterest didn't take it from the upload | The agent's upload left this pin out. It is still Approved, and a later upload tries it again while its slot is more than 3 hours away. |
 | Didn't post | *Pin title*: not on Pinterest 2 hours after its time | The app looked for this pin six times and didn't find it. If it turns up later, **Check again** on the pin, or Monday's read of Pinterest, marks it Posted. |
 | Pinterest posting needs you | The agent didn't finish posting in time. Check Chrome and T3 Code, then Try again. | A post turn ran past `agent.timeout_minutes`. |
