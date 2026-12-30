@@ -19,7 +19,7 @@ from etsy_listings.core.clients.pinterest import ApiBoard, Environment
 from etsy_listings.core.pinterest.model import Board, PinMedia, PinWeek, Readback
 from etsy_listings.core.pinterest.stats import monday
 
-from tests.support.pinterest import WEEK, PinWorld, make_pin, pin_id, pin_world
+from tests.support.pinterest import WEEK, PinWorld, fields, make_pin, pin_id, pin_world
 from tests.support.pinterest_stats import sign_in
 from tests.support.t3 import THREAD
 
@@ -232,6 +232,26 @@ def test_no_pin_can_be_put_on_a_name_kept_for_the_sandbox(world: PinWorld) -> No
     [why] = [error["message"] for error in refused["errors"] if error["field"] == "board"]
     assert "is a name for the app's test boards" in why
     assert (edited.status_code, world.pin(pin_id(1)).board) == (422, "Hiking Shirts")
+
+
+@pytest.mark.parametrize("name", ["Sandbox· X", "SANDBOX·Test", "sandbox · x"])
+def test_a_board_name_kept_for_the_sandbox_is_known_however_it_is_spaced(
+    world: PinWorld, name: str
+) -> None:
+    _approved(world)
+    edited = world.patch(pin_id(1), board=name)
+    added = world.add(ok=False, board=name)
+    world.api.put_board(ApiBoard(id="b-2", name=name))
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+    world.run()
+
+    known = {
+        "edit": edited.status_code == 422,
+        "add": "board" in fields(added["errors"]),
+        "listing": _offered(world) == [],
+    }
+    assert known == {"edit": True, "add": True, "listing": True}
 
 
 @pytest.mark.parametrize("board_id", ["sb-1", None])
