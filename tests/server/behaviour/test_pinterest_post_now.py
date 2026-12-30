@@ -319,7 +319,9 @@ def test_two_presses_at_once_post_one_pin(world: PinWorld, standard: None) -> No
         first = world.post(f"pins/{pin.id}/post-now")
         second.join(timeout=30)
 
-    assert (first.status_code, answers) == (200, [422])
+    # The second is refused while the first is still posting, or answered with the pin it posted.
+    assert first.status_code == 200
+    assert answers in ([200], [422])
     assert world.api.creates == ["create_pin"]
     assert world.pin(pin.id).status == "posted"
 
