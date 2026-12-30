@@ -24,6 +24,7 @@ import { PinnedScreen } from "../editor/phone/PinnedScreen";
 import { FillPanel } from "./DesktopWeek";
 import { PinDetails } from "./PinDetails";
 import { PinImage } from "./PinImage";
+import { PostNow } from "./PostNow";
 import {
   ChangeImageOptions,
   DayChips,
@@ -351,6 +352,7 @@ function PhonePinPage({ id }: { id: string }) {
               <PinStatusTag pin={pin} dated />
             </span>
             <PostingNote pin={pin} />
+            <PostNow key={pin.id} pin={pin} full />
             <PinDetails
               pin={pin}
               sheets={{ changeImage: () => setSheet("image"), editText: () => setSheet("text") }}

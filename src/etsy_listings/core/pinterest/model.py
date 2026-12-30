@@ -28,7 +28,7 @@ ScenePattern = Literal["model", "flatlay"]
 
 _MOVES: Final[dict[PinStatus, frozenset[PinStatus]]] = {
     "pending": frozenset({"approved", "skipped", "dropped", "removed"}),
-    "approved": frozenset({"pending", "uploading", "scheduled", "dropped", "removed"}),
+    "approved": frozenset({"pending", "uploading", "scheduled", "posted", "dropped", "removed"}),
     "skipped": frozenset({"pending"}),
     "uploading": frozenset({"scheduled", "approved"}),
     "scheduled": frozenset({"posted"}),
@@ -195,6 +195,8 @@ class Pin(PinModel):
     """When the seller's last Check again didn't find it either."""
     approved_at: datetime | None = None
     """The seller's latest approval: a post turn waits 10 minutes after the week's last one."""
+    posted_early: bool = False
+    """Published ahead of its slot through Post now after Standard access (D6, ADR-0082)."""
     history: tuple[PinSource, ...] = ()
     """Replaced sources, so remakes count against the scene budget."""
     remaking: Remaking | None = None

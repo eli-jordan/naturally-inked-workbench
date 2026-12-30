@@ -183,7 +183,12 @@ def _just_uploaded(week: PinWeek, now: datetime) -> bool:
 
 
 def _in_time(pin: Pin, now: datetime) -> bool:
-    return pin.status == "approved" and pin.slot_at is not None and pin.slot_at - now >= LEAD
+    return (
+        pin.status == "approved"
+        and not pin.posted_early
+        and pin.slot_at is not None
+        and pin.slot_at - now >= LEAD
+    )
 
 
 def _postable(week: PinWeek, pins: Sequence[Pin], now: datetime) -> list[Pin] | None:

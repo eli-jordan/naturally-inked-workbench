@@ -23,6 +23,7 @@ ALLOWED: list[tuple[PinStatus, PinStatus]] = [
     ("approved", "pending"),
     ("approved", "uploading"),
     ("approved", "scheduled"),
+    ("approved", "posted"),
     ("uploading", "scheduled"),
     ("uploading", "approved"),
     ("scheduled", "posted"),

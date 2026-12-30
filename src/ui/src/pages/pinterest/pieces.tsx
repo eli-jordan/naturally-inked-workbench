@@ -323,7 +323,7 @@ export function PinFacts({ pin, boards }: { pin: Pin; boards: readonly string[] 
             <CalendarBlankIcon aria-hidden="true" />
             {pin.status === "posted" ? "Posted" : "Posts"}
           </dt>
-          <dd>{postsAt(pin.slot_at)}</dd>
+          <dd>{pin.posted_early ? "Posted early" : postsAt(pin.slot_at)}</dd>
         </div>
       )}
       {pin.sandbox && (

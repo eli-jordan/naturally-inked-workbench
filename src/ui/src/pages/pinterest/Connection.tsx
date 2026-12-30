@@ -2,15 +2,14 @@
 // *Settings: Pinterest connection*; D1, ADR-0082).
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
-import { queryOptions } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { client, dataOf } from "../../api/client";
 import type { components } from "../../api/schema";
 import { copyText } from "../../clipboard";
 import { Alert } from "../../components/ui/Alert";
 import { IconButton } from "../../components/ui/IconButton";
 import { Pill } from "../../components/ui/Pill";
 import { useData } from "../../shell/query";
+import { connectionQuery } from "./weekPage";
 
 type PinterestConnection = components["schemas"]["PinterestConnectionView"];
 
@@ -31,12 +30,6 @@ const SHORT_MONTHS = [
   "Nov",
   "Dec",
 ] as const;
-
-const connectionQuery = queryOptions({
-  queryKey: ["pinterest", "connection"],
-  queryFn: () => dataOf(client.GET("/api/pinterest/connection")),
-  meta: { refresh: "page" },
-});
 
 /** Shown under the Pinterest tabs whenever Pinterest isn't connected yet (`info`) or a token
  * refresh failed (`danger`). */

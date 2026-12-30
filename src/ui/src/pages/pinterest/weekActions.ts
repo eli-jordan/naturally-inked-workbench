@@ -105,6 +105,13 @@ function weekActions(week: PinWeek, failure: string, setFailure: (failure: strin
     /** Check again on a pin that isn't on Pinterest: one more look now. */
     checkPin: (pin: string) =>
       run(() => dataOf(client.POST("/api/pinterest/pins/{pin}/check", path(pin))), showPin),
+    /** Post an approved pin now (sandbox during Trial, production after Standard; D6, ADR-0082).
+     * Throws on HTTP refusal so PostNow shows the error under its own button. */
+    postNow: async (pin: string) => {
+      const answer = await dataOf(client.POST("/api/pinterest/pins/{pin}/post-now", path(pin)));
+      showPin(answer);
+      return answer;
+    },
     /** The posting-needs-you banner's Try again: the app sends the turn on its next run. */
     retryWeek: () =>
       run(() => dataOf(client.POST("/api/pinterest/weeks/{week}/retry", weekPath)), showWeek),
