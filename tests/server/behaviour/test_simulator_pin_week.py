@@ -122,6 +122,21 @@ def test_the_simulator_starts_with_a_seeded_ready_week_rendered_for_real(
         assert (chosen["title"], chosen["description"]) == words
 
 
+def test_a_pin_on_a_seeded_board_isn_t_held_when_approved(
+    workspace: Workspace, tmp_path: Path
+) -> None:
+    with _simulator(workspace, tmp_path) as client:
+        rendered = [p for p in _seeded(client)[1] if p["media"]["render"] == "done"]
+        pin = next(p for p in rendered if not p["new_board"])
+        client.patch(f"/api/pinterest/pins/{pin['id']}", json={"status": "approved"})
+        [approved] = [p for p in _seeded(client)[1] if p["id"] == pin["id"]]
+    with _simulator(workspace, tmp_path) as client:  # whose fake forgot its boards
+        [later] = [p for p in _seeded(client)[1] if p["id"] == pin["id"]]
+
+    for shown in (approved, later):
+        assert (shown["status"], shown["posting"]) == ("approved", None)
+
+
 def _shows_label(jpeg: bytes) -> bool:
     with Image.open(io.BytesIO(jpeg)) as image:
         pixels = image.convert("RGB").getdata()
