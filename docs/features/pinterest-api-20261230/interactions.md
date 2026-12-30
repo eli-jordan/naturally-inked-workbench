@@ -63,8 +63,9 @@ Pins in any other status show no **Post now**.
 - When the sandbox refuses: `<ErrorText>` under the button with Pinterest's reason ("The sandbox
   refused it: board name too long"). The button comes back.
 - **A video pin**: the button is disabled with the hint "Videos can't be tested in the sandbox."
-- **Not connected** (no sandbox token): the button is disabled with the hint "Connect Pinterest
-  first: run `etsy-listings pinterest auth`."
+- **Not connected**: the button is disabled with the hint "Connect Pinterest first: run
+  `etsy-listings pinterest auth`.", or, when only the sandbox sign-in is missing or refused, "Sign in
+  to Pinterest's sandbox first: run `etsy-listings pinterest auth`."
 
 **After Standard access** (a later PR, drawn now so the component is built for it):
 
