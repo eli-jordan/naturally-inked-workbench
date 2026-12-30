@@ -7,6 +7,7 @@ import { PageHead } from "../../components/ui/PageHead";
 import { Tabs } from "../../components/ui/Tabs";
 import { useIsPhone } from "../../phone/usePhone";
 import { loadFailure, useData } from "../../shell/query";
+import { ConnectionAlert } from "./Connection";
 import { DesktopWeeks } from "./DesktopWeek";
 import { PhoneWeeks } from "./PhoneWeek";
 import { PinStatsTab } from "./PinStats";
@@ -82,6 +83,7 @@ export function PinterestPage() {
         <PageHead title="Pinterest" />
         <PinterestTabs value={tab} />
       </div>
+      <ConnectionAlert />
       {tab === "week" && <PinsTab />}
       {tab === "year" && <YearTab />}
       {tab === "stats" && <PinStatsTab />}
