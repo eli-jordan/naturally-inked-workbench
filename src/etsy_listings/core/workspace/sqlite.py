@@ -479,3 +479,8 @@ def kv_set(
         "INSERT OR REPLACE INTO kv_state (key, updated_at, payload_json) VALUES (?, ?, ?)",
         (key, updated_at or datetime.now(UTC).isoformat(), payload_json),
     )
+
+
+def kv_delete(conn: sqlite3.Connection, key: str) -> None:
+    """Remove ``key`` from ``kv_state`` if present."""
+    conn.execute("DELETE FROM kv_state WHERE key = ?", (key,))

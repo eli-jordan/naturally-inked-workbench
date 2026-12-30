@@ -18,6 +18,15 @@ from etsy_listings.core.clients.etsy.shops import EtsyShopClient
 from etsy_listings.core.clients.etsy.tokens import TokenStore, utcnow
 from etsy_listings.core.clients.etsy.transport import OAuthClient
 from etsy_listings.core.clients.etsy.transport import Transport as EtsyTransport
+from etsy_listings.core.clients.pinterest import (
+    DailyCalls,
+    Environment,
+    PinterestClient,
+    PinterestOAuthClient,
+    PinterestTokenStore,
+    PinterestTransport,
+)
+from etsy_listings.core.clients.pinterest.tokens import Grants as PinterestGrants
 from etsy_listings.core.clients.printify import (
     CachedCatalogClient,
     CatalogClient,
@@ -25,7 +34,7 @@ from etsy_listings.core.clients.printify import (
     PrintifyOrderClient,
     Transport,
 )
-from etsy_listings.core.config.secrets import EtsyAppKey, Secrets
+from etsy_listings.core.config.secrets import EtsyAppKey, PinterestAppKey, Secrets
 from etsy_listings.core.engine.context import EventSink, RunContext
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.sqlite import cache_db
@@ -134,6 +143,65 @@ def etsy_market_client(root: Path, *, http: httpx.Client | None = None) -> EtsyM
 
 def etsy_review_client(root: Path, *, http: httpx.Client | None = None) -> EtsyReviewClient:
     return EtsyReviewClient(EtsyTransport(_etsy_app_key_source(root), client=http))
+
+
+def pinterest_tokens_file(root: Path, environment: Environment) -> Path:
+    name = (
+        layout.PINTEREST_TOKENS_FILE
+        if environment is Environment.PRODUCTION
+        else layout.PINTEREST_SANDBOX_TOKENS_FILE
+    )
+    return root / layout.AUTH_DIR / name
+
+
+def pinterest_stats_file(root: Path) -> Path:
+    return root / layout.CACHE_DIR / layout.PINTEREST_STATS_FILE
+
+
+def pinterest_app_key(root: Path) -> PinterestAppKey | None:
+    secrets = Secrets.load(root / layout.ENV_FILE)
+    if not (secrets.pinterest_app_id and secrets.pinterest_app_secret):
+        return None
+    return secrets.require_pinterest_app_key()
+
+
+def _pinterest_app_key_source(root: Path) -> Callable[[], PinterestAppKey]:
+    def app_key() -> PinterestAppKey:
+        return Secrets.load(root / layout.ENV_FILE).require_pinterest_app_key()
+
+    return app_key
+
+
+def pinterest_oauth_client(
+    root: Path, environment: Environment, *, http: httpx.Client | None = None
+) -> PinterestOAuthClient:
+    return PinterestOAuthClient(_pinterest_app_key_source(root), environment, client=http)
+
+
+def pinterest_token_store(
+    root: Path,
+    environment: Environment,
+    *,
+    grants: PinterestGrants | None = None,
+    now: Clock = utcnow,
+) -> PinterestTokenStore:
+    return PinterestTokenStore(
+        pinterest_tokens_file(root, environment),
+        grants or pinterest_oauth_client(root, environment),
+        now=now,
+    )
+
+
+def pinterest_client(
+    workspace: Workspace,
+    environment: Environment,
+    *,
+    http: httpx.Client | None = None,
+    now: Clock = utcnow,
+) -> PinterestClient:
+    store = pinterest_token_store(workspace.root, environment, now=now)
+    transport = PinterestTransport(store, DailyCalls(workspace, now=now), client=http)
+    return PinterestClient(transport)
 
 
 def run_context(

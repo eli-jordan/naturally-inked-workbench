@@ -8,7 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ValidationError
 
-from etsy_listings.core.workspace.sqlite import kv_get, kv_set, state_db
+from etsy_listings.core.workspace.sqlite import kv_delete, kv_get, kv_set, state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
 _log = logging.getLogger(__name__)
@@ -35,6 +35,10 @@ class KvStore[M: BaseModel]:
         stamp = None if updated_at is None else updated_at.isoformat()
         with state_db(workspace).write() as conn:
             kv_set(conn, self.key, record.model_dump_json(), updated_at=stamp)
+
+    def delete(self, workspace: Workspace) -> None:
+        with state_db(workspace).write() as conn:
+            kv_delete(conn, self.key)
 
     def update(
         self,

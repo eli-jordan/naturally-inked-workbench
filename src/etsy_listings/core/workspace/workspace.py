@@ -341,6 +341,9 @@ class Workspace:
         return self.root.joinpath(layout.CACHE_DIR, *parts)
 
     cache_db_file = _at(layout.CACHE_DIR, layout.CACHE_DB_FILE)
+    pinterest_tokens_file = _at(layout.AUTH_DIR, layout.PINTEREST_TOKENS_FILE)
+    pinterest_sandbox_tokens_file = _at(layout.AUTH_DIR, layout.PINTEREST_SANDBOX_TOKENS_FILE)
+    pinterest_stats_file = _at(layout.CACHE_DIR, layout.PINTEREST_STATS_FILE)
 
     def listing_names(self) -> list[str]:
         return sorted(
