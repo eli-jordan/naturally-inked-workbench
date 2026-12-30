@@ -164,6 +164,44 @@ class Remaking(PinModel):
     deadline: datetime | None = None
 
 
+UnsureReason = Literal["sandbox_unread", "board_unknown", "went_up_late"]
+
+
+class Unsure(PinModel):
+    """Pinterest has a pin like this one, but the app can't tell whether it is this one: neither
+    posted nor known to be missing."""
+
+    reason: UnsureReason
+    """``sandbox_unread``: it may be a test copy, and the sandbox can't be read.
+    ``board_unknown``: the account's list of boards doesn't have its board. ``went_up_late``: only
+    the seller can tell."""
+    text: str
+    looks: int = 1
+    retry_at: datetime | None = None
+    """When it is looked for again; ``None`` when no look would tell."""
+    sandbox_signed_in: bool = False
+    """At the last look. A sign-in since then is worth a look at once."""
+
+
+class Candidate(PinModel):
+    """A pin on Pinterest that may be the one posted."""
+
+    id: str
+    created_at: datetime | None = None
+
+
+class Dispatch(PinModel):
+    """What the app knew when it sent a pin to which Pinterest gave no answer. It is kept until
+    the pin's id is known, as only this tells the pin from others like it."""
+
+    sent_at: datetime
+    board_id: str | None = None
+    before: tuple[str, ...] = ()
+    """The pins like it that were there already, by Pinterest's id."""
+    candidates: tuple[Candidate, ...] = ()
+    """Those it may have become, when there are several: the seller picks."""
+
+
 class Pin(PinModel):
     id: str
     """``<week>-<n>``."""
@@ -187,9 +225,14 @@ class Pin(PinModel):
     """Until the board appears in ``pinterest_boards``."""
     link: str | None = None
     pinterest_id: str | None = None
+    id_verified: bool = False
+    """``pinterest_id`` is the real pin's: Pinterest gave it when the pin was made, or the account
+    lists it on one of its own boards. One saved before the app told them apart, or that the
+    seller pasted, may be a sandbox copy's."""
     url: str | None = None
     error: str | None = None
-    """Why it didn't post, or why it was missed."""
+    """Why it didn't post, or why it was missed: only once the app knows that it isn't there."""
+    unsure: Unsure | None = None
     checks: int = 0
     """How many of the looks for it on Pinterest, from its slot time, didn't find it."""
     checked_again_at: datetime | None = None
@@ -200,9 +243,15 @@ class Pin(PinModel):
     """Published ahead of its slot through Post now after Standard access (D6, ADR-0082)."""
     published_at: datetime | None = None
     """When Post now published it; ``None`` for a pin that went up at its slot."""
+    dispatch: Dispatch | None = None
     history: tuple[PinSource, ...] = ()
     """Replaced sources, so remakes count against the scene budget."""
     remaking: Remaking | None = None
+
+    @property
+    def verified_id(self) -> str | None:
+        """The only id to ask Pinterest's numbers for, or to count them by."""
+        return self.pinterest_id if self.id_verified else None
 
     @property
     def went_up_at(self) -> datetime | None:
@@ -248,8 +297,8 @@ class Upload(PinModel):
     """One post turn's CSV."""
 
     id: str | None = None
-    """``upload-<n>``, its CSV's name, which the agent says how it went by; ``None`` for one sent
-    before uploads had it."""
+    """Its own for good, and in its CSV's name: the agent says by it how the upload went. ``None``
+    for one sent before uploads had it."""
     csv: str
     """Workspace-relative."""
     sent_at: datetime
@@ -257,7 +306,8 @@ class Upload(PinModel):
     """The pins the post turn sent; once uploaded, those the agent uploaded."""
     uploaded_at: datetime | None = None
     unanswered_at: datetime | None = None
-    """When the turn ran out of time without saying whether it uploaded them."""
+    """When the turn ran out of time without saying whether it uploaded them. Only the seller, the
+    agent's late word or the pins' own times settle it."""
 
     @model_validator(mode="before")
     @classmethod
@@ -374,7 +424,7 @@ class ShadowCopy(PinModel):
     @field_validator("pin")
     @classmethod
     def _seller_s_own(cls, pin: Pin) -> Pin:
-        return pin.model_copy(update={"pinterest_id": None, "url": None})
+        return pin.model_copy(update={"pinterest_id": None, "id_verified": False, "url": None})
 
     @property
     def is_due_by(self) -> datetime:
@@ -397,6 +447,9 @@ class Board(PinModel):
     name: str
     id: str | None = None
     """Pinterest's own, once the app has seen the board there."""
+    vouched: bool = False
+    """The account's own, known by name only: the agent saw it there before the app read the API,
+    or the app had told it from the sandbox's before a disconnect."""
     url: str | None = None
     seen_at: datetime | None = None
 

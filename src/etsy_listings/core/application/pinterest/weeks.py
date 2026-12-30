@@ -364,7 +364,7 @@ def _write_run(
     files = {
         "shortlist.json": _shortlist_json(week.shortlist, rankings),
         # Board names only: no pin_count, url or Pinterest id reaches the agent (D3, ADR-0082).
-        "boards.json": [board.name for board in store.boards()],
+        "boards.json": [board.name for board in store.verified_boards()],
         "mix.json": {
             "slots": slots,
             **_mix(len(week.slots), scenes, videos),
@@ -826,7 +826,7 @@ def _wording_refusals(
 
 def _board_refusal(store: PinterestStore, fields: PinFields, refused: dict[str, str]) -> None:
     board = fields.board.strip()
-    known = board in {b.name for b in store.boards()}
+    known = board in {b.name for b in store.verified_boards()}
     if not board:
         refused["board"] = "name the pin's board"
     elif known and fields.new_board:

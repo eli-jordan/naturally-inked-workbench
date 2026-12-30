@@ -47,6 +47,7 @@ from tests.support.t3 import THREAD
 T0 = evening(WEEK).astimezone(UTC)
 """The first pin's slot, long past on the wall clock, which Check again's route runs at."""
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
+DAY = timedelta(days=1)
 CHECKS = [20 * SECOND, MINUTE, 10 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR]
 LINK = "https://naturallyinkedstudio.etsy.com/listing/4630158848"
 HIKING, TRAIL, SANDBOX_BOARD = "b-1", "b-2", "sb-1"
@@ -258,8 +259,21 @@ def test_the_same_words_pinned_weeks_later_are_the_seller_s_to_look_at(world: Pi
     answer = world.post(f"pins/{pin.id}/check").json()
 
     assert (answer["status"], answer["pinterest_id"]) == ("scheduled", None)
-    assert "a similar pin went up on Feb 5" in answer["error"]
-    assert world.get("weeks")[0]["didnt_post"] == 1
+    assert "a similar pin went up on Feb 5" in answer["posting"]["why"]
+    [week] = world.get("weeks")
+    assert (answer["error"], week["didnt_post"], week["uncertain"]) == (None, 0, 1)
+
+
+def test_a_similar_pin_that_went_up_late_is_pushed_once_as_one_to_check(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 25 * HOUR))
+
+    for hours in (26, 27, 28, 29, 30, 31, 32, 33):
+        world.run(at=T0 + hours * HOUR)
+
+    [push] = world.pushes
+    assert push.title == "Check a Pinterest pin"
+    assert "a similar pin went up on Dec 29" in push.body
 
 
 def test_a_week_stays_on_show_while_a_pin_may_still_turn_up(world: PinWorld) -> None:
@@ -643,32 +657,17 @@ def test_signing_in_again_finds_90_days_of_pins_before_their_stats_count(world: 
     assert world.api.calls.count("pin_analytics") == 3
 
 
-def test_a_pin_being_copied_at_the_sign_in_is_looked_for_once_that_is_settled(
-    world: PinWorld,
-) -> None:
+def test_a_pin_being_copied_at_the_sign_in_is_found_all_the_same(world: PinWorld) -> None:
     _last_week(world)
     now = datetime.now(UTC)
     pin = _old_pin(world, 1, slot_at=now - timedelta(days=42))
     world.api.put_pin(published(pin, "101", HIKING), [day(now.date(), 7)])
-    ledger = PostingLedger(world.workspace)
     claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=now)
-    ledger.claim(claim)
-    sign_in(world.workspace)
-    sign_in(world.workspace, Environment.SANDBOX)
+    PostingLedger(world.workspace).claim(claim)
     world.live.refresh()
 
     world.run(STATS_JOB, at=now)
-    assert world.pin(pin.id).pinterest_id is None
-    assert world.live.numbers() is not None
-    assert world.live.complete() is None
-    world.api.calls.clear()
-    world.run(STATS_JOB, at=now + MINUTE)
-    assert world.api.calls == []  # nothing changed, so nothing is asked
 
-    ledger.release(claim)
-    world.run(STATS_JOB, at=now + 2 * MINUTE)
-
-    assert world.pin(pin.id).pinterest_id == "101"
     read = world.live.complete()
     assert read is not None
     assert [each.outbound_clicks for each in read.pins["101"]] == [7]
@@ -679,8 +678,9 @@ def test_a_pin_like_a_test_copy_is_looked_for_again_once_the_sandbox_is_read(
 ) -> None:
     _last_week(world)
     now = datetime.now(UTC)
-    pin = _old_pin(world, 1, slot_at=now - timedelta(days=42))
-    world.api.put_pin(published(pin, "101", HIKING), [day(now.date(), 7)])
+    pin = _old_pin(world, 1, slot_at=now - timedelta(days=42), board="Trail Shirts")
+    world.api.put_board(ApiBoard(id=TRAIL, name="Trail Shirts"))
+    world.api.put_pin(published(pin, "101", TRAIL), [day(now.date(), 7)])
     disconnect_workspace(world.workspace, now=now)
     sign_in(world.workspace)
     world.live.refresh()
@@ -696,6 +696,121 @@ def test_a_pin_like_a_test_copy_is_looked_for_again_once_the_sandbox_is_read(
 
     assert world.pin(pin.id).pinterest_id == "101"
     assert world.live.complete() is not None
+
+
+def _contaminated(world: PinWorld, now: datetime) -> Pin:
+    """Saved before the app told the sandbox's pins apart, with the id of a copy that was made
+    outside it on a board of the same name. Only production can be read."""
+    _last_week(world)
+    pin = _old_pin(world, 1, slot_at=now - 5 * DAY, pinterest_id="803", id_verified=False)
+    _only_production(world, pin)
+    world.api.put_board(ApiBoard(id="802", name="Hiking Shirts"))
+    world.api.put_pin(published(pin, "803", "802"), [day(now.date(), 90)])
+    world.live.refresh()
+    return pin
+
+
+def _numbers_asked(world: PinWorld) -> int:
+    return world.api.calls.count("pin_analytics")
+
+
+def test_a_pin_linked_to_a_test_copy_gets_the_real_one_s_numbers(world: PinWorld) -> None:
+    now = datetime.now(UTC)
+    pin = _contaminated(world, now)
+    world.api.put_pin(published(pin, "804", HIKING), [day(now.date(), 7)])
+
+    world.run(STATS_JOB, at=now)
+
+    assert _is_posted(world.pin(pin.id), "804")
+    read = world.live.complete()
+    assert read is not None
+    assert set(read.pins) == {"804"}
+    assert _numbers_asked(world) == 1
+
+
+def test_an_id_that_may_be_a_copy_s_counts_for_nothing_until_the_sandbox_is_read(
+    world: PinWorld,
+) -> None:
+    now = datetime.now(UTC)
+    pin = _contaminated(world, now)
+
+    world.run(STATS_JOB, at=now)
+
+    assert world.pin(pin.id).verified_id is None
+    assert (_numbers_asked(world), world.live.complete()) == (0, None)
+    assert world.live.numbers() is not None
+
+    world.sandbox.put_board(ApiBoard(id="802", name="Hiking Shirts"))
+    world.sandbox.put_pin(published(pin, "803", "802"))
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.run(at=now + MINUTE)
+    world.run(STATS_JOB, at=now + MINUTE)
+
+    assert (world.pin(pin.id).pinterest_id, _numbers_asked(world)) == (None, 0)
+
+
+def test_an_unverified_id_is_verified_by_the_account_s_own_list(world: PinWorld) -> None:
+    """One the seller pasted since the last look, and one of a pin deleted on Pinterest."""
+    _last_week(world)
+    now = datetime.now(UTC)
+    world.live.refresh()
+    world.run(STATS_JOB, at=now)
+    given = {"slot_at": now - 5 * DAY, "id_verified": False}
+    pasted = _old_pin(world, 1, pinterest_id="101", **given)
+    deleted = _old_pin(world, 2, pinterest_id="102", **given)
+    # The seller changed its title on Pinterest.
+    world.api.put_pin(published(pasted, "101", HIKING, title="New"), [day(now.date(), 7)])
+    world.api.calls.clear()
+
+    for minutes in range(1, 6):
+        world.run(STATS_JOB, at=now + minutes * MINUTE)
+
+    assert world.pin(pasted.id).verified_id == "101"
+    assert world.pin(deleted.id).verified_id is None
+    read = world.live.complete()
+    assert read is not None
+    assert set(read.pins) == {"101"}
+    assert (_reads(world), _numbers_asked(world)) == (1, 1)
+
+
+def test_a_link_nobody_can_tell_is_looked_for_less_and_less(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both sign-ins work, and Pinterest lists the pin but not its board."""
+    _last_week(world)
+    now = datetime.now(UTC)
+    pin = _old_pin(world, 1, slot_at=now - 5 * DAY, board="Trail Shirts")
+    world.api.put_pin(published(pin, "101", "b-404"))
+    monkeypatch.setattr(world.live, "_now", lambda: world.now)
+    world.live.refresh()
+
+    for minutes in range(180):
+        world.run(STATS_JOB, at=now + minutes * MINUTE)
+
+    # At once, and after 10, 30, 70 and 150 minutes.
+    assert _reads(world) == 5
+    assert world.live.complete() is None
+
+    world.api.put_board(ApiBoard(id="b-404", name="Trail Shirts"))
+    world.run(STATS_JOB, at=now + 7 * HOUR)
+    assert world.pin(pin.id).verified_id == "101"
+    assert world.live.complete() is not None
+
+
+def test_a_sandbox_that_is_down_keeps_no_pin_from_its_numbers(world: PinWorld) -> None:
+    _last_week(world)
+    now = datetime.now(UTC)
+    pin = _old_pin(world, 1, slot_at=now - 5 * DAY)
+    world.api.put_pin(published(pin, "101", HIKING), [day(now.date(), 7)])
+    world.sandbox.fail(PinterestError("Pinterest is down", status=503), on="boards")
+    world.live.refresh()
+
+    world.run(STATS_JOB, at=now)
+
+    assert world.live.status().error is None
+    read = world.live.complete()
+    assert read is not None
+    assert set(read.pins) == {"101"}
 
 
 def test_stats_don_t_count_while_the_links_can_t_be_looked_for(world: PinWorld) -> None:
@@ -905,7 +1020,12 @@ def test_a_match_only_the_sandbox_could_settle_waits_for_it(world: PinWorld) -> 
     _run_out(world)
     waiting = world.pin(pin.id)
     assert (waiting.status, waiting.pinterest_id) == ("scheduled", None)
-    assert "can't tell whether it posted" in (waiting.error or "")
+    assert waiting.error is None
+    assert waiting.unsure is not None
+    assert "can't tell whether it posted" in waiting.unsure.text
+    [week] = world.get("weeks")
+    assert (week["didnt_post"], week["uncertain"]) == (0, 1)
+    assert week["slots"][0]["pin"]["posting"]["state"] == "uncertain"
     assert (world.pushes, len(world.store.boards())) == ([], 1)
 
     sign_in(world.workspace, Environment.SANDBOX)
@@ -913,6 +1033,47 @@ def test_a_match_only_the_sandbox_could_settle_waits_for_it(world: PinWorld) -> 
 
     assert _is_posted(world.pin(pin.id), "101")
     assert world.store.own_boards()[TRAIL] == "Trail Shirts"
+
+
+def test_a_copy_nobody_answered_for_doesn_t_keep_the_real_pin_waiting(world: PinWorld) -> None:
+    """The real one is on the account's own board, where no copy can be."""
+    pin = _pin(world)
+    _only_production(world, pin)
+    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=T0)
+    unanswered = {"sent_at": T0, "board_id": "sb-9", "unanswered": "timed out"}
+    assert PostingLedger(world.workspace).claim(claim.model_copy(update=unanswered))
+    world.api.put_pin(published(pin, "101", HIKING))
+
+    for minutes in range(1, 11):
+        world.run(at=T0 + minutes * MINUTE)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert _reads(world) == 1
+
+
+def test_a_pin_on_a_board_pinterest_doesn_t_list_is_looked_for_less_and_less(
+    world: PinWorld,
+) -> None:
+    pin = _pin(world, board="Trail Shirts", new_board=True)
+    world.api.put_pin(published(pin, "101", "b-404"))
+    _run_out(world)
+    unsure = world.pin(pin.id).unsure
+    assert unsure is not None
+    assert unsure.reason == "board_unknown"
+    world.api.calls.clear()
+
+    for minutes in range(1, 180, 3):
+        world.run(at=T0 + 2 * HOUR + minutes * MINUTE)
+    # After 10, 20, 40 and 80 minutes.
+    assert _reads(world) == 4
+
+    for days in range(1, 12):
+        world.run(at=T0 + days * 24 * HOUR)
+    waiting = world.pin(pin.id)
+    assert _reads(world) <= 12
+    assert (waiting.status, waiting.error) == ("scheduled", None)
+    assert waiting.unsure is not None
+    assert waiting.unsure.retry_at is None
 
 
 def test_sandbox_boards_of_one_name_are_all_left_out_and_one_is_used(world: PinWorld) -> None:

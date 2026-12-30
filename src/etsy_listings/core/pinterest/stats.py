@@ -85,9 +85,9 @@ def add_days(totals: Totals, days: Iterable[PinDay]) -> None:
 def clicks_since(pins: Sequence[Pin], read: DaysByPin, since: date) -> dict[str, int]:
     """Each read pin's outbound clicks from ``since`` on, by this app's pin id."""
     return {
-        pin.id: _clicks(day for day in read[pin.pinterest_id] if day.date >= since)
+        pin.id: _clicks(day for day in read[pin.verified_id] if day.date >= since)
         for pin in pins
-        if pin.pinterest_id is not None and pin.pinterest_id in read
+        if pin.verified_id is not None and pin.verified_id in read
     }
 
 
@@ -99,7 +99,7 @@ def pin_stats(pins: Sequence[Pin], read: DaysByPin, start: date, end: date) -> S
     pending: set[date] = set()
     estimated: set[date] = set()
     for pin in pins:
-        days = _within(read.get(pin.pinterest_id or "", ()), start, end)
+        days = _within(read.get(pin.verified_id or "", ()), start, end)
         add_days(found, days)
         _add_clicks(bars, pin, days, found.granularity)
         pending.update(day.date for day in days if day.is_pending)

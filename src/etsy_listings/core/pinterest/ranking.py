@@ -61,8 +61,8 @@ def _measured(
         if pin.status == "posted"
         and pin.went_up_at is not None
         and pin.went_up_at >= since
-        and pin.pinterest_id is not None
-        and (days := read.get(pin.pinterest_id))
+        and pin.verified_id is not None
+        and (days := read.get(pin.verified_id))
     ]
 
 

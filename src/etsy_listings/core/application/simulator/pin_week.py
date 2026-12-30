@@ -158,7 +158,7 @@ def seed_pin_week(workspace: Workspace, renders: Renders, *, now: datetime) -> P
         entry = _entry(workspace, entries, n, pattern)
         pin = _seeded_pin(workspace, week, n, pattern=pattern, entry=entry, link_base=link_base)
         if not pin.new_board:
-            store.put_board(Board(name=pin.board))
+            store.put_board(Board(name=pin.board, vouched=True))
         store.put_pin(_worded(store, pin, entry, now))
         renders.submit(pin.id)
     _seed_posted_weeks(store, week)
@@ -287,7 +287,7 @@ def _done_readback(week: PinWeek) -> Readback:
 def _found(week_id: date, n: int) -> dict[str, Any]:
     pinterest_id = f"{week_id:%m%d}{n}"
     url = f"https://www.pinterest.com/pin/{pinterest_id}/"
-    return {"status": "posted", "pinterest_id": pinterest_id, "url": url}
+    return {"status": "posted", "pinterest_id": pinterest_id, "id_verified": True, "url": url}
 
 
 def _again(pin: Pin, week_id: date, n: int, slot: datetime, **state: Any) -> Pin:

@@ -38,19 +38,23 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
+const BOARD_WAITS = "an approved pin waits if the app hasn't confirmed its board";
+
 /** Which sign-in needs the seller, the command for it and what waits meanwhile. The sandbox is
- * for Trial only, and the account's own checks and stats go on without it. */
+ * for Trial only, and the account's own checks and stats go on without it, but a board that may be
+ * the sandbox's takes no pin until it can be read. */
 function whatIsNeeded(connection: PinterestConnection): { command: string; effect: string } {
   const own = connection.production.state !== "working";
   const sandbox = connection.access === "trial" && connection.sandbox.state !== "working";
   const command = own ? AUTH_COMMAND : SANDBOX_AUTH_COMMAND;
   const unread = "check that pins posted, read Monday's links or load stats";
-  if (own && sandbox) return { command, effect: `the app can't ${unread}, or make test copies` };
-  if (own) return { command, effect: `the app can't ${unread}` };
+  if (own) {
+    const copies = sandbox ? ", or make test copies" : "";
+    return { command, effect: `${BOARD_WAITS}, and the app can't ${unread}${copies}` };
+  }
   return {
     command,
-    effect:
-      "the app can't make test copies in Pinterest's sandbox. Posting, checks and stats still work",
+    effect: `the app can't make test copies in Pinterest's sandbox, and ${BOARD_WAITS}. Checks and stats still work`,
   };
 }
 

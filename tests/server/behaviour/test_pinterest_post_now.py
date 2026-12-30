@@ -9,7 +9,7 @@ import base64
 import csv
 import io
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -259,7 +259,8 @@ def test_with_standard_access_post_now_publishes_to_production_and_skips_the_nex
     assert used.used_at is not None
 
     world.run()
-    rows = list(csv.DictReader(io.StringIO((world.run_folder / "upload-1.csv").read_text("utf-8"))))
+    [uploaded] = world.run_folder.glob("upload-*.csv")
+    rows = list(csv.DictReader(io.StringIO(uploaded.read_text("utf-8"))))
     assert [row["Title"] for row in rows] == [later.title]
 
 
@@ -357,10 +358,9 @@ def _lost(world: PinWorld) -> Pin:
     pin = _pin(world)
     world.api.fail(LOST, on="create_pin")
     assert world.post(f"pins/{pin.id}/post-now").status_code == 422
-    # The app waits 10 minutes, then looks twice.
-    world.run(at=datetime.now(UTC) + 11 * MINUTE)
     assert _shown(world)["ask_posted"] is None
-    world.run(at=datetime.now(UTC) + 12 * MINUTE)
+    # The app waits 10 minutes, then looks once.
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
     return pin
 
 
@@ -407,6 +407,7 @@ def test_of_several_pins_that_could_be_the_live_post_none_is_taken(
 
     assert world.pin(pin.id).status == "approved"
     assert "more than one pin it could be" in _shown(world)["ask_posted"]
+    assert "101" in [candidate["id"] for candidate in _shown(world)["candidates"]]
 
 
 def test_a_pin_like_it_from_before_isn_t_taken_for_the_live_post(
@@ -420,6 +421,66 @@ def test_a_pin_like_it_from_before_isn_t_taken_for_the_live_post(
 
     assert world.pin(pin.id).pinterest_id is None
     assert "the app can't find it there" in _shown(world)["ask_posted"]
+
+
+def _confirmed(world: PinWorld) -> tuple[Pin, datetime]:
+    """A lost post the seller says is there. Pin 101 was like it two seconds before."""
+    pin = _pin(world)
+    at = datetime.now(UTC)
+    before = at - timedelta(seconds=2)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=before))
+    _lost(world)
+    assert world.post(f"pins/{pin.id}/posted", {"posted": True}).status_code == 200
+    return pin, at
+
+
+def _next_read_back(world: PinWorld) -> None:
+    """The Monday after, 9 am."""
+    now = datetime.now(UTC).astimezone()
+    monday = now.date() + timedelta(days=7 - now.weekday())
+    world.store.put_pin(world.pin(f"{WEEK}-1").model_copy(update={"slot_at": now}))
+    world.run(at=datetime.combine(monday, time(9, 5)).astimezone())
+
+
+def test_a_confirmed_post_is_found_by_what_was_known_when_it_was_sent(
+    world: PinWorld, standard: None
+) -> None:
+    pin, at = _confirmed(world)
+    world.api.put_pin(published(pin, "102", HIKING, created_at=at + timedelta(seconds=10)))
+
+    _next_read_back(world)
+
+    assert (world.pin(pin.id).status, world.pin(pin.id).pinterest_id) == ("posted", "102")
+
+
+def test_the_seller_picks_the_confirmed_post_of_several(world: PinWorld, standard: None) -> None:
+    pin, at = _confirmed(world)
+    for made in ("102", "103"):
+        world.api.put_pin(published(pin, made, HIKING, created_at=at + timedelta(seconds=10)))
+
+    _next_read_back(world)
+
+    assert world.pin(pin.id).pinterest_id is None
+    there = "https://www.pinterest.com/pin"
+    refused = [
+        {"posted": True},  # which one?
+        {"posted": True, "address": f"{there}/101/"},  # it was there before
+        {"posted": True, "address": "https://example.com/pin/102/"},
+    ]
+    answers = [world.post(f"pins/{pin.id}/posted", body) for body in refused]
+    assert [answer.status_code for answer in answers] == [422] * 3
+    picked = world.post(f"pins/{pin.id}/posted", {"posted": True, "address": f"{there}/103/"})
+    assert picked.json()["url"] == f"{there}/103/"
+    assert world.pin(pin.id).dispatch is None
+
+
+def test_the_seller_pastes_the_address_of_a_lost_post(world: PinWorld, standard: None) -> None:
+    pin = _lost(world)
+    address = "https://no.pinterest.com/pin/102/?utm_source=share"
+
+    answer = world.post(f"pins/{pin.id}/posted", {"posted": True, "address": address})
+
+    assert (answer.json()["status"], answer.json()["pinterest_id"]) == ("posted", "102")
 
 
 def test_a_disconnect_leaves_a_lost_post_to_the_seller(world: PinWorld, standard: None) -> None:

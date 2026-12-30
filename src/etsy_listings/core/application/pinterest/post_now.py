@@ -4,7 +4,8 @@ Trial, or to Pinterest once Standard access is on."""
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+import re
+from datetime import timedelta
 from typing import Final
 
 from etsy_listings.core.application.pinterest import connection as pinterest_connection
@@ -15,12 +16,14 @@ from etsy_listings.core.application.pinterest.creating import (
     Attempt,
     ClaimedError,
     Clock,
-    is_absent,
+    candidates_of,
+    dispatch_of,
     is_unanswered,
     made_by,
     pin_body,
 )
 from etsy_listings.core.application.pinterest.inventory import (
+    NOT_TOLD_APART,
     Production,
     settle_new_boards,
 )
@@ -37,7 +40,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
-from etsy_listings.core.pinterest.model import Board, Pin, moved, same_words
+from etsy_listings.core.pinterest.model import Board, Candidate, Pin, moved, same_words
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -57,10 +60,11 @@ _SEVERAL: Final = (
     "Pinterest didn't answer when this was posted, and has more than one pin it could be. "
     "Look on Pinterest"
 )
-_NOT_TOLD_APART: Final = (
-    "The app can't tell whether the board {name} is yours or the sandbox's. "
-    "Run etsy-listings pinterest auth --sandbox-only on the PC, then try again."
+_ADDRESS: Final = re.compile(r"(?:https?://)?(?:[\w-]+\.)*pinterest\.[a-z.]+/pin/(\d+)(?:[/?#].*)?")
+_NO_ADDRESS: Final = (
+    "Paste the pin's address on Pinterest: https://www.pinterest.com/pin/ and a number"
 )
+_OTHER_PIN: Final = "That pin on Pinterest is another one, not this one"
 
 
 def post_now(
@@ -158,7 +162,7 @@ def _made(
     boards = production.boards()
     board = next((board for board in boards.own if same_words(board.name, pin.board)), None)
     if board is None and any(same_words(board.name, pin.board) for board in boards.unsure):
-        raise RefusedError(_NOT_TOLD_APART.format(name=pin.board))
+        raise RefusedError(f"{NOT_TOLD_APART.format(name=pin.board)}, then try again.")
     attempt.listed(production.pins(since=clock() - _LOOK_BACK))
     if board is None:
         attempt.sending()
@@ -180,6 +184,7 @@ def _finish_locked(workspace: Workspace, claim: Claim, made: ApiPin, clock: Cloc
             "posted_early": True,
             "published_at": claim.sent_at,
             "pinterest_id": made.id,
+            "id_verified": True,
             "url": f"https://www.pinterest.com/pin/{made.id}/",
             "new_board": False,
             "error": None,
@@ -208,7 +213,7 @@ def settle_posts_if_due(
 
 def settle_posts(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
     """Finds out, from the account's own pins, what became of each post that had no answer. When
-    that doesn't tell, only the seller can: the app never posts such a pin again by itself."""
+    one listing doesn't tell, only the seller can: the app never posts such a pin again itself."""
     ledger = PostingLedger(workspace)
     with MAKING:
         claims = ledger.claims(Environment.PRODUCTION)
@@ -220,26 +225,24 @@ def settle_posts(workspace: Workspace, connection: PinterestConnection, *, clock
         if not waiting:
             return
         since = min(claim.sent_at or claim.claimed_at for claim in waiting) - CLOCKS_APART
-        looked_at = clock()
-        production = Production(workspace, connection, now=looked_at)
+        production = Production(workspace, connection, now=clock())
         listed = production.pins(since=since)
         with WEEK_LOCK, production.committing():
             for claim in waiting:
-                _settle_locked(workspace, claim, listed, looked_at, clock)
+                _settle_locked(workspace, claim, listed, clock)
 
 
-def _settle_locked(
-    workspace: Workspace, claim: Claim, listed: list[ApiPin], looked_at: datetime, clock: Clock
-) -> None:
+def _settle_locked(workspace: Workspace, claim: Claim, listed: list[ApiPin], clock: Clock) -> None:
     ledger = PostingLedger(workspace)
     found = made_by(claim, listed, PinterestStore(workspace).pinterest_ids())
     if len(found) == 1:
         _finish_locked(workspace, claim, found[0], clock)
     elif found:
-        ledger.update(claim.model_copy(update={"review": _SEVERAL}))
+        review = {"review": _SEVERAL, "candidates": candidates_of(found)}
+        ledger.update(claim.model_copy(update=review))
     elif claim.sent_at is None:
         ledger.release(claim)
-    elif is_absent(ledger, claim, looked_at):
+    else:
         _not_found_locked(ledger, claim)
 
 
@@ -252,20 +255,61 @@ def _not_found_locked(ledger: PostingLedger, claim: Claim) -> None:
     ledger.finish_post(claim, claim.pin.model_copy(update={"error": _NOT_POSTED}))
 
 
-def say_posted(workspace: Workspace, pin_id: str, *, posted: bool, clock: Clock) -> Pin:
-    """The seller looked on Pinterest for a pin the app couldn't settle. One that is there gets
-    its link at the next read-back; one that isn't may be posted again."""
+def asked_about(claim: Claim | None, pin: Pin) -> tuple[str | None, tuple[Candidate, ...]]:
+    """What the seller is asked of a post without an answer, and the pins on Pinterest to pick
+    from. ``claim`` is the pin's for a real post."""
+    if claim is not None:
+        return claim.review, claim.candidates
+    if pin.dispatch is not None and pin.pinterest_id is None and pin.dispatch.candidates:
+        return _SEVERAL, pin.dispatch.candidates
+    return None, ()
+
+
+def say_posted(
+    workspace: Workspace, pin_id: str, *, posted: bool, address: str | None = None, clock: Clock
+) -> Pin:
+    """The seller looked on Pinterest for a pin the app couldn't settle. One that isn't there may
+    be posted again. For one that is, ``address`` says which it is; without it the app keeps what
+    it knew of the post until a read-back finds the pin."""
     store, ledger = PinterestStore(workspace), PostingLedger(workspace)
     with MAKING, WEEK_LOCK:
         pin = existing_pin(store, pin_id)
         claim = ledger.claim_on(Environment.PRODUCTION, pin_id)
-        if claim is None or claim.review is None:
+        if asked_about(claim, pin)[0] is None or (claim is None and not posted):
             raise RefusedError(f"nobody is asking whether pin {pin_id} is on Pinterest")
+        if claim is None:
+            if address is None:
+                raise RefusedError(_NO_ADDRESS)
+            there = _addressed(store, pin, address)
+            store.put_pin(there)
+            return there
         if not posted:
             ledger.release(claim)
             return pin
-        update = {"posted_early": True, "published_at": claim.sent_at, "error": None}
-        there = moved(claim.pin, "posted").model_copy(update=update)
+        there = moved(claim.pin, "posted").model_copy(
+            update={
+                "posted_early": True,
+                "published_at": claim.sent_at,
+                "error": None,
+                "dispatch": dispatch_of(claim),
+            }
+        )
+        if address is not None:
+            there = _addressed(store, there, address)
         ledger.finish_post(claim, there)
         use_variant(store, there, clock())
     return there
+
+
+def _addressed(store: PinterestStore, pin: Pin, address: str) -> Pin:
+    """``pin`` as the one at ``address``, which the seller picked or pasted."""
+    if (found := _ADDRESS.fullmatch(address.strip())) is None:
+        raise RefusedError(_NO_ADDRESS)
+    made = found[1]
+    before = () if pin.dispatch is None else pin.dispatch.before
+    if made in {*before, *store.pinterest_ids(), *store.sandbox_pin_ids()}:
+        raise RefusedError(_OTHER_PIN)
+    link = f"https://www.pinterest.com/pin/{made}/"
+    return pin.model_copy(
+        update={"pinterest_id": made, "id_verified": False, "url": link, "dispatch": None}
+    )

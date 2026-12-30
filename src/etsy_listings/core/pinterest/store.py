@@ -224,26 +224,22 @@ class PinterestStore:
 
     def forget_pinterest(self) -> None:
         """Drops what came from Pinterest: each pin's id and address, each board's id, and all of
-        a sandbox test but its pin's id. Pins keep their board, status and every other field. A
-        board never told apart from the sandbox's goes altogether, as only its id could do that.
+        a sandbox test but its pin's id. Pins keep their board, status and every other field. Of
+        the boards, :meth:`lasting_boards` stay.
 
         The sandbox's pin and board ids stay because its pins do too: the account's own list has
         them after the next sign-in, and only these ids tell them apart (ADR-0082). So do the
         copies shadow posting still owes, without what Pinterest said of them, and the creates
         whose outcome isn't known: of a copy only its id is kept once it is found, and a real pin
         is the seller's to look for."""
+        lasting = self.lasting_boards()
         with self._db.write() as conn:
             conn.execute(
                 "UPDATE pinterest_pins SET payload_json = "
-                "json_remove(payload_json, '$.pinterest_id', '$.url')"
+                "json_remove(payload_json, '$.pinterest_id', '$.id_verified', '$.url', "
+                "'$.dispatch.board_id', '$.dispatch.before', '$.dispatch.candidates')"
             )
-            conn.execute(
-                "DELETE FROM pinterest_boards WHERE json_extract(payload_json, '$.id') "
-                "NOT IN (SELECT id FROM pinterest_own_boards)"
-            )
-            conn.execute(
-                "UPDATE pinterest_boards SET payload_json = json_remove(payload_json, '$.id')"
-            )
+            _replace_boards(conn, lasting)
             conn.execute("DELETE FROM pinterest_own_boards")
             conn.execute(
                 "UPDATE pinterest_claims SET payload_json = "
@@ -261,7 +257,8 @@ class PinterestStore:
             # The review text of a live post, whose board and look-alikes were known by id.
             conn.execute(
                 "UPDATE pinterest_claims SET payload_json = json_remove("
-                "json_set(payload_json, '$.review', ?), '$.board_id', '$.before') "
+                "json_set(payload_json, '$.review', ?), '$.board_id', '$.before', "
+                "'$.candidates') "
                 "WHERE environment = 'production' AND "
                 "json_extract(payload_json, '$.kind') = 'post_now'",
                 (LOST_TRACK,),
@@ -288,15 +285,27 @@ class PinterestStore:
         """The account's boards as a read-back saw them, and no others; of two with one name, the
         first."""
         with self._db.write() as conn:
-            conn.execute("DELETE FROM pinterest_boards")
-            conn.executemany(
-                "INSERT INTO pinterest_boards (name, payload_json) VALUES (?, ?) "
-                "ON CONFLICT(name) DO NOTHING",
-                [(board.name, board.model_dump_json()) for board in boards],
-            )
+            _replace_boards(conn, boards)
+
+    def verified_boards(self) -> list[Board]:
+        """The boards known to be the account's own: the only ones the seller or the agent is
+        offered, and an upload may name as existing."""
+        own = self.own_boards()
+        return [board for board in self.boards() if board.id in own]
+
+    def lasting_boards(self) -> list[Board]:
+        """The boards a disconnect keeps, as it leaves them: those whose name is known to be the
+        account's. Only its id could tell any other from the sandbox's."""
+        own = self.own_boards()
+        return [
+            board.model_copy(update={"id": None, "vouched": True})
+            for board in self.boards()
+            if board.vouched or board.id in own
+        ]
 
     def boards(self) -> list[Board]:
-        """The account's own. One saved under a sandbox board's id is left out."""
+        """Every board on record, those not told from the sandbox's yet too. One saved under a
+        sandbox board's id is left out."""
         sql = f"SELECT payload_json FROM pinterest_boards WHERE NOT {_OF_SANDBOX} ORDER BY name"
         return self._db.records(Board, sql)
 
@@ -319,6 +328,15 @@ class PinterestStore:
 
     def variant(self, listing_name: str, variant_id: str | None) -> SeoVariant | None:
         return next((v for v in self.seo(listing_name) if v.id == variant_id), None)
+
+
+def _replace_boards(conn: sqlite3.Connection, boards: Iterable[Board]) -> None:
+    conn.execute("DELETE FROM pinterest_boards")
+    conn.executemany(
+        "INSERT INTO pinterest_boards (name, payload_json) VALUES (?, ?) "
+        "ON CONFLICT(name) DO NOTHING",
+        [(board.name, board.model_dump_json()) for board in boards],
+    )
 
 
 def write_sandbox_test(

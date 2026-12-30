@@ -4,7 +4,7 @@ records are apart from the real pins: nothing here changes one."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from typing import Any, Final
 
@@ -43,18 +43,30 @@ _NOT_MADE: Final = "Pinterest didn't answer, and the copy isn't in the sandbox"
 _SEVERAL: Final = "Pinterest didn't answer, and several pins in the sandbox could be the copy"
 
 
-def make_copy(
-    workspace: Workspace, client: PinterestClient, pin: Pin, kind: SandboxKind, *, clock: Clock
-) -> SandboxTest:
+def make_copy(  # noqa: PLR0913 -- the copy, the clock and what may have changed
+    workspace: Workspace,
+    client: PinterestClient,
+    pin: Pin | None,
+    kind: SandboxKind,
+    *,
+    clock: Clock,
+    current: Callable[[], Pin | None] | None = None,
+) -> SandboxTest | None:
     """Makes ``pin``, its board first when the sandbox hasn't one of that name, and records how
-    it went. A refused sign-in is raised with nothing recorded, and so are a shadow copy's failure
-    that may pass and any before something was sent. When no answer came, the claim stays for
-    :func:`settle_copies` and it is raised too."""
+    it went. ``current`` gives the pin as it is once no other copy is being made: it may have
+    changed, or been made, while this waited, and ``None`` makes nothing. A refused sign-in is
+    raised with nothing recorded, and so are a shadow copy's failure that may pass and any before
+    something was sent. When no answer came, the claim stays for :func:`settle_copies` and it is
+    raised too."""
     if client.environment is not Environment.SANDBOX:
         raise ValueError("test copies are made in the sandbox only")
     ledger = PostingLedger(workspace)
-    claim = Claim(environment=Environment.SANDBOX, kind=kind, pin=pin, claimed_at=clock())
     with MAKING:
+        if current is not None:
+            pin = current()
+        if pin is None:
+            return None
+        claim = Claim(environment=Environment.SANDBOX, kind=kind, pin=pin, claimed_at=clock())
         attempt = Attempt(ledger, claim, clock)
         try:
             result = _made(workspace, client, pin, attempt)
