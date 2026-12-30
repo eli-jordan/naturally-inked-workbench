@@ -54,12 +54,20 @@ Chrome as today, and approved pins post at their times.
 
 What changes is what happens after:
 
-- **The upload check** (today a verify turn in the agent's thread) becomes an app job that asks
-  the API for the account's pins and boards. It keeps today's timing: 20 seconds after the
-  upload, then 1, 10, 30, 60 and 120 minutes between checks. No agent turn.
-- **Monday's read-back** (today a readback turn) becomes an app job too: it matches the pins,
-  saves their Pinterest links and lists the boards. No agent turn.
-- A pin's **On Pinterest** link arrives with the upload check, not a week later.
+- **The upload** is confirmed by the agent's upload turn, which reports which pins Pinterest
+  accepted, as today. Those pins show **Scheduled**.
+- **Each pin is confirmed when it publishes.** Pinterest's API doesn't list a scheduled pin until
+  it goes live, so the app looks for each pin from its posting time: 20 seconds after, then 1,
+  10, 30, 60 and 120 minutes after. When it finds the pin, the pin shows **Posted** with its
+  **On Pinterest** link. This replaces today's verify turns in the agent's thread.
+- **A pin not on Pinterest 2 hours after its time** needs the seller: it shows "Didn't post: not
+  on Pinterest 2 hours after its time", a push says so, and Pin details offer **Check again**.
+- A pin is **Posted** only once the app has found it, not just because its time passed.
+- **Monday's read-back** (today a readback turn) becomes an app job too: it fills any links still
+  missing, catches a late pin, and lists the boards. No agent turn.
+- The test pins the app makes in the sandbox also show up in the account's pin list. The app
+  ignores them everywhere it reads that list, so they never pass for a real pin, add a board or
+  count in stats.
 
 ## Sandbox tests
 
@@ -86,7 +94,7 @@ to the API.
 
 ## Stats
 
-- **Once a day** the app reads, for every pin posted in the last 90 days, its impressions,
+- **Once a day** the app reads, for every pin posted in the last 90 days (never a sandbox pin), its impressions,
   saves, pin clicks and outbound clicks for each day of those 90 days.
 - The numbers are **held in memory** and in **one cache file** that the next day's read
   replaces. The app throws the file away once it is a day old, on disconnect, and when a read

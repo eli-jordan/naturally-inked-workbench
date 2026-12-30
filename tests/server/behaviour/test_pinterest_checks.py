@@ -23,6 +23,7 @@ from etsy_listings.core.clients.pinterest import (
     Environment,
     PinterestAuthError,
     PinterestError,
+    PinterestRateLimitedError,
 )
 from etsy_listings.core.pinterest.adjust import read_auto
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
@@ -282,15 +283,42 @@ def test_a_check_skipped_while_pinterest_needs_the_seller_is_made_later(world: P
     assert _is_posted(world.pin(pin.id), "101")
 
 
-def test_a_check_pinterest_fails_to_answer_is_made_again(world: PinWorld) -> None:
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PinterestError("Pinterest is down", status=503),
+        PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
+    ],
+    ids=["down", "rate limit"],
+)
+def test_a_check_pinterest_fails_to_answer_waits_10_minutes(
+    world: PinWorld, failure: PinterestError
+) -> None:
     pin = _pin(world)
-    world.api.fail(PinterestError("Pinterest is down", status=503))
+    world.api.fail(failure)
 
     world.run(at=T0 + MINUTE)
-    assert world.pin(pin.id).checks == 0
-    world.run(at=T0 + 2 * MINUTE)
+    for minutes in (2, 10):
+        world.run(at=T0 + minutes * MINUTE)
+    assert (_reads(world), world.pin(pin.id).checks) == (1, 0)
+    world.run(at=T0 + 11 * MINUTE)
 
-    assert world.pin(pin.id).checks == 1
+    assert (_reads(world), world.pin(pin.id).checks) == (2, 1)
+
+
+def test_a_failed_check_again_holds_the_publish_checks(world: PinWorld) -> None:
+    now = datetime.now(UTC)
+    pin = _pin(world, slot_at=now - 5 * MINUTE)
+    world.api.fail(PinterestError("Pinterest is down", status=503))
+
+    assert world.post(f"pins/{pin.id}/check").status_code == 422
+    world.run(at=now + MINUTE)
+    assert (_reads(world), world.pin(pin.id).checks) == (1, 0)
+    # The seller may still ask.
+    assert world.post(f"pins/{pin.id}/check").status_code == 200
+    world.run(at=now + 11 * MINUTE)
+
+    assert (_reads(world), world.pin(pin.id).checks) == (3, 1)
 
 
 # Check again
@@ -414,9 +442,11 @@ def test_a_read_back_pinterest_doesn_t_answer_is_made_later(world: PinWorld) -> 
     _last_week(world)
     world.api.fail(PinterestError("Pinterest is down", status=503))
 
-    world.run(at=MONDAY_9AM)
+    for minutes in (0, 1, 9):
+        world.run(at=MONDAY_9AM + minutes * MINUTE)
     assert world.week.readback is None
-    world.run(at=MONDAY_9AM + MINUTE)
+    assert len(world.api.calls) == 1
+    world.run(at=MONDAY_9AM + 10 * MINUTE)
 
     assert world.week.readback is not None
 
