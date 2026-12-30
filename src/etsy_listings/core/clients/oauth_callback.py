@@ -15,6 +15,18 @@ DEFAULT_TIMEOUT_SECONDS = 300.0
 was not already, and come back. Long enough not to punish a password manager;
 short enough that an abandoned run does not hold a port forever."""
 
+_REDIRECT_ERRORS = frozenset(
+    {
+        "invalid_request",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+        "unauthorized_client",
+        "unsupported_response_type",
+    }
+)
+"""RFC 6749, section 4.1.2.1, besides ``access_denied``."""
+
 _PAGE = """<!doctype html>
 <meta charset="utf-8">
 <title>{title}</title>
@@ -85,7 +97,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         params = parse_qs(request.query)
         error = _first(params, "error")
         if error is not None:
-            self.outcomes["value"] = OAuthError(error, _first(params, "error_description"))
+            self.outcomes["value"] = _refusal(error)
             self._respond(
                 400, "Sign-in refused", "You can close this tab and return to the terminal."
             )
@@ -107,6 +119,17 @@ class _CallbackHandler(BaseHTTPRequestHandler):
 
     def log_message(self, *_args: object) -> None:
         """Silenced: the default request line on stderr reads like an error."""
+
+
+def _refusal(error: str) -> OAuthError:
+    """In the app's own words: anything that can open the callback address writes the redirect's
+    text, and this one ends up in the terminal."""
+    if error == "access_denied":
+        return OAuthError(error, "the consent page was closed or refused. Nothing was stored.")
+    named = error if error in _REDIRECT_ERRORS else "sign_in_refused"
+    return OAuthError(
+        named, "the sign-in page sent back an error, not a sign-in. Nothing was stored."
+    )
 
 
 def _serve(port: int, handler: type[BaseHTTPRequestHandler]) -> HTTPServer:

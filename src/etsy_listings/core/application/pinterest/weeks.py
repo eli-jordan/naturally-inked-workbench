@@ -928,11 +928,13 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
     *,
     now: datetime,
     pin_id: str | None = None,
+    upload_id: str | None = None,
 ) -> AgentAnswer:
     """The agent couldn't finish its turn (Chrome signed out, a Pages push refused): the seller
     hears why. A failed post turn shows on the week, and ``pinterest_turns`` tries it
     again; a build left unfinished still ends at its timeout. With ``pin_id`` it is that pin's
-    remake that failed: the pin keeps its image and stops showing "Remaking…"."""
+    remake that failed: the pin keeps its image and stops showing "Remaking…". A post turn says
+    which upload failed, as an earlier one may be heard of while a later one is under way."""
     store = PinterestStore(workspace)
     words = reason.strip()
     if not words:
@@ -941,18 +943,32 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
         return _remake_failed(workspace, pushes, week_id, pin_id, words, now=now)
     with WEEK_LOCK:
         week = existing_week(store, week_id)
-        kind = _failed_kind(week)
-        if kind == "post":
-            fail_post(workspace, week, words, now)
+        kind: TurnKind = "build" if week.turn is None else week.turn.kind
+        if upload_id is not None or kind == "post" or open_upload(week, None) is not None:
+            kind = "post"
+            if (upload := open_upload(week, upload_id)) is None:
+                refusal = FieldError(field="upload", message=upload_refusal(week, upload_id))
+                return _answer(store, week_id, errors=[refusal])
+            fail_post(workspace, week, upload, words, now)
     pushes.send(workspace, FAILED_TITLES[kind], words, now=now)
     return _answer(store, week_id)
 
 
-def _failed_kind(week: PinWeek) -> TurnKind:
-    """A post turn whose time ran out may still say that it failed."""
-    if week.turn is not None:
-        return week.turn.kind
-    return "build" if _last_open(week) is None else "post"
+def open_upload(week: PinWeek, upload_id: str | None) -> Upload | None:
+    """The upload of that id, if nobody has said how it went. Only one sent before uploads had
+    ids goes without."""
+    open_ = (upload for upload in reversed(week.uploads) if upload.uploaded_at is None)
+    return next((upload for upload in open_ if upload.id == upload_id), None)
+
+
+def upload_refusal(week: PinWeek, upload_id: str | None) -> str:
+    waiting = [upload.id for upload in week.uploads if upload.uploaded_at is None and upload.id]
+    if not waiting:
+        return "no upload is waiting: the app sends a post turn first"
+    named = "give --upload, from the turn's brief"
+    if upload_id is not None:
+        named = f"{upload_id} isn't waiting to hear how it went"
+    return f"{named}: the week's open uploads are {', '.join(waiting)}"
 
 
 def _remake_failed(  # noqa: PLR0913 -- the week, the pin and the reason
@@ -999,23 +1015,19 @@ def use_variant(store: PinterestStore, pin: Pin, now: datetime) -> None:
     store.put_seo(pin.listing_name, marked)
 
 
-def fail_post(workspace: Workspace, week: PinWeek, reason: str, now: datetime) -> PinWeek:
-    """The week after a post turn that uploaded nothing: no turn, the reason on the page, its
-    upload forgotten and its pins the seller's to change again."""
-    failed = _last_open(week)
-    update = {
-        "turn": None,
-        "uploads": tuple(upload for upload in week.uploads if upload is not failed),
-        "needs_you": NeedsYou(reason=reason, at=now),
-    }
+def fail_post(
+    workspace: Workspace, week: PinWeek, failed: Upload, reason: str, now: datetime
+) -> PinWeek:
+    """The week after a post turn that uploaded nothing: the reason on the page, its upload
+    forgotten and its pins the seller's to change again. A later upload under way goes on."""
+    update: dict[str, object] = {"uploads": tuple(u for u in week.uploads if u is not failed)}
+    if failed is sending_upload(week):
+        update["turn"] = None
+    if week.turn is None or "turn" in update:
+        update["needs_you"] = NeedsYou(reason=reason, at=now)
     week = week.model_copy(update=update)
-    released = () if failed is None else failed.pin_ids
-    PostingLedger(workspace).end_upload(week, released=released)
+    PostingLedger(workspace).end_upload(week, released=failed)
     return week
-
-
-def _last_open(week: PinWeek) -> Upload | None:
-    return next((u for u in reversed(week.uploads) if u.uploaded_at is None), None)
 
 
 def _placed(store: PinterestStore, week: PinWeek) -> int:

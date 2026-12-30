@@ -88,16 +88,25 @@ def test_a_favicon_request_does_not_consume_the_wait(uri: str) -> None:
     assert waiting.result.code == "after-the-noise"
 
 
-def test_a_refusal_on_the_consent_screen_becomes_an_oauth_error(uri: str) -> None:
+@pytest.mark.parametrize(
+    ("query", "named"),
+    [
+        ("error=access_denied&error_description=MARKER", "access_denied"),
+        ("error=server_error&error_description=MARKER", "server_error"),
+        ("error=MARKER%1B%5B2J&error_description=MARKER", "sign_in_refused"),
+    ],
+)
+def test_a_refusal_is_told_in_the_apps_own_words(uri: str, query: str, named: str) -> None:
     waiting = Waiting(uri)
 
-    response = waiting.get("error=access_denied&error_description=user+refused")
+    response = waiting.get(query)
     waiting.finish()
 
     assert response.status_code == 400
     assert isinstance(waiting.error, OAuthError)
-    assert waiting.error.error == "access_denied"
-    assert waiting.error.description == "user refused"
+    assert waiting.error.error == named
+    assert "MARKER" not in str(waiting.error) + response.text
+    assert "Nothing was stored" in str(waiting.error)
 
 
 def test_nobody_coming_back_is_reported_rather_than_waited_on_forever(uri: str) -> None:

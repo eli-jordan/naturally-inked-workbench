@@ -126,7 +126,7 @@ export function lookedAt(at: string, now: number): string {
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** "12 min", "3 h", "2 days". */
-function span(minutes: number): string {
+export function lateBy(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
@@ -136,8 +136,10 @@ function span(minutes: number): string {
 export function sandboxResult(test: NonNullable<Pin["sandbox"]>): string {
   const { status, at, error, late_minutes: late } = test;
   if (status === "skipped") return `Skipped: ${lowerFirst(error ?? "")}`;
+  if (status === "waiting") return `Not made yet: ${error}`;
   const when = readerDayTime(new Date(at));
-  const made = late ? `${when}, ${span(late)} late` : when;
+  if (status === "uncertain") return `Uncertain ${when}: ${error}`;
+  const made = late ? `${when}, ${lateBy(late)} late` : when;
   return status === "made" ? `Made ${made}` : `Failed ${made}: ${error}`;
 }
 

@@ -74,6 +74,10 @@ Pins in any other status show no **Post now**.
   (`components/ConfirmDialog.tsx`): title "Post this pin
   now?", body "It goes on Pinterest at once, on the board Programmer Shirts, and won't post again
   Mon Dec 28 at 8:00 pm ET.", buttons **Cancel** and **Post now**.
+- When Pinterest doesn't answer and the app can't find the pin there, or finds more than one it
+  could be, the pin is locked and the note under its status says so: "Pinterest didn't answer when
+  this was posted, and the app can't find it there. Look on Pinterest." with **It's on Pinterest**
+  and **It isn't there**. The app never posts it again by itself.
 - After it posts, the pin's status is **Posted · Wed Dec 30**, its slot is shown as "Posted early"
   and **On Pinterest ↗** links to the pin. The slot stays filled; nothing else moves into it.
 
@@ -88,11 +92,13 @@ The only place they show is the **sandbox test line** in Pin details, as a fact 
 - **Sandbox test**: "Made Dec 30, 8:14 pm" for the latest copy, shadow or Post now;
 - "Made Dec 31, 9:02 am, 13 h late" for a shadow copy the app caught up on;
 - or "Failed Dec 30, 8:00 pm: <reason>";
+- or "Uncertain Dec 30, 8:00 pm: <why the app can't tell>";
+- or "Not made yet: <reason>" for a copy whose time has come without one;
 - or "Skipped: videos can't go in the sandbox".
 
 No link: a sandbox pin is visible only to the account that made it, and the seller checks it on
-pinterest.com signed in. Once the shadow window has ended and no Post now was pressed, the row is
-gone.
+pinterest.com signed in. Once the shadow window has ended and no Post now was pressed, the row
+stays only for a copy that was late, failed, is uncertain or isn't made yet.
 
 ## Pinterest needs you
 
@@ -191,6 +197,7 @@ The status chip and Pin details follow the publish check:
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
 | Pinterest takes no calls for now | The same with **Check again** off and "Pinterest is busy. Check again after 3:12 pm." **Post now** does the same |
+| A pin like it is there, but the app can't tell whether it's a sandbox copy | "The app can't tell whether it posted…" as the reason. No push, and the app looks again once the sandbox can be read |
 | A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one |
 | The post turn is uploading it | Locked: the edit controls, Undo and Remove are off, with "It's being uploaded to Pinterest" |
 | The upload never answered | Locked with "It may be on Pinterest already" until **Try again** in the week's banner, or its time comes and the check finds it |
@@ -208,10 +215,14 @@ A fourth section at the top of Settings, read only:
 - **Account**: "Connected" or "Needs you" (with the command);
 - **Access**: "Trial: pins post by bulk CSV; sandbox tests until Jan 13" (the shadow window's
   last day), or after Standard "Standard";
-- **Sandbox tests**: "Every copy made on time for 3 posting days in a row", or "The last posting
-  day had a late or failed copy"; gone after Standard;
+- **Clean days**: "2 of 3", once the first copy is due. When the latest day added nothing it says
+  why: "0 of 3 · Dec 29: A copy was late or failed", or "1 of 3 · Dec 29: No automatic copies that
+  day" when only Post now made any. Gone after Standard;
 - **Next call**, only while the app waits: "Waiting until 3:12 pm before it calls Pinterest again";
 - **Stats**: "Read today at 6:02 am · 87 pins" or "Loading…";
+- **Shadow test history**, folded away under the facts: every copy the trial has owed so far, the
+  latest first, each with its pin's title, its time and how it went ("Made on time", "Made 3 h late:
+  <reason>", "Uncertain: <reason>");
 - a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in, the
   stats and the pins' Pinterest links."
 

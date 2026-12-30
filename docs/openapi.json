@@ -15015,8 +15015,37 @@
                 "type": "null"
               }
             ],
-            "description": "How many posting days in a row, up to the latest, had every test copy made on time;\n``None`` before the first is due.",
+            "description": "How many posting days in a row, up to the latest, had every test copy made on time;\n``None`` before the trial's first is due.",
             "title": "Shadow Clean Days"
+          },
+          "shadow_latest": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clean",
+                  "broken",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the latest day whose outcome is known went: ``manual`` when only the seller's own\ncopies were made.",
+            "title": "Shadow Latest"
+          },
+          "shadow_latest_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Latest Day"
           },
           "state": {
             "enum": [
@@ -15773,6 +15802,19 @@
           "placements"
         ],
         "title": "PositionedListing",
+        "type": "object"
+      },
+      "PostedAnswer": {
+        "properties": {
+          "posted": {
+            "title": "Posted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "posted"
+        ],
+        "title": "PostedAnswer",
         "type": "object"
       },
       "PostingSettings": {
@@ -18005,6 +18047,17 @@
             ],
             "title": "Approved At"
           },
+          "ask_posted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Posted"
+          },
           "board": {
             "title": "Board",
             "type": "string"
@@ -19450,10 +19503,13 @@
             "title": "Late Minutes"
           },
           "status": {
+            "description": "``uncertain``: several pins there could be it. ``waiting``: its time passed without one,\nwhich the app still makes.",
             "enum": [
               "made",
               "failed",
-              "skipped"
+              "skipped",
+              "uncertain",
+              "waiting"
             ],
             "title": "Status",
             "type": "string"
@@ -20420,6 +20476,72 @@
           }
         },
         "title": "ShadeConfig",
+        "type": "object"
+      },
+      "ShadowCopyView": {
+        "description": "One of the trial's copies, in Settings' Shadow test history.",
+        "properties": {
+          "late_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Late Minutes"
+          },
+          "outcome": {
+            "description": "``retried``: on time, but not at the first try. ``by_hand``: the seller's own. ``forgotten``:\nmade before a disconnect, which deleted when.",
+            "enum": [
+              "on_time",
+              "retried",
+              "late",
+              "by_hand",
+              "failed",
+              "skipped",
+              "uncertain",
+              "waiting",
+              "forgotten"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "slot_at": {
+            "format": "date-time",
+            "title": "Slot At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin",
+          "title",
+          "slot_at",
+          "outcome",
+          "late_minutes",
+          "reason"
+        ],
+        "title": "ShadowCopyView",
         "type": "object"
       },
       "Shares": {
@@ -22811,6 +22933,18 @@
             "description": "Why the turn can't be finished, in the seller's words: it is the push's text.",
             "title": "Reason",
             "type": "string"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The upload that failed, as the post turn's brief names it.",
+            "title": "Upload"
           }
         },
         "required": [
@@ -22843,6 +22977,17 @@
             },
             "title": "Pins",
             "type": "array"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload"
           }
         },
         "required": [
@@ -32648,6 +32793,59 @@
         ]
       }
     },
+    "/api/pinterest/pins/{pin}/posted": {
+      "post": {
+        "description": "The seller's answer to ``ask_posted``: whether the pin is on Pinterest.",
+        "operationId": "say_pin_posted_api_pinterest_pins__pin__posted_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "title": "Pin",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostedAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say Pin Posted",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
     "/api/pinterest/pins/{pin}/remake": {
       "post": {
         "description": "A new AI model shot or flat lay: a ``remake`` turn to the week's agent; the pin shows\nRemaking\u2026 and waits for review again.",
@@ -32958,6 +33156,32 @@
           }
         },
         "summary": "Edit Settings",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/shadow-history": {
+      "get": {
+        "description": "Every copy the trial has owed so far, the latest slot first.",
+        "operationId": "shadow_history_api_pinterest_shadow_history_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ShadowCopyView"
+                  },
+                  "title": "Response Shadow History Api Pinterest Shadow History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Shadow History",
         "tags": [
           "pinterest"
         ]

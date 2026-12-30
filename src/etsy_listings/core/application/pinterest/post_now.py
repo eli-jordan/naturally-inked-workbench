@@ -4,6 +4,7 @@ Trial, or to Pinterest once Standard access is on."""
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta
 from typing import Final
 
 from etsy_listings.core.application.pinterest import connection as pinterest_connection
@@ -14,14 +15,13 @@ from etsy_listings.core.application.pinterest.creating import (
     Attempt,
     ClaimedError,
     Clock,
-    is_settled,
+    is_absent,
     is_unanswered,
     made_by,
     pin_body,
 )
 from etsy_listings.core.application.pinterest.inventory import (
     Production,
-    refresh_sandbox,
     settle_new_boards,
 )
 from etsy_listings.core.application.pinterest.sandbox import make_copy, settle_copies
@@ -33,6 +33,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestAuthError,
     PinterestClient,
     PinterestError,
+    PinterestPausedError,
 )
 from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
@@ -40,11 +41,26 @@ from etsy_listings.core.pinterest.model import Board, Pin, moved, same_words
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
+_LOOK_BACK: Final = timedelta(hours=1)
+"""Pins like the one about to be posted that are older can't be taken for it."""
+
 _log = logging.getLogger(__name__)
 
 NO_VIDEO_POST_NOW: Final = "Videos can't be tested in the sandbox."
 NO_VIDEO_LIVE: Final = "Videos aren't posted through the API yet."
-_NOT_POSTED: Final = "Pinterest didn't answer when it was posted, and it isn't there"
+_NOT_POSTED: Final = "Pinterest didn't answer when its board was made, so it wasn't posted"
+_GONE: Final = (
+    "Pinterest didn't answer when this was posted, and the app can't find it there. "
+    "Look on Pinterest"
+)
+_SEVERAL: Final = (
+    "Pinterest didn't answer when this was posted, and has more than one pin it could be. "
+    "Look on Pinterest"
+)
+_NOT_TOLD_APART: Final = (
+    "The app can't tell whether the board {name} is yours or the sandbox's. "
+    "Run etsy-listings pinterest auth --sandbox-only on the PC, then try again."
+)
 
 
 def post_now(
@@ -59,8 +75,11 @@ def post_now(
         return post(workspace, connection, pin_id, clock)
     except PinterestAuthError as exc:
         raise RefusedError(pinterest_connection.SIGN_IN_TEXT) from exc
+    except PinterestPausedError as exc:
+        raise RefusedError(str(exc)) from exc  # it says until when
     except PinterestError as exc:
-        if exc.may_have_worked:
+        env = Environment.PRODUCTION if live else Environment.SANDBOX
+        if PostingLedger(workspace).claim_on(env, pin_id) is not None:
             raise ClaimedError(pin_id) from exc
         raise RefusedError(str(exc)) from exc
 
@@ -89,7 +108,6 @@ def _post_copy(
         settle_copies(workspace, connection, clock=clock)
         if last.kind == "post_now" and len(store.sandbox_tests(pin_id)) > copies:
             return existing_pin(store, pin_id)  # the last press is what the seller sees answered
-    refresh_sandbox(workspace, connection, now=clock())
     pin = _approved(existing_pin(store, pin_id))
     make_copy(workspace, connection.client(Environment.SANDBOX), pin, "post_now", clock=clock)
     return existing_pin(store, pin_id)
@@ -118,8 +136,9 @@ def _post_live(
             made = _made(workspace, connection, client, attempt, clock)
             with WEEK_LOCK, client.committing():
                 return _finish_locked(workspace, attempt.claim, made, clock)
-        except (PinterestError, PinterestAuthError, MissingError) as exc:
-            if isinstance(exc, PinterestError) and exc.may_have_worked:
+        except (PinterestError, PinterestAuthError, MissingError, RefusedError) as exc:
+            sent = attempt.claim.sent_at is not None
+            if sent and isinstance(exc, PinterestError) and exc.may_have_worked:
                 attempt.unanswered(str(exc))
             else:
                 attempt.release()
@@ -135,13 +154,19 @@ def _made(
 ) -> ApiPin:
     pin = attempt.claim.pin
     body = pin_body(workspace, pin)
-    boards = Production(workspace, connection, now=clock()).boards()
-    board = next((board for board in boards if same_words(board.name, pin.board)), None)
+    production, store = Production(workspace, connection, now=clock()), PinterestStore(workspace)
+    boards = production.boards()
+    board = next((board for board in boards.own if same_words(board.name, pin.board)), None)
+    if board is None and any(same_words(board.name, pin.board) for board in boards.unsure):
+        raise RefusedError(_NOT_TOLD_APART.format(name=pin.board))
+    attempt.listed(production.pins(since=clock() - _LOOK_BACK))
     if board is None:
         attempt.sending()
         board = client.create_board(NewBoard(name=pin.board))
-    saved = Board(name=board.name, id=board.id, seen_at=clock())
-    PinterestStore(workspace).put_board(saved)
+        with client.committing():
+            store.put_own_boards({board.id: board.name}, now=clock())
+    with client.committing():
+        store.put_board(Board(name=board.name, id=board.id, seen_at=clock()))
     sent = body(board.id)
     attempt.sending(board.id)
     return client.create_pin(sent)
@@ -182,26 +207,65 @@ def settle_posts_if_due(
 
 
 def settle_posts(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
-    """Finds out, from the account's own pins, what became of each post that had no answer. One
-    that posted nothing is given up with the reason on its pin."""
-    store, ledger = PinterestStore(workspace), PostingLedger(workspace)
+    """Finds out, from the account's own pins, what became of each post that had no answer. When
+    that doesn't tell, only the seller can: the app never posts such a pin again by itself."""
+    ledger = PostingLedger(workspace)
     with MAKING:
         claims = ledger.claims(Environment.PRODUCTION)
-        waiting = [c for c in claims if c.kind == "post_now" and is_unanswered(c, clock())]
+        waiting = [
+            claim
+            for claim in claims
+            if claim.kind == "post_now" and claim.review is None and is_unanswered(claim, clock())
+        ]
         if not waiting:
             return
         since = min(claim.sent_at or claim.claimed_at for claim in waiting) - CLOCKS_APART
-        production = Production(workspace, connection, now=clock())
+        looked_at = clock()
+        production = Production(workspace, connection, now=looked_at)
         listed = production.pins(since=since)
         with WEEK_LOCK, production.committing():
             for claim in waiting:
-                if (found := made_by(claim, listed, store.pinterest_ids())) is not None:
-                    _finish_locked(workspace, claim, found, clock)
-                elif is_settled(claim, clock()):
-                    _give_up_locked(workspace, claim)
+                _settle_locked(workspace, claim, listed, looked_at, clock)
 
 
-def _give_up_locked(workspace: Workspace, claim: Claim) -> None:
+def _settle_locked(
+    workspace: Workspace, claim: Claim, listed: list[ApiPin], looked_at: datetime, clock: Clock
+) -> None:
+    ledger = PostingLedger(workspace)
+    found = made_by(claim, listed, PinterestStore(workspace).pinterest_ids())
+    if len(found) == 1:
+        _finish_locked(workspace, claim, found[0], clock)
+    elif found:
+        ledger.update(claim.model_copy(update={"review": _SEVERAL}))
+    elif claim.sent_at is None:
+        ledger.release(claim)
+    elif is_absent(ledger, claim, looked_at):
+        _not_found_locked(ledger, claim)
+
+
+def _not_found_locked(ledger: PostingLedger, claim: Claim) -> None:
+    """The pin itself never left while its board had no answer, so then it is free again."""
+    if claim.board_id is not None:
+        ledger.update(claim.model_copy(update={"review": _GONE}))
+        return
     _log.warning("pin %s wasn't posted: %s", claim.pin.id, claim.unanswered)
-    failed = claim.pin.model_copy(update={"error": _NOT_POSTED})
-    PostingLedger(workspace).finish_post(claim, failed)
+    ledger.finish_post(claim, claim.pin.model_copy(update={"error": _NOT_POSTED}))
+
+
+def say_posted(workspace: Workspace, pin_id: str, *, posted: bool, clock: Clock) -> Pin:
+    """The seller looked on Pinterest for a pin the app couldn't settle. One that is there gets
+    its link at the next read-back; one that isn't may be posted again."""
+    store, ledger = PinterestStore(workspace), PostingLedger(workspace)
+    with MAKING, WEEK_LOCK:
+        pin = existing_pin(store, pin_id)
+        claim = ledger.claim_on(Environment.PRODUCTION, pin_id)
+        if claim is None or claim.review is None:
+            raise RefusedError(f"nobody is asking whether pin {pin_id} is on Pinterest")
+        if not posted:
+            ledger.release(claim)
+            return pin
+        update = {"posted_early": True, "published_at": claim.sent_at, "error": None}
+        there = moved(claim.pin, "posted").model_copy(update=update)
+        ledger.finish_post(claim, there)
+        use_variant(store, there, clock())
+    return there

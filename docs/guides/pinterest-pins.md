@@ -84,6 +84,10 @@ needs-you record on disk and the server picks up the tokens when it starts.
 To redo one half without touching the other, pass `--production-only` or `--sandbox-only`. The
 app counts as connected only when both halves are signed in.
 
+If Pinterest has limited the app's calls, the command says when to run it again and doesn't open
+the consent page. If the first half worked and the second didn't, the first is kept: run
+`etsy-listings pinterest auth --sandbox-only`.
+
 The sign-ins renew themselves. Each lasts 30 days and can be renewed for 60 days after its last
 renewal, so a server that keeps running never needs the command again unless Pinterest refuses.
 
@@ -167,7 +171,10 @@ A pin still missing after 2 hours shows **Didn't post** and you get a push. Pin 
 read-back also looks for it, for 4 weeks after its slot.
 
 The account's pin list includes the test copies the app makes in the sandbox. The app keeps
-their ids and ignores them, so a copy never passes for the real pin.
+their ids and ignores them, so a copy never passes for the real pin. A pin on a board the app
+hasn't seen before is confirmed only while the sandbox is signed in too, because the app has to
+check that the board isn't a sandbox one. If Pin details say "The app can't tell whether it posted",
+run `etsy-listings pinterest auth --sandbox-only`; the app then looks again.
 
 ### Shadow posting and Post now during Trial
 
@@ -176,19 +183,24 @@ they never count in Pin stats. Trial access can create pins only there
 ([ADR-0082](../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)).
 A sandbox copy never changes the real pin's status or the week's counts.
 
-**Shadow posting** runs for 14 days from `api.sandbox_shadow.start`. At each uploaded pin's slot
+**Shadow posting** runs for 14 days from `api.sandbox_shadow.start`. At each approved pin's slot
 time the app also makes that pin in the sandbox, with its board first if the sandbox hasn't got
 it. Pin details show how it went under **Sandbox test**:
 
-- "Made", with the time.
-- "Failed", with Pinterest's reason. If Pinterest is busy or unreachable, the app keeps trying
-  for an hour after the slot before it says this. It doesn't retry a refusal.
+- "Made", with the time, and how late it was if the app was off or signed out at the slot time.
+- "Not made yet", with the reason. The app makes the copy as soon as it can, however late.
+- "Failed", with Pinterest's reason. The app doesn't retry a refusal.
+- "Uncertain": Pinterest didn't answer, and several pins in the sandbox could be the copy. The app
+  doesn't make another.
 - "Skipped" for a video. The sandbox doesn't take video.
-- No row. The server was off, or the sandbox signed out, for the whole hour after the slot. The
-  app doesn't make that copy later.
+
+Settings → **Pinterest connection** shows **Clean days**, "2 of 3" for example. A clean day is one
+where every image pin's copy was made within 5 minutes of its slot, at the first try. It counts
+once all the day's slots have passed. A late or failed copy starts the count again. A day with only
+copies you made with **Post now** changes nothing. **Shadow test history**, below it, lists every
+copy, also after the 14 days.
 
 After 3 clean days, apply for [Standard access](../features/pinterest-api-20261230/standard-access.md).
-A clean day is one where every image pin says "Made".
 
 **Post now** is on every Approved pin, under the image on desktop and under the status chip on
 the phone. During Trial it makes a sandbox copy at once and leaves the pin Approved. The real pin

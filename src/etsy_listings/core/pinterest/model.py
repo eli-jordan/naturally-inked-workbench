@@ -9,7 +9,7 @@ import hashlib
 from datetime import date, datetime, timedelta
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from etsy_listings.core.errors import RefusedError
 
@@ -247,6 +247,9 @@ class Turn(PinModel):
 class Upload(PinModel):
     """One post turn's CSV."""
 
+    id: str | None = None
+    """``upload-<n>``, its CSV's name, which the agent says how it went by; ``None`` for one sent
+    before uploads had it."""
     csv: str
     """Workspace-relative."""
     sent_at: datetime
@@ -310,6 +313,8 @@ class PinWeek(PinModel):
 
 
 SandboxKind = Literal["shadow", "post_now"]
+SandboxOutcome = Literal["made", "failed", "skipped", "uncertain"]
+"""``uncertain``: Pinterest didn't answer, and several pins there could be the copy."""
 
 
 class SandboxTest(PinModel):
@@ -321,7 +326,7 @@ class SandboxTest(PinModel):
     kind: SandboxKind
     """Made at the pin's slot time, or by the seller."""
     created_at: datetime
-    status: Literal["made", "failed", "skipped"]
+    status: SandboxOutcome
     sandbox_pin_id: str | None = None
     """Pinterest's own."""
     board: str
@@ -334,10 +339,21 @@ class SandboxTest(PinModel):
     revision: str | None = None
     """The :attr:`Pin.revision` it is a copy of."""
 
+    @property
+    def late_by(self) -> timedelta | None:
+        """How long after its slot the app made it, when that was late."""
+        if self.kind != "shadow" or self.slot_at is None:
+            return None
+        return _late(self.slot_at, self.created_at)
+
 
 SHADOW_TOLERANCE: Final = timedelta(minutes=5)
 """A shadow copy made within this of its slot is on time: the job runs once a minute and the
 picture takes a while to send."""
+
+
+def _late(slot_at: datetime, at: datetime) -> timedelta | None:
+    return None if at <= slot_at + SHADOW_TOLERANCE else at - slot_at
 
 
 class ShadowCopy(PinModel):
@@ -345,14 +361,20 @@ class ShadowCopy(PinModel):
     refused (ADR-0082)."""
 
     pin: Pin
-    """As the seller approved it."""
+    """As the seller approved it, without what Pinterest later said of it: this outlives a
+    disconnect."""
     slot_at: datetime
-    state: Literal["waiting", "made", "failed", "skipped"] = "waiting"
+    state: Literal["waiting", "made", "failed", "skipped", "uncertain"] = "waiting"
     finished_at: datetime | None = None
     by_hand: bool = False
     """The seller's Post now had already made it."""
     missed: str | None = None
     """Why the first try, or its time, passed without a copy; kept once a later try works."""
+
+    @field_validator("pin")
+    @classmethod
+    def _seller_s_own(cls, pin: Pin) -> Pin:
+        return pin.model_copy(update={"pinterest_id": None, "url": None})
 
     @property
     def is_due_by(self) -> datetime:
@@ -363,7 +385,12 @@ class ShadowCopy(PinModel):
         """The app made it by itself, first time, at its slot."""
         if self.state != "made" or self.by_hand or self.missed is not None:
             return False
-        return self.finished_at is not None and self.finished_at <= self.is_due_by
+        return self.late_by is None
+
+    @property
+    def late_by(self) -> timedelta | None:
+        """How long after its slot the app made it, when that was late."""
+        return None if self.finished_at is None else _late(self.slot_at, self.finished_at)
 
 
 class Board(PinModel):
