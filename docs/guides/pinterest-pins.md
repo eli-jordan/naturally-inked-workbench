@@ -33,7 +33,7 @@ occasions. Set these keys in the file by hand:
 | `posting.pages_repo` | `eli-jordan/naturallyinkedstudio-pins` | Leave it, unless the repo moves. |
 | `posting.pages_url` | `https://eli-jordan.github.io/naturallyinkedstudio-pins/` | The address the repo's Pages site serves. Pinterest fetches each pin's image from here. |
 | `posting.link_base` | `https://naturallyinkedstudio.etsy.com/listing/` | Leave it: links on the shop's subdomain count for Share & Save. |
-| `posting.account_time_zone` | `America/New_York` | The zone of the publish dates the agent compares with Pinterest when it verifies and reads back pins. The CSV's publish dates are always UTC, the zone Pinterest reads them in. |
+| `posting.account_time_zone` | `America/New_York` | The zone whose days Pinterest counts pin stats in. The CSV's publish dates are always UTC, the zone Pinterest reads them in. |
 | `agent.t3_project` | the custom designs project | The T3 project the week's thread starts in. Empty means the workspace folder. |
 | `agent.provider`, `agent.model`, `agent.options` | copied from custom designs | The agent that runs the week. |
 | `agent.timeout_minutes` | `60` | How long a turn may run before the app stops waiting. |
@@ -82,10 +82,13 @@ message names both `SKILL.md` files in the checkout that runs the server, and ho
 3. On the Pinterest page, approve, skip, change images, words or boards, and fill empty days.
    Until Sunday's pin posts, this week's last pins stay on show above next week's.
 4. About 10 minutes after your last approval, the agent copies the images to the Pages repo
-   and uploads the CSV. It then checks the pins are scheduled on Pinterest: within a minute or
-   so, then with longer waits while any is still missing. Pins show Uploading until it finds them.
-5. Each pin posts at its slot time (8 pm US Eastern by default).
-6. Monday at 9:00 the agent reads back the last 4 weeks' links and boards.
+   and uploads the CSV. The pins Pinterest accepts show Scheduled.
+5. Each pin posts at its slot time (8 pm US Eastern by default). The app then looks for it on
+   Pinterest, six times over 2 hours, and marks it Posted with its link once it's there.
+6. Monday at 9:00 the app reads your boards, and fills in any link still missing from the last
+   4 weeks.
+
+Steps 5 and 6 need Pinterest connected. Until it is, the pins stay Scheduled.
 
 While Pinterest is connected, the app reads the last 90 days of numbers from it once a day, and
 Pin stats shows them.
@@ -101,12 +104,11 @@ A push about one pin opens that pin's page; the others open the Pinterest page.
 | Pinterest | Next week's 7 pins are ready | The agent finished the build. Review the week. |
 | Pinterest | 5 of 7 pins ready, 2 days to fill | The build ran past `agent.timeout_minutes`. Review what's there and fill the empty days. It says "slots" instead of "days" when some days have two pins. |
 | Pinterest | 3 Pinterest pins still to review | Sunday 6 pm on the PC's clock, once, while any pin still waits for you. |
-| A Pinterest pin didn't post | *Pin title*: *reason* | The check after the upload didn't find this pin among the scheduled pins. It is back to Approved, and the next upload tries it again while its slot is more than 3 hours away. |
-| Pinterest posting needs you | The agent didn't finish posting in time. Check Chrome and T3 Code, then Try again. | A post or verify turn ran past `agent.timeout_minutes`. |
-| Pinterest posting needs you | T3 Code didn't take the post turn (or verify turn) | The app couldn't send the turn to the week's thread. Check T3 Code is running. |
-| Pinterest posting needs you | *the agent's reason* | The agent couldn't finish a post or verify turn: Chrome signed out, `pages_clone` not set, a refused git push, images the Pages site didn't serve. Fix it, then tap **Try again** on the Pinterest page, or wait: the app tries again by itself after 30 minutes. |
+| Didn't post | *Pin title*: Pinterest didn't take it from the upload | The agent's upload left this pin out. It is still Approved, and a later upload tries it again while its slot is more than 3 hours away. |
+| Didn't post | *Pin title*: not on Pinterest 2 hours after its time | The app looked for this pin six times and didn't find it. If it turns up later, **Check again** on the pin, or Monday's read of Pinterest, marks it Posted. |
+| Pinterest posting needs you | The agent didn't finish posting in time. Check Chrome and T3 Code, then Try again. | A post turn ran past `agent.timeout_minutes`. |
+| Pinterest posting needs you | T3 Code didn't take the post turn | The app couldn't send the turn to the week's thread. Check T3 Code is running. |
+| Pinterest posting needs you | *the agent's reason* | The agent couldn't finish a post turn: Chrome signed out, `pages_clone` not set, a refused git push, images the Pages site didn't serve. Fix it, then tap **Try again** on the Pinterest page, or wait: the app tries again by itself after 30 minutes. |
 | Next week's Pinterest pins need you | *the agent's reason* | The agent couldn't finish the build. The week goes to review as it stands when the build times out. |
 | A Pinterest remake needs you | *the agent's reason* | The agent couldn't make the new AI scene you asked for (Kittl failed its check twice, or couldn't be reached). The pin keeps its image. |
 | A Pinterest remake needs you | The new AI scene didn't arrive in time. The pin keeps its image. | A remake ran past `agent.timeout_minutes`. |
-| Pinterest stats need you | *the agent's reason* | The agent couldn't finish Monday's read-back. Next Monday's covers the same pins. |
-| Pinterest stats need you | T3 Code didn't take the readback turn: *error* | The app couldn't send Monday's read-back to the thread. |

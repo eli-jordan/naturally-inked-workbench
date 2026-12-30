@@ -213,41 +213,9 @@ def uploaded(
     ],
     server: Server = DEFAULT_SERVER,
 ) -> None:
-    """End a post turn: these pins went up in the CSV; the app checks them in 3 hours."""
+    """End a post turn with the pins Pinterest accepted from the CSV."""
     ids = [pin.strip() for pin in pins.split(",") if pin.strip()]
     _call(server, f"/api/pinterest/weeks/{week}/uploaded", {"pins": ids})
-
-
-@week_app.command("verified")
-def verified(
-    *,
-    week: Week,
-    file: Annotated[
-        Path,
-        typer.Option(
-            "--file", exists=True, dir_okay=False, help="What you found, as the skill shows."
-        ),
-    ],
-    server: Server = DEFAULT_SERVER,
-) -> None:
-    """End a verify turn with each uploaded pin's status and the boards you saw."""
-    _call(server, f"/api/pinterest/weeks/{week}/verified", _json_file(file))
-
-
-@week_app.command("readback")
-def readback(
-    *,
-    week: Week,
-    file: Annotated[
-        Path,
-        typer.Option(
-            "--file", exists=True, dir_okay=False, help="What you found, as the skill shows."
-        ),
-    ],
-    server: Server = DEFAULT_SERVER,
-) -> None:
-    """End a readback turn with the pins and boards you found on Pinterest."""
-    _call(server, f"/api/pinterest/weeks/{week}/readback", _json_file(file))
 
 
 @turn_app.command("failed")

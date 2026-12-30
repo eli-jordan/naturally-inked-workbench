@@ -11,9 +11,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from etsy_listings.core.application.dependencies import ClientFactories
+from etsy_listings.core.application.pinterest.auto_adjust import adjust_if_due
+from etsy_listings.core.application.pinterest.checks import check_published, read_back
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.posting import run_turns
-from etsy_listings.core.application.pinterest.readback import adjust_if_due, send_readback
 from etsy_listings.core.application.pinterest.remakes import end_overdue_remakes
 from etsy_listings.core.application.pinterest.weeks import (
     PinterestPushes,
@@ -49,6 +51,7 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
     workspace: Workspace,
     clients: ClientFactories,
     pushes: PinterestPushes,
+    connection: PinterestConnection,
     live: LiveStats,
     *,
     clock: Callable[[], datetime] = utc_now,
@@ -64,13 +67,14 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
         )
 
     def turns() -> None:
-        """The build and remake timeouts, posting, Monday's read-back, then what follows from the
-        stats."""
+        """The build and remake timeouts, posting, what is on Pinterest by now, then what follows
+        from the stats."""
         now = clock()
         end_timed_out_builds(workspace, pushes, now=now)
         end_overdue_remakes(workspace, pushes, now=now)
         run_turns(workspace, agent, pushes, now=now)
-        send_readback(workspace, agent, pushes, now=now)
+        check_published(workspace, connection, pushes, now=now)
+        read_back(workspace, connection, now=now)
         live.expire()
         adjust_if_due(workspace, live)
 

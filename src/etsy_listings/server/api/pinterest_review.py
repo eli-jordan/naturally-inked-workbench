@@ -7,13 +7,13 @@ import hashlib
 from contextlib import suppress
 from dataclasses import asdict
 from datetime import UTC, date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
 from starlette.responses import Response
 
-from etsy_listings.core.application.pinterest import posting, remakes, review
+from etsy_listings.core.application.pinterest import checks, posting, remakes, review
 from etsy_listings.core.application.pinterest.config import (
     read_pinterest,
     shop_listings,
@@ -29,7 +29,14 @@ from etsy_listings.core.application.pinterest.review import (
     Swatch,
 )
 from etsy_listings.core.errors import RefusedError
-from etsy_listings.core.pinterest.model import Pattern, Pin, PinWeek, SeoVariant, WeekStatus
+from etsy_listings.core.pinterest.model import (
+    Pattern,
+    Pin,
+    PinStatus,
+    PinWeek,
+    SeoVariant,
+    WeekStatus,
+)
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.core.pinterest.stats import (
     DAYS,
@@ -95,7 +102,9 @@ class PinWeekView(ApiModel):
     timed_out: bool
     """The build ran out of time: some slots may have no pin."""
     needs_you: str | None
-    """Why the last post or verify turn failed, until one ends well or Try again."""
+    """Why the last post turn failed, until one ends well or Try again."""
+    didnt_post: int
+    """Its pins that aren't on Pinterest and need the seller."""
     slots: list[WeekSlot]
     empty: int
     """Slots with no pin."""
@@ -125,6 +134,9 @@ class PinOptionsView(ApiModel):
 
 class MoveRequest(ApiModel):
     slot: int
+
+
+_TO_POST: Final[frozenset[PinStatus]] = frozenset({"approved", "scheduled"})
 
 
 def _titles(request: Request) -> dict[str, str]:
@@ -206,6 +218,7 @@ def _titled_week(request: Request, week: PinWeek, titles: dict[str, str]) -> Pin
         ready_at=week.ready_at,
         timed_out=week.timed_out,
         needs_you=None if week.needs_you is None else week.needs_you.reason,
+        didnt_post=sum(pin.status in _TO_POST and pin.error is not None for pin in pins),
         slots=slots,
         empty=sum(slot.pin is None for slot in slots),
     )
@@ -340,10 +353,19 @@ def retry_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
 
 @router.post("/pins/{pin}/retry")
 def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
-    """Try again on a pin that didn't post: approved again, for the next post turn."""
+    """Try again on a pin Pinterest refused: approved again, for the next post turn."""
     return _view_pin(
         app_state.services(request), posting.retry_pin(workspace, pin), _titles(request)
     )
+
+
+@router.post("/pins/{pin}/check")
+def check_pin(request: Request, services: App, pin: str) -> ReviewPin:
+    """Check again on a pin that wasn't on Pinterest: one more look, now."""
+    found = checks.check_again(
+        services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
+    )
+    return _view_pin(services, found, _titles(request))
 
 
 class ClicksBar(ApiModel):

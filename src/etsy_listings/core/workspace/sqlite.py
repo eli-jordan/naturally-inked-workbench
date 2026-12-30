@@ -422,6 +422,34 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     """,
     # Pinterest's numbers live a day at most, outside this file (ADR-0082).
     "UPDATE pinterest_pins SET payload_json = json_remove(payload_json, '$.stats')",
+    # The pins made in Pinterest's sandbox, apart from the real ones (ADR-0082); then the ids of
+    # pins that so far have only their address, by which their stats are read.
+    """
+    CREATE TABLE IF NOT EXISTS pinterest_sandbox (
+        id TEXT PRIMARY KEY,
+        pin_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS pinterest_sandbox_pin ON pinterest_sandbox(pin_id);
+    CREATE TABLE IF NOT EXISTS pinterest_sandbox_boards (
+        name TEXT PRIMARY KEY,
+        board_id TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    WITH addressed AS (
+        SELECT id, rtrim(substr(url, instr(url, '/pin/') + 5), '/') AS found FROM (
+            SELECT id, json_extract(payload_json, '$.url') AS url FROM pinterest_pins
+            WHERE json_extract(payload_json, '$.pinterest_id') IS NULL
+        ) WHERE url LIKE 'https://%.pinterest.com/pin/%'
+    )
+    UPDATE pinterest_pins
+    SET payload_json = json_set(payload_json, '$.pinterest_id', addressed.found)
+    FROM addressed
+    WHERE pinterest_pins.id = addressed.id
+        AND addressed.found != '' AND addressed.found NOT GLOB '*[^0-9]*';
+    """,
 )
 
 

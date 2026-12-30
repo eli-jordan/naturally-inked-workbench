@@ -1,0 +1,487 @@
+"""The publish check, Check again and Monday's read-back (D4, ADR-0082; technical design, *The
+publish check and Monday's read-back*): the ``pinterest_turns`` job looks for each scheduled pin
+in the account's pin list from its slot time, with no turn to the agent, and never takes a pin the
+app made in the sandbox for a real one (:class:`~tests.support.pinterest.PinWorld`)."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from etsy_listings.core.application.pinterest.connection import disconnect_workspace
+from etsy_listings.core.clients.pinterest import (
+    ApiBoard,
+    ApiPin,
+    Environment,
+    PinterestAuthError,
+    PinterestError,
+)
+from etsy_listings.core.pinterest.adjust import read_auto
+from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
+from etsy_listings.core.workspace.sqlite import state_db
+
+from tests.support.pinterest import (
+    WEEK,
+    PinWorld,
+    evening,
+    make_pin,
+    pin_world,
+    published,
+    record_sandbox,
+)
+from tests.support.pinterest_stats import day, hold, sign_in
+from tests.support.t3 import THREAD
+
+T0 = evening(WEEK).astimezone(UTC)
+"""The first pin's slot, long past on the wall clock, which Check again's route runs at."""
+SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
+CHECKS = [20 * SECOND, MINUTE, 10 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR]
+LINK = "https://naturallyinkedstudio.etsy.com/listing/4630158848"
+HIKING, TRAIL, SANDBOX_BOARD = "b-1", "b-2", "sb-1"
+DIDNT_POST = "Didn't post: not on Pinterest 2 hours after its time"
+LAST_WEEK = date(2026, 12, 21)
+MONDAY_9AM = datetime.combine(WEEK, time(9)).astimezone()
+
+
+@pytest.fixture
+def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
+    """Signed in, with the account's one board known."""
+    world = pin_world(workspace_root, monkeypatch)
+    sign_in(world.workspace)
+    world.api.put_board(ApiBoard(id=HIKING, name="Hiking Shirts"))
+    world.store.put_board(Board(name="Hiking Shirts", id=HIKING))
+    done = Readback(on=WEEK, sent_at=T0, done_at=T0)
+    _week(world, WEEK, (T0, T0 + 8 * HOUR), readback=done)
+    return world
+
+
+def _week(world: PinWorld, monday: date, slots: tuple[datetime, ...] = (), **given: Any) -> None:
+    values = {"status": "running", "thread_id": THREAD, "created_at": T0, "slots": slots, **given}
+    world.store.put_week(PinWeek(id=monday, **values))
+
+
+def _pin(world: PinWorld, n: int = 1, *, week: date = WEEK, **changes: Any) -> Pin:
+    given = {"slot_at": T0, "status": "scheduled", "link": LINK}
+    pin = make_pin(n, week=week, **(given | changes))
+    world.store.put_pin(pin)
+    return pin
+
+
+def _reads(world: PinWorld) -> int:
+    return world.api.calls.count("pins")
+
+
+def _run_out(world: PinWorld) -> None:
+    for after in CHECKS:
+        world.run(at=T0 + after)
+
+
+def _is_posted(pin: Pin, pinterest_id: str) -> bool:
+    url = f"https://www.pinterest.com/pin/{pinterest_id}/"
+    return (pin.status, pin.pinterest_id, pin.url, pin.error) == (
+        "posted",
+        pinterest_id,
+        url,
+        None,
+    )
+
+
+# The publish check
+
+
+def test_a_pin_is_looked_for_at_each_check_time_and_not_between(world: PinWorld) -> None:
+    pin = _pin(world)
+
+    world.run(at=T0 + 19 * SECOND)
+    assert _reads(world) == 0
+    for n, after in enumerate(CHECKS, start=1):
+        world.run(at=T0 + after)
+        world.run(at=T0 + after + 10 * SECOND)
+        assert _reads(world) == n
+        assert world.pin(pin.id).checks == n
+        assert world.pin(pin.id).status == "scheduled"
+    world.run(at=T0 + 3 * HOUR)
+
+    assert _reads(world) == len(CHECKS)
+    assert world.sent() == []
+
+
+def test_a_pin_found_is_posted_with_its_id_and_address(world: PinWorld) -> None:
+    pin = _pin(world)
+    # Pinterest's own spacing and case don't hide it.
+    world.api.put_pin(published(pin, "101", HIKING, title="hiking  shirt 1"))
+
+    world.run(at=T0 + 20 * SECOND)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert (world.sent(), world.pushes) == ([], [])
+    # Known boards need no reading.
+    assert world.api.calls == ["pins"]
+
+
+def test_one_reading_serves_every_pin_due(world: PinWorld) -> None:
+    due = [_pin(world, 1), _pin(world, 2)]
+    for n, pin in enumerate(due, start=101):
+        world.api.put_pin(published(pin, str(n), HIKING))
+
+    world.run(at=T0 + MINUTE)
+
+    assert [world.pin(pin.id).pinterest_id for pin in due] == ["101", "102"]
+    assert _reads(world) == 1
+
+
+def test_the_reading_goes_back_a_day_before_the_oldest_pin_due(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[datetime | None] = []
+
+    def pins(*, since: datetime | None = None) -> list[ApiPin]:
+        asked.append(since)
+        return []
+
+    monkeypatch.setattr(world.api, "pins", pins)
+    _pin(world, 1)
+    _pin(world, 2, slot_at=T0 - 5 * HOUR)
+
+    world.run(at=T0 + MINUTE)
+
+    assert asked == [T0 - 29 * HOUR]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"title": "Hiking Shirt 2"},
+        {"link": f"{LINK}0"},
+        {"created_at": T0 - HOUR - MINUTE},
+        {"created_at": None},
+    ],
+    ids=["title", "link", "too early", "undated"],
+)
+def test_another_pin_is_not_taken_for_it(world: PinWorld, other: dict[str, Any]) -> None:
+    pin = _pin(world)
+    world.api.put_pin(published(pin, "101", HIKING, **other))
+
+    world.run(at=T0 + MINUTE)
+
+    assert world.pin(pin.id).status == "scheduled"
+    assert world.pin(pin.id).pinterest_id is None
+
+
+def test_a_pin_on_another_board_is_not_taken_for_it(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.api.put_board(ApiBoard(id=TRAIL, name="Trail Shirts"))
+    world.api.put_pin(published(pin, "101", TRAIL))
+
+    world.run(at=T0 + MINUTE)
+
+    assert world.pin(pin.id).status == "scheduled"
+    assert [board.name for board in world.store.boards()] == ["Hiking Shirts"]
+
+
+def test_a_pin_recorded_on_another_is_not_taken_twice(world: PinWorld) -> None:
+    _pin(world, 2, status="posted", pinterest_id="101", slot_at=T0 - 5 * HOUR)
+    pin = _pin(world)
+    world.api.put_pin(published(pin, "101", HIKING))
+
+    world.run(at=T0 + MINUTE)
+
+    assert world.pin(pin.id).status == "scheduled"
+
+
+def test_of_two_alike_each_takes_the_one_made_nearest_its_time(world: PinWorld) -> None:
+    alike = {"title": "Hiking Shirt"}
+    early, late = _pin(world, 1, slot_at=T0 - 5 * HOUR, **alike), _pin(world, 2, **alike)
+    world.api.put_pin(published(late, "102", HIKING))
+
+    world.run(at=T0 + MINUTE)
+    assert [world.pin(p.id).status for p in (early, late)] == ["scheduled", "posted"]
+
+    world.api.put_pin(published(early, "101", HIKING))
+    world.run(at=T0 + 2 * MINUTE)
+    assert _is_posted(world.pin(early.id), "101")
+    assert _is_posted(world.pin(late.id), "102")
+
+
+def test_a_board_the_csv_made_is_recorded_and_no_longer_proposed(world: PinWorld) -> None:
+    proposed = {"board": "Trail Shirts", "new_board": True}
+    pin = _pin(world, **proposed)
+    waiting = _pin(world, 2, status="pending", slot_at=T0 + 8 * HOUR, **proposed)
+    world.api.put_board(ApiBoard(id=TRAIL, name="Trail Shirts"))
+    world.api.put_pin(published(pin, "101", TRAIL))
+
+    world.run(at=T0 + MINUTE)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert {board.name: board.id for board in world.store.boards()} == {
+        "Hiking Shirts": HIKING,
+        "Trail Shirts": TRAIL,
+    }
+    assert [world.pin(p.id).new_board for p in (pin, waiting)] == [False, False]
+
+
+def test_a_pin_missing_at_the_last_check_needs_the_seller(world: PinWorld) -> None:
+    pin = _pin(world)
+
+    _run_out(world)
+    world.run(at=T0 + 3 * HOUR)
+
+    missed = world.pin(pin.id)
+    assert (missed.status, missed.error) == ("scheduled", DIDNT_POST)
+    [push] = world.pushes
+    assert (push.title, push.path) == ("Didn't post", f"/pinterest/pin/{pin.id}")
+    assert push.body == "Hiking Shirt 1: not on Pinterest 2 hours after its time"
+    [week] = world.get("weeks")
+    assert week["didnt_post"] == 1
+    assert world.sent() == []
+
+
+def test_a_week_stays_on_show_while_a_pin_may_still_turn_up(world: PinWorld) -> None:
+    _week(world, WEEK, (T0,))
+    _pin(world)
+
+    for days, status in ((0, "running"), (6, "running"), (7, "done")):
+        world.run(at=T0 + timedelta(days=days))
+        assert world.week.status == status
+
+
+def test_a_week_is_done_once_its_last_pin_is_found(world: PinWorld) -> None:
+    _week(world, WEEK, (T0,))
+    world.api.put_pin(published(_pin(world), "101", HIKING))
+
+    world.run(at=T0 + MINUTE)
+    world.run(at=T0 + 2 * MINUTE)
+
+    assert world.week.status == "done"
+
+
+# Checks that can't be made
+
+
+def test_a_check_skipped_while_pinterest_needs_the_seller_is_made_later(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.api.fail(PinterestAuthError(Environment.PRODUCTION, "Expired"))
+
+    world.run(at=T0 + MINUTE)  # refused, and recorded
+    world.run(at=T0 + 3 * HOUR)
+    assert (world.pin(pin.id).checks, world.pin(pin.id).error, _reads(world)) == (0, None, 1)
+
+    world.post("connection/refresh")
+    world.api.put_pin(published(pin, "101", HIKING))
+    world.run(at=T0 + 4 * HOUR)
+
+    assert _is_posted(world.pin(pin.id), "101")
+
+
+def test_a_check_pinterest_fails_to_answer_is_made_again(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.api.fail(PinterestError("Pinterest is down", status=503))
+
+    world.run(at=T0 + MINUTE)
+    assert world.pin(pin.id).checks == 0
+    world.run(at=T0 + 2 * MINUTE)
+
+    assert world.pin(pin.id).checks == 1
+
+
+# Check again
+
+
+def test_check_again_posts_a_late_pin(world: PinWorld) -> None:
+    pin = _pin(world, checks=6, error=DIDNT_POST)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 2.5 * HOUR))
+
+    answer = world.post(f"pins/{pin.id}/check")
+
+    assert (answer.status_code, answer.json()["status"]) == (200, "posted")
+    assert _is_posted(world.pin(pin.id), "101")
+    assert world.get("weeks")[0]["didnt_post"] == 0
+
+
+def test_check_again_keeps_the_reason_and_says_when_it_looked(world: PinWorld) -> None:
+    pin = _pin(world, checks=6, error=DIDNT_POST)
+
+    answer = world.post(f"pins/{pin.id}/check").json()
+
+    assert (answer["status"], answer["error"]) == ("scheduled", DIDNT_POST)
+    looked = datetime.fromisoformat(answer["checked_again_at"])
+    assert timedelta() <= datetime.now(UTC) - looked < MINUTE
+    assert world.pushes == []
+
+
+def test_check_again_is_refused_when_it_can_t_look(world: PinWorld) -> None:
+    waiting = _pin(world, 1, slot_at=datetime.now(UTC) + 24 * HOUR)
+    posted = _pin(world, 2, status="posted")
+    missed = _pin(world, 3, checks=6, error=DIDNT_POST)
+
+    for pin in (waiting, posted):
+        assert world.post(f"pins/{pin.id}/check").status_code == 422
+    world.api.fail(PinterestError("Pinterest is down", status=503))
+    down = world.post(f"pins/{missed.id}/check")
+    disconnect_workspace(world.workspace)
+    signed_out = world.post(f"pins/{missed.id}/check")
+
+    assert (down.status_code, down.json()["detail"]) == (422, "Pinterest is down")
+    assert signed_out.status_code == 422
+    assert "etsy-listings pinterest auth" in signed_out.json()["detail"]
+    assert world.pin(missed.id).checked_again_at is None
+
+
+# Monday's read-back
+
+
+def _last_week(world: PinWorld) -> None:
+    """The week that ended yesterday, and this Monday's, whose pins are still to come."""
+    _week(world, LAST_WEEK, tuple(evening(LAST_WEEK + timedelta(days=n)) for n in range(7)))
+    _week(world, WEEK)
+
+
+def _old_pin(world: PinWorld, n: int, **changes: Any) -> Pin:
+    slot = evening(LAST_WEEK + timedelta(days=n - 1))
+    return _pin(world, n, week=LAST_WEEK, **({"slot_at": slot, "status": "posted"} | changes))
+
+
+def test_monday_s_read_back_runs_once_at_9_am_without_a_turn(world: PinWorld) -> None:
+    _last_week(world)
+    _old_pin(world, 1)
+
+    world.run(at=MONDAY_9AM - MINUTE)
+    assert world.api.calls == []
+    for later in (timedelta(), MINUTE, timedelta(days=1)):
+        world.run(at=MONDAY_9AM + later)
+
+    assert sorted(world.api.calls) == ["boards", "pins"]
+    assert world.week.readback is not None
+    assert (world.week.readback.on, world.week.readback.done_at) == (WEEK, MONDAY_9AM)
+    assert world.sent() == []
+
+
+def test_the_read_back_fills_links_and_posts_a_late_pin(world: PinWorld) -> None:
+    _last_week(world)
+    linked = _old_pin(world, 1)
+    late = _old_pin(world, 2, status="scheduled", checks=6, error=DIDNT_POST)
+    gone = _old_pin(world, 3)
+    # The Chrome read-back found some with only an address, or while they were scheduled.
+    addressed = _old_pin(world, 4, url="https://www.pinterest.com/pin/104/sent/")
+    numbered = _old_pin(world, 5, pinterest_id="105")
+    for n, pin in ((101, linked), (102, late), (104, addressed), (105, numbered)):
+        world.api.put_pin(published(pin, str(n), HIKING))
+
+    world.run(at=MONDAY_9AM)
+
+    for n, pin in ((101, linked), (102, late), (104, addressed), (105, numbered)):
+        assert _is_posted(world.pin(pin.id), str(n))
+    assert world.pin(gone.id).url is None
+
+
+def test_the_read_back_s_boards_replace_the_known_ones(world: PinWorld) -> None:
+    _last_week(world)
+    address = "https://pinterest.com/x/hiking/"
+    world.store.replace_boards([Board(name="Old Board"), Board(name="Hiking Shirts", url=address)])
+    world.api.put_board(ApiBoard(id=TRAIL, name="Trail Shirts"))
+    proposed = _pin(world, 1, status="pending", slot_at=None, board="Trail Shirts", new_board=True)
+
+    world.run(at=MONDAY_9AM)
+
+    assert [(b.name, b.id, b.url) for b in world.store.boards()] == [
+        ("Hiking Shirts", HIKING, address),
+        ("Trail Shirts", TRAIL, None),
+    ]
+    assert world.pin(proposed.id).new_board is False
+
+
+def test_a_read_back_pinterest_doesn_t_answer_is_made_later(world: PinWorld) -> None:
+    _last_week(world)
+    world.api.fail(PinterestError("Pinterest is down", status=503))
+
+    world.run(at=MONDAY_9AM)
+    assert world.week.readback is None
+    world.run(at=MONDAY_9AM + MINUTE)
+
+    assert world.week.readback is not None
+
+
+def _seasonal_and_best(world: PinWorld) -> None:
+    """A seasonal pin with 30 clicks and a best seller's with none, last week's."""
+    _last_week(world)
+    eve = {"id": "nye", "name": "New Year's Eve", "day": "2026-12-31", "days_until": 3}
+    _old_pin(world, 1, reasons={"seasonal": [eve]}, pinterest_id="101", url="https://p/101")
+    best = ShortlistReasons(units_sold=3)
+    _old_pin(world, 2, reasons=best, pinterest_id="102", url="https://p/102")
+
+
+def _hold_numbers(world: PinWorld) -> None:
+    # Older than the 8 weeks auto-adjust looks at, so they don't count.
+    old = day(LAST_WEEK - timedelta(weeks=9), 500)
+    days = [old, day(LAST_WEEK, 10), day(LAST_WEEK + timedelta(days=2), 20)]
+    hold(world.workspace, world.live, {"101": days, "102": [day(LAST_WEEK, 0)]})
+
+
+@pytest.mark.parametrize("numbers_first", [True, False])
+def test_auto_adjust_follows_the_read_back_once_the_numbers_are_in(
+    world: PinWorld, *, numbers_first: bool
+) -> None:
+    _seasonal_and_best(world)
+    if numbers_first:
+        _hold_numbers(world)
+    world.run(at=MONDAY_9AM)
+    assert (read_auto(world.workspace) is not None) is numbers_first
+
+    _hold_numbers(world)
+    for minutes in (1, 2):
+        world.run(at=MONDAY_9AM + minutes * MINUTE)
+
+    auto = read_auto(world.workspace)
+    assert auto is not None
+    assert (auto.clicks, auto.shares.seasonal, auto.shares.best) == (30, 70, 10)
+    assert auto.balance_reason.startswith("Seasonal pins earned")
+
+
+# The sandbox's pins, which the production list has too
+
+
+def _with_sandbox_copies(world: PinWorld, pin: Pin) -> None:
+    """One recorded by its own id, and one only by its board's."""
+    record_sandbox(world.workspace, pins=["901"], boards=[SANDBOX_BOARD])
+    world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Hiking Shirts"))
+    world.api.put_pin(published(pin, "901", HIKING))
+    world.api.put_pin(published(pin, "902", SANDBOX_BOARD))
+
+
+def test_the_publish_check_never_takes_a_sandbox_pin_for_the_real_one(world: PinWorld) -> None:
+    pin = _pin(world)
+    _with_sandbox_copies(world, pin)
+
+    world.run(at=T0 + 20 * SECOND)
+    assert (world.pin(pin.id).status, world.pin(pin.id).pinterest_id) == ("scheduled", None)
+    world.post(f"pins/{pin.id}/check")
+    assert (world.pin(pin.id).status, world.pin(pin.id).url) == ("scheduled", None)
+
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 5 * MINUTE))
+    world.run(at=T0 + 10 * MINUTE)
+    assert _is_posted(world.pin(pin.id), "101")
+
+
+def test_the_read_back_leaves_out_the_sandbox_s_pins_and_boards(world: PinWorld) -> None:
+    _last_week(world)
+    pin = _old_pin(world, 1)
+    _with_sandbox_copies(world, pin)
+
+    world.run(at=MONDAY_9AM)
+
+    assert (world.pin(pin.id).pinterest_id, world.pin(pin.id).url) == (None, None)
+    assert [board.id for board in world.store.boards()] == [HIKING]
+
+
+def test_disconnect_forgets_the_sandbox_and_the_boards_ids(world: PinWorld) -> None:
+    record_sandbox(world.workspace, pins=["901"], boards=[SANDBOX_BOARD])
+
+    disconnect_workspace(world.workspace)
+
+    db = state_db(world.workspace)
+    for table in ("pinterest_sandbox", "pinterest_sandbox_boards"):
+        assert db.rows(f"SELECT * FROM {table}") == []
+    assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", None)]

@@ -25,7 +25,7 @@ from etsy_listings.core.pinterest.model import PinWeek
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.pinterest import make_pin
+from tests.support.pinterest import make_pin, record_sandbox
 from tests.support.pinterest_stats import day, sign_in
 
 T0 = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)
@@ -130,6 +130,18 @@ def test_the_read_asks_once_for_each_posted_pin_of_the_last_90_days(world: World
         after - before for before, after in zip(world.api.times, world.api.times[1:], strict=False)
     ]
     assert all(gap == pytest.approx(1.1) for gap in gaps)
+
+
+def test_the_read_never_asks_for_a_pin_made_in_the_sandbox(world: World) -> None:
+    world.pin(1)
+    world.pin(2)
+    record_sandbox(world.workspace, pins=["id-2"])
+
+    world.live.read_if_due()
+
+    asked = [pin for pin, *_ in world.api.asked]
+    assert "id-1" in asked
+    assert "id-2" not in asked
 
 
 def test_a_complete_read_replaces_the_numbers_and_the_file_once_a_day(world: World) -> None:

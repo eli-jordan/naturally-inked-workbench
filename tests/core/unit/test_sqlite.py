@@ -94,10 +94,11 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            6,
+            7,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
+            "pinterest_sandbox pinterest_sandbox_boards pinterest_sandbox_pin "
             "idx_batch_rows_listing idx_orders_custom idx_conversations_msg "
             "idx_pinterest_pins_week idx_pinterest_pins_listing_status",
         ),
@@ -541,3 +542,33 @@ def test_the_upgrade_drops_each_pin_s_stats_snapshots_and_nothing_else(tmp_path:
         (pin_id, "2026-12-21", None, "tee", "posted") for pin_id in ("one", "two")
     ]
     assert [json.loads(row[5]) for row in rows] == [kept, kept]
+
+
+def test_the_upgrade_takes_a_pin_s_missing_id_from_its_pinterest_address(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "pinterest_sandbox" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    old.execute("INSERT INTO pinterest_weeks VALUES ('2026-12-21', 'done', NULL, 'now', '{}')")
+    www = "https://www.pinterest.com/pin"
+    pins = {
+        "country": ({"url": "https://no.pinterest.com/pin/103", "pinterest_id": None}, "103"),
+        "elsewhere": ({"url": "https://www.pinterest.com/studio/"}, None),
+        "has-one": ({"url": f"{www}/101/", "pinterest_id": "7"}, "7"),
+        "no-address": ({"url": None}, None),
+        "sent": ({"url": f"{www}/104/sent/"}, None),
+        "slash": ({"url": f"{www}/102/"}, "102"),
+    }
+    for pin_id, (payload, _) in pins.items():
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, '2026-12-21', NULL, 'tee', 'posted', ?)",
+            (pin_id, json.dumps(payload)),
+        )
+    close_all_dbs()
+
+    rows = state_db_at(path).rows("SELECT id, payload_json FROM pinterest_pins")
+
+    found = {pin_id: json.loads(payload) for pin_id, payload in rows}
+    assert {pin_id: payload.get("pinterest_id") for pin_id, payload in found.items()} == {
+        pin_id: expected for pin_id, (_, expected) in pins.items()
+    }
+    assert found["slash"]["url"] == f"{www}/102/"

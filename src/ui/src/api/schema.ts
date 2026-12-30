@@ -3306,6 +3306,26 @@ export interface paths {
     patch: operations["edit_pin_api_pinterest_pins__pin__patch"];
     trace?: never;
   };
+  "/api/pinterest/pins/{pin}/check": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check Pin
+     * @description Check again on a pin that wasn't on Pinterest: one more look, now.
+     */
+    post: operations["check_pin_api_pinterest_pins__pin__check_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pinterest/pins/{pin}/cover": {
     parameters: {
       query?: never;
@@ -3455,7 +3475,7 @@ export interface paths {
     put?: never;
     /**
      * Retry Pin
-     * @description Try again on a pin that didn't post: approved again, for the next post turn.
+     * @description Try again on a pin Pinterest refused: approved again, for the next post turn.
      */
     post: operations["retry_pin_api_pinterest_pins__pin__retry_post"];
     delete?: never;
@@ -3627,26 +3647,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/api/pinterest/weeks/{week}/readback": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Week Readback
-     * @description ``pinterest week readback``: ends Monday's read-back with what the agent found.
-     */
-    post: operations["week_readback_api_pinterest_weeks__week__readback_post"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/pinterest/weeks/{week}/ready": {
     parameters: {
       query?: never;
@@ -3739,29 +3739,9 @@ export interface paths {
     put?: never;
     /**
      * Week Uploaded
-     * @description ``pinterest week uploaded``: ends a post turn; the check follows in 3 hours.
+     * @description ``pinterest week uploaded``: ends a post turn with the pins Pinterest accepted.
      */
     post: operations["week_uploaded_api_pinterest_weeks__week__uploaded_post"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/pinterest/weeks/{week}/verified": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Week Verified
-     * @description ``pinterest week verified``: ends a verify turn with what the agent found.
-     */
-    post: operations["week_verified_api_pinterest_weeks__week__verified_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -8526,34 +8506,6 @@ export interface components {
        */
       w: number[];
     };
-    /** FoundBoard */
-    FoundBoard: {
-      /** Name */
-      name: string;
-      /** Pin Count */
-      pin_count?: number | null;
-      /** Url */
-      url?: string | null;
-    };
-    /**
-     * FoundPin
-     * @description One pin as the agent found it on Pinterest.
-     */
-    FoundPin: {
-      /** Board */
-      board: string;
-      /**
-       * Date
-       * Format: date
-       */
-      date: string;
-      /** Pinterest Id */
-      pinterest_id?: string | null;
-      /** Title */
-      title: string;
-      /** Url */
-      url?: string | null;
-    };
     /** Gap */
     Gap: {
       /**
@@ -11162,6 +11114,13 @@ export interface components {
       approved_at?: string | null;
       /** Board */
       board: string;
+      /** Checked Again At */
+      checked_again_at?: string | null;
+      /**
+       * Checks
+       * @default 0
+       */
+      checks: number;
       /** Description */
       description: string;
       /** Error */
@@ -11414,6 +11373,11 @@ export interface components {
     /** PinWeekView */
     PinWeekView: {
       /**
+       * Didnt Post
+       * @description Its pins that aren't on Pinterest and need the seller.
+       */
+      didnt_post: number;
+      /**
        * Empty
        * @description Slots with no pin.
        */
@@ -11426,7 +11390,7 @@ export interface components {
       id: string;
       /**
        * Needs You
-       * @description Why the last post or verify turn failed, until one ends well or Try again.
+       * @description Why the last post turn failed, until one ends well or Try again.
        */
       needs_you: string | null;
       /** Ready At */
@@ -11793,8 +11757,7 @@ export interface components {
     PostingSettings: {
       /**
        * Account Time Zone
-       * @description The zone of the publish dates the agent compares with what Pinterest shows (verify and
-       *     readback). The CSV itself is always in UTC.
+       * @description The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC.
        * @default America/New_York
        */
       account_time_zone: string;
@@ -12363,47 +12326,6 @@ export interface components {
        */
       public_key: string;
     };
-    /**
-     * ReadBack
-     * @description What ``week readback --file`` sends.
-     */
-    ReadBack: {
-      /**
-       * Boards
-       * @default []
-       */
-      boards: components["schemas"]["FoundBoard"][];
-      /**
-       * Pins
-       * @default []
-       */
-      pins: components["schemas"]["FoundPin"][];
-    };
-    /** ReadbackAnswer */
-    ReadbackAnswer: {
-      /**
-       * Errors
-       * @default []
-       */
-      errors: components["schemas"]["FieldError"][];
-      /**
-       * Matched
-       * @default []
-       */
-      matched: string[];
-      /**
-       * Not Found
-       * @default []
-       */
-      not_found: string[];
-      /** Ok */
-      ok: boolean;
-      /**
-       * Unmatched
-       * @default []
-       */
-      unmatched: string[];
-    };
     /** ReadingBody */
     ReadingBody: {
       /**
@@ -12872,6 +12794,13 @@ export interface components {
       approved_at?: string | null;
       /** Board */
       board: string;
+      /** Checked Again At */
+      checked_again_at?: string | null;
+      /**
+       * Checks
+       * @default 0
+       */
+      checks: number;
       /** Cover Url */
       cover_url: string | null;
       /** Description */
@@ -13642,27 +13571,6 @@ export interface components {
       id: string;
       /** Name */
       name: string;
-    };
-    /** SeenBoard */
-    SeenBoard: {
-      /** Name */
-      name: string;
-      /** Url */
-      url?: string | null;
-    };
-    /** SeenPin */
-    SeenPin: {
-      /** Error */
-      error?: string | null;
-      /** Id */
-      id: string;
-      /** Pinterest Id */
-      pinterest_id?: string | null;
-      /**
-       * Status
-       * @enum {string}
-       */
-      status: "scheduled" | "missing" | "failed";
     };
     /**
      * SellerTag
@@ -14957,19 +14865,6 @@ export interface components {
       colour: string;
       /** Size */
       size: string;
-    };
-    /**
-     * Verified
-     * @description What the verify turn found on the account's scheduled pins.
-     */
-    Verified: {
-      /**
-       * Boards
-       * @default []
-       */
-      boards: components["schemas"]["SeenBoard"][];
-      /** Pins */
-      pins: components["schemas"]["SeenPin"][];
     };
     /**
      * Version
@@ -20976,6 +20871,37 @@ export interface operations {
       };
     };
   };
+  check_pin_api_pinterest_pins__pin__check_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        pin: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReviewPin"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   pin_cover_api_pinterest_pins__pin__cover_get: {
     parameters: {
       query?: {
@@ -21553,41 +21479,6 @@ export interface operations {
       };
     };
   };
-  week_readback_api_pinterest_weeks__week__readback_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        week: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ReadBack"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ReadbackAnswer"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
   week_ready_api_pinterest_weeks__week__ready_post: {
     parameters: {
       query?: never;
@@ -21732,41 +21623,6 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["Uploaded"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["AgentAnswer"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  week_verified_api_pinterest_weeks__week__verified_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        week: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["Verified"];
       };
     };
     responses: {

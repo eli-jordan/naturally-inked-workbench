@@ -8,9 +8,8 @@ from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Request, UploadFile
 
-from etsy_listings.core.application.pinterest import posting, readback, seo, weeks
-from etsy_listings.core.application.pinterest.posting import Uploaded, Verified
-from etsy_listings.core.application.pinterest.readback import ReadBack, ReadbackAnswer
+from etsy_listings.core.application.pinterest import posting, seo, weeks
+from etsy_listings.core.application.pinterest.posting import Uploaded
 from etsy_listings.core.application.pinterest.seo import SeoAnswer, SeoVariants
 from etsy_listings.core.application.pinterest.weeks import (
     AgentAnswer,
@@ -83,23 +82,9 @@ def store_scene(workspace: Shop, week: date, image: UploadFile) -> SceneStored:
 
 
 @router.post("/weeks/{week}/uploaded")
-def week_uploaded(workspace: Shop, week: date, body: Uploaded) -> AgentAnswer:
-    """``pinterest week uploaded``: ends a post turn; the check follows in 3 hours."""
-    return posting.week_uploaded(workspace, week, body, now=datetime.now(UTC))
-
-
-@router.post("/weeks/{week}/verified")
-def week_verified(request: Request, workspace: Shop, week: date, body: Verified) -> AgentAnswer:
-    """``pinterest week verified``: ends a verify turn with what the agent found."""
-    return posting.week_verified(workspace, _pushes(request), week, body, now=datetime.now(UTC))
-
-
-@router.post("/weeks/{week}/readback")
-def week_readback(services: App, week: date, body: ReadBack) -> ReadbackAnswer:
-    """``pinterest week readback``: ends Monday's read-back with what the agent found."""
-    answer = readback.week_readback(services.workspace, week, body, now=datetime.now(UTC))
-    readback.adjust_if_due(services.workspace, services.live_stats)
-    return answer
+def week_uploaded(request: Request, workspace: Shop, week: date, body: Uploaded) -> AgentAnswer:
+    """``pinterest week uploaded``: ends a post turn with the pins Pinterest accepted."""
+    return posting.week_uploaded(workspace, _pushes(request), week, body, now=datetime.now(UTC))
 
 
 @router.get("/seo/{listing}")

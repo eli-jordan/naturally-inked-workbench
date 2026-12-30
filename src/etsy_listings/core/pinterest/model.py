@@ -6,9 +6,9 @@ A pin's status changes only through :func:`moved`, which follows the status diag
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from etsy_listings.core.errors import RefusedError
 
@@ -22,13 +22,13 @@ ReasonKind = Literal["seasonal", "new", "best"]
 REASON_ORDER: Final[tuple[ReasonKind, ...]] = ("seasonal", "best", "new")
 """Spare quota passes on in this order, and a listing with two reasons is taken under the first
 (technical design, *The shortlist*)."""
-TurnKind = Literal["build", "remake", "post", "verify", "readback"]
+TurnKind = Literal["build", "remake", "post"]
 ScenePattern = Literal["model", "flatlay"]
 """The AI scenes: a model shot and a flat lay, each made in Kittl from the budget."""
 
 _MOVES: Final[dict[PinStatus, frozenset[PinStatus]]] = {
     "pending": frozenset({"approved", "skipped", "dropped", "removed"}),
-    "approved": frozenset({"pending", "uploading", "dropped", "removed"}),
+    "approved": frozenset({"pending", "uploading", "scheduled", "dropped", "removed"}),
     "skipped": frozenset({"pending"}),
     "uploading": frozenset({"scheduled", "approved"}),
     "scheduled": frozenset({"posted"}),
@@ -46,6 +46,13 @@ class IllegalPinMoveError(RefusedError):
 
 class PinModel(BaseModel, extra="forbid", frozen=True):
     pass
+
+
+def _without(record: Any, *keys: str) -> Any:
+    """A saved record less the keys only older ones have, which the models would refuse."""
+    if not isinstance(record, dict):
+        return record
+    return {key: value for key, value in record.items() if key not in keys}
 
 
 class SeasonalOccasion(PinModel):
@@ -180,6 +187,10 @@ class Pin(PinModel):
     url: str | None = None
     error: str | None = None
     """Why it didn't post, or why it was missed."""
+    checks: int = 0
+    """How many of the looks for it on Pinterest, from its slot time, didn't find it."""
+    checked_again_at: datetime | None = None
+    """When the seller's last Check again didn't find it either."""
     approved_at: datetime | None = None
     """The seller's latest approval: a post turn waits 10 minutes after the week's last one."""
     history: tuple[PinSource, ...] = ()
@@ -203,7 +214,7 @@ class Turn(PinModel):
 
 
 class Upload(PinModel):
-    """One post turn's CSV, from the turn that sends it to the check after Pinterest took it."""
+    """One post turn's CSV."""
 
     csv: str
     """Workspace-relative."""
@@ -211,34 +222,33 @@ class Upload(PinModel):
     pin_ids: tuple[str, ...]
     """The pins the post turn sent; once uploaded, those the agent uploaded."""
     uploaded_at: datetime | None = None
-    verify_due: datetime | None = None
-    """When the next check is due: the checks back off from the upload (``VERIFY_BACKOFF``)."""
-    checks: int = 0
-    """The checks done so far; the last one settles every pin still missing."""
-    verified_at: datetime | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _saved_with_its_checks(cls, record: Any) -> Any:
+        return _without(record, "verify_due", "checks", "verified_at")
 
 
 class NeedsYou(PinModel):
-    """A post or verify turn that failed: shown on the week until a turn ends well."""
+    """A post turn that failed: shown on the week until a turn ends well."""
 
     reason: str
     at: datetime
 
 
 class Readback(PinModel):
-    """Monday's read-back turn, sent into this week's thread (technical design, *Read-back and
-    stats*): once each Monday, so it is kept until next Monday's."""
+    """Monday's read of the account's boards and pins: once each Monday, so it is kept until
+    next Monday's."""
 
     on: date
     """The Monday it is for."""
     sent_at: datetime
     done_at: datetime | None = None
-    error: str | None = None
-    """Why it failed: T3 Code didn't take it, or the agent's ``turn failed``."""
 
-    @property
-    def waiting(self) -> bool:
-        return self.done_at is None and self.error is None
+    @model_validator(mode="before")
+    @classmethod
+    def _saved_as_a_turn(cls, record: Any) -> Any:
+        return _without(record, "error")
 
 
 class PinWeek(PinModel):
@@ -258,9 +268,18 @@ class PinWeek(PinModel):
     needs_you: NeedsYou | None = None
     readback: Readback | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _saved_during_a_verify_turn(cls, record: Any) -> Any:
+        turn = record.get("turn") if isinstance(record, dict) else None
+        verifying = isinstance(turn, dict) and turn.get("kind") == "verify"
+        return _without(record, "turn") if verifying else record
+
 
 class Board(PinModel):
     name: str
+    id: str | None = None
+    """Pinterest's own, once the app has seen the board there."""
     url: str | None = None
     pin_count: int | None = None
     seen_at: datetime | None = None
