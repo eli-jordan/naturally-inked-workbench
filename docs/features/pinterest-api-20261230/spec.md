@@ -73,6 +73,8 @@ What changes is what happens after:
   count in stats. A new board it can't tell from the sandbox's, because the sandbox needs a
   sign-in, waits: nothing is posted on it or taken from it until the app can. The page says which
   approved pins wait, why, and what to do before their upload is too late.
+- The app's test boards are named `Sandbox · <board>`, so none has the name of a real board, which is
+  all a CSV has to go by. The app never uses a board of the account that has that prefix.
 - When the app can't tell whether a pin is on Pinterest, it says that. **Didn't post** is only for a
   pin it knows isn't there, and a pin or upload that may be there is never sent again without the
   seller's word.
@@ -84,7 +86,7 @@ account that made them, and never reach the public site or the real account's st
 
 - **Shadow posting.** For **14 days** from a start date set at deploy, every approved pin is also
   made in the sandbox at its posting time, by the same code that will post for real after
-  Standard. A pin with a new board gets that board made in the sandbox first. A time missed
+  Standard. Its board there is `Sandbox · <board>`, made first if there is none. A time missed
   because the PC was off or the sandbox needed a sign-in is caught up on, oldest first, and shown
   as late.
 - **Video pins are skipped** in the sandbox: it doesn't take video.

@@ -213,7 +213,7 @@ answer can't be looked for any more, so the seller is asked. The sandbox ids sta
 copies do:
 disconnecting deletes nothing at Pinterest, and after a new `auth` the production pin and board
 lists show the copies again. Without the ids the publish check and the read-back would take a
-copy for the real pin, and a sandbox board of the same name would be created twice.
+copy for the real pin, and a sandbox board would be created twice.
 
 ## Transport, limits and errors
 
@@ -461,13 +461,31 @@ Monday 9 am local, once (the `Readback` record on the week stays, without a thre
 
 What each environment lists goes one way. The sandbox's `GET /v5/boards` and `/v5/pins` answer
 with sandbox objects only, and don't know a real pin's id (404, code 50). Production's lists have
-both, under the same names and links, with nothing on an entry that says which it is. So
+both, with the same links and nothing on an entry that says which it is. So
 everything the sandbox lists can be kept, by id, as something production must never use.
 
 `pinterest_excluded` (`kind`, `id`, `name`, `seen_at`) holds those ids. They are never deleted:
 not by `disconnect`, and not after Standard, because the objects stay in the production lists.
-`pinterest_sandbox_boards` is separate. It says only which sandbox board new copies on a name go
-on, so two sandbox boards of one name are both excluded while one is used.
+`pinterest_sandbox_boards` is separate. It holds the boards the sandbox had at its last listing, one
+per name, so two sandbox boards of one name are both excluded while one is used.
+
+**Sandbox boards have names of their own.** A bulk CSV picks its board by name, and how Pinterest
+routes a row whose name is both a real board's and a sandbox board's isn't known. So no two may
+share one (`core/clients/pinterest/board_names.py`):
+
+- The sandbox board for copies of pins on "Hiking Shirts" is **`Sandbox · Hiking Shirts`**.
+  `create_board` refuses a sandbox board without the prefix, and a production board with it.
+- A name over 50 characters is cut, and ends in `#` and 6 characters of a hash of the whole name.
+  So boards whose long names start alike each get their own, and the same one every time. This needs
+  no record of the real board's id, which a proposed board doesn't have yet. Pinterest's OpenAPI
+  description gives no limit for a board's name; 50 is what published guides say.
+- **A production board whose name starts with `Sandbox · ` is never one of the account's.**
+  `Production` leaves it out, so the picker, `boards.json` and Fill don't have it. `pin add`,
+  `pin replace`, an edit, Fill and a live Post now refuse the name, and a pin that has it anyway is
+  held. Case and spacing make no difference. The seller must not name a real board that way.
+- A sandbox board that an earlier version made under the real board's name stays excluded by its
+  id. New copies go on a new one with the prefix. The live workspace has none, as it never ran
+  this code.
 
 `read_sandbox` in `application/pinterest/inventory.py` lists every sandbox board and pin and
 saves their ids. It runs:
@@ -505,12 +523,14 @@ seller's words for the board stay on the pin, and the pin and the week's heading
 run, and by when Pinterest needs the upload. The account's boards are read as soon as one is
 unresolved; while the sandbox can't be listed, once a day after that.
 
-A verified board isn't held because the sandbox has one of the same name: shadow posting makes one
-there for every board it copies a pin to, and the ids tell them apart. Analytics leaves out excluded pin ids. Before
-a CSV is written, an approved pin on a board that only the sandbox has goes back to review,
+**A name that a sandbox board has too holds its pins**, verified or proposed as new: the ids tell
+the two boards apart, but the CSV has only the name. The pin and the week's heading say to choose
+another board. The prefix means this normally never happens. It ends when a listing of the sandbox
+no longer has the board. A live post isn't affected, as it names its board by id.
+
+Analytics leaves out excluded pin ids. Before a CSV is written, an approved pin on a board that only the sandbox has goes back to review,
 proposing it as a new board: Pinterest would otherwise make, on the real account, a board the
-seller took for an existing one. How Pinterest routes a CSV row whose board name exists in both
-places isn't known.
+seller took for an existing one.
 
 **Repair.** Each `pinterest_turns` run undoes what an id saved before it was known to be the
 sandbox's has caused. A board saved under an excluded id is deleted, and the account's boards are
@@ -617,8 +637,8 @@ sandbox's.
 `creating.py` holds what shadow posting, Post now and, after Standard, real posting share:
 
 1. **Board.** Production after Standard: the account's own boards, read then (`Production`).
-   Sandbox: look up `pinterest_sandbox_boards` by name; if missing, `POST /v5/boards`
-   `{name, description: "", privacy: "PUBLIC"}` and record its id. This is how a pin with
+   Sandbox: look up `Sandbox · <board>` in `pinterest_sandbox_boards`; if missing, `POST /v5/boards`
+   `{name, description: "", privacy: "PUBLIC"}` with that name and record its id. This is how a pin with
    `new_board` gets its board first.
 2. **Body** from `pin_payload.py`:
 

@@ -19,6 +19,7 @@ from tests.support.builders import FIXTURE_LISTING, edit_listing
 from tests.support.pinterest import (
     HIKE,
     MOCKUP,
+    NATIONAL_PARK,
     NYE,
     PARK_TEE,
     PREPARE,
@@ -292,6 +293,20 @@ def test_fill_falls_back_to_the_etsy_title_and_a_new_board_named_for_the_section
     assert pin["variant_id"] is None  # the Etsy title is no SEO variant (PR 12 replaces P3)
     assert built.store.seo(PARK_TEE) == ()
     assert (pin["board"], pin["new_board"]) == ("National Parks", True)
+
+
+def test_fill_never_proposes_a_board_named_for_the_sandbox(
+    built: PinWorld,
+) -> None:
+    built.own_board("New Years Eve Shirts")
+    section = {"section": "Sandbox · National Parks", "renewal": "manual"}
+    etsy = {**NATIONAL_PARK, **section, "description": {"lead": ""}}
+    edit_listing(built.workspace.root, PARK_TEE, etsy=etsy)
+
+    refused = built.post(f"weeks/{WEEK}/fill", {"slot": 5, "listing": PARK_TEE})
+
+    assert refused.status_code == 422
+    assert "are for the app's test boards" in refused.json()["detail"]
 
 
 def test_fill_skips_a_used_variant_and_one_another_pin_of_the_listing_holds(

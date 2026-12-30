@@ -183,8 +183,13 @@ details say why. When it's the sandbox that can't be read, run
 The app puts a pin only on a board it knows is yours, or on a new one you named. Boards from before
 you signed in to the API are confirmed by the first read of your account, a minute or so after
 `etsy-listings pinterest auth`. Until then their approved pins show **Approved, waiting**, and the
-week's banner says what to do and by when. The usual reason is a sandbox that isn't signed in while
-it may have a board of the same name: run `etsy-listings pinterest auth --sandbox-only`.
+week's banner says what to do and by when. The usual reason is a sandbox that isn't signed in: run
+`etsy-listings pinterest auth --sandbox-only`.
+
+**Never name a board of your own "Sandbox · …".** The app gives that name to the test boards it
+makes, and it ignores every board that has it. A pin also waits when the sandbox has a board with
+the same name as yours, because the CSV has only the name to go by. The app never makes one, so
+this happens only when you made it by other means. Choose another board for the pin.
 
 ### An upload that may be on Pinterest already
 
@@ -201,8 +206,8 @@ they never count in Pin stats. Trial access can create pins only there
 A sandbox copy never changes the real pin's status or the week's counts.
 
 **Shadow posting** runs for 14 days from `api.sandbox_shadow.start`. At each approved pin's slot
-time the app also makes that pin in the sandbox, with its board first if the sandbox hasn't got
-it. Pin details show how it went under **Sandbox test**:
+time the app also makes that pin in the sandbox, on a board named after yours: "Sandbox · Hiking
+Shirts" for "Hiking Shirts". Pin details show how it went under **Sandbox test**:
 
 - "Made", with the time, and how late it was if the app was off or signed out at the slot time.
 - "Not made yet", with the reason. The app makes the copy as soon as it can, however late.

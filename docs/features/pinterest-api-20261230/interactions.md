@@ -211,6 +211,14 @@ A `warn` alert for each reason: "**1 approved pin can't go up yet**", why, what 
 can't tell whether the board Trail Shirts is yours or the sandbox's. Run etsy-listings pinterest
 auth --sandbox-only on the PC."), and "Pinterest needs the upload by Thu Dec 31 at 5:00 pm ET."
 
+Two reasons ask for another board instead of a command:
+
+- The sandbox has a board of that name, which the app itself never makes: "Pinterest's sandbox has a
+  board named Trail Shirts too, so the pin could go up on the wrong one. Choose another board."
+- The name is one of the app's test boards: "Sandbox · Trail Shirts can't be used: names that start
+  with Sandbox · are for the app's test boards. Choose another board." The board picker never lists
+  such a board, and typing one as a new board is refused with the same words.
+
 ### A live post without an answer
 
 After Standard. Pin details ask whether it is on Pinterest: **It's on Pinterest**, with a field for
