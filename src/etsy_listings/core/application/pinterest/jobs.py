@@ -63,7 +63,11 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
 
     def build() -> None:
         build_week(
-            workspace, agent, now=clock(), refresh=lambda: _refresh_signals(workspace, clients)
+            workspace,
+            agent,
+            now=clock(),
+            refresh=lambda: _refresh_signals(workspace, clients),
+            live=live,
         )
 
     def turns() -> None:

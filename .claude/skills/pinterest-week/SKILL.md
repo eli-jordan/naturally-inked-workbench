@@ -11,9 +11,9 @@ A pin week is the pins for one Monday–Sunday. It has one T3 thread, and each m
 
 1. Read the brief: `Turn`, `Week`, `Run folder`, and the lines after it that say how to run `etsy-listings` (`uv run --project "REPO" etsy-listings …`) and which `--server` to give each `etsy-listings pinterest` command. Without those lines, use the ones from the thread's latest brief, or `etsy-listings` as it is.
 2. Read the run folder's files, again at the start of every turn:
-   - `shortlist.json`: the listings this week may use, each with `listing_name`, `etsy_id`, `title`, `tags`, `section`, `reasons` (`seasonal` occasions with `days_until`, `created_at` when new, `units_sold`), `taken_as` (the reason whose quota took it), `mockups` (gallery images you pass as `--mockup`), `design` (its print file), `variants` (its unused SEO wording, each with an `id`) and `needs_variants` (true when it has none left);
-   - `mix.json`: the week's `slots` (number and time, US Eastern), how many are `app_made`, `scenes` (AI scenes) and `videos`, and `scenes_left`, the month's AI scenes left;
-   - `boards.json`: the account's boards.
+   - `shortlist.json`: the listings this week may use, each with `listing_name`, `etsy_id`, `title`, `tags`, `section`, `reasons` (`seasonal` occasions with `days_until`, `created_at` when new, `units_sold`), `taken_as` (the reason whose quota took it), `pinterest` (`strong`, `average`, `weak` or `unknown`, from the last 8 weeks of posted pins), `mockups` (gallery images you pass as `--mockup`), `design` (its print file), `variants` (its unused SEO wording, each with an `id`) and `needs_variants` (true when it has none left);
+   - `mix.json`: the week's `slots` (number and time, US Eastern), how many are `app_made`, `scenes` (AI scenes) and `videos`, `scenes_left` (the month's AI scenes left) and `rankings` (`strong`, `average`, `weak` or `unknown` per pin type);
+   - `boards.json`: the account's board names.
 
 Done when you know the turn, the week, the slots and the shortlist.
 
@@ -21,12 +21,12 @@ Done when you know the turn, the week, the slots and the shortlist.
 
 Fill every slot, then end the turn.
 
-1. **Plan the week.** Give each slot one listing, by `taken_as` in roughly the shares the shortlist was cut to (its `quotas`). Seasonal listings go closest to their occasion's day: the smallest `days_until` goes earliest. Keep neighbours varied: no two pins of the same occasion or the same style back to back, and each listing once.
-2. **Choose the image.** Make `scenes` of the slots AI scenes, `videos` of them slideshows and the rest app-made, as `mix.json` says. When `scenes` is 0 the month's AI scenes are used up: every slot is app-made, and the app refuses an AI pattern.
+1. **Plan the week.** Give each slot one listing, by `taken_as` in roughly the shares the shortlist was cut to (its `quotas`). Within each group, pick `strong` `pinterest` listings ahead of `weak` ones; treat `unknown` neutrally (fewer than 3 posted pins with data, not poor results). Seasonal listings go closest to their occasion's day: the smallest `days_until` goes earliest. Keep neighbours varied: no two pins of the same occasion or the same style back to back, and each listing once.
+2. **Choose the image.** Make `scenes` of the slots AI scenes, `videos` of them slideshows and the rest app-made, as `mix.json` says. Pair `strong` listings, best sellers and nearest seasonal listings with the pin types ranked `strong` in `mix.json`'s `rankings` (and with AI-scene slots when `rankings` are `unknown`). When `scenes` is 0 the month's AI scenes are used up: every slot is app-made, and the app refuses an AI pattern.
    - `mockup`: one of the listing's `mockups`, the one where the print is largest and clearest. The app makes it a square pin, centred on the print.
    - `artwork`: the print alone on a flat colour, for a design that reads well without a shirt; give `--colour #rrggbb`, usually the shirt colour of its first mockup.
    - `model`: a person wearing the shirt in a setting, for a design with a clear audience (a hiker, a teacher, a dad at a barbecue).
-   - `flatlay`: the shirt laid flat with one prop that names the occasion or hobby. Make both in Kittl (*Making an AI scene*), and give the best-selling or most seasonal listings the AI slots.
+   - `flatlay`: the shirt laid flat with one prop that names the occasion or hobby. Make both in Kittl (*Making an AI scene*).
    - `video`: a slideshow the app makes from up to 6 of the listing's mockup photos (its `mockups` without size guides or info cards), for a listing with at least 4 whose photos differ (models, colours, settings). Pass `--mockup` for the photo it opens on, which is also its cover; the rest follow in the gallery's order. The app refuses a listing with fewer than 4.
 3. **Word the pin from a variant.** Give the pin one of the listing's `variants`: its `id` as `--variant`, its `title` and `description` word for word. Pick the variant whose phrase fits the pin's occasion and image best. When the listing has `needs_variants: true`, run the `pinterest-seo` skill for it first and use one of the variants its `seo set` answer prints. The app refuses a variant already used on an earlier pin, and marks the one you give used when the pin is uploaded.
 4. **Pick the board.** Prefer a board in `boards.json` whose name fits the pin's occasion, section or theme. Propose a new board only when several shortlisted listings share a theme no board covers, named the way people search ("Valentines Day Shirts"), and pass `--new-board` with it. Pass `--new-board` on every pin you put on a board that isn't in `boards.json`, and never on one that is.

@@ -95,3 +95,12 @@ def test_the_app_looks_on_pinterest_itself() -> None:
 
     assert re.findall(r"^## Turn: (\w+)$", text, re.MULTILINE) == ["build", "remake", "post"]
     assert not re.search(r"verif|readback|read-back", text, re.IGNORECASE)
+
+
+def test_the_build_section_explains_the_pinterest_rankings() -> None:
+    # D3, ADR-0082: the agent gets rankings, never Pinterest numbers.
+    text = SKILL.read_text(encoding="utf-8")
+    build = text.split("## Turn: build", 1)[1].split("## Turn:", 1)[0]
+
+    for word in ("strong", "weak", "unknown", "rankings"):
+        assert word in build
