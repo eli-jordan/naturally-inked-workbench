@@ -9,6 +9,7 @@ import { ErrorText } from "../../components/ui/ErrorText";
 import { SplitBar } from "../../components/ui/SplitBar";
 import { Switch } from "../../components/ui/Switch";
 import { loadFailure, useData } from "../../shell/query";
+import { ConnectionSection } from "./Connection";
 import { TypeChip } from "./pieces";
 import {
   daysLine,
@@ -447,6 +448,7 @@ export function SettingsTab() {
           {failure}
         </Alert>
       )}
+      <ConnectionSection />
       <ScheduleSection schedule={settings.schedule} save={save} />
       <section className="pp-section">
         <h2 className="mt-0 mb-2 text-lg">Adjusted from clicks</h2>

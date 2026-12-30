@@ -113,6 +113,17 @@ export function settings(over: Partial<Settings> = {}): Settings {
 /** The fake server with no pin week yet, This Year's `rows` and the Pinterest settings. */
 export function serveYear(rows: Row[] = yearRows()) {
   return fakeApi()
+    .on("GET", "/api/pinterest/connection", () => ({
+      state: "connected",
+      production: true,
+      sandbox: true,
+      needs_auth: null,
+      access: "trial",
+      sandbox_shadow_until: null,
+      stats_loading: false,
+      stats_read_at: null,
+      stats_pins: 0,
+    }))
     .on("GET", "/api/pinterest/weeks", () => [])
     .on("GET", "/api/pinterest/occasions", () => ({
       revision: "r1",

@@ -1160,6 +1160,30 @@
         "title": "AttachmentSaved",
         "type": "object"
       },
+      "AuthIssueView": {
+        "description": "Why Pinterest needs a fresh sign-in from the CLI.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "environment": {
+            "$ref": "#/components/schemas/Environment"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment",
+          "reason",
+          "at"
+        ],
+        "title": "AuthIssueView",
+        "type": "object"
+      },
       "AutomaticView": {
         "description": "Auto-adjust's values after the latest read-back, with why (interactions, *Settings*):\nshown while its switch is on, used by the next week's build.",
         "properties": {
@@ -5858,6 +5882,15 @@
         ],
         "title": "EntryPhoto",
         "type": "object"
+      },
+      "Environment": {
+        "description": "Pinterest's two APIs. Neither takes the other's tokens.",
+        "enum": [
+          "production",
+          "sandbox"
+        ],
+        "title": "Environment",
+        "type": "string"
       },
       "EtsyActivateStagePlan": {
         "properties": {
@@ -14925,6 +14958,88 @@
         "title": "PinWeekView",
         "type": "object"
       },
+      "PinterestConnectionView": {
+        "description": "Whether Pinterest is connected, any refresh failure, access tier and stats freshness.",
+        "properties": {
+          "access": {
+            "enum": [
+              "trial",
+              "standard"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "needs_auth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthIssueView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "production": {
+            "title": "Production",
+            "type": "boolean"
+          },
+          "sandbox": {
+            "title": "Sandbox",
+            "type": "boolean"
+          },
+          "sandbox_shadow_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Shadow Until"
+          },
+          "state": {
+            "enum": [
+              "connected",
+              "unconnected",
+              "needs_auth"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "stats_loading": {
+            "default": false,
+            "title": "Stats Loading",
+            "type": "boolean"
+          },
+          "stats_pins": {
+            "default": 0,
+            "title": "Stats Pins",
+            "type": "integer"
+          },
+          "stats_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stats Read At"
+          }
+        },
+        "required": [
+          "state",
+          "production",
+          "sandbox",
+          "access"
+        ],
+        "title": "PinterestConnectionView",
+        "type": "object"
+      },
       "PinterestSettingsChanges": {
         "additionalProperties": false,
         "properties": {
@@ -20809,6 +20924,34 @@
           "actions"
         ],
         "title": "SimOrderControls",
+        "type": "object"
+      },
+      "SimPinterestAuth": {
+        "description": "Switch the simulator's Pinterest connection state for testing and screenshots (P2).",
+        "properties": {
+          "environment": {
+            "$ref": "#/components/schemas/Environment",
+            "default": "production"
+          },
+          "reason": {
+            "default": "The Pinterest refresh token expired.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "connected",
+              "needs_auth",
+              "unconnected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "SimPinterestAuth",
         "type": "object"
       },
       "SimQuestion": {
@@ -31634,6 +31777,72 @@
         ]
       }
     },
+    "/api/pinterest/connection": {
+      "get": {
+        "description": "Pinterest API connection state for the needs-you banner and Settings section.",
+        "operationId": "read_connection_api_pinterest_connection_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinterestConnectionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Connection",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/connection/forget": {
+      "post": {
+        "description": "Called by ``etsy-listings pinterest disconnect`` to drop needs-you state and cached stats.",
+        "operationId": "forget_connection_api_pinterest_connection_forget_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinterestConnectionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Forget Connection",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/connection/refresh": {
+      "post": {
+        "description": "Called by ``etsy-listings pinterest auth`` after writing fresh tokens.",
+        "operationId": "refresh_connection_api_pinterest_connection_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinterestConnectionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Refresh Connection",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
     "/api/pinterest/listings/{listing}/mockup": {
       "get": {
         "description": "A thumbnail of one of the listing's gallery images.",
@@ -34721,6 +34930,48 @@
           }
         },
         "summary": "Act",
+        "tags": [
+          "simulator"
+        ]
+      }
+    },
+    "/api/simulator/pinterest/auth": {
+      "post": {
+        "description": "Set the simulator's Pinterest connection state (connected, needs_auth or unconnected).",
+        "operationId": "set_pinterest_auth_api_simulator_pinterest_auth_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimPinterestAuth"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinterestConnectionView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Pinterest Auth",
         "tags": [
           "simulator"
         ]

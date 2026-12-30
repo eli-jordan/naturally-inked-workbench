@@ -21,6 +21,8 @@ from etsy_listings.core.clients.etsy.fakes import (
 from etsy_listings.core.clients.etsy.listings import EtsyListingClient
 from etsy_listings.core.clients.etsy.market import EtsyMarketClient
 from etsy_listings.core.clients.etsy.shops import EtsyShopClient
+from etsy_listings.core.clients.pinterest import Environment, PinterestClient
+from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.printify import CatalogClient, PrintifyClient, PrintifyOrderClient
 from etsy_listings.core.clients.printify.fakes import (
     FakeCatalogClient,
@@ -57,6 +59,12 @@ class FakeClients:
     run scripts ``t3``."""
     real_printify_orders: PrintifyOrderClient | None = None
     """Printify's real orders in place of ``printify_orders``: the e2e layer's opt-in order."""
+    pinterest_production: PinterestClient = field(
+        default_factory=lambda: FakePinterest(Environment.PRODUCTION)
+    )
+    pinterest_sandbox: PinterestClient = field(
+        default_factory=lambda: FakePinterest(Environment.SANDBOX)
+    )
 
     def factories(self) -> ClientFactories:
         return ClientFactories(
@@ -70,4 +78,9 @@ class FakeClients:
             etsy_reviews=lambda _root: self.etsy_reviews,
             etsy_upload=lambda url: self.uploads[url],
             cli_host=self.cli_host,
+            pinterest=lambda _workspace, env: (
+                self.pinterest_production
+                if env is Environment.PRODUCTION
+                else self.pinterest_sandbox
+            ),
         )

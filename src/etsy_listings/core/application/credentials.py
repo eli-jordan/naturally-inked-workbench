@@ -25,6 +25,8 @@ from etsy_listings.core.config.secrets import (
     BACKUP_PASSWORD_VAR,
     ETSY_KEYSTRING_VAR,
     ETSY_SHARED_SECRET_VAR,
+    PINTEREST_APP_ID_VAR,
+    PINTEREST_APP_SECRET_VAR,
     PRINTIFY_TOKEN_VAR,
     EtsyAppKey,
     Secrets,
@@ -42,6 +44,7 @@ class Credential:
 
 PRINTIFY = Credential((PRINTIFY_TOKEN_VAR,))
 ETSY_APP_KEY = Credential((ETSY_KEYSTRING_VAR, ETSY_SHARED_SECRET_VAR))
+PINTEREST_APP_KEY = Credential((PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR))
 BACKUP_PASSWORD = Credential((BACKUP_PASSWORD_VAR,))
 
 
@@ -59,6 +62,8 @@ def _by_variable(secrets: Secrets) -> dict[str, str | None]:
         PRINTIFY_TOKEN_VAR: secrets.printify_api_token,
         ETSY_KEYSTRING_VAR: secrets.etsy_keystring,
         ETSY_SHARED_SECRET_VAR: secrets.etsy_shared_secret,
+        PINTEREST_APP_ID_VAR: secrets.pinterest_app_id,
+        PINTEREST_APP_SECRET_VAR: secrets.pinterest_app_secret,
         BACKUP_PASSWORD_VAR: secrets.backup_password,
     }
 

@@ -7,10 +7,12 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import override
 from urllib.parse import urlsplit
 
+from etsy_listings.core import connections
 from etsy_listings.core.application.dependencies import DEFAULT_CLIENTS, ClientFactories
 from etsy_listings.core.application.simulator.state import SimRecords, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import (
@@ -21,9 +23,17 @@ from etsy_listings.core.clients.etsy.fakes import (
 from etsy_listings.core.clients.etsy.receipts import Receipt
 from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient, ShopReview
 from etsy_listings.core.clients.etsy.uploads import fetch_upload
+from etsy_listings.core.clients.pinterest import (
+    ApiBoard,
+    Environment,
+    PinterestTokens,
+    TokenResponse,
+)
+from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.printify.fakes import FakePrintifyClient, FakePrintifyOrderClient
 from etsy_listings.core.clients.printify.orders import Order, OrderLineItem, OrderMetadata
 from etsy_listings.core.engine.context import EventSink, RunContext
+from etsy_listings.core.workspace.atomic import write_bytes_atomic
 from etsy_listings.core.workspace.workspace import Workspace
 
 UPLOADS_PATH = "/simulator/uploads/"
@@ -149,6 +159,27 @@ def photo_fetch(state: SimulatorState, base_url: str) -> Callable[[str], bytes]:
     return fetch
 
 
+def seed_simulator_pinterest_tokens(workspace: Workspace, *, now: datetime) -> None:
+    """Write dummy Pinterest token files in the simulator workspace so it starts connected
+    without ever holding real tokens (ADR-0082)."""
+    for env in (Environment.PRODUCTION, Environment.SANDBOX):
+        path = connections.pinterest_tokens_file(workspace.root, env)
+        if path.is_file():
+            continue
+        tokens = PinterestTokens.bought(
+            TokenResponse(
+                access_token=f"pina_simulator-{env.value}",
+                refresh_token=f"pinr_simulator-{env.value}",
+                expires_in=int(timedelta(days=30).total_seconds()),
+                refresh_token_expires_in=int(timedelta(days=60).total_seconds()),
+                scope="boards:read,boards:write,pins:read,pins:write,user_accounts:read",
+            ),
+            env,
+            now.astimezone(UTC),
+        )
+        write_bytes_atomic(path, (tokens.model_dump_json(indent=2) + "\n").encode("utf-8"))
+
+
 def simulator_clients(root: Path, base_url: str) -> ClientFactories:
     """One instance of each fake for the server's life: the timed jobs and the requests
     must see the same Printify orders."""
@@ -161,6 +192,16 @@ def simulator_clients(root: Path, base_url: str) -> ClientFactories:
     )
     shops = FakeEtsyShopClient()
     reviews = StoredReviewClient(state)
+    pinterest_prod = FakePinterest(
+        Environment.PRODUCTION,
+        username="simulator-studio",
+        boards=[ApiBoard(id="sim-board-1", name="Graphic Tees")],
+    )
+    pinterest_sandbox = FakePinterest(
+        Environment.SANDBOX,
+        username="simulator-studio",
+        boards=[ApiBoard(id="sim-sandbox-board-1", name="Graphic Tees")],
+    )
     return replace(
         DEFAULT_CLIENTS,
         etsy_listing=lambda _root: listings,
@@ -171,6 +212,9 @@ def simulator_clients(root: Path, base_url: str) -> ClientFactories:
         etsy_receipts=lambda _root: receipts,
         etsy_reviews=lambda _root: reviews,
         etsy_upload=photo_fetch(state, base_url),
+        pinterest=lambda _workspace, env: (
+            pinterest_prod if env is Environment.PRODUCTION else pinterest_sandbox
+        ),
     )
 
 

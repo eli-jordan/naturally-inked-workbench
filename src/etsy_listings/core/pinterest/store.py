@@ -95,6 +95,14 @@ class PinterestStore:
         remaking = "json_extract(payload_json, '$.remaking') IS NOT NULL"
         return self._db.records(Pin, f"{_PINS_WHERE} {remaking} ORDER BY id")
 
+    def clear_pinterest_links(self) -> None:
+        """Clear Pinterest's pin id and URL on every pin record, keeping board, status and every
+        other field (D1, ADR-0082)."""
+        self._db.execute(
+            "UPDATE pinterest_pins SET payload_json = "
+            "json_remove(payload_json, '$.pinterest_id', '$.url')"
+        )
+
     def last_pinned(self) -> dict[str, datetime]:
         """Each listing's latest scheduled or posted pin's slot."""
         latest: dict[str, datetime] = {}

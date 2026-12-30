@@ -16,6 +16,7 @@ from etsy_listings.core.clients.etsy.receipts import EtsyReceiptClient
 from etsy_listings.core.clients.etsy.reviews import EtsyReviewClient
 from etsy_listings.core.clients.etsy.shops import EtsyShopClient
 from etsy_listings.core.clients.etsy.uploads import fetch_upload
+from etsy_listings.core.clients.pinterest import Environment, PinterestClient
 from etsy_listings.core.clients.printify import (
     CatalogClient,
     PrintifyClient,
@@ -72,6 +73,8 @@ class ClientFactories:
     cli_host: CliHost
     """Runs local commands: ``t3`` for design runs (AGENTS.md: external commands go through
     a ``CliHost``)."""
+    pinterest: Callable[[Workspace, Environment], PinterestClient] = connections.pinterest_client
+    """Pinterest API v5 per environment: production for reads, sandbox for Trial creates."""
 
 
 DEFAULT_CLIENTS = ClientFactories(

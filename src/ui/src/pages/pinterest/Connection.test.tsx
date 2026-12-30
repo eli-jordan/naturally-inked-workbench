@@ -1,0 +1,190 @@
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { components } from "../../api/schema";
+import * as clipboard from "../../clipboard";
+import { serveWeek, pinWeek, sevenPins } from "../../test/pinterest";
+import { serveYear } from "../../test/pinterestYear";
+import { renderAt } from "../../test/router";
+import { PinterestPage } from "./PinterestPage";
+
+type Connection = components["schemas"]["PinterestConnectionView"];
+
+function connection(over: Partial<Connection> = {}): Connection {
+  return {
+    state: "connected",
+    production: true,
+    sandbox: true,
+    needs_auth: null,
+    access: "trial",
+    sandbox_shadow_until: null,
+    stats_loading: false,
+    stats_read_at: null,
+    stats_pins: 0,
+    ...over,
+  };
+}
+
+function renderTab(path: string, state: Connection) {
+  const server =
+    path === "/pinterest"
+      ? serveWeek(pinWeek(sevenPins()))
+      : serveYear().on("GET", "/api/pinterest/stats", () => ({
+          read: false,
+          pins: 0,
+          impressions: 0,
+          outbound_clicks: 0,
+          saves: 0,
+          weeks: [],
+          top: [],
+        }));
+  server.on("GET", "/api/pinterest/connection", () => state);
+  renderAt(path, {
+    "/pinterest": <PinterestPage />,
+    "/pinterest/year": <PinterestPage />,
+    "/pinterest/stats": <PinterestPage />,
+    "/pinterest/settings": <PinterestPage />,
+  });
+  return server;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 30, 10, 0));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe("ConnectionAlert", () => {
+  it("hides the banner when Pinterest is connected", async () => {
+    renderTab("/pinterest", connection({ state: "connected" }));
+    await screen.findByRole("heading", { name: "Next week" });
+    expect(screen.queryByText(/Pinterest needs you/)).not.toBeInTheDocument();
+  });
+
+  it("shows an info banner before the first sign-in and copies the command", async () => {
+    const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
+    renderTab(
+      "/pinterest",
+      connection({ state: "unconnected", production: false, sandbox: false }),
+    );
+
+    await screen.findByRole("heading", { name: "Next week" });
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveClass("alert-info");
+    expect(banner).toHaveTextContent("Pinterest needs you:");
+    expect(banner).toHaveTextContent("etsy-listings pinterest auth");
+    expect(banner).toHaveTextContent(
+      "Until then the app can't check uploads, read Monday's links or load stats.",
+    );
+
+    fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
+    await waitFor(() => expect(copy).toHaveBeenCalledWith("etsy-listings pinterest auth"));
+    expect(await within(banner).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  it("shows a danger banner after a refresh failure on every Pinterest tab", async () => {
+    const failed = connection({
+      state: "needs_auth",
+      needs_auth: {
+        environment: "production",
+        reason: "Refresh refused",
+        at: "2026-12-30T09:00:00Z",
+      },
+    });
+    for (const path of [
+      "/pinterest",
+      "/pinterest/year",
+      "/pinterest/stats",
+      "/pinterest/settings",
+    ]) {
+      cleanup();
+      renderTab(path, failed);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveClass("alert-danger");
+      expect(alert).toHaveTextContent("Pinterest needs you:");
+      expect(alert).toHaveTextContent("etsy-listings pinterest auth");
+    }
+  });
+});
+
+describe("Settings: ConnectionSection", () => {
+  it("shows Connected, Trial shadow window, read stats and the disconnect hint", async () => {
+    const today = new Date(2026, 11, 30, 6, 2).toISOString();
+    renderTab(
+      "/pinterest/settings",
+      connection({
+        state: "connected",
+        access: "trial",
+        sandbox_shadow_until: "2027-01-13",
+        stats_read_at: today,
+        stats_pins: 87,
+      }),
+    );
+
+    const section = await screen.findByRole("region", { name: "Pinterest connection" });
+    expect(within(section).getByText("Connected")).toBeInTheDocument();
+    expect(
+      within(section).getByText("Trial: pins post by bulk CSV; sandbox tests until Jan 13"),
+    ).toBeInTheDocument();
+    expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
+    expect(section).toHaveTextContent(
+      "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
+    );
+  });
+
+  it("formats a stats read from an earlier day and singular pin count", async () => {
+    const earlier = new Date(2026, 11, 29, 18, 5).toISOString();
+    renderTab(
+      "/pinterest/settings",
+      connection({
+        state: "connected",
+        stats_read_at: earlier,
+        stats_pins: 1,
+      }),
+    );
+
+    const section = await screen.findByRole("region", { name: "Pinterest connection" });
+    expect(within(section).getByText("Read Dec 29 at 6:05 pm · 1 pin")).toBeInTheDocument();
+  });
+
+  it("shows Needs you with the command, Standard access and Loading stats", async () => {
+    renderTab(
+      "/pinterest/settings",
+      connection({
+        state: "needs_auth",
+        access: "standard",
+        stats_loading: true,
+        needs_auth: {
+          environment: "production",
+          reason: "Expired",
+          at: "2026-12-30T08:00:00Z",
+        },
+      }),
+    );
+
+    const section = await screen.findByRole("region", { name: "Pinterest connection" });
+    expect(within(section).getByText("Needs you")).toBeInTheDocument();
+    expect(within(section).getByText("etsy-listings pinterest auth")).toBeInTheDocument();
+    expect(within(section).getByText("Standard")).toBeInTheDocument();
+    expect(within(section).getByText("Loading…")).toBeInTheDocument();
+  });
+
+  it("shows plain Trial and Not read yet before shadow posting or a stats read", async () => {
+    renderTab(
+      "/pinterest/settings",
+      connection({
+        state: "connected",
+        access: "trial",
+        sandbox_shadow_until: null,
+        stats_loading: false,
+        stats_read_at: null,
+      }),
+    );
+
+    const section = await screen.findByRole("region", { name: "Pinterest connection" });
+    expect(within(section).getByText("Trial: pins post by bulk CSV")).toBeInTheDocument();
+    expect(within(section).getByText("Not read yet")).toBeInTheDocument();
+  });
+});

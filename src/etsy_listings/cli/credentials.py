@@ -21,6 +21,7 @@ from etsy_listings.core.workspace import scaffold
 
 __all__ = [
     "ETSY_APP_KEY",
+    "PINTEREST_APP_KEY",
     "PRINTIFY",
     "Capture",
     "CredentialPrompt",
@@ -66,6 +67,15 @@ ETSY_APP_KEY = CredentialPrompt(
         "Etsy identifies this application by a key *pair*, both on:",
         "  https://www.etsy.com/developers/your-apps",
         "The shared secret is hidden behind the visibility icon beside it.",
+    ),
+)
+
+PINTEREST_APP_KEY = CredentialPrompt(
+    credential=credentials.PINTEREST_APP_KEY,
+    asks=("Pinterest App ID:", "Pinterest App Secret:"),
+    blurb=(
+        "Pinterest identifies this application by an App ID and App Secret, both on:",
+        "  https://developers.pinterest.com/apps",
     ),
 )
 """Both halves, one step. ``x-api-key`` carries them joined, so a ping cannot

@@ -93,13 +93,30 @@ SQLITE_FILES = {
     for suffix in ("", "-wal", "-shm")
 }
 
+PINTEREST_FILES = {
+    f"{layout.AUTH_DIR}/{layout.PINTEREST_TOKENS_FILE}",
+    f"{layout.AUTH_DIR}/{layout.PINTEREST_SANDBOX_TOKENS_FILE}",
+    f"{layout.CACHE_DIR}/{layout.PINTEREST_STATS_FILE}",
+}
+"""Pinterest tokens and the one-day stats cache stay out of backups (ADR-0082, D1)."""
+
+PINTEREST_PINS: dict[str, tuple[str, ...]] = {
+    "core/workspace/layout.py": (
+        'PINTEREST_TOKENS_FILE = "pinterest-tokens.json"',
+        'PINTEREST_SANDBOX_TOKENS_FILE = "pinterest-sandbox-tokens.json"',
+        'PINTEREST_STATS_FILE = "pinterest-stats.json"',
+    ),
+}
+
 KEPT = (
     ".env",
+    ".auth/etsy-tokens.json",
     ".state/schedule.json",
     ".state/batches/b1.json",
     ".state/batches/b1/template/shots/size-chart.png",
     ".state/batches/b1/uploads/5f2b0c4e.png",
     ".state/proposals/take-a-hike.json",
+    ".cache/pinterest-other.json",
     ".cache/staging/s1/uploads/5f2b0c4e.png",
     "mockup-templates/tees/_renderer/maps/generations/g1/placement.npz",
     "mockup-templates/tees/.hidden-but-real.png",
@@ -120,6 +137,24 @@ def test_live_sqlite_files_are_excluded_from_backups() -> None:
     assert set(EXCLUDES) >= SQLITE_FILES
 
 
+def test_pinterest_tokens_and_stats_cache_are_excluded_and_neighbours_stay_in() -> None:
+    for writer, snippets in PINTEREST_PINS.items():
+        source = (SOURCE / writer).read_text(encoding="utf-8")
+        for snippet in snippets:
+            assert snippet in source
+
+    assert set(EXCLUDES) >= PINTEREST_FILES
+    auth_excludes = {pattern for pattern in EXCLUDES if pattern.startswith(f"{layout.AUTH_DIR}/")}
+    assert auth_excludes == {
+        f"{layout.AUTH_DIR}/{layout.PINTEREST_TOKENS_FILE}",
+        f"{layout.AUTH_DIR}/{layout.PINTEREST_SANDBOX_TOKENS_FILE}",
+    }
+    cache_pinterest = {pattern for pattern in EXCLUDES if "pinterest" in pattern}
+    assert cache_pinterest == PINTEREST_FILES
+    assert ".auth/etsy-tokens.json" not in EXCLUDES
+    assert ".cache/pinterest-other.json" not in EXCLUDES
+
+
 @pytest.mark.restic
 def test_the_backup_leaves_out_every_temporary_and_keeps_its_neighbours(
     restic_binary: Path, workspace_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -127,7 +162,7 @@ def test_the_backup_leaves_out_every_temporary_and_keeps_its_neighbours(
     monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(restic_binary))
     workspace = configure_backups(workspace_root, tmp_path / "backups", password=None)
     initialise(workspace, tmp_path / "home")
-    samples = {sample for _, sample in WRITERS.values()} | SQLITE_FILES
+    samples = {sample for _, sample in WRITERS.values()} | SQLITE_FILES | PINTEREST_FILES
     live_database = f"{layout.STATE_DIR}/{layout.STATE_DB_FILE}"
     for relative in {*samples, *KEPT[1:]}:
         if relative.startswith(live_database):
