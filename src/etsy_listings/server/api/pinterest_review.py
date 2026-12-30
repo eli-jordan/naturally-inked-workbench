@@ -385,6 +385,11 @@ def _unanswered(workspace: Workspace, week: PinWeek) -> list[UnansweredUploadVie
     ]
 
 
+def _didnt_post(pin: ReviewPin) -> bool:
+    """One refused before and sent again isn't known not to be there."""
+    return pin.status in _TO_POST and pin.error is not None and pin.locked_reason is None
+
+
 def _view_week(request: Request, week: PinWeek) -> PinWeekView:
     return _titled_week(request, week, _shown(request))
 
@@ -412,7 +417,7 @@ def _titled_week(request: Request, week: PinWeek, shown: _Shown) -> PinWeekView:
         unanswered=_unanswered(app_state.workspace(request), week),
         held=_held(views),
         uncertain=states.count("uncertain"),
-        didnt_post=sum(pin.status in _TO_POST and pin.error is not None for pin in pins),
+        didnt_post=sum(_didnt_post(pin) for pin in views),
         slots=slots,
         empty=sum(slot.pin is None for slot in slots),
     )

@@ -131,9 +131,10 @@ export function whyNotFound(pin: Pin): string {
   return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`;
 }
 
-/** "Didn't post": not found, or an approved pin Pinterest refused from the upload. */
+/** "Didn't post": not found, or an approved pin Pinterest refused from the upload that hasn't been
+ * sent again since. */
 export const didntPost = (pin: Pin) =>
-  notFound(pin) || (pin.status === "approved" && pin.error != null);
+  notFound(pin) || (pin.status === "approved" && pin.error != null && !pin.locked_reason);
 
 const readerTime = (at: Date) =>
   at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();

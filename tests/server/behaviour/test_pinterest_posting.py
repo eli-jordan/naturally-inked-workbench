@@ -254,6 +254,14 @@ def _refused_then_unanswered(world: PinWorld) -> None:
     world.run(at=T0 + 2 * HOUR)
 
 
+def test_a_refused_pin_that_is_sent_again_counts_once(world: PinWorld) -> None:
+    _refused_then_unanswered(world)
+
+    week = world.get(f"weeks/{WEEK}")
+
+    assert (week["uncertain"], week["didnt_post"]) == (1, 0)
+
+
 @pytest.mark.parametrize("by", ["the seller", "its slot"])
 def test_a_confirmed_upload_clears_an_earlier_refusal(world: PinWorld, by: str) -> None:
     _refused_then_unanswered(world)
