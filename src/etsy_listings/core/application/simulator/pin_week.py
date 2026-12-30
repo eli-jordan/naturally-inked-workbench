@@ -312,15 +312,25 @@ def _again(pin: Pin, week_id: date, n: int, slot: datetime, **state: Any) -> Pin
     )
 
 
+def _seed_boards(store: PinterestStore, fake: FakePinterest, now: datetime) -> dict[str, str]:
+    """The ids by name. The seeded boards are saved as the account's, as the app's first read of
+    them would, so that their pins aren't held until its job has run."""
+    boards = {board.name: board.id for board in fake.boards()}
+    for board in store.boards():
+        if board.name not in boards:
+            boards[board.name] = board.id or f"sim-board-{board.name.lower().replace(' ', '-')}"
+            fake.put_board(ApiBoard(id=boards[board.name], name=board.name))
+        if board.vouched:
+            store.put_board(board.model_copy(update={"id": boards[board.name], "seen_at": now}))
+            store.put_own_boards({boards[board.name]: board.name}, now=now)
+    return boards
+
+
 def seed_pin_days(workspace: Workspace, fake: FakePinterest, *, now: datetime) -> None:
     """Gives ``fake`` the known boards and every posted pin with its numbers since, the last 3 days
     still being counted. The fake holds nothing across a restart, so this runs at every start."""
     store = PinterestStore(workspace)
-    boards = {board.name: board.id for board in fake.boards()}
-    for n, board in enumerate(store.boards(), start=2):
-        if board.name not in boards:
-            boards[board.name] = f"sim-board-{n}"
-            fake.put_board(ApiBoard(id=boards[board.name], name=board.name))
+    boards = _seed_boards(store, fake, now)
     for n, pin in enumerate(store.pins_with(("posted",))):
         if pin.pinterest_id is None or pin.slot_at is None:
             continue
