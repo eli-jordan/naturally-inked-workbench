@@ -17,7 +17,9 @@ from etsy_listings.core.clients.pinterest.models import (
     PinDay,
     PinterestBudgetSpentError,
     PinterestError,
+    PinterestPausedError,
     PinterestRateLimitedError,
+    PinterestSignedOutError,
     PinterestUnreachableError,
 )
 from etsy_listings.core.clients.pinterest.oauth import Environment, TokenResponse
@@ -45,7 +47,9 @@ __all__ = [
     "PinterestClient",
     "PinterestError",
     "PinterestOAuthClient",
+    "PinterestPausedError",
     "PinterestRateLimitedError",
+    "PinterestSignedOutError",
     "PinterestTokenStore",
     "PinterestTokens",
     "PinterestTransport",

@@ -12,22 +12,27 @@ import { useNow } from "../../hooks/useNow";
 import { queryClient, useData } from "../../shell/query";
 import type { Pin } from "./week";
 import { useWeek } from "./weekActions";
-import { connectionQuery, lookedAt, postsAt, postsAtTime } from "./weekPage";
+import { connectionQuery, lookedAt, pausedUntil, postsAt, postsAtTime } from "./weekPage";
 
 type Connection = components["schemas"]["PinterestConnectionView"];
-type BlockReason = "video" | "unconnected" | "loading" | null;
+type BlockReason = "video" | "unconnected" | "loading" | "paused" | null;
 
 const CODE = "font-mono text-[0.92em] px-1.5 py-[1px] rounded-[6px] bg-ink-6";
 
-function isConnected(conn: Connection, standard: boolean): boolean {
-  if (standard) return conn.production && conn.needs_auth?.environment !== "production";
-  return conn.sandbox && conn.needs_auth?.environment !== "sandbox";
-}
+const signInFor = (conn: Connection, standard: boolean) =>
+  standard ? conn.production : conn.sandbox;
 
-function blockReason(pin: Pin, conn: Connection | undefined, standard: boolean): BlockReason {
+function blockReason(
+  pin: Pin,
+  conn: Connection | undefined,
+  standard: boolean,
+  now: number,
+): BlockReason {
   if (pin.pattern === "video") return "video";
   if (!conn) return "loading";
-  return isConnected(conn, standard) ? null : "unconnected";
+  const signIn = signInFor(conn, standard);
+  if (signIn.state !== "working") return "unconnected";
+  return pausedUntil(signIn, now) ? "paused" : null;
 }
 
 function sandboxError(reason: string): string {
@@ -38,11 +43,15 @@ function PostNowHint({
   pin,
   standard,
   reason,
+  until,
 }: {
   pin: Pin;
   standard: boolean;
   reason: BlockReason;
+  until: string | null;
 }) {
+  const now = useNow();
+
   if (reason === "video") {
     return <p className="hint m-0">Videos can&apos;t be tested in the sandbox.</p>;
   }
@@ -51,6 +60,11 @@ function PostNowHint({
       <p className="hint m-0">
         Connect Pinterest first: run <code className={CODE}>etsy-listings pinterest auth</code>.
       </p>
+    );
+  }
+  if (reason === "paused" && until) {
+    return (
+      <p className="hint m-0">{`Pinterest is busy. Try again after ${lookedAt(until, now)}.`}</p>
     );
   }
   if (standard) return null;
@@ -105,7 +119,8 @@ export function PostNow({ pin, full = false }: { pin: Pin; full?: boolean }) {
   // A test copy is apart from the pin, so an upload under way doesn't stop one.
   if (pin.status !== "approved" || (standard && pin.locked)) return null;
 
-  const reason = blockReason(pin, conn, standard);
+  const reason = blockReason(pin, conn, standard, now);
+  const until = conn ? pausedUntil(signInFor(conn, standard), now) : null;
 
   async function send() {
     setConfirming(false);
@@ -139,7 +154,7 @@ export function PostNow({ pin, full = false }: { pin: Pin; full?: boolean }) {
         {posting ? <Spinner size={14} /> : <PaperPlaneTiltIcon aria-hidden="true" />}
         {posting ? "Posting…" : "Post now"}
       </button>
-      <PostNowHint pin={pin} standard={standard} reason={reason} />
+      <PostNowHint pin={pin} standard={standard} reason={reason} until={until} />
       <PostNowOutcome pin={pin} error={error} posting={posting} now={now} />
       {confirming && (
         <ConfirmDialog

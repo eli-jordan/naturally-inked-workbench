@@ -27,6 +27,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestClient,
     PinterestError,
     PinterestRateLimitedError,
+    PinterestSignedOutError,
 )
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest import inventory_state
@@ -67,7 +68,12 @@ def make_copy(
                 attempt.release()
                 raise
             result = {"status": "failed", "error": str(exc)}
-        return _record(workspace, attempt.claim, clock(), result)
+        try:
+            with client.committing():
+                return _record(workspace, attempt.claim, clock(), result)
+        except PinterestSignedOutError as exc:
+            attempt.unanswered(str(exc))
+            raise
 
 
 def _is_unknown(exc: Exception) -> bool:
@@ -132,9 +138,11 @@ def settle_copies(workspace: Workspace, connection: PinterestConnection, *, cloc
         waiting = [c for c in ledger.claims(Environment.SANDBOX) if is_unanswered(c, clock())]
         if not waiting:
             return
-        listed = read_sandbox(workspace, connection.client(Environment.SANDBOX), now=clock())
-        for claim in waiting:
-            _settle(workspace, claim, listed, clock())
+        client = connection.client(Environment.SANDBOX)
+        listed = read_sandbox(workspace, client, now=clock())
+        with client.committing():
+            for claim in waiting:
+                _settle(workspace, claim, listed, clock())
 
 
 def _settle(workspace: Workspace, claim: Claim, listed: list[ApiPin], now: datetime) -> None:

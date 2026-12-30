@@ -31,6 +31,7 @@ from etsy_listings.core.clients.pinterest import (
     Environment,
     NewBoard,
     PinterestAuthError,
+    PinterestClient,
     PinterestError,
 )
 from etsy_listings.core.errors import MissingError, RefusedError
@@ -112,24 +113,29 @@ def _post_live(
             env = Environment.PRODUCTION
             claim = Claim(environment=env, kind="post_now", pin=pin, claimed_at=clock())
             attempt = Attempt(ledger, claim, clock)
+        client = connection.client(Environment.PRODUCTION)
         try:
-            made = _made(workspace, connection, attempt, clock)
+            made = _made(workspace, connection, client, attempt, clock)
+            with WEEK_LOCK, client.committing():
+                return _finish_locked(workspace, attempt.claim, made, clock)
         except (PinterestError, PinterestAuthError, MissingError) as exc:
             if isinstance(exc, PinterestError) and exc.may_have_worked:
                 attempt.unanswered(str(exc))
             else:
                 attempt.release()
             raise
-        return _finish(workspace, attempt.claim, made, clock)
 
 
 def _made(
-    workspace: Workspace, connection: PinterestConnection, attempt: Attempt, clock: Clock
+    workspace: Workspace,
+    connection: PinterestConnection,
+    client: PinterestClient,
+    attempt: Attempt,
+    clock: Clock,
 ) -> ApiPin:
     pin = attempt.claim.pin
     body = pin_body(workspace, pin)
     boards = Production(workspace, connection, now=clock()).boards()
-    client = connection.client(Environment.PRODUCTION)
     board = next((board for board in boards if same_words(board.name, pin.board)), None)
     if board is None:
         attempt.sending()
@@ -141,7 +147,7 @@ def _made(
     return client.create_pin(sent)
 
 
-def _finish(workspace: Workspace, claim: Claim, made: ApiPin, clock: Clock) -> Pin:
+def _finish_locked(workspace: Workspace, claim: Claim, made: ApiPin, clock: Clock) -> Pin:
     """Pinterest has the pin: what is posted is what was claimed."""
     store = PinterestStore(workspace)
     posted = moved(claim.pin, "posted").model_copy(
@@ -155,10 +161,9 @@ def _finish(workspace: Workspace, claim: Claim, made: ApiPin, clock: Clock) -> P
             "checked_again_at": None,
         }
     )
-    with WEEK_LOCK:
-        PostingLedger(workspace).finish_post(claim, posted)
-        settle_new_boards(store)
-        use_variant(store, posted, clock())
+    PostingLedger(workspace).finish_post(claim, posted)
+    settle_new_boards(store)
+    use_variant(store, posted, clock())
     return posted
 
 
@@ -173,7 +178,6 @@ def settle_posts_if_due(
     except PinterestAuthError as exc:
         _log.warning("unanswered posts wait for a sign-in: %s", exc)
     except PinterestError as exc:
-        connection.hold(now=clock())
         _log.warning("couldn't look for unanswered posts: %s", exc)
 
 
@@ -187,16 +191,17 @@ def settle_posts(workspace: Workspace, connection: PinterestConnection, *, clock
         if not waiting:
             return
         since = min(claim.sent_at or claim.claimed_at for claim in waiting) - CLOCKS_APART
-        listed = Production(workspace, connection, now=clock()).pins(since=since)
-        for claim in waiting:
-            if (found := made_by(claim, listed, store.pinterest_ids())) is not None:
-                _finish(workspace, claim, found, clock)
-            elif is_settled(claim, clock()):
-                _give_up(workspace, claim)
+        production = Production(workspace, connection, now=clock())
+        listed = production.pins(since=since)
+        with WEEK_LOCK, production.committing():
+            for claim in waiting:
+                if (found := made_by(claim, listed, store.pinterest_ids())) is not None:
+                    _finish_locked(workspace, claim, found, clock)
+                elif is_settled(claim, clock()):
+                    _give_up_locked(workspace, claim)
 
 
-def _give_up(workspace: Workspace, claim: Claim) -> None:
+def _give_up_locked(workspace: Workspace, claim: Claim) -> None:
     _log.warning("pin %s wasn't posted: %s", claim.pin.id, claim.unanswered)
     failed = claim.pin.model_copy(update={"error": _NOT_POSTED})
-    with WEEK_LOCK:
-        PostingLedger(workspace).finish_post(claim, failed)
+    PostingLedger(workspace).finish_post(claim, failed)

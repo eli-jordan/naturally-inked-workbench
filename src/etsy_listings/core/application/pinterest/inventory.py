@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterable, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Final
 
@@ -71,6 +72,11 @@ class Production:
         self._now = now
         self._store = PinterestStore(workspace)
         self._client = connection.client(Environment.PRODUCTION)
+
+    def committing(self) -> AbstractContextManager[None]:
+        """Held while what was read is saved: refused once the sign-in it was read with has
+        ended."""
+        return self._client.committing()
 
     def refresh_exclusions(self) -> None:
         """Before anything of the account's is read."""

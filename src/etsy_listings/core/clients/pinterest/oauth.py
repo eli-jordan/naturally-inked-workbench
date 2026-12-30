@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from etsy_listings.core.clients.oauth_grant import OAuthError, check_state, new_state
+from etsy_listings.core.clients.pinterest.models import unreadable
 
 __all__ = [
     "AUTHORIZE_URL",
@@ -90,7 +91,4 @@ class TokenResponse(BaseModel):
         try:
             return cls.model_validate(payload)
         except ValidationError as exc:
-            raise OAuthError(
-                "unexpected_response",
-                f"Pinterest's token answer was missing something or malformed: {exc}",
-            ) from None
+            raise OAuthError("unexpected_response", unreadable(exc)) from None

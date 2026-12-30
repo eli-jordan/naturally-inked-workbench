@@ -200,7 +200,7 @@ def pinterest_client(
     now: Clock = utcnow,
 ) -> PinterestClient:
     store = pinterest_token_store(workspace.root, environment, now=now)
-    transport = PinterestTransport(store, DailyCalls(workspace, now=now), client=http)
+    transport = PinterestTransport(store, DailyCalls(workspace, now=now), client=http, now=now)
     return PinterestClient(transport)
 
 

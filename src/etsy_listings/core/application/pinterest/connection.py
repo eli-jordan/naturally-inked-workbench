@@ -1,15 +1,16 @@
-"""Pinterest API connection state, needs-you push deduplication, sign-in helpers and local
-disconnect (D1, ADR-0082)."""
+"""Pinterest's two sign-ins as the app uses them: whether each works, when it may call, and
+that nothing outlives the sign-in it was read with (technical design, *Credentials*; ADR-0082)."""
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final, Literal, Protocol, override
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import BaseModel
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.config import read_shadow
@@ -24,60 +25,69 @@ from etsy_listings.core.clients.pinterest import (
     NewPin,
     PinDay,
     PinterestAuthError,
+    PinterestBudgetSpentError,
     PinterestClient,
+    PinterestError,
+    PinterestPausedError,
+    PinterestRateLimitedError,
+    PinterestSignedOutError,
     PinterestTokens,
     PinterestTokenStore,
     TokenResponse,
 )
 from etsy_listings.core.clients.pinterest import oauth as pinterest_oauth
+from etsy_listings.core.clients.pinterest.tokens import rotation_lock
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
-from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest import auth_state, inventory_state
+from etsy_listings.core.pinterest.auth_state import EnvironmentAuth, PinterestAuthIssue
 from etsy_listings.core.pinterest.clean_days import clean_days
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
-from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH
-from etsy_listings.core.workspace.state_kv import KvStore
+from etsy_listings.core.workspace import layout
+from etsy_listings.core.workspace.process_lock import process_lock
 from etsy_listings.core.workspace.workspace import Workspace
+
+_log = logging.getLogger(__name__)
 
 NEEDS_YOU_TITLE: Final = "Pinterest needs you"
 NEEDS_YOU_BODY: Final = "Run etsy-listings pinterest auth on the PC."
+NEEDS_YOU_SANDBOX_BODY: Final = "Run etsy-listings pinterest auth --sandbox-only on the PC."
 SIGN_IN_TEXT: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
 STANDARD_ACCESS: bool = False
 """Switched on in a later PR after Pinterest grants Standard access (D6, D8, ADR-0082)."""
 
 HOLD: Final = timedelta(minutes=10)
-"""The wait after Pinterest fails a read: a retry each minute would spend the day's calls."""
+"""The wait after Pinterest fails a call without saying for how long: a retry each minute would
+spend the day's calls."""
+_COMMIT_WAIT_SECONDS: Final = 60.0
+"""Only a few records are saved under this lock, never a call to Pinterest."""
 
 ConnectionState = Literal["connected", "unconnected", "needs_auth"]
 AccessLevel = Literal["trial", "standard"]
 
 
-class PinterestAuthIssue(BaseModel, extra="forbid", frozen=True):
-    """Recorded in ``KV_PINTEREST_AUTH`` when a refresh fails in either environment (D1)."""
+SignInState = Literal["working", "missing", "refused"]
 
-    environment: Environment
-    reason: str
-    at: AwareDatetime
-    pushed_at: AwareDatetime | None = None
+
+class SignInStatus(BaseModel, extra="forbid", frozen=True):
+    state: SignInState
+    reason: str | None = None
+    """Why Pinterest refused it."""
+    paused_until: datetime | None = None
+    """No call is made before this, the seller's included."""
 
 
 class ConnectionStatus(BaseModel, extra="forbid", frozen=True):
     state: ConnectionState
-    production: bool
-    sandbox: bool
-    needs_auth: PinterestAuthIssue | None = None
+    production: SignInStatus
+    sandbox: SignInStatus
     access: AccessLevel = "trial"
     sandbox_shadow_until: date | None = None
     shadow_clean_days: int | None = None
     """How many posting days in a row, up to the latest, had every test copy made on time;
     ``None`` before the first is due."""
-
-
-_AUTH_STORE = KvStore(
-    KV_PINTEREST_AUTH, PinterestAuthIssue, warn="ignoring the Pinterest needs-you record"
-)
 
 
 @dataclass(frozen=True)
@@ -109,31 +119,42 @@ def complete_pinterest_sign_in(
     return tokens.record(response)
 
 
-def clear_auth_issue(workspace: Workspace) -> None:
-    if workspace.state_db_file().is_file():
-        _AUTH_STORE.delete(workspace)
+@contextmanager
+def _commit_lock(workspace: Workspace) -> Iterator[None]:
+    """Between the server, saving what a sign-in was used for, and the CLI, ending that sign-in.
+    Taken last: inside it are only writes."""
+    path = workspace.root / layout.AUTH_DIR / layout.PINTEREST_COMMIT_LOCK
+    with process_lock(path, wait=_COMMIT_WAIT_SECONDS):
+        yield
 
 
-def write_auth_issue(workspace: Workspace, issue: PinterestAuthIssue) -> None:
-    _AUTH_STORE.write(workspace, issue, updated_at=issue.at)
+def needed_environments() -> tuple[Environment, ...]:
+    """The sandbox is for Trial only."""
+    if STANDARD_ACCESS:
+        return (Environment.PRODUCTION,)
+    return (Environment.PRODUCTION, Environment.SANDBOX)
 
 
-def disconnect_workspace(workspace: Workspace) -> None:
-    """Delete both token files, the one-day stats cache, any needs-you record, and Pinterest ids
-    and URLs, keeping pins' board names and statuses, and of the sandbox records only the ids that
-    tell its pins and boards apart (D1, ADR-0082)."""
-    for environment in (Environment.PRODUCTION, Environment.SANDBOX):
-        connections.pinterest_tokens_file(workspace.root, environment).unlink(missing_ok=True)
-    workspace.pinterest_stats_file().unlink(missing_ok=True)
-    if workspace.state_db_file().is_file():
-        _AUTH_STORE.delete(workspace)
-        inventory_state.forget_reading(workspace)
-        PinterestStore(workspace).forget_pinterest()
+def disconnect_workspace(workspace: Workspace, *, now: datetime) -> None:
+    """Deletes both token files, the one-day stats cache, and Pinterest ids and URLs, keeping
+    pins' board names and statuses, and of the sandbox records only the ids that tell its pins and
+    boards apart (D1, ADR-0082). A refresh under way is waited for, and what an earlier call still
+    answers is dropped."""
+    production = connections.pinterest_tokens_file(workspace.root, Environment.PRODUCTION)
+    sandbox = connections.pinterest_tokens_file(workspace.root, Environment.SANDBOX)
+    with rotation_lock(production), rotation_lock(sandbox), _commit_lock(workspace):
+        production.unlink(missing_ok=True)
+        sandbox.unlink(missing_ok=True)
+        workspace.pinterest_stats_file().unlink(missing_ok=True)
+        if workspace.state_db_file().is_file():
+            for environment in Environment:
+                auth_state.signed_out(workspace, environment, now=now)
+            inventory_state.forget_reading(workspace)
+            PinterestStore(workspace).forget_pinterest()
 
 
 class PinterestConnection:
-    """Tracks which Pinterest tokens exist, records refresh failures with one push, and hands out
-    clients whose calls maintain ``KV_PINTEREST_AUTH``."""
+    """Hands out clients that keep to the rules here, and says how each sign-in is doing."""
 
     def __init__(  # noqa: PLR0913 -- optional clock, push and lifecycle hooks
         self,
@@ -148,11 +169,9 @@ class PinterestConnection:
         self._workspace = workspace
         self._client_factory = client_factory
         self._pushes = pushes
-        self._now = now
+        self.clock = now
         self._on_refresh = on_refresh
         self._on_forget = on_forget
-        self._lock = threading.Lock()
-        self._held_until: dict[Environment, datetime] = {}
 
     def has_token(self, environment: Environment) -> bool:
         """Reads the token file without refreshing it (ADR-0027)."""
@@ -161,114 +180,204 @@ class PinterestConnection:
         )
         return found is not None and found.environment is environment
 
-    def needs_auth(self, environment: Environment | None = None) -> PinterestAuthIssue | None:
-        issue = _AUTH_STORE.read_or_none(self._workspace)
-        if issue is None or (environment is not None and issue.environment is not environment):
-            return None
-        return issue
+    def needs_auth(self, environment: Environment) -> PinterestAuthIssue | None:
+        return auth_state.read(self._workspace, environment).issue
 
     def can_read(self, environment: Environment) -> bool:
         """Signed in, and Pinterest hasn't refused the sign-in."""
         return self.has_token(environment) and self.needs_auth(environment) is None
 
-    def hold(self, environment: Environment = Environment.PRODUCTION, *, now: datetime) -> None:
-        """Pinterest failed a timed call: the timed jobs wait :data:`HOLD` before the next."""
-        self._held_until[environment] = now + HOLD
-
     def may_check(
         self, environment: Environment = Environment.PRODUCTION, *, now: datetime
     ) -> bool:
         """Whether a timed job may call Pinterest now."""
-        until = self._held_until.get(environment)
-        return (until is None or now >= until) and self.can_read(environment)
+        return self.paused_until(environment, now) is None and self.can_read(environment)
+
+    def paused_until(self, environment: Environment, now: datetime) -> datetime | None:
+        until = auth_state.read(self._workspace, environment).paused_until
+        return until if until is not None and now < until else None
 
     def status(self) -> ConnectionStatus:
-        production = self.has_token(Environment.PRODUCTION)
-        sandbox = self.has_token(Environment.SANDBOX)
-        issue = self.needs_auth()
-        if issue is not None:
-            state: ConnectionState = "needs_auth"
-        elif production and sandbox:
-            state = "connected"
-        else:
+        production = self._sign_in_status(Environment.PRODUCTION)
+        sandbox = self._sign_in_status(Environment.SANDBOX)
+        states = {self._sign_in_status(each).state for each in needed_environments()}
+        state: ConnectionState = "connected"
+        if "refused" in states:
+            state = "needs_auth"
+        elif "missing" in states:
             state = "unconnected"
         until = read_shadow(self._workspace).last_day
-        over = until is None or eastern_day(self._now()) > until
+        over = until is None or eastern_day(self.clock()) > until
         return ConnectionStatus(
             state=state,
             production=production,
             sandbox=sandbox,
-            needs_auth=issue,
             access="standard" if STANDARD_ACCESS else "trial",
             sandbox_shadow_until=None if over else until,
             shadow_clean_days=self._clean_days(),
         )
 
+    def _sign_in_status(self, environment: Environment) -> SignInStatus:
+        issue = self.needs_auth(environment)
+        if not self.has_token(environment):
+            return SignInStatus(state="missing")
+        return SignInStatus(
+            state="working" if issue is None else "refused",
+            reason=None if issue is None else issue.reason,
+            paused_until=self.paused_until(environment, self.clock()),
+        )
+
     def _clean_days(self) -> int | None:
-        now = self._now()
+        now = self.clock()
         copies = [c for c in PostingLedger(self._workspace).copies() if c.slot_at <= now]
         return clean_days(copies, now=now) if copies else None
 
-    def record_auth_failure(self, environment: Environment, reason: str) -> PinterestAuthIssue:
-        """Write ``KV_PINTEREST_AUTH`` and push once until a success or refresh clears it."""
-        with self._lock:
-            existing = _AUTH_STORE.read_or_none(self._workspace)
-            at = self._now()
-            prior_push = None if existing is None else existing.pushed_at
-            should_push = prior_push is None
-            pushed_at = at if should_push else prior_push
-            issue = PinterestAuthIssue(
-                environment=environment, reason=reason, at=at, pushed_at=pushed_at
-            )
-            _AUTH_STORE.write(self._workspace, issue, updated_at=at)
-            if should_push and self._pushes is not None:
-                self._pushes.send(self._workspace, NEEDS_YOU_TITLE, NEEDS_YOU_BODY, now=at)
-            return issue
-
-    def clear_auth_failure(self, environment: Environment) -> None:
-        with self._lock:
-            existing = _AUTH_STORE.read_or_none(self._workspace)
-            if existing is not None and existing.environment is environment:
-                _AUTH_STORE.delete(self._workspace)
+    def keep_signed_in(self) -> None:
+        """Daily: renews each sign-in before it runs out unused, and tells the seller once of one
+        that was never made or is gone."""
+        for environment in needed_environments():
+            if not self.has_token(environment):
+                self._tell(environment)
+            elif self.may_check(environment, now=self.clock()):
+                try:
+                    self.client(environment).keep_signed_in()
+                except (PinterestError, PinterestAuthError) as exc:
+                    _log.warning("couldn't renew the %s sign-in: %s", environment, exc)
 
     def refresh(self) -> ConnectionStatus:
-        with self._lock:
-            _AUTH_STORE.delete(self._workspace)
-            inventory_state.forget_reading(self._workspace)
+        """The seller signed in, which the CLI has recorded."""
+        inventory_state.forget_reading(self._workspace)
         if self._on_refresh is not None:
             self._on_refresh()
         return self.status()
 
     def forget(self) -> ConnectionStatus:
-        with self._lock:
-            _AUTH_STORE.delete(self._workspace)
-            self._workspace.pinterest_stats_file().unlink(missing_ok=True)
+        """The seller disconnected, which the CLI has recorded."""
+        self._workspace.pinterest_stats_file().unlink(missing_ok=True)
         if self._on_forget is not None:
             self._on_forget()
         return self.status()
 
     def client(self, environment: Environment) -> PinterestClient:
+        """A client for the sign-in as it is now: once that ends, it calls and saves nothing."""
         inner = self._client_factory(self._workspace, environment)
-        return _TrackedPinterestClient(inner, self, environment)
+        generation = auth_state.read(self._workspace, environment).generation
+        return _SignedInClient(inner, self, environment, generation)
+
+    def check_may_call(self, environment: Environment, generation: int) -> None:
+        self._check_signed_in(environment, generation, sent=False)
+        now = self.clock()
+        if (until := self.paused_until(environment, now)) is not None:
+            raise PinterestPausedError(
+                f"The app is waiting before it calls Pinterest again, until {_shown(until, now)}"
+            )
+
+    def answered(self, environment: Environment, generation: int) -> None:
+        """Pinterest took the sign-in."""
+        if self._check_signed_in(environment, generation, sent=True).issue is None:
+            return
+        with self.committing(environment, generation):
+            auth_state.update(
+                self._workspace, environment, lambda _held: {"issue": None, "pushed_at": None}
+            )
+
+    def refused(self, environment: Environment, generation: int, reason: str) -> None:
+        issue = PinterestAuthIssue(reason=reason, at=self.clock())
+        with self.committing(environment, generation):
+            auth_state.update(self._workspace, environment, lambda _held: {"issue": issue})
+        self._tell(environment)
+
+    def pause(self, environment: Environment, retry_at: datetime | None) -> None:
+        """After a failure: no call before ``retry_at``, Pinterest's own time if it gave one. A
+        pause is never shortened, and outlives a restart."""
+        until = retry_at or self.clock() + HOLD
+
+        def longer(held: EnvironmentAuth) -> dict[str, object]:
+            return {"paused_until": max(until, held.paused_until or until)}
+
+        auth_state.update(self._workspace, environment, longer)
+
+    def made(
+        self,
+        environment: Environment,
+        *,
+        boards: Mapping[str, str] | None = None,
+        pins: Iterable[str] = (),
+    ) -> None:
+        """What was made in the sandbox is kept out of the account's own, even when the sign-in
+        ended before the answer came."""
+        if environment is Environment.SANDBOX:
+            store = PinterestStore(self._workspace)
+            store.exclude(boards=boards or {}, pins=pins, now=self.clock())
+
+    @contextmanager
+    def committing(self, environment: Environment, generation: int) -> Iterator[None]:
+        with _commit_lock(self._workspace):
+            self._check_signed_in(environment, generation, sent=True)
+            yield
+
+    def _check_signed_in(
+        self, environment: Environment, generation: int, *, sent: bool
+    ) -> EnvironmentAuth:
+        held = auth_state.read(self._workspace, environment)
+        if held.generation != generation:
+            raise PinterestSignedOutError(sent=sent)
+        return held
+
+    def _tell(self, environment: Environment) -> None:
+        """One push for each time an environment needs the seller, and none for the sandbox when
+        they were already told of production, whose command signs in to both."""
+        now, sandbox = self.clock(), environment is Environment.SANDBOX
+        told = auth_state.read(self._workspace, environment).pushed_at is not None
+        if sandbox and not self.can_read(Environment.PRODUCTION):
+            production = auth_state.read(self._workspace, Environment.PRODUCTION)
+            told = told or production.pushed_at is not None
+        if told:
+            return
+        auth_state.update(self._workspace, environment, lambda _held: {"pushed_at": now})
+        if self._pushes is not None:
+            alone = sandbox and self.can_read(Environment.PRODUCTION)
+            body = NEEDS_YOU_SANDBOX_BODY if alone else NEEDS_YOU_BODY
+            self._pushes.send(self._workspace, NEEDS_YOU_TITLE, body, now=now)
 
 
-class _TrackedPinterestClient(PinterestClient):
-    """Forwards calls to ``inner``, recording refresh failures and clearing them on success."""
+def _shown(at: datetime, now: datetime) -> str:
+    """``3:12 pm`` on the PC's clock, with the day when it isn't today."""
+    local = at.astimezone()
+    clock = f"{local:%I:%M %p}".lstrip("0").lower()
+    return clock if local.date() == now.astimezone().date() else f"{local:%b} {local.day}, {clock}"
+
+
+class _SignedInClient(PinterestClient):
+    """Forwards calls to ``inner`` while the sign-in it was made for lasts and Pinterest takes
+    calls, and records how each went for that sign-in."""
 
     def __init__(
         self,
         inner: PinterestClient,
         connection: PinterestConnection,
         environment: Environment,
+        generation: int,
     ) -> None:
         self._inner = inner
         self._connection = connection
         self._environment = environment
+        self._generation = generation
 
     @property
     @override
     def environment(self) -> Environment:
         return self._environment
+
+    @override
+    @contextmanager
+    def committing(self) -> Iterator[None]:
+        with self._connection.committing(self._environment, self._generation):
+            yield
+
+    @override
+    def keep_signed_in(self) -> None:
+        self._call(self._inner.keep_signed_in)
 
     @override
     def user_account(self) -> ApiAccount:
@@ -284,21 +393,47 @@ class _TrackedPinterestClient(PinterestClient):
 
     @override
     def pin_analytics(self, pin_id: str, start: date, end: date) -> list[PinDay]:
-        return self._call(lambda: self._inner.pin_analytics(pin_id, start, end))
+        return self._call(lambda: self._inner.pin_analytics(pin_id, start, end), about_one=True)
 
     @override
     def create_board(self, board: NewBoard) -> ApiBoard:
-        return self._call(lambda: self._inner.create_board(board))
+        return self._call(lambda: self._made_board(board), about_one=True)
 
     @override
     def create_pin(self, pin: NewPin) -> ApiPin:
-        return self._call(lambda: self._inner.create_pin(pin))
+        return self._call(lambda: self._made_pin(pin), about_one=True)
 
-    def _call[T](self, call: Callable[[], T]) -> T:
+    def _made_board(self, board: NewBoard) -> ApiBoard:
+        made = self._inner.create_board(board)
+        self._connection.made(self._environment, boards={made.id: made.name})
+        return made
+
+    def _made_pin(self, pin: NewPin) -> ApiPin:
+        made = self._inner.create_pin(pin)
+        self._connection.made(self._environment, pins=[made.id])
+        return made
+
+    def _call[T](self, call: Callable[[], T], *, about_one: bool = False) -> T:
+        """``about_one``: a refusal is about the one pin or board asked for, not the service."""
+        environment, generation = self._environment, self._generation
+        self._connection.check_may_call(environment, generation)
         try:
             answer = call()
         except PinterestAuthError as exc:
-            self._connection.record_auth_failure(self._environment, str(exc))
+            self._connection.refused(environment, generation, str(exc))
             raise
-        self._connection.clear_auth_failure(self._environment)
+        except PinterestError as exc:
+            if _is_pausing(exc, about_one=about_one):
+                asked = exc.retry_at if isinstance(exc, PinterestRateLimitedError) else None
+                self._connection.pause(environment, asked)
+            raise
+        self._connection.answered(environment, generation)
         return answer
+
+
+def _is_pausing(exc: PinterestError, *, about_one: bool) -> bool:
+    if isinstance(exc, PinterestRateLimitedError):
+        return True
+    if isinstance(exc, PinterestBudgetSpentError):
+        return False
+    return not (about_one and exc.sent and not exc.may_have_worked)

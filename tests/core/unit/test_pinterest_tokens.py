@@ -50,7 +50,7 @@ def test_the_file_records_both_expiries_and_its_environment(path: Path) -> None:
     assert stored.refresh_expires_at == NOW + REFRESH_LIFETIME
     assert (stored.environment, stored.scope) == (Environment.PRODUCTION, "boards:read,pins:read")
     assert "fake" not in repr(stored)
-    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    assert sorted(p.name for p in path.parent.iterdir()) == [path.name, "pinterest-tokens.lock"]
     assert os.name == "nt" or stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
@@ -92,6 +92,30 @@ def test_a_token_near_its_expiry_is_refreshed_and_the_new_pair_kept(path: Path) 
     assert stored is not None
     assert stored.refresh_token == "pinr_fake-refresh-1"
     assert stored.refresh_expires_at == clock.at + REFRESH_LIFETIME
+
+
+def test_an_unused_sign_in_is_renewed_before_either_token_runs_out(path: Path) -> None:
+    clock, grant = Clock(), Grant()
+    store = signed_in(path, grant, clock)
+    day = timedelta(days=1)
+
+    clock.advance(ACCESS_LIFETIME - 2 * day)
+    store.access_token(margin=day)
+    assert grant.refreshes == 0
+    clock.advance(day)
+    store.access_token(margin=day)
+
+    assert grant.refreshes == 1
+
+
+def test_a_refresh_token_about_to_run_out_is_renewed_though_the_access_token_is_not(
+    path: Path,
+) -> None:
+    grant = Grant()
+    store = PinterestTokenStore(path, grant, now=Clock())
+    store.record(pair().model_copy(update={"refresh_token_expires_in": 60}))
+
+    assert store.access_token() == "pina_fake-refresh-1"
 
 
 def test_a_second_store_waits_for_the_first_ones_refresh_and_uses_its_pair(path: Path) -> None:

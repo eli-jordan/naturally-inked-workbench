@@ -56,7 +56,6 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
     except PinterestAuthError as exc:
         _log.warning("shadow posting waits for a sign-in: %s", exc)
     except PinterestError as exc:
-        connection.hold(Environment.SANDBOX, now=clock())
         _log.warning("shadow posting waits: %s", exc)
 
 

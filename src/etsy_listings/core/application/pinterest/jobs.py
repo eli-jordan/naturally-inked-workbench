@@ -35,11 +35,13 @@ BUILD_JOB: Final = "pinterest_build"
 TURNS_JOB: Final = "pinterest_turns"
 SHADOW_JOB: Final = "pinterest_shadow"
 STATS_JOB: Final = "pinterest_stats"
+SIGN_IN_JOB: Final = "pinterest_sign_in"
 
 __all__ = [
     "BUILD_JOB",
     "SHADOW_JOB",
     "SIGNALS_JOB",
+    "SIGN_IN_JOB",
     "STATS_JOB",
     "TURNS_JOB",
     "PinterestPushes",
@@ -106,6 +108,12 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
         # Reads once a day; a minute's wait at most after a restart, a sign-in or a retry's time.
         TimedJob(
             STATS_JOB, timedelta(minutes=1), live.read_if_due, label="Reading Pinterest stats"
+        ),
+        TimedJob(
+            SIGN_IN_JOB,
+            timedelta(days=1),
+            connection.keep_signed_in,
+            label="Renewing the Pinterest sign-ins",
         ),
     )
 

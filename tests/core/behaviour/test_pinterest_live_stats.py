@@ -314,6 +314,7 @@ def test_nothing_is_read_while_pinterest_needs_the_seller_and_auth_starts_a_read
     assert len(world.api.asked) == 1
     assert (world.live.status().connected, world.live.status().loading) == (False, False)
 
+    sign_in(world.workspace, at=world.now)
     world.connection.refresh()
     assert world.live.status().loading is True
     world.live.read_if_due()

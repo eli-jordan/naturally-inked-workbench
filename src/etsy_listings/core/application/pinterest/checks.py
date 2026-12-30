@@ -98,31 +98,20 @@ def check_published(
     due = [pin for pin in store.pins_with(("scheduled",)) if _is_due(pin, now)]
     if not due or not connection.may_check(now=now):
         return
+    production = Production(workspace, connection, now=now)
     try:
-        listing = _listing(store, Production(workspace, connection, now=now), due)
+        listing = _listing(store, production, due)
+        with WEEK_LOCK, production.committing():
+            missing = _post_found(workspace, listing, due, now)
+            missed = [_missed(store, pin, listing) for pin in missing]
     except _UNREAD as exc:
-        _hold_after(connection, exc, now)
         _log.warning("couldn't look for %d pins on Pinterest: %s", len(due), exc)
         return
-    with WEEK_LOCK:
-        missing = _post_found(workspace, listing, due, now)
-        missed = [_missed(store, pin, listing) for pin in missing]
     for pin in missed:
         if pin.error is None:
             continue
         body = f"{pin.title}: {pin.error.removeprefix(DIDNT_POST).lstrip(': ')}"
         pushes.send(workspace, DIDNT_POST, body, now=now, path=pin_path(pin.id))
-
-
-def _hold_after(
-    connection: PinterestConnection,
-    exc: Exception,
-    now: datetime,
-    environment: Environment = Environment.PRODUCTION,
-) -> None:
-    """A refused sign-in needs no hold: nothing is read until the seller signs in."""
-    if isinstance(exc, PinterestError):
-        connection.hold(environment, now=now)
 
 
 def _is_due(pin: Pin, now: datetime) -> bool:
@@ -168,15 +157,15 @@ def check_again(
         raise RefusedError(f"pin {pin_id} isn't one to look for on Pinterest")
     if not connection.can_read(Environment.PRODUCTION):
         raise RefusedError(_SIGN_IN)
+    production = Production(workspace, connection, now=now)
     try:
-        listing = _listing(store, Production(workspace, connection, now=now), [pin])
+        listing = _listing(store, production, [pin])
+        with WEEK_LOCK, production.committing():
+            for missing in _post_found(workspace, listing, [pin], now):
+                error = missing.error and _why_missing(missing, listing)
+                store.put_pin(missing.model_copy(update={"checked_again_at": now, "error": error}))
     except _UNREAD as exc:
-        _hold_after(connection, exc, now)
         raise RefusedError(str(exc)) from exc
-    with WEEK_LOCK:
-        for missing in _post_found(workspace, listing, [pin], now):
-            error = missing.error and _why_missing(missing, listing)
-            store.put_pin(missing.model_copy(update={"checked_again_at": now, "error": error}))
     return existing_pin(store, pin_id)
 
 
@@ -201,17 +190,15 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
     try:
         boards = production.boards()
         listing = _listing(store, production, wanted, boards) if wanted else None
+        with WEEK_LOCK, production.committing():
+            save_boards_locked(workspace, boards, now=now)
+            if listing is not None:
+                _post_found(workspace, listing, wanted, now)
+            done = Readback(on=on, sent_at=now, done_at=now)
+            week = existing_week(store, weeks[0].id)
+            store.put_week(week.model_copy(update={"readback": done}))
     except _UNREAD as exc:
-        _hold_after(connection, exc, now)
         _log.warning("Monday's read of Pinterest waits: %s", exc)
-        return
-    with WEEK_LOCK:
-        save_boards_locked(workspace, boards, now=now)
-        if listing is not None:
-            _post_found(workspace, listing, wanted, now)
-        done = Readback(on=on, sent_at=now, done_at=now)
-        week = existing_week(store, weeks[0].id)
-        store.put_week(week.model_copy(update={"readback": done}))
 
 
 def keep_to_own(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
@@ -221,20 +208,18 @@ def keep_to_own(workspace: Workspace, connection: PinterestConnection, *, now: d
         try:
             refresh_sandbox(workspace, connection, now=now)
         except _UNREAD as exc:
-            _hold_after(connection, exc, now, Environment.SANDBOX)
             _log.warning("couldn't list the sandbox: %s", exc)
     with WEEK_LOCK:
         repair_locked(workspace)
     if not inventory_state.read(workspace).boards_due or not connection.may_check(now=now):
         return
+    production = Production(workspace, connection, now=now)
     try:
-        boards = Production(workspace, connection, now=now).boards()
+        boards = production.boards()
+        with WEEK_LOCK, production.committing():
+            save_boards_locked(workspace, boards, now=now)
     except _UNREAD as exc:
-        _hold_after(connection, exc, now)
         _log.warning("couldn't read the account's boards: %s", exc)
-        return
-    with WEEK_LOCK:
-        save_boards_locked(workspace, boards, now=now)
 
 
 def _unlinked(store: PinterestStore, now: datetime) -> list[Pin]:

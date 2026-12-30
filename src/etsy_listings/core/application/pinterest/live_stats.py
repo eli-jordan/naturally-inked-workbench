@@ -21,6 +21,7 @@ from etsy_listings.core.clients.pinterest import (
     PinDay,
     PinterestClient,
     PinterestError,
+    PinterestSignedOutError,
 )
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import INTERNAL_ERROR_MESSAGE, UserFacingError
@@ -159,16 +160,19 @@ class LiveStats:
 
     def read_if_due(self) -> None:
         self.expire()
-        if not self._may_read():
+        if not self._connection.may_check(now=self._now()):
             return
         with self._lock:
             if not self._due_locked():
                 return
             self._reading, self._asked = True, False
             begun = self._forgotten
+        client = self._connection.client(Environment.PRODUCTION)
         try:
-            self._keep(self._read(begun), begun)
-        except _CutShortError:
+            read = self._read(client, begun)
+            with client.committing():
+                self._keep(read, begun)
+        except (_CutShortError, PinterestSignedOutError):
             with self._lock:
                 self._delete_file_locked()
         except Exception as exc:
@@ -188,11 +192,10 @@ class LiveStats:
             return False
         return self._asked or self._held is None or now - self._held.read_at >= READ_AGAIN
 
-    def _read(self, begun: int) -> StatsRead:
+    def _read(self, client: PinterestClient, begun: int) -> StatsRead:
         read_at, zone, today = self._now(), self.zone(), self.today()
         start = first_day(today)
         Production(self._workspace, self._connection, now=read_at).refresh_exclusions()
-        client = self._connection.client(Environment.PRODUCTION)
         pins: dict[str, tuple[PinDay, ...]] = {}
         next_call = self._monotonic()
         for pin_id in self._pins_since(start, zone):

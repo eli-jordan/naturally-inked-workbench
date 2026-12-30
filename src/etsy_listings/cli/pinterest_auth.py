@@ -18,7 +18,6 @@ from etsy_listings.cli.design import DEFAULT_SERVER
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.connection import (
     begin_pinterest_sign_in,
-    clear_auth_issue,
     complete_pinterest_sign_in,
     disconnect_workspace,
 )
@@ -38,6 +37,7 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
+from etsy_listings.core.pinterest import auth_state
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -101,7 +101,6 @@ def run_pinterest_auth(
         _sign_in_environment(workspace, app_key, environment, back)
 
     if not _notify_server(back.server_client, server, "/api/pinterest/connection/refresh"):
-        clear_auth_issue(workspace)
         typer.echo("The server isn't running; it will pick up the sign-in when it starts.")
 
 
@@ -112,7 +111,7 @@ def run_pinterest_disconnect(
     backends: Backends | None = None,
 ) -> None:
     back = backends or Backends()
-    disconnect_workspace(workspace)
+    disconnect_workspace(workspace, now=back.now())
     _notify_server(back.server_client, server, "/api/pinterest/connection/forget")
     typer.echo("Disconnected from Pinterest.")
 
@@ -160,6 +159,7 @@ def _sign_in_environment(
     complete_pinterest_sign_in(
         sign_in, back.wait_for_redirect(), oauth_client=oauth_client, tokens=store
     )
+    auth_state.signed_in(workspace, environment)
     _verify_environment(workspace, environment, back)
 
 

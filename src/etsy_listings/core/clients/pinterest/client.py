@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from datetime import date, datetime
 from typing import Any
 
@@ -19,6 +20,7 @@ from etsy_listings.core.clients.pinterest.models import (
     PinAnalytics,
     PinDay,
     PinterestError,
+    unreadable,
 )
 from etsy_listings.core.clients.pinterest.oauth import Environment
 from etsy_listings.core.clients.pinterest.transport import PinterestTransport
@@ -35,6 +37,15 @@ class PinterestClient:
     @property
     def environment(self) -> Environment:
         return self._transport.environment
+
+    def committing(self) -> AbstractContextManager[None]:
+        """Held while what this client answered is saved. A client that follows its sign-in
+        refuses once that has ended."""
+        return nullcontext()
+
+    def keep_signed_in(self) -> None:
+        """Renews a sign-in that nothing has used for so long that it would soon run out."""
+        self._transport.keep_signed_in()
 
     def user_account(self) -> ApiAccount:
         return _decode(ApiAccount, self._transport.request("GET", "/user_account"))
@@ -97,4 +108,4 @@ def _decode[M: BaseModel](model: type[M], answer: Any) -> M:
     try:
         return model.model_validate(answer)
     except ValidationError as exc:
-        raise PinterestError(f"Pinterest sent an answer the app couldn't read: {exc}") from exc
+        raise PinterestError(unreadable(exc)) from None

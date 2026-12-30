@@ -20,7 +20,7 @@ import { Spinner } from "../../components/ui/Spinner";
 import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
 import { useNow } from "../../hooks/useNow";
-import { useData } from "../../shell/query";
+import { queryClient, useData } from "../../shell/query";
 import {
   checking,
   imageBusy,
@@ -33,12 +33,14 @@ import {
   aiLabel,
   dayOfMonth,
   clockTime,
+  connectionQuery,
   didntPost,
   lookedAt,
   monthDay,
   notFound,
   optionsQuery,
   parsePrompt,
+  pausedUntil,
   postsAt,
   type Reason,
   reasonOf,
@@ -173,10 +175,12 @@ export function PinChips({ pin }: { pin: Pin }) {
 function NotFound({ pin, now }: { pin: Pin; now: number }) {
   const { actions } = useWeek();
   const [looking, setLooking] = useState(false);
+  const until = pausedUntil(useData(connectionQuery).data?.production, now);
   const check = async () => {
     setLooking(true);
     await actions.checkPin(pin.id);
     setLooking(false);
+    void queryClient.invalidateQueries({ queryKey: connectionQuery.queryKey });
   };
   return (
     <div className="pp-posting">
@@ -187,11 +191,14 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
             {`Still not on Pinterest at ${lookedAt(pin.checked_again_at, now)}.`}
           </p>
         )}
+        {until && (
+          <p className="hint m-0">{`Pinterest is busy. Check again after ${lookedAt(until, now)}.`}</p>
+        )}
       </div>
       <button
         type="button"
         className="btn btn-secondary btn-sm"
-        disabled={looking}
+        disabled={looking || until !== null}
         aria-busy={looking}
         onClick={() => void check()}
       >
