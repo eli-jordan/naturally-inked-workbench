@@ -2,31 +2,61 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import groupby
+from typing import Final, Literal
 
 from etsy_listings.core.pinterest.model import ShadowCopy
 from etsy_listings.core.pinterest.slots import eastern_day
 
+CLEAN_DAYS: Final = 3
+"""How many posting days in a row the Standard request needs."""
 
-def clean_days(copies: Iterable[ShadowCopy], *, now: datetime) -> int:
-    """How many posting days in a row, up to the latest, had every picture made by itself on
-    time. A day without one, or with only the seller's own, neither counts nor breaks the run,
-    and nor does the latest day while it still may end well."""
-    counted = [
-        copy
-        for copy in copies
-        if _day_of(copy) <= eastern_day(now) and copy.pin.pattern != "video" and not copy.by_hand
-    ]
+DayOutcome = Literal["clean", "broken", "manual"]
+"""``manual``: only the seller's own copies were made, which show nothing either way."""
+
+
+@dataclass(frozen=True)
+class CleanDays:
+    count: int = 0
+    """Days in a row, up to the latest, with every picture made by itself on time."""
+    latest: date | None = None
+    outcome: DayOutcome | None = None
+    """The latest day's whose outcome is known."""
+
+
+def clean_days(
+    copies: Iterable[ShadowCopy], *, last_slots: Mapping[date, datetime], now: datetime
+) -> CleanDays:
+    """Give every copy owed, those still to come too, and each day's last slot, whatever is in it:
+    a day counts only once all its slots have passed. One failure breaks the run at once."""
+    counted = [c for c in copies if _day_of(c) <= eastern_day(now) and c.pin.pattern != "video"]
     counted.sort(key=lambda copy: copy.slot_at, reverse=True)
-    streak = 0
-    for _day, of_day in groupby(counted, key=_day_of):
-        states = [_is_clean(copy, now) for copy in of_day]
-        if False in states:
+    count = 0
+    latest: tuple[date, DayOutcome] | None = None
+    for day, group in groupby(counted, key=_day_of):
+        of_day = list(group)
+        last = max(of_day[0].slot_at, last_slots.get(day, of_day[0].slot_at))
+        outcome = _outcome(of_day, last, now)
+        if outcome is None:
+            continue
+        latest = latest or (day, outcome)
+        if outcome == "broken":
             break
-        streak += None not in states
-    return streak
+        count += outcome == "clean"
+    return CleanDays(count) if latest is None else CleanDays(count, *latest)
+
+
+def _outcome(copies: list[ShadowCopy], last_slot: datetime, now: datetime) -> DayOutcome | None:
+    """``None`` while the day may still go either way."""
+    states = [_is_clean(copy, now) for copy in copies if not copy.by_hand]
+    if False in states:
+        return "broken"
+    if None in states or now < last_slot:
+        return None
+    return "clean" if states else "manual"
 
 
 def _day_of(copy: ShadowCopy) -> date:

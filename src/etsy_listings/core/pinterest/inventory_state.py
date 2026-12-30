@@ -23,7 +23,8 @@ class InventoryState(BaseModel, extra="forbid", frozen=True):
     seen: int = 0
     """The ``writes`` before the last listing began, so one sent meanwhile isn't taken as seen."""
     boards_due: bool = False
-    """A sandbox board was saved as the account's: its boards must be read again."""
+    """The account's boards must be read again: a sandbox board was saved as one of them, one
+    couldn't be told apart, or there is a new sign-in."""
 
     def is_stale(self, now: datetime) -> bool:
         return self.read_at is None or self.writes != self.seen or now >= self.read_at + EVERY
@@ -50,8 +51,8 @@ def set_boards_due(workspace: Workspace, *, due: bool) -> None:
 
 
 def forget_reading(workspace: Workspace) -> None:
-    """The sandbox is listed again before the account's lists are next read."""
-    _update(workspace, lambda _state: {"read_at": None})
+    """A sign-in began or ended: the sandbox is listed again, and then the account's boards."""
+    _update(workspace, lambda _state: {"read_at": None, "boards_due": True})
 
 
 def _update(workspace: Workspace, change: Callable[[InventoryState], dict[str, object]]) -> None:

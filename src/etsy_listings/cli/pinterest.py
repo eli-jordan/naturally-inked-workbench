@@ -53,6 +53,10 @@ app.add_typer(week_app, name="week")
 app.add_typer(turn_app, name="turn")
 app.add_typer(seo_app, name="seo")
 
+Upload = Annotated[
+    str | None,
+    typer.Option("--upload", help="A post turn: its upload, as the brief names it, upload-<n>."),
+]
 Server = Annotated[
     str,
     typer.Option(
@@ -218,11 +222,12 @@ def uploaded(
     pins: Annotated[
         str, typer.Option("--pins", help="The pins you uploaded, comma-separated: <week>-<n>,…")
     ],
+    upload: Upload = None,
     server: Server = DEFAULT_SERVER,
 ) -> None:
     """End a post turn with the pins Pinterest accepted from the CSV."""
     ids = [pin.strip() for pin in pins.split(",") if pin.strip()]
-    _call(server, f"/api/pinterest/weeks/{week}/uploaded", {"pins": ids})
+    _call(server, f"/api/pinterest/weeks/{week}/uploaded", {"pins": ids, "upload": upload})
 
 
 @turn_app.command("failed")
@@ -233,10 +238,12 @@ def failed(
     pin: Annotated[
         str | None, typer.Option("--pin", help="A remake turn: the pin you couldn't remake.")
     ] = None,
+    upload: Upload = None,
     server: Server = DEFAULT_SERVER,
 ) -> None:
     """Say this turn can't be finished, and why."""
-    _call(server, f"/api/pinterest/weeks/{week}/turn-failed", {"reason": reason, "pin": pin})
+    body = {"reason": reason, "pin": pin, "upload": upload}
+    _call(server, f"/api/pinterest/weeks/{week}/turn-failed", body)
 
 
 @seo_app.command("show")

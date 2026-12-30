@@ -44,7 +44,7 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
     if not connection.may_check(Environment.SANDBOX, now=clock()):
         _keep_owed(workspace, shadow)
         if not connection.can_read(Environment.SANDBOX):
-            _note_overdue(workspace, clock())
+            _note_missed(workspace, clock(), _NO_SIGN_IN)
         return
     try:
         settle_copies(workspace, connection, clock=clock)
@@ -53,27 +53,35 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
         if shadow.start is not None:
             _make_due(workspace, connection, clock)
             refresh_sandbox(workspace, connection, now=clock())
-    except PinterestAuthError as exc:
-        _log.warning("shadow posting waits for a sign-in: %s", exc)
-    except PinterestError as exc:
+    except (PinterestError, PinterestAuthError) as exc:
+        why = _NO_SIGN_IN if isinstance(exc, PinterestAuthError) else str(exc)
         _log.warning("shadow posting waits: %s", exc)
+        _keep_owed(workspace, shadow)
+        _note_missed(workspace, clock(), why)
 
 
 def _keep_owed(workspace: Workspace, shadow: ShadowSettings) -> None:
     """The copies owed, as the pins and the copies made are now: one whose pin lost its approval
-    or its day is cancelled. The window's end cancels none, as its last slots may still be caught
-    up on; without a window none is owed, but nothing is forgotten."""
+    or its day is cancelled. The seller's own copy stands for one until the pin changes again,
+    and stays on record as theirs. The window's end cancels none, as its last slots may still be
+    caught up on; without a window none is owed, but nothing is forgotten."""
     if shadow.start is None:
         return
     store, ledger = PinterestStore(workspace), PostingLedger(workspace)
-    held = {copy.pin.id: copy for copy in ledger.copies()}
+    copies = ledger.copies()
+    settled = {copy.pin.id for copy in copies if copy.state != "waiting" and not copy.by_hand}
+    held = {copy.pin.id: copy for copy in copies if copy.pin.id not in settled}
     owed = {pin.id: pin for pin in store.pins_with(_OWED) if _is_owed(pin, shadow)}
-    waiting = {pin_id: copy for pin_id, copy in held.items() if copy.state == "waiting"}
-    for pin_id in waiting.keys() | (owed.keys() - held.keys()):
-        if (pin := owed.get(pin_id)) is None:
-            ledger.cancel_copy(pin_id)
-        elif (copy := _current(store, pin, waiting.get(pin_id))) != waiting.get(pin_id):
-            ledger.put_copy(copy)
+    for pin_id in held.keys() - owed.keys():
+        ledger.cancel_copy(pin_id)
+    for pin_id in owed.keys() - settled:
+        _owe(store, ledger, owed[pin_id], held.get(pin_id))
+
+
+def _owe(store: PinterestStore, ledger: PostingLedger, pin: Pin, held: ShadowCopy | None) -> None:
+    copy = _current(store, pin, held)
+    if copy != held:
+        ledger.put_copy(copy)
 
 
 def _is_owed(pin: Pin, shadow: ShadowSettings) -> bool:
@@ -94,23 +102,29 @@ def _current(store: PinterestStore, pin: Pin, held: ShadowCopy | None) -> Shadow
     by_hand = (test for test in tests if test.status == "made" and test.revision == pin.revision)
     if (made := next(by_hand, None)) is not None:
         return _finished(copy, made)
+    if held is not None and held.by_hand and held.pin.revision == pin.revision:
+        # Its record went with a disconnect.
+        return held.model_copy(update={"pin": copy.pin, "slot_at": copy.slot_at})
     return copy
 
 
 def _finished(copy: ShadowCopy, test: SandboxTest) -> ShadowCopy:
-    update = {
+    update: dict[str, object] = {
         "state": test.status,
         "finished_at": test.created_at,
         "by_hand": test.kind == "post_now",
     }
+    if test.status in ("failed", "uncertain"):
+        update["missed"] = copy.missed or test.error
     return copy.model_copy(update=update)
 
 
-def _note_overdue(workspace: Workspace, now: datetime) -> None:
+def _note_missed(workspace: Workspace, now: datetime, why: str) -> None:
+    """Every slot that has come, whose copy the app couldn't make at the first try."""
     ledger = PostingLedger(workspace)
     for copy in _waiting(ledger):
-        if copy.missed is None and now > copy.is_due_by:
-            ledger.put_copy(copy.model_copy(update={"missed": _NO_SIGN_IN}))
+        if copy.missed is None and copy.slot_at <= now:
+            ledger.put_copy(copy.model_copy(update={"missed": why}))
 
 
 def _waiting(ledger: PostingLedger) -> list[ShadowCopy]:
@@ -129,7 +143,4 @@ def _make_due(workspace: Workspace, connection: PinterestConnection, clock: Cloc
             test = make_copy(workspace, client, copy.pin, "shadow", clock=clock)
         except ClaimedError:
             continue
-        except PinterestError as exc:
-            ledger.put_copy(copy.model_copy(update={"missed": copy.missed or str(exc)}))
-            raise
         ledger.put_copy(_finished(copy, test))

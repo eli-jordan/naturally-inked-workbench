@@ -10,6 +10,7 @@ import { IconButton } from "../../components/ui/IconButton";
 import { Pill } from "../../components/ui/Pill";
 import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
+import { CleanDays, ShadowHistory } from "./ShadowTests";
 import { connectionQuery, lookedAt, pausedUntil } from "./weekPage";
 
 type PinterestConnection = components["schemas"]["PinterestConnectionView"];
@@ -110,12 +111,6 @@ function accessText(connection: PinterestConnection): string {
   return "Trial: pins post by bulk CSV";
 }
 
-function cleanDaysText(days: number): string {
-  if (days === 0) return "The last posting day had a late or failed copy";
-  const run = days === 1 ? "1 posting day" : `${days} posting days in a row`;
-  return `Every copy made on time for ${run}`;
-}
-
 function statsText(connection: PinterestConnection): string {
   if (connection.stats_loading) return "Loading…";
   if (!connection.stats_read_at) return "Not read yet";
@@ -180,8 +175,10 @@ export function ConnectionSection() {
         )}
         {connection.shadow_clean_days != null && (
           <div>
-            <dt>Sandbox tests</dt>
-            <dd>{cleanDaysText(connection.shadow_clean_days)}</dd>
+            <dt>Clean days</dt>
+            <dd>
+              <CleanDays connection={connection} />
+            </dd>
           </div>
         )}
         <div>
@@ -189,6 +186,7 @@ export function ConnectionSection() {
           <dd>{statsText(connection)}</dd>
         </div>
       </dl>
+      {connection.shadow_clean_days != null && <ShadowHistory />}
       <p className="hint mb-0 mt-3">
         Disconnect with <code className={CODE}>{DISCONNECT_COMMAND}</code>. It deletes the sign-in,
         the stats and the pins&apos; Pinterest links.

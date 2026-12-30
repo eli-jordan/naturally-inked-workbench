@@ -452,7 +452,8 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     """,
     # Every pin and board the sandbox has ever listed, which the account's own lists show too.
     # The board new sandbox pins go on stays in pinterest_sandbox_boards. Then who is posting each
-    # pin, and the copies shadow posting owes (ADR-0082).
+    # pin, the copies shadow posting owes, and the boards known to be the account's own (ADR-0082).
+    # The pins of an upload already with the agent are claimed for it.
     """
     CREATE TABLE IF NOT EXISTS pinterest_excluded (
         kind TEXT NOT NULL,
@@ -478,6 +479,25 @@ STATE_MIGRATIONS: tuple[str, ...] = (
         state TEXT NOT NULL,
         payload_json TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS pinterest_own_boards (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO pinterest_claims (environment, pin_id, payload_json)
+    SELECT 'production', pins.id, json_object(
+        'environment', 'production',
+        'kind', 'csv',
+        'pin', json(pins.payload_json),
+        'claimed_at', json_extract(upload.value, '$.sent_at'),
+        'sent_at', json_extract(upload.value, '$.sent_at')
+    )
+    FROM pinterest_weeks AS weeks,
+        json_each(weeks.payload_json, '$.uploads') AS upload,
+        json_each(upload.value, '$.pin_ids') AS sent
+        JOIN pinterest_pins AS pins ON pins.id = sent.value
+    WHERE json_extract(upload.value, '$.uploaded_at') IS NULL AND pins.status = 'approved';
+    DELETE FROM kv_state WHERE key = 'pinterest_shadow';
     """,
     # It held one refusal for both environments; the next call finds any again.
     "DELETE FROM kv_state WHERE key = 'pinterest_auth';",
