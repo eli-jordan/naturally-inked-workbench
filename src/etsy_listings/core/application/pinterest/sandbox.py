@@ -13,7 +13,7 @@ from etsy_listings.core.application.pinterest.creating import (
     MAKING,
     Attempt,
     Clock,
-    is_settled,
+    is_absent,
     is_unanswered,
     made_by,
     pin_body,
@@ -39,15 +39,16 @@ _log = logging.getLogger(__name__)
 
 NO_VIDEO: Final = "Videos can't go in the sandbox"
 _NOT_MADE: Final = "Pinterest didn't answer, and the copy isn't in the sandbox"
+_SEVERAL: Final = "Pinterest didn't answer, and several pins in the sandbox could be the copy"
 
 
 def make_copy(
     workspace: Workspace, client: PinterestClient, pin: Pin, kind: SandboxKind, *, clock: Clock
 ) -> SandboxTest:
     """Makes ``pin``, its board first when the sandbox hasn't one of that name, and records how
-    it went. A refused sign-in is raised with nothing recorded, and so is a shadow copy's failure
-    that may pass. When no answer came, the claim stays for :func:`settle_copies` and it is
-    raised too."""
+    it went. A refused sign-in is raised with nothing recorded, and so are a shadow copy's failure
+    that may pass and any before something was sent. When no answer came, the claim stays for
+    :func:`settle_copies` and it is raised too."""
     if client.environment is not Environment.SANDBOX:
         raise ValueError("test copies are made in the sandbox only")
     ledger = PostingLedger(workspace)
@@ -60,25 +61,25 @@ def make_copy(
             attempt.release()
             raise
         except (PinterestError, MissingError) as exc:
-            if _is_unknown(exc):
-                attempt.unanswered(str(exc))
-                raise
-            if kind == "shadow" and _may_pass(exc):
-                attempt.release()
+            if not _is_final(attempt, exc):
                 raise
             result = {"status": "failed", "error": str(exc)}
         return _record(workspace, attempt.claim, clock(), result)
 
 
-def _is_unknown(exc: Exception) -> bool:
-    return isinstance(exc, PinterestError) and exc.may_have_worked
-
-
-def _may_pass(exc: Exception) -> bool:
-    """Pinterest was busy or out of reach, and has made nothing."""
+def _is_final(attempt: Attempt, exc: Exception) -> bool:
+    """Whether the copy failed for good. Otherwise its claim is kept while it may have been made,
+    and given up when it wasn't."""
     if not isinstance(exc, PinterestError):
+        return True
+    if attempt.claim.sent_at is not None and exc.may_have_worked:
+        attempt.unanswered(str(exc))
         return False
-    return isinstance(exc, PinterestRateLimitedError) or not exc.sent
+    busy = isinstance(exc, PinterestRateLimitedError) or not exc.sent
+    if attempt.claim.sent_at is None or (attempt.claim.kind == "shadow" and busy):
+        attempt.release()
+        return False
+    return True
 
 
 def _made(
@@ -87,6 +88,7 @@ def _made(
     if pin.pattern == "video":
         return {"status": "skipped", "error": NO_VIDEO}
     body = pin_body(workspace, pin)
+    attempt.listed(read_sandbox(workspace, client, now=attempt.claim.claimed_at))
     board_id = PinterestStore(workspace).sandbox_board(pin.board)
     if board_id is None:
         attempt.sending()
@@ -126,38 +128,51 @@ def _record(
 
 def settle_copies(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
     """Finds out, from a new listing of the sandbox, what became of each create that had no
-    answer. One that made nothing is given up, so a shadow copy is tried again."""
+    answer. Once one is known to have made nothing it is given up, so a shadow copy is tried
+    again."""
     ledger = PostingLedger(workspace)
     with MAKING:
         waiting = [c for c in ledger.claims(Environment.SANDBOX) if is_unanswered(c, clock())]
         if not waiting:
             return
-        listed = read_sandbox(workspace, connection.client(Environment.SANDBOX), now=clock())
+        looked_at = clock()
+        listed = read_sandbox(workspace, connection.client(Environment.SANDBOX), now=looked_at)
         for claim in waiting:
-            _settle(workspace, claim, listed, clock())
+            _settle(workspace, claim, listed, looked_at)
 
 
 def _settle(workspace: Workspace, claim: Claim, listed: list[ApiPin], now: datetime) -> None:
-    store = PinterestStore(workspace)
+    store, ledger = PinterestStore(workspace), PostingLedger(workspace)
     found = made_by(claim, listed, store.sandbox_copy_ids())
-    if found is not None:
-        at = found.created_at or now
-        _record(workspace, claim, at, {"status": "made", "sandbox_pin_id": found.id})
+    if len(found) > 1:
+        _record(workspace, claim, now, {"status": "uncertain", "error": _SEVERAL})
+        return
+    if found:
+        at = found[0].created_at or now
+        _record(workspace, claim, at, {"status": "made", "sandbox_pin_id": found[0].id})
         return
     # Only its board was sent, and the listing has put that on record.
     board_made = claim.board_id is None and store.sandbox_board(claim.pin.board) is not None
-    if not (board_made or is_settled(claim, now)):
+    if claim.sent_at is None or board_made:
+        ledger.release(claim)
         return
-    if claim.kind == "shadow":
-        PostingLedger(workspace).release(claim)
+    if not is_absent(ledger, claim, now):
+        return
+    if claim.kind == "shadow" or claim.forgotten:
+        ledger.release(claim)
     else:
         _record(workspace, claim, now, {"status": "failed", "error": _NOT_MADE})
 
 
 def shown_test(tests: Iterable[SandboxTest], *, shadowing: bool) -> SandboxTest | None:
     """What Pin details show of a pin's copies: the latest, while shadow posting runs or once the
-    seller has made one."""
+    seller has made one, and at any time one that was late or went wrong."""
     made = list(tests)
-    if not made or not (shadowing or any(test.kind == "post_now" for test in made)):
+    if not made:
         return None
-    return made[-1]
+    by_seller = any(test.kind == "post_now" for test in made)
+    return made[-1] if shadowing or by_seller or _went_wrong(made[-1]) else None
+
+
+def _went_wrong(test: SandboxTest) -> bool:
+    return test.status in ("failed", "uncertain") or test.late_by is not None

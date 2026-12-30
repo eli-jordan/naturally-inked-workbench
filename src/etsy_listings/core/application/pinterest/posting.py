@@ -17,7 +17,11 @@ from datetime import date, datetime, time, timedelta
 from typing import Final
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
-from etsy_listings.core.application.pinterest.inventory import without_sandbox_boards_locked
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.inventory import (
+    boards_to_confirm,
+    without_sandbox_boards_locked,
+)
 from etsy_listings.core.application.pinterest.locks import lock_reason
 from etsy_listings.core.application.pinterest.weeks import (
     DIDNT_POST,
@@ -30,11 +34,13 @@ from etsy_listings.core.application.pinterest.weeks import (
     existing_week,
     fail_post,
     host_words,
+    open_upload,
     pin_path,
     run_folder,
     sending_upload,
     turn_brief,
     turn_refusal,
+    upload_refusal,
     use_variant,
 )
 from etsy_listings.core.clients.pinterest import Environment
@@ -86,12 +92,15 @@ _LATE: Final = (
 class Uploaded(PinModel):
     pins: tuple[str, ...]
     """The pins the agent uploaded: all of the post turn's, or the ones it could."""
+    upload: str | None = None
+    """Which upload, as the turn's brief names it."""
 
 
 @dataclass(frozen=True)
 class Sending:
     """What sending a turn needs besides the week."""
 
+    connection: PinterestConnection
     store: PinterestStore
     t3: T3Client
     pushes: PinterestPushes
@@ -103,56 +112,67 @@ class Sending:
 
 
 def run_turns(
-    workspace: Workspace, t3: T3Client, pushes: PinterestPushes, *, now: datetime
+    workspace: Workspace,
+    connection: PinterestConnection,
+    t3: T3Client,
+    pushes: PinterestPushes,
+    *,
+    now: datetime,
 ) -> None:
-    """Every posting week's minute: its pins' times, its overdue turn, then its next turn and
-    the reminder."""
+    """Every posting week's minute: its overdue turn, its pins' times, then its next turn and
+    the reminder. A week that ended goes on while the outcome of an upload isn't known."""
     store = PinterestStore(workspace)
     settings = read_pinterest(workspace).model
-    for stored in store.weeks():
-        if stored.status not in _POSTING:
-            continue
-        with WEEK_LOCK:
-            week = _advanced(workspace, existing_week(store, stored.id), now)
-            overdue = _overdue(workspace, week, now)
-        if overdue is not None:
-            week = overdue
-            pushes.send(workspace, FAILED_TITLES["post"], _LATE, now=now)
-        if _may_send(week, now):
-            _send_turn(workspace, Sending(store, t3, pushes, settings), week, now=now)
-        _remind(workspace, store, pushes, week, now=now)
+    sending = Sending(connection, store, t3, pushes, settings)
+    claims = PostingLedger(workspace).claims(Environment.PRODUCTION)
+    claimed = {claim.pin.week_id for claim in claims}
+    for week in store.weeks():
+        if week.status in _POSTING or week.id in claimed:
+            _run_week(workspace, sending, week.id, now)
+
+
+def _run_week(workspace: Workspace, sending: Sending, week_id: date, now: datetime) -> None:
+    store, pushes = sending.store, sending.pushes
+    with WEEK_LOCK:
+        week = existing_week(store, week_id)
+        overdue = _overdue(workspace, week, now)
+        week = _advanced(workspace, overdue or week, now)
+    # What was overdue may have been settled by its pins' times.
+    if overdue is not None and week.needs_you is not None:
+        pushes.send(workspace, FAILED_TITLES["post"], _LATE, now=now)
+    if _may_send(week, now):
+        _send_turn(workspace, sending, week, now=now)
+    _remind(workspace, store, pushes, week, now=now)
 
 
 def _advanced(workspace: Workspace, week: PinWeek, now: datetime) -> PinWeek:
     """Pins whose time came: unapproved ones missed, approved ones too late for an upload missed
     with the reason. Then the week's own status."""
     store, ledger = PinterestStore(workspace), PostingLedger(workspace)
-    claims = ledger.claims(Environment.PRODUCTION)
-    _end_waits(ledger, week, claims, now)
-    claimed = {claim.pin.id for claim in claims}
+    _end_waits(ledger, week, now)
+    claimed = {claim.pin.id for claim in ledger.claims(Environment.PRODUCTION)}
     for pin in store.pins(week.id):
         if pin.id not in claimed and (changed := _timed(pin, now)) is not pin:
             store.put_pin(changed)
     week = _without_answered(ledger, week)
-    status = _week_status(week, store.pins(week.id), now)
+    pins = store.pins(week.id)
+    status = _week_status(week, pins, now, waiting=any(pin.id in claimed for pin in pins))
     if status != week.status:
         week = week.model_copy(update={"status": status})
         store.put_week(week)
     return week
 
 
-def _end_waits(
-    ledger: PostingLedger, week: PinWeek, claims: Sequence[Claim], now: datetime
-) -> None:
-    for claim in claims:
-        if claim.pin.week_id == week.id and _may_have_gone_up(claim, now):
+def _end_waits(ledger: PostingLedger, week: PinWeek, now: datetime) -> None:
+    """The pins of an upload nobody answered for: from its time the publish check finds out."""
+    sending = sending_upload(week)
+    under_way = () if sending is None else sending.pin_ids
+    for claim in ledger.claims(Environment.PRODUCTION):
+        slot = claim.pin.slot_at
+        if claim.kind != "csv" or claim.pin.week_id != week.id or claim.pin.id in under_way:
+            continue
+        if slot is not None and now >= slot:
             ledger.finish_post(claim, moved(claim.pin, "scheduled"))
-
-
-def _may_have_gone_up(claim: Claim, now: datetime) -> bool:
-    """An upload nobody answered for: from the pin's time the publish check finds out."""
-    slot = claim.pin.slot_at
-    return claim.kind == "csv" and claim.unanswered is not None and slot is not None and now >= slot
 
 
 def _without_answered(ledger: PostingLedger, week: PinWeek) -> PinWeek:
@@ -160,7 +180,7 @@ def _without_answered(ledger: PostingLedger, week: PinWeek) -> PinWeek:
     if week.needs_you is None or week.needs_you.reason != _LATE or _is_unanswered(ledger, week):
         return week
     week = week.model_copy(update={"needs_you": None})
-    ledger.end_upload(week, released=())
+    ledger.end_upload(week, released=None)
     return week
 
 
@@ -181,14 +201,16 @@ def _timed(pin: Pin, now: datetime) -> Pin:
     return pin
 
 
-def _week_status(week: PinWeek, pins: Sequence[Pin], now: datetime) -> str:
-    """Running from its Monday, US Eastern; done once every slot has passed and no pin may still
-    turn up on Pinterest."""
+def _week_status(week: PinWeek, pins: Sequence[Pin], now: datetime, *, waiting: bool) -> str:
+    """Running from its Monday, US Eastern; done once every slot has passed, no pin may still turn
+    up on Pinterest and none is ``waiting`` for the outcome of its post. One of those keeps a week
+    going that had ended."""
     monday = datetime.combine(week.id, time(), tzinfo=EASTERN)
     if week.status == "ready" and now >= monday:
         return "running"
-    passed = all(now >= slot for slot in week.slots)
-    if week.status == "running" and passed and not any(_may_turn_up(pin, now) for pin in pins):
+    if waiting or any(_may_turn_up(pin, now) for pin in pins):
+        return "running" if week.status == "done" else week.status
+    if week.status == "running" and all(now >= slot for slot in week.slots):
         return "done"
     return week.status
 
@@ -208,19 +230,15 @@ def _overdue(workspace: Workspace, week: PinWeek, now: datetime) -> PinWeek | No
     if turn.deadline is None or now < turn.deadline:
         return None
     ledger, upload = PostingLedger(workspace), sending_upload(week)
-    if upload is None:
-        return fail_post(workspace, week, _LATE, now)
-    for claim in ledger.claims(Environment.PRODUCTION):
-        if claim.pin.id in upload.pin_ids:
-            ledger.update(claim.model_copy(update={"unanswered": _LATE}))
-    late = upload.model_copy(update={"unanswered_at": now})
-    update = {
-        "turn": None,
-        "uploads": (*week.uploads[:-1], late),
-        "needs_you": NeedsYou(reason=_LATE, at=now),
-    }
+    update: dict[str, object] = {"turn": None, "needs_you": NeedsYou(reason=_LATE, at=now)}
+    if upload is not None:
+        for claim in ledger.claims(Environment.PRODUCTION):
+            if claim.pin.id in upload.pin_ids:
+                ledger.update(claim.model_copy(update={"unanswered": _LATE}))
+        late = upload.model_copy(update={"unanswered_at": now})
+        update["uploads"] = (*week.uploads[:-1], late)
     week = week.model_copy(update=update)
-    ledger.end_upload(week, released=())
+    ledger.end_upload(week, released=None)
     return week
 
 
@@ -260,7 +278,9 @@ def _send_turn(workspace: Workspace, sending: Sending, week: PinWeek, *, now: da
         if not _may_send(week, now):
             return
         claimed = {claim.pin.id for claim in ledger.claims(Environment.PRODUCTION)}
-        free = [pin for pin in store.pins(week.id) if pin.id not in claimed]
+        unsure = boards_to_confirm(workspace, sending.connection)
+        pins = store.pins(week.id)
+        free = [pin for pin in pins if pin.id not in claimed and pin.board not in unsure]
         pins = without_sandbox_boards_locked(store, _postable(week, free, now))
         if not pins:
             return
@@ -269,7 +289,7 @@ def _send_turn(workspace: Workspace, sending: Sending, week: PinWeek, *, now: da
         turn = Turn(kind="post", sent_at=now, deadline=deadline)
         week = week.model_copy(update={"turn": turn, "uploads": (*week.uploads, upload)})
         # Before the send: a turn T3 Code has may upload the pins, whatever becomes of the app.
-        if not ledger.begin_upload(week, [_csv_claim(pin, now) for pin in pins]):
+        if not ledger.begin_upload(week, [_csv_claim(pin, upload, now) for pin in pins]):
             return
     assert week.thread_id is not None
     run = sending.t3.send(week.thread_id, brief + host_words())
@@ -278,7 +298,9 @@ def _send_turn(workspace: Workspace, sending: Sending, week: PinWeek, *, now: da
     refusal = turn_refusal(run, "post turn")
     _log.warning("pin week %s: %s", week.id, refusal)
     with WEEK_LOCK:
-        fail_post(workspace, existing_week(store, week.id), refusal, now)
+        week = existing_week(store, week.id)
+        if (failed := open_upload(week, upload.id)) is not None:
+            fail_post(workspace, week, failed, refusal, now)
     body = "T3 Code didn't take the post turn"
     sending.pushes.send(workspace, FAILED_TITLES["post"], body, now=now)
 
@@ -286,9 +308,14 @@ def _send_turn(workspace: Workspace, sending: Sending, week: PinWeek, *, now: da
 _MAY_HAVE_STARTED: Final = ("started", "timed_out")
 
 
-def _csv_claim(pin: Pin, now: datetime) -> Claim:
+def _csv_claim(pin: Pin, upload: Upload, now: datetime) -> Claim:
     return Claim(
-        environment=Environment.PRODUCTION, kind="csv", pin=pin, claimed_at=now, sent_at=now
+        environment=Environment.PRODUCTION,
+        kind="csv",
+        pin=pin,
+        claimed_at=now,
+        sent_at=now,
+        upload=upload.id,
     )
 
 
@@ -302,7 +329,8 @@ def _post_brief(
     number = len(list(run.glob("upload-*.csv"))) + 1
     keywords = _keywords(sending.store, pins)
     posting = sending.settings.posting
-    csv_file = run / f"upload-{number}.csv"
+    upload = f"upload-{number}"
+    csv_file = run / f"{upload}.csv"
     csv_file.write_bytes(bulk_csv(pins, keywords, posting).encode("utf-8"))
     base = posting.pages_url.rstrip("/") + "/"
     media = [
@@ -315,6 +343,7 @@ def _post_brief(
         item["url"] = base + item["to"]
     listing = {
         "week": week.id.isoformat(),
+        "upload": upload,
         "csv": str(csv_file),
         "pins": [pin.id for pin in pins],
         "pages_repo": posting.pages_repo,
@@ -322,18 +351,21 @@ def _post_brief(
         "pages_clone": posting.pages_clone,
         "media": media,
     }
-    (run / f"upload-{number}.json").write_bytes(json.dumps(listing, indent=2).encode("utf-8"))
+    (run / f"{upload}.json").write_bytes(json.dumps(listing, indent=2).encode("utf-8"))
     brief = turn_brief(
         workspace,
         "post",
         week.id,
-        f"Upload: upload-{number}.csv ({len(pins)} pins), its media listed in "
-        f"upload-{number}.json.\n"
-        f"End this turn with `etsy-listings pinterest week uploaded --week {week.id} --pins "
-        f"{','.join(p.id for p in pins)}` (the pins you uploaded)",
+        f"Upload: {upload}, the file {upload}.csv ({len(pins)} pins), its media listed in "
+        f"{upload}.json.\n"
+        f"End this turn with `etsy-listings pinterest week uploaded --week {week.id} "
+        f"--upload {upload} --pins {','.join(p.id for p in pins)}` (the pins you uploaded), or "
+        f"with `etsy-listings pinterest turn failed --week {week.id} --upload {upload} "
+        '--reason "…"`',
     )
     relative = csv_file.relative_to(workspace.root).as_posix()
-    return Upload(csv=relative, sent_at=now, pin_ids=tuple(p.id for p in pins)), brief
+    pin_ids = tuple(pin.id for pin in pins)
+    return Upload(id=upload, csv=relative, sent_at=now, pin_ids=pin_ids), brief
 
 
 def _keywords(store: PinterestStore, pins: Sequence[Pin]) -> dict[str, tuple[str, ...]]:
@@ -386,11 +418,11 @@ def week_uploaded(
     store, ledger = PinterestStore(workspace), PostingLedger(workspace)
     with WEEK_LOCK:
         week = existing_week(store, week_id)
-        upload = _upload_of(week, uploaded.pins)
-        refusal = _upload_refusal(store, upload, uploaded.pins)
-        if refusal is not None:
+        if (upload := open_upload(week, uploaded.upload)) is None:
+            unknown = FieldError(field="upload", message=upload_refusal(week, uploaded.upload))
+            return AgentAnswer(ok=False, errors=(unknown,))
+        if (refusal := _pins_refusal(store, upload, uploaded.pins)) is not None:
             return AgentAnswer(ok=False, errors=(FieldError(field="pins", message=refusal),))
-        assert upload is not None
         sent = _as_sent(store, ledger, uploaded.pins)
         done = upload.model_copy(
             update={"pin_ids": uploaded.pins, "uploaded_at": now, "unanswered_at": None}
@@ -403,7 +435,7 @@ def week_uploaded(
         ledger.end_upload(
             week.model_copy(update=update),
             [moved(pin, "scheduled").model_copy(update={"error": None}) for pin in sent],
-            released=upload.pin_ids,
+            released=upload,
         )
         refused = _refuse(store, set(upload.pin_ids) - set(uploaded.pins))
         for pin in sent:
@@ -415,14 +447,6 @@ def week_uploaded(
         body = f"{pin.title}: {_NOT_TAKEN}"
         pushes.send(workspace, DIDNT_POST, body, now=now, path=pin_path(pin.id))
     return AgentAnswer(ok=True)
-
-
-def _upload_of(week: PinWeek, pins: Sequence[str]) -> Upload | None:
-    """The upload whose outcome is told: of those still open, the latest with every one of
-    ``pins``, else the latest."""
-    waiting = [upload for upload in reversed(week.uploads) if upload.uploaded_at is None]
-    held = (upload for upload in waiting if set(pins) <= set(upload.pin_ids))
-    return next(held, waiting[0] if waiting else None)
 
 
 def _as_sent(store: PinterestStore, ledger: PostingLedger, pin_ids: Sequence[str]) -> list[Pin]:
@@ -452,11 +476,7 @@ def _refuse(store: PinterestStore, left_out: Iterable[str]) -> list[Pin]:
 _REPORTABLE: Final[tuple[PinStatus, ...]] = ("approved", "scheduled", "posted")
 
 
-def _upload_refusal(
-    store: PinterestStore, upload: Upload | None, pins: Sequence[str]
-) -> str | None:
-    if upload is None:
-        return "no upload is waiting: the app sends a post turn first"
+def _pins_refusal(store: PinterestStore, upload: Upload, pins: Sequence[str]) -> str | None:
     if not pins:
         return "name the pins you uploaded"
     strays = [p for p in pins if p not in upload.pin_ids]
@@ -484,8 +504,9 @@ def retry_week(workspace: Workspace, week_id: date) -> PinWeek:
             "uploads": tuple(upload for upload in week.uploads if upload not in unanswered),
         }
         week = week.model_copy(update=update)
-        released = [pin_id for upload in unanswered for pin_id in upload.pin_ids]
-        PostingLedger(workspace).end_upload(week, released=released)
+        store.put_week(week)
+        for upload in unanswered:
+            PostingLedger(workspace).end_upload(week, released=upload)
     return week
 
 

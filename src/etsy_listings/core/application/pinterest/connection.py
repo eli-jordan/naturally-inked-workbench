@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, BaseModel
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.config import read_shadow
+from etsy_listings.core.application.pinterest.trial import trial_clean_days
 from etsy_listings.core.application.pinterest.weeks import PinterestPushes
 from etsy_listings.core.clients.oauth_callback import Callback
 from etsy_listings.core.clients.pinterest import (
@@ -33,8 +34,9 @@ from etsy_listings.core.clients.pinterest import oauth as pinterest_oauth
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
 from etsy_listings.core.pinterest import inventory_state
-from etsy_listings.core.pinterest.clean_days import clean_days
+from etsy_listings.core.pinterest.clean_days import DayOutcome
 from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.model import moved
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH
@@ -72,7 +74,10 @@ class ConnectionStatus(BaseModel, extra="forbid", frozen=True):
     sandbox_shadow_until: date | None = None
     shadow_clean_days: int | None = None
     """How many posting days in a row, up to the latest, had every test copy made on time;
-    ``None`` before the first is due."""
+    ``None`` before the trial's first is due."""
+    shadow_latest_day: date | None = None
+    shadow_latest: DayOutcome | None = None
+    """How the latest day whose outcome is known went."""
 
 
 _AUTH_STORE = KvStore(
@@ -128,7 +133,22 @@ def disconnect_workspace(workspace: Workspace) -> None:
     if workspace.state_db_file().is_file():
         _AUTH_STORE.delete(workspace)
         inventory_state.forget_reading(workspace)
+        _send_back(workspace)
         PinterestStore(workspace).forget_pinterest()
+
+
+def _send_back(workspace: Workspace) -> None:
+    """The pins approved for a board that goes with the disconnect, as it was never told apart
+    from the sandbox's, wait for review again and propose it as a new one."""
+    store = PinterestStore(workspace)
+    own = store.own_boards()
+    boards = store.boards()
+    kept = {board.name for board in boards if board.id is None or board.id in own}
+    gone = {board.name for board in boards} - kept
+    sent = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.PRODUCTION)}
+    for pin in store.pins_with(("approved",)):
+        if pin.board in gone and pin.id not in sent:
+            store.put_pin(moved(pin, "pending").model_copy(update={"new_board": True}))
 
 
 class PinterestConnection:
@@ -194,6 +214,7 @@ class PinterestConnection:
             state = "unconnected"
         until = read_shadow(self._workspace).last_day
         over = until is None or eastern_day(self._now()) > until
+        shown = trial_clean_days(self._workspace, self._now())
         return ConnectionStatus(
             state=state,
             production=production,
@@ -201,13 +222,10 @@ class PinterestConnection:
             needs_auth=issue,
             access="standard" if STANDARD_ACCESS else "trial",
             sandbox_shadow_until=None if over else until,
-            shadow_clean_days=self._clean_days(),
+            shadow_clean_days=None if shown is None else shown.count,
+            shadow_latest_day=None if shown is None else shown.latest,
+            shadow_latest=None if shown is None else shown.outcome,
         )
-
-    def _clean_days(self) -> int | None:
-        now = self._now()
-        copies = [c for c in PostingLedger(self._workspace).copies() if c.slot_at <= now]
-        return clean_days(copies, now=now) if copies else None
 
     def record_auth_failure(self, environment: Environment, reason: str) -> PinterestAuthIssue:
         """Write ``KV_PINTEREST_AUTH`` and push once until a success or refresh clears it."""

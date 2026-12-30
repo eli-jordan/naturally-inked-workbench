@@ -7,6 +7,7 @@ the real pins moves
 from __future__ import annotations
 
 import base64
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ import pytest
 from etsy_listings.core.application.pinterest import live_stats, sandbox
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
+from etsy_listings.core.application.pinterest.trial import trial_clean_days
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
@@ -26,7 +28,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestRateLimitedError,
     PinterestUnreachableError,
 )
-from etsy_listings.core.pinterest.clean_days import clean_days
+from etsy_listings.core.pinterest.clean_days import CleanDays
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import (
     Board,
@@ -36,6 +38,7 @@ from etsy_listings.core.pinterest.model import (
     SandboxTest,
     ShadowCopy,
 )
+from etsy_listings.core.workspace.sqlite import state_db
 
 from tests.support.builders import edit_listing
 from tests.support.pinterest import (
@@ -68,6 +71,7 @@ def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
     _shadow(world, WEEK)
     world.api.put_board(ApiBoard(id=HIKING, name="Hiking Shirts"))
     world.store.put_board(Board(name="Hiking Shirts", id=HIKING))
+    world.store.put_own_boards({HIKING: "Hiking Shirts"}, now=T0)
     done = Readback(on=WEEK, sent_at=T0, done_at=T0)
     slots = (T0, T0 + 8 * HOUR)
     values = {"status": "running", "thread_id": THREAD, "created_at": T0, "slots": slots}
@@ -328,11 +332,66 @@ def test_a_copy_that_was_never_made_is_tried_again_once_that_is_known(world: Pin
     world.sandbox.fail(UNKNOWN[2], on="create_pin")
 
     world.run(at=T0)
-    assert world.sandbox.own_pins() == []
     world.run(at=T0 + 10 * MINUTE)
+    # One listing without it isn't enough.
+    assert world.sandbox.creates.count("create_pin") == 1
+    world.run(at=T0 + 10 * MINUTE + 29 * SECOND)
+    assert world.sandbox.creates.count("create_pin") == 1
+    world.run(at=T0 + 11 * MINUTE)
 
     assert _test(world, pin).status == "made"
     assert len(world.sandbox.own_pins()) == 1
+
+
+def test_a_copy_the_sandbox_lists_late_isn_t_made_twice(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
+    world.run(at=T0)
+    listed = world.sandbox.pins
+    monkeypatch.setattr(world.sandbox, "pins", lambda **_: [])
+    world.run(at=T0 + 10 * MINUTE)
+    monkeypatch.setattr(world.sandbox, "pins", listed)
+    world.run(at=T0 + 11 * MINUTE)
+
+    [made] = world.sandbox.own_pins()
+    assert _test(world, pin).sandbox_pin_id == made.id
+    assert world.sandbox.creates.count("create_pin") == 1
+
+
+def test_a_pin_like_it_from_before_isn_t_taken_for_the_copy(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.put_pin(published(pin, "901", "sb-9", created_at=T0 - MINUTE))
+    # Within the seconds the two clocks may differ by, but listed before the create left.
+    world.sandbox.put_pin(published(pin, "902", "sb-9", created_at=T0 - SECOND))
+    world.sandbox.fail(UNKNOWN[2], on="create_pin")
+
+    world.run(at=T0)
+    world.run(at=T0 + 10 * MINUTE)
+    assert _tests(world, pin) == []
+    world.run(at=T0 + 11 * MINUTE)
+
+    assert _test(world, pin).sandbox_pin_id not in (None, "901", "902")
+    assert world.sandbox.creates == ["create_pin", "create_pin"]
+
+
+def test_several_pins_that_could_be_the_copy_leave_it_uncertain(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
+    world.run(at=T0)
+    world.sandbox.put_pin(published(pin, "901", "sb-9", created_at=T0 + MINUTE))
+
+    for minutes in (10, 11, 40):
+        world.run(at=T0 + minutes * MINUTE)
+
+    test = _test(world, pin)
+    assert (test.status, test.sandbox_pin_id) == ("uncertain", None)
+    assert (_copy(world, pin).state, _copy(world, pin).is_clean) == ("uncertain", False)
+    assert _shown(world)["status"] == "uncertain"
+    assert world.sandbox.creates.count("create_pin") == 1
 
 
 def test_a_copy_the_app_stopped_in_the_middle_of_is_looked_for_first(world: PinWorld) -> None:
@@ -390,7 +449,8 @@ def test_the_window_s_end_doesn_t_cancel_what_it_still_owes(world: PinWorld) -> 
 
 
 def test_an_approval_withdrawn_before_a_late_copy_cancels_it(world: PinWorld) -> None:
-    pin = _pin(world, status="approved", slot_at=T0 + 4 * HOUR)
+    # Too lately approved for the CSV, which would hold it.
+    pin = _pin(world, status="approved", slot_at=T0 + 4 * HOUR, approved_at=T0 - MINUTE)
     world.run(at=T0)
     assert _copy(world, pin).state == "waiting"
 
@@ -413,6 +473,106 @@ def test_a_copy_the_seller_already_made_isn_t_made_twice(world: PinWorld) -> Non
     assert (_copy(world, same).by_hand, _copy(world, changed).by_hand) == (True, False)
 
 
+def _posted_by_hand(world: PinWorld) -> Pin:
+    """A pin whose copy the seller made, on the trial's record before its time."""
+    pin = _pin(world, slot_at=T0 + HOUR, title="Before")
+    sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0 - HOUR)
+    world.run(at=T0)
+    assert _copy(world, pin).by_hand
+    return pin
+
+
+def test_a_pin_changed_after_the_seller_s_copy_is_owed_one_again(world: PinWorld) -> None:
+    pin = _posted_by_hand(world)
+    world.store.put_pin(pin.model_copy(update={"title": "After"}))
+
+    world.run(at=T0 + HOUR)
+
+    assert [test.kind for test in _tests(world, pin)] == ["post_now", "shadow"]
+    assert [sent.title for sent in world.sandbox.sent.values()] == ["Before", "After"]
+    assert (_copy(world, pin).by_hand, _copy(world, pin).is_clean) == (False, True)
+
+
+def test_the_seller_s_copy_follows_the_pin_s_approval_and_time(world: PinWorld) -> None:
+    pin = _posted_by_hand(world)
+
+    world.store.put_pin(pin.model_copy(update={"slot_at": T0 + 2 * HOUR}))
+    world.run(at=T0 + MINUTE)
+    assert (_copy(world, pin).slot_at, _copy(world, pin).by_hand) == (T0 + 2 * HOUR, True)
+
+    world.store.put_pin(pin.model_copy(update={"slot_at": T0 + timedelta(days=30)}))
+    world.run(at=T0 + 2 * MINUTE)
+    assert _copies(world) == []
+
+    world.store.put_pin(pin)
+    world.run(at=T0 + 3 * MINUTE)
+    assert _copy(world, pin).by_hand
+    world.store.put_pin(pin.model_copy(update={"status": "pending"}))
+    world.run(at=T0 + 4 * MINUTE)
+    assert _copies(world) == []
+    # What the seller made stays on record.
+    assert [test.kind for test in _tests(world, pin)] == ["post_now"]
+
+
+def _trial(world: PinWorld, at: datetime) -> CleanDays:
+    found = trial_clean_days(world.workspace, at)
+    assert found is not None
+    return found
+
+
+def _days(world: PinWorld, slots: tuple[datetime, ...]) -> None:
+    world.store.put_week(world.week.model_copy(update={"slots": slots}))
+
+
+def test_a_day_counts_only_once_all_its_slots_have_passed(world: PinWorld) -> None:
+    first, second = T0 - 4 * HOUR, T0
+    slots = [first + timedelta(days=n) for n in range(3)] + [second + timedelta(days=2)]
+    _days(world, tuple(slots))
+    for n, slot in enumerate(slots, start=1):
+        _pin(world, n, slot_at=slot)
+
+    for slot in slots[:3]:
+        world.run(at=slot)
+    assert _trial(world, slots[2] + MINUTE).count == 2
+    # The day's last copy comes late.
+    world.run(at=slots[3] + HOUR)
+
+    assert _trial(world, slots[3] + HOUR) == CleanDays(0, WEEK + timedelta(days=2), "broken")
+
+
+def test_an_empty_last_slot_keeps_its_day_open_too(world: PinWorld) -> None:
+    _days(world, (T0 - 4 * HOUR, T0))
+    _pin(world, slot_at=T0 - 4 * HOUR)
+
+    world.run(at=T0 - 4 * HOUR)
+
+    assert _trial(world, T0 - HOUR) == CleanDays()
+    assert _trial(world, T0) == CleanDays(1, WEEK, "clean")
+
+
+def test_a_day_whose_first_try_was_refused_isn_t_clean(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(PinterestAuthError(Environment.SANDBOX, "Expired"), on="create_pin")
+    world.run(at=T0)
+    world.post("connection/refresh")
+    world.run(at=T0 + 2 * MINUTE)
+
+    assert (_test(world, pin).status, _copy(world, pin).is_clean) == ("made", False)
+    assert _trial(world, T0 + HOUR).outcome == "broken"
+
+
+def test_a_day_of_only_the_seller_s_copies_neither_counts_nor_breaks(world: PinWorld) -> None:
+    _pin(world, 1, slot_at=T0 - timedelta(days=1))
+    _shadow(world, WEEK - timedelta(days=1))
+    world.run(at=T0 - timedelta(days=1))
+    by_hand = _pin(world, 2)
+    sandbox.make_copy(world.workspace, world.sandbox, by_hand, "post_now", clock=lambda: T0 - HOUR)
+
+    world.run(at=T0)
+
+    assert _trial(world, T0) == CleanDays(1, WEEK, "manual")
+
+
 def test_three_posting_days_in_a_row_on_time_are_counted(world: PinWorld) -> None:
     for n in range(4):
         _pin(world, n + 1, slot_at=T0 + timedelta(days=n))
@@ -421,9 +581,8 @@ def test_three_posting_days_in_a_row_on_time_are_counted(world: PinWorld) -> Non
     # Two minutes late is on time; the second day is caught up on.
     for days, late in ((0, 2 * MINUTE), (1, 3 * HOUR), (2, timedelta()), (3, timedelta())):
         world.run(at=T0 + timedelta(days=days) + late)
-    copies = PostingLedger(world.workspace).copies()
 
-    counted = [clean_days(copies, now=T0 + timedelta(days=n)) for n in range(4)]
+    counted = [_trial(world, T0 + timedelta(days=n)).count for n in range(4)]
     assert counted == [1, 0, 1, 2]
 
 
@@ -470,6 +629,35 @@ def test_a_pin_shows_nothing_of_a_copy_from_before_a_disconnect(world: PinWorld)
     assert world.sandbox.creates == []
     sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0)
     assert _shown(world)["status"] == "made"
+
+
+def test_a_disconnect_leaves_nothing_of_pinterest_s_on_the_trial_s_record(world: PinWorld) -> None:
+    pin = _pin(world, status="posted", pinterest_id="101", url="https://p/101")
+    world.run(at=T0)
+    assert _copy(world, pin).pin.pinterest_id is None
+
+    disconnect_workspace(world.workspace)
+
+    rows = state_db(world.workspace).rows("SELECT payload_json FROM pinterest_shadow")
+    assert rows
+    assert not any("101" in payload for (payload,) in rows)
+
+
+def test_a_copy_nobody_answered_for_keeps_only_its_id_after_a_disconnect(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
+    world.run(at=T0)
+    disconnect_workspace(world.workspace)
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+
+    world.run(at=T0 + 10 * MINUTE)
+
+    [made] = world.sandbox.own_pins()
+    kept = state_db(world.workspace).rows("SELECT payload_json FROM pinterest_sandbox")
+    assert [json.loads(payload) for (payload,) in kept] == [{"sandbox_pin_id": made.id}]
+    assert (_tests(world, pin), world.store.sandbox_copy_ids()) == ([], {made.id})
+    assert PostingLedger(world.workspace).claims(Environment.SANDBOX) == []
 
 
 # What it leaves alone
@@ -592,6 +780,46 @@ def test_after_the_window_only_a_pin_the_seller_tested_shows_it(
     world.store.put_sandbox_test(sandbox_test(1, pin=pin.id, kind=kind))
 
     assert (_shown(world) is not None) is shown
+
+
+def test_after_the_window_a_late_copy_is_shown_with_the_reason(world: PinWorld) -> None:
+    pin = _pin(world)
+    _days(world, (T0, T0 + timedelta(days=20)))  # which keeps the week on the page
+    world.sandbox.fail(PinterestAuthError(Environment.SANDBOX, "Expired"), on="create_pin")
+    world.run(at=T0)
+    assert _shown(world)["status"] == "waiting"
+    world.post("connection/refresh")
+    world.run(at=T0 + timedelta(days=17))
+
+    assert _test(world, pin).late_by == timedelta(days=17)
+    _shadow(world, date(2026, 1, 5))  # long over
+    assert _shown(world)["late_minutes"] == 17 * 24 * 60
+
+
+def test_the_trial_s_history_says_how_each_copy_went(world: PinWorld) -> None:
+    pins = [_pin(world, n, slot_at=T0 + n * HOUR, title=f"Shirt {n}") for n in range(4)]
+    ledger = PostingLedger(world.workspace)
+    for pin, changes in zip(
+        pins,
+        (
+            {"state": "made", "finished_at": T0},
+            {"state": "made", "finished_at": T0 + 3 * HOUR, "missed": "Pinterest is down"},
+            {"state": "uncertain", "finished_at": T0 + 2 * HOUR, "missed": "No answer"},
+            {"state": "waiting", "missed": "The sandbox needed a sign-in"},
+        ),
+        strict=True,
+    ):
+        assert pin.slot_at is not None
+        ledger.put_copy(ShadowCopy(pin=pin, slot_at=pin.slot_at, **changes))
+
+    shown = world.get("shadow-history")
+
+    assert [(each["title"], each["outcome"], each["reason"]) for each in shown] == [
+        ("Shirt 3", "waiting", "The sandbox needed a sign-in"),
+        ("Shirt 2", "uncertain", "No answer"),
+        ("Shirt 1", "late", "Pinterest is down"),
+        ("Shirt 0", "on_time", None),
+    ]
 
 
 def test_a_pin_s_ai_labels_are_the_ones_pinterest_is_sent(world: PinWorld) -> None:

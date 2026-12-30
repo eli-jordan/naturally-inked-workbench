@@ -89,7 +89,7 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
         end_overdue_remakes(workspace, pushes, now=now)
         keep_to_own(workspace, connection, now=now)
         settle_posts_if_due(workspace, connection, clock=clock)
-        run_turns(workspace, agent, pushes, now=now)
+        run_turns(workspace, connection, agent, pushes, now=now)
         check_published(workspace, connection, pushes, now=now)
         read_back(workspace, connection, now=now)
         live.expire()

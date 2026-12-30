@@ -3444,6 +3444,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/pinterest/pins/{pin}/posted": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Say Pin Posted
+     * @description The seller's answer to ``ask_posted``: whether the pin is on Pinterest.
+     */
+    post: operations["say_pin_posted_api_pinterest_pins__pin__posted_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pinterest/pins/{pin}/remake": {
     parameters: {
       query?: never;
@@ -3549,6 +3569,26 @@ export interface paths {
      *     agent's T3 project, provider, model and options as the pin weeks' agent.
      */
     patch: operations["edit_settings_api_pinterest_settings_patch"];
+    trace?: never;
+  };
+  "/api/pinterest/shadow-history": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Shadow History
+     * @description Every copy the trial has owed so far, the latest slot first.
+     */
+    get: operations["shadow_history_api_pinterest_shadow_history_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/api/pinterest/stats": {
@@ -11473,9 +11513,17 @@ export interface components {
       /**
        * Shadow Clean Days
        * @description How many posting days in a row, up to the latest, had every test copy made on time;
-       *     ``None`` before the first is due.
+       *     ``None`` before the trial's first is due.
        */
       shadow_clean_days?: number | null;
+      /**
+       * Shadow Latest
+       * @description How the latest day whose outcome is known went: ``manual`` when only the seller's own
+       *     copies were made.
+       */
+      shadow_latest?: ("clean" | "broken" | "manual") | null;
+      /** Shadow Latest Day */
+      shadow_latest_day?: string | null;
       /**
        * State
        * @enum {string}
@@ -11801,6 +11849,11 @@ export interface components {
        * @description The ``multiple`` placement IDs it positions; empty for one box.
        */
       placements: string[];
+    };
+    /** PostedAnswer */
+    PostedAnswer: {
+      /** Posted */
+      posted: boolean;
     };
     /** PostingSettings */
     PostingSettings: {
@@ -12843,6 +12896,8 @@ export interface components {
       ai_labels: ("AI_MODIFIED" | "SYNTHETIC_PERFORMER")[];
       /** Approved At */
       approved_at?: string | null;
+      /** Ask Posted */
+      ask_posted?: string | null;
       /** Board */
       board: string;
       /** Checked Again At */
@@ -13442,9 +13497,11 @@ export interface components {
       late_minutes?: number | null;
       /**
        * Status
+       * @description ``uncertain``: several pins there could be it. ``waiting``: its time passed without one,
+       *     which the app still makes.
        * @enum {string}
        */
-      status: "made" | "failed" | "skipped";
+      status: "made" | "failed" | "skipped" | "uncertain" | "waiting";
     };
     /**
      * SceneCheckResponse
@@ -13941,6 +13998,41 @@ export interface components {
        * @default 0.6
        */
       opacity: number;
+    };
+    /**
+     * ShadowCopyView
+     * @description One of the trial's copies, in Settings' Shadow test history.
+     */
+    ShadowCopyView: {
+      /** Late Minutes */
+      late_minutes: number | null;
+      /**
+       * Outcome
+       * @description ``retried``: on time, but not at the first try. ``by_hand``: the seller's own. ``forgotten``:
+       *     made before a disconnect, which deleted when.
+       * @enum {string}
+       */
+      outcome:
+        | "on_time"
+        | "retried"
+        | "late"
+        | "by_hand"
+        | "failed"
+        | "skipped"
+        | "uncertain"
+        | "waiting"
+        | "forgotten";
+      /** Pin */
+      pin: string;
+      /** Reason */
+      reason: string | null;
+      /**
+       * Slot At
+       * Format: date-time
+       */
+      slot_at: string;
+      /** Title */
+      title: string;
     };
     /** Shares */
     Shares: {
@@ -14907,6 +14999,11 @@ export interface components {
        * @description Why the turn can't be finished, in the seller's words: it is the push's text.
        */
       reason: string;
+      /**
+       * Upload
+       * @description The upload that failed, as the post turn's brief names it.
+       */
+      upload?: string | null;
     };
     /** Undo */
     Undo: {
@@ -14920,6 +15017,8 @@ export interface components {
     Uploaded: {
       /** Pins */
       pins: string[];
+      /** Upload */
+      upload?: string | null;
     };
     /** ValidationError */
     ValidationError: {
@@ -21191,6 +21290,41 @@ export interface operations {
       };
     };
   };
+  say_pin_posted_api_pinterest_pins__pin__posted_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        pin: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PostedAnswer"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReviewPin"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   remake_pin_api_pinterest_pins__pin__remake_post: {
     parameters: {
       query?: never;
@@ -21409,6 +21543,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  shadow_history_api_pinterest_shadow_history_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ShadowCopyView"][];
         };
       };
     };

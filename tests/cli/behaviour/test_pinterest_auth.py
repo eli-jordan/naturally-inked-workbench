@@ -35,6 +35,7 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
+from etsy_listings.core.pinterest import inventory_state
 from etsy_listings.core.pinterest.model import PinWeek
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace import layout
@@ -275,6 +276,8 @@ def test_auth_succeeds_and_clears_needs_auth_when_server_is_offline(
     assert harness.tokens(Environment.PRODUCTION) is not None
     assert harness.tokens(Environment.SANDBOX) is not None
     assert conn.needs_auth() is None
+    # The account's boards are read again before anything goes up on one.
+    assert inventory_state.read(harness.workspace).boards_due
 
 
 def test_disconnect_deletes_tokens_stats_and_pin_links_and_calls_forget(

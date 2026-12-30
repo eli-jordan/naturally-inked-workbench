@@ -73,7 +73,7 @@ function PostNowOutcome({
 }) {
   if (posting) return null;
   if (error) return <ErrorText>{error}</ErrorText>;
-  if (pin.sandbox?.status === "failed") {
+  if (pin.sandbox?.status === "failed" || pin.sandbox?.status === "uncertain") {
     return <ErrorText>{sandboxError(pin.sandbox.error ?? "unknown error")}</ErrorText>;
   }
   if (pin.sandbox?.status === "made") {

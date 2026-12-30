@@ -21,6 +21,7 @@ import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
 import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
+import { AskPosted } from "./AskPosted";
 import {
   checking,
   imageBusy,
@@ -206,6 +207,7 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
   const now = useNow();
+  if (pin.ask_posted) return <AskPosted key={pin.id} pin={pin} />;
   if (pin.locked_reason)
     return <p className="hint m-0">{pin.locked_reason}, so it can&apos;t change now.</p>;
   if (checking(pin, now)) return <p className="hint m-0">Checking Pinterest…</p>;

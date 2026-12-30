@@ -38,6 +38,7 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
+from etsy_listings.core.pinterest import inventory_state
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -102,6 +103,7 @@ def run_pinterest_auth(
 
     if not _notify_server(back.server_client, server, "/api/pinterest/connection/refresh"):
         clear_auth_issue(workspace)
+        inventory_state.forget_reading(workspace)
         typer.echo("The server isn't running; it will pick up the sign-in when it starts.")
 
 

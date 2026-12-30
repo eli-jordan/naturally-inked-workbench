@@ -17,6 +17,7 @@ from etsy_listings.core.pinterest.model import (
     PinWeek,
     SandboxTest,
     ShadowCopy,
+    Upload,
 )
 from etsy_listings.core.pinterest.store import write_sandbox_test
 from etsy_listings.core.workspace.sqlite import state_db
@@ -39,6 +40,17 @@ class Claim(PinModel):
     """The pin's board, once there is one: a create sent without it was the board's."""
     unanswered: str | None = None
     """Why nobody knows yet whether it was posted."""
+    upload: str | None = None
+    """The :attr:`Upload.id` of the CSV it is in."""
+    before: tuple[str, ...] = ()
+    """The pins like it that Pinterest listed just before the create, by Pinterest's id: none of
+    them is what it made."""
+    absent_at: datetime | None = None
+    """When a listing first didn't have it."""
+    review: str | None = None
+    """Why only the seller can tell whether a real pin was posted. It isn't looked for again."""
+    forgotten: bool = False
+    """Its sign-in was given up: of a copy it made, only the id is kept."""
 
 
 class _TakenError(Exception):
@@ -90,14 +102,20 @@ class PostingLedger:
         return True
 
     def end_upload(
-        self, week: PinWeek, pins: Iterable[Pin] = (), *, released: Iterable[str]
+        self, week: PinWeek, pins: Iterable[Pin] = (), *, released: Upload | None
     ) -> None:
-        """Saves the week and ``pins`` as they are now, and gives up the ``released`` claims."""
+        """Saves the week and ``pins`` as they are now, and gives up the claims of the
+        ``released`` upload, and of no other."""
         with self._db.write() as conn:
             _put_week(conn, week)
             for pin in pins:
                 _put_pin(conn, pin)
-            _release(conn, Environment.PRODUCTION, released)
+            if released is not None:
+                conn.executemany(
+                    "DELETE FROM pinterest_claims WHERE environment = ? AND pin_id = ? "
+                    "AND json_extract(payload_json, '$.upload') IS ?",
+                    [(Environment.PRODUCTION, of, released.id) for of in released.pin_ids],
+                )
 
     def finish_post(self, claim: Claim, pin: Pin) -> None:
         """The claimed pin, posted."""
@@ -109,7 +127,7 @@ class PostingLedger:
 
     def finish_copy(self, claim: Claim, test: SandboxTest) -> None:
         with self._db.write() as conn:
-            write_sandbox_test(conn, test)
+            write_sandbox_test(conn, test, forgotten=claim.forgotten)
             _release(conn, claim.environment, [claim.pin.id])
 
     def put_copy(self, copy: ShadowCopy) -> None:
@@ -121,9 +139,7 @@ class PostingLedger:
         )
 
     def cancel_copy(self, pin_id: str) -> None:
-        self._db.execute(
-            "DELETE FROM pinterest_shadow WHERE pin_id = ? AND state = 'waiting'", (pin_id,)
-        )
+        self._db.execute("DELETE FROM pinterest_shadow WHERE pin_id = ?", (pin_id,))
 
     def copies(self) -> list[ShadowCopy]:
         """Every copy owed or done, the earliest slot first."""

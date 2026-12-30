@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -19,9 +19,12 @@ from etsy_listings.core.workspace.workspace import Workspace
 MAKING: Final = threading.Lock()
 """One pin at a time, so two on the same new board don't both make it."""
 SETTLE: Final = timedelta(minutes=5)
-"""How long after an unanswered create its pin may still turn up in Pinterest's list."""
-CLOCKS_APART: Final = timedelta(minutes=2)
+"""How long after a create left its pin may have been made. A claim older than this without an
+outcome is one the app stopped in the middle of."""
+CLOCKS_APART: Final = timedelta(seconds=10)
 """How far Pinterest's clock may be behind this PC's."""
+LOOKS_APART: Final = timedelta(seconds=30)
+"""Pinterest lists a new pin within about 2 seconds, but one listing without it proves little."""
 
 type Clock = Callable[[], datetime]
 
@@ -45,6 +48,10 @@ class Attempt:
         self._ledger = ledger
         self._clock = clock
         self.claim = claim
+
+    def listed(self, pins: Iterable[ApiPin]) -> None:
+        """What is on Pinterest before anything is sent."""
+        self._update(before=tuple(pin.id for pin in pins if _alike(self.claim, pin)))
 
     def sending(self, board_id: str | None = None) -> None:
         """Called before each create: the board's, then with ``board_id`` the pin's."""
@@ -72,20 +79,24 @@ def pin_body(workspace: Workspace, pin: Pin) -> Callable[[str], NewPin]:
     return lambda board_id: new_pin(pin, board_id=board_id, etsy_title=etsy_title, jpeg=jpeg)
 
 
-def made_by(claim: Claim, listed: Sequence[ApiPin], taken: frozenset[str]) -> ApiPin | None:
-    """The pin that the claim's unanswered create made: the first on its board since with its
-    title and link that isn't ``taken``. None when only its board was sent."""
+def made_by(claim: Claim, listed: Iterable[ApiPin], taken: frozenset[str]) -> list[ApiPin]:
+    """The pins that the claim's unanswered create may have made: on its board, with its title and
+    link, made just after it left, and neither there before nor ``taken``. None when only its
+    board was sent. With several, nothing tells which it is."""
     if claim.board_id is None or claim.sent_at is None:
-        return None
-    since = claim.sent_at - CLOCKS_APART
-    found = [
-        (pin.created_at, pin.id, pin)
+        return []
+    since, until = claim.sent_at - CLOCKS_APART, claim.sent_at + SETTLE
+    return [
+        pin
         for pin in listed
-        if pin.id not in taken and pin.created_at is not None and pin.created_at >= since
-        if (pin.board_id, pin.link) == (claim.board_id, claim.pin.link)
-        if same_words(pin.title or "", claim.pin.title)
+        if pin.id not in taken and pin.id not in claim.before
+        if pin.created_at is not None and since <= pin.created_at <= until
+        if pin.board_id == claim.board_id and _alike(claim, pin)
     ]
-    return min(found, key=lambda each: each[:2])[2] if found else None
+
+
+def _alike(claim: Claim, pin: ApiPin) -> bool:
+    return pin.link == claim.pin.link and same_words(pin.title or "", claim.pin.title)
 
 
 def is_unanswered(claim: Claim, now: datetime) -> bool:
@@ -95,6 +106,10 @@ def is_unanswered(claim: Claim, now: datetime) -> bool:
     return now >= (claim.sent_at or claim.claimed_at) + SETTLE
 
 
-def is_settled(claim: Claim, now: datetime) -> bool:
-    """A pin it made would be listed by now."""
-    return claim.sent_at is None or now >= claim.sent_at + SETTLE
+def is_absent(ledger: PostingLedger, claim: Claim, looked_at: datetime) -> bool:
+    """Whether the create made nothing, now that a listing asked for at ``looked_at`` doesn't have
+    its pin: only a second one, :data:`LOOKS_APART` after the first, says so."""
+    if claim.absent_at is None:
+        ledger.update(claim.model_copy(update={"absent_at": looked_at}))
+        return False
+    return looked_at >= claim.absent_at + LOOKS_APART
