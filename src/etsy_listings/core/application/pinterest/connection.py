@@ -6,7 +6,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Final, Literal, Protocol, override
 
 from pydantic import AwareDatetime, BaseModel
@@ -38,6 +38,9 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 NEEDS_YOU_TITLE: Final = "Pinterest needs you"
 NEEDS_YOU_BODY: Final = "Run etsy-listings pinterest auth on the PC."
+
+HOLD: Final = timedelta(minutes=10)
+"""The wait after Pinterest fails a read: a retry each minute would spend the day's calls."""
 
 ConnectionState = Literal["connected", "unconnected", "needs_auth"]
 AccessLevel = Literal["trial", "standard"]
@@ -136,6 +139,7 @@ class PinterestConnection:
         self._on_refresh = on_refresh
         self._on_forget = on_forget
         self._lock = threading.Lock()
+        self._held_until: datetime | None = None
 
     def has_token(self, environment: Environment) -> bool:
         """Reads the token file without refreshing it (ADR-0027)."""
@@ -153,6 +157,15 @@ class PinterestConnection:
     def can_read(self, environment: Environment) -> bool:
         """Signed in, and Pinterest hasn't refused the sign-in."""
         return self.has_token(environment) and self.needs_auth(environment) is None
+
+    def hold(self, *, now: datetime) -> None:
+        """Pinterest failed a read: the timed checks wait :data:`HOLD` before the next."""
+        self._held_until = now + HOLD
+
+    def may_check(self, *, now: datetime) -> bool:
+        """Whether a timed check of the account's pins may be made now."""
+        held = self._held_until is not None and now < self._held_until
+        return not held and self.can_read(Environment.PRODUCTION)
 
     def status(self) -> ConnectionStatus:
         production = self.has_token(Environment.PRODUCTION)
