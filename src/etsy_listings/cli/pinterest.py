@@ -16,8 +16,11 @@ from typing import Annotated, Any, Final
 import httpx
 import typer
 
-from etsy_listings.cli import design
+from etsy_listings.cli import design, prompts
 from etsy_listings.cli.design import DEFAULT_SERVER, SERVER_ENV_VAR
+from etsy_listings.cli.options import RootOption, open_workspace
+from etsy_listings.cli.pinterest_auth import run_pinterest_auth, run_pinterest_disconnect
+from etsy_listings.core.errors import UserFacingError
 
 _TIMEOUT_SECONDS: Final = 120.0
 _PIN_FIELDS: Final = (
@@ -35,7 +38,7 @@ _PIN_FIELDS: Final = (
 
 app = typer.Typer(
     no_args_is_help=True,
-    help="What the pin-week agent calls: add and replace pins and end its turns, through the "
+    help="Connect Pinterest (auth, disconnect) and run the pin-week agent's commands through the "
     "running server.",
 )
 pin_app = typer.Typer(no_args_is_help=True, help="Add a pin to a slot, or replace one.")
@@ -107,6 +110,48 @@ NewBoard = Annotated[
 def connect(server: str) -> httpx.Client:
     """The test seam: tests pass a client on the app."""
     return httpx.Client(base_url=server, timeout=_TIMEOUT_SECONDS)
+
+
+@app.command("auth")
+def auth(
+    root: RootOption = None,
+    *,
+    production_only: Annotated[
+        bool,
+        typer.Option("--production-only", help="Sign in to the production Pinterest account only."),
+    ] = False,
+    sandbox_only: Annotated[
+        bool,
+        typer.Option("--sandbox-only", help="Sign in to the Pinterest sandbox only."),
+    ] = False,
+    server: Server = DEFAULT_SERVER,
+) -> None:
+    """Sign in to Pinterest (production, then sandbox during Trial) and tell the running server."""
+    workspace = open_workspace(root)
+    try:
+        run_pinterest_auth(
+            workspace,
+            production_only=production_only,
+            sandbox_only=sandbox_only,
+            server=server,
+        )
+    except prompts.Cancelled as exc:
+        typer.echo("cancelled", err=True)
+        raise typer.Exit(code=1) from exc
+    except UserFacingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@app.command("disconnect")
+def disconnect(root: RootOption = None, *, server: Server = DEFAULT_SERVER) -> None:
+    """Delete both Pinterest sign-ins and the stats cache, and tell the running server."""
+    workspace = open_workspace(root)
+    try:
+        run_pinterest_disconnect(workspace, server=server)
+    except UserFacingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @pin_app.command("add")
