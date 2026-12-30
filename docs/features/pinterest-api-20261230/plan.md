@@ -22,7 +22,7 @@ The seller's decisions of 2026-12-30, not to be reopened:
 
 | Id | Decision |
 |---|---|
-| D1 | Connecting is CLI only. `etsy-listings pinterest auth` runs Pinterest's consent twice during Trial, production then sandbox (same authorize URL; the sandbox code is exchanged at the sandbox token URL). Tokens are stored outside git like the Etsy token, persisted before use (ADR-0027), refreshed automatically and **not backed up**. `disconnect` deletes both tokens and the stats cache file. A failed refresh shows "Pinterest needs you: run `etsy-listings pinterest auth`" and pushes. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. |
+| D1 | Connecting is CLI only. `etsy-listings pinterest auth` runs Pinterest's consent twice during Trial, production then sandbox (same authorize URL; the sandbox code is exchanged at the sandbox token URL). Tokens are stored outside git like the Etsy token, persisted before use (ADR-0027), refreshed automatically and **not backed up**. `disconnect` deletes both tokens and the stats cache file, clears `pinterest_id` and `url` on pin records (board names stay), and keeps only the sandbox pin and board ids of the sandbox records. A failed refresh shows "Pinterest needs you: run `etsy-listings pinterest auth`" and pushes. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. |
 | D2 | Stats: a daily job reads `GET /v5/pins/{pin_id}/analytics` for every pin published in the last 90 days (IMPRESSION, SAVE, PIN_CLICK, OUTBOUND_CLICK, today − 89 to today), held in memory and in one `.cache/` file replaced daily, deleted when a day old, on disconnect and on a failed or partial read, and excluded from backups. Startup loads a fresh file or re-reads with "Loading Pinterest stats…". No history: the Chrome read-back's snapshots are deleted. Stats views stop at 90 days back. PROCESSING days show as pending. Auto-adjust (8 weeks) uses memory. |
 | D3 | The weekly agent's brief gets rankings only (strong / average / weak per listing and per pin type, and board names), never Pinterest numbers. |
 | D4 | During Trial the bulk CSV stays the live path and the agent keeps uploading it in Chrome. The upload check and Monday's read-back become app jobs over `GET /v5/pins` and `GET /v5/boards`, with today's backoff (20 s, 1, 10, 30, 60, 120 min). |
@@ -207,6 +207,8 @@ Exit when:
   `KV_PINTEREST_AUTH` is set keeping its `verify_due` and check count; the read-back on Monday at
   9 am once, replacing boards and filling links; no T3 turn sent for either (the fake T3 client
   records none);
+- `disconnect` keeps only the sandbox pin and board ids, and after a new `auth` the publish check,
+  the read-back and the board replacement still leave those pins and boards out;
 - the skill no longer mentions verify or readback turns;
 - G1, G2 and G3 pass.
 

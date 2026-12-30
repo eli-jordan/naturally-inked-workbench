@@ -107,8 +107,9 @@ def write_auth_issue(workspace: Workspace, issue: PinterestAuthIssue) -> None:
 
 
 def disconnect_workspace(workspace: Workspace) -> None:
-    """Delete both token files, the one-day stats cache, any needs-you record, the sandbox
-    records, and Pinterest ids and URLs, keeping pins' board names and statuses (D1, ADR-0082)."""
+    """Delete both token files, the one-day stats cache, any needs-you record, and Pinterest ids
+    and URLs, keeping pins' board names and statuses, and of the sandbox records only the ids that
+    tell its pins and boards apart (D1, ADR-0082)."""
     for environment in (Environment.PRODUCTION, Environment.SANDBOX):
         connections.pinterest_tokens_file(workspace.root, environment).unlink(missing_ok=True)
     workspace.pinterest_stats_file().unlink(missing_ok=True)

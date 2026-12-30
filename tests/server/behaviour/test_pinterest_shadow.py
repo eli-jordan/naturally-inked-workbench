@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest import live_stats
+from etsy_listings.core.application.pinterest import live_stats, sandbox
+from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
@@ -247,6 +248,41 @@ def test_a_pin_waits_while_the_sandbox_needs_a_sign_in(world: PinWorld) -> None:
     world.post("connection/refresh")
     world.run(at=T0 + 2 * MINUTE)
     assert _test(world, pin).status == "made"
+
+
+# Signing out and in again
+
+
+def test_a_new_sign_in_uses_the_sandbox_s_boards_again(world: PinWorld) -> None:
+    before = _pin(world, 1, **TRAILS)
+    after = _pin(world, 2, slot_at=T0 + 8 * HOUR, **TRAILS)
+    world.run(at=T0)
+
+    disconnect_workspace(world.workspace)
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+    # Within the first pin's hour, whose copy is still at Pinterest.
+    world.run(at=T0 + MINUTE)
+    assert world.sandbox.calls == ["create_board", "create_pin"]
+    world.run(at=T0 + 8 * HOUR)
+
+    assert world.sandbox.calls == ["create_board", "create_pin", "create_pin"]
+    assert (_tests(world, before), _test(world, after).status) == ([], "made")
+
+
+def test_a_pin_shows_nothing_of_a_copy_from_before_a_disconnect(world: PinWorld) -> None:
+    _shadow(world, datetime.now(UTC).date() - timedelta(days=1))
+    pin = _pin(world)
+    for n, kind in enumerate(("shadow", "post_now"), start=1):
+        made = sandbox_test(n, pin=pin.id, kind=kind, sandbox_pin_id=f"90{n}")
+        world.store.put_sandbox_test(made)
+    assert _shown(world) is not None
+
+    disconnect_workspace(world.workspace)
+    assert _shown(world) is None
+
+    sandbox.make_pin(world.workspace, world.sandbox, pin, "post_now", now=T0)
+    assert _shown(world)["status"] == "made"
 
 
 # What it leaves alone

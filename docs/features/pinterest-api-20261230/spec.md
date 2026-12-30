@@ -42,7 +42,10 @@ Redirect URI: `http://localhost:8518/pinterest/callback`. The account is a busin
   you: run `etsy-listings pinterest auth`"**, and a push says the same once.
 - The sign-ins are stored in the workspace like the Etsy one, never in git, and **are not in
   backups**. After restoring a backup the seller runs `etsy-listings pinterest auth` again.
-- **`etsy-listings pinterest disconnect`** deletes both sign-ins and the stats the app holds.
+- **`etsy-listings pinterest disconnect`** deletes both sign-ins, the stats the app holds, the
+  Pinterest pin ids and **On Pinterest** links saved on pins, and the sandbox test records,
+  keeping only the ids that tell its test pins apart. Pins keep their boards. After signing in
+  again, Monday's read-back fills the links back in.
 
 ## Posting during Trial
 

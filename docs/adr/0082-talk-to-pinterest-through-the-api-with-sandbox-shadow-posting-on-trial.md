@@ -21,7 +21,10 @@ data the guidelines say an app may not store.
   `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. The tokens rotate on refresh
   and are persisted before use (ADR-0027). They live in the workspace's `.auth/`, outside git,
   and **are excluded from backups**. A failed refresh shows "Pinterest needs you: run
-  `etsy-listings pinterest auth`" and pushes once. `disconnect` deletes both tokens and the stats.
+  `etsy-listings pinterest auth`" and pushes once. `disconnect` deletes both tokens and the
+  stats, and clears the Pinterest pin ids and links on pin records; pins keep their board names.
+  Of the sandbox records it keeps only the sandbox pin and board ids: the copies stay on
+  Pinterest, whose production lists show them.
 - **During Trial the CSV stays the live posting path.** The agent keeps uploading it in Chrome.
   The upload check and Monday's read-back move to app jobs over `GET /v5/pins` and
   `GET /v5/boards`, with today's backoff; the verify and readback turns go.

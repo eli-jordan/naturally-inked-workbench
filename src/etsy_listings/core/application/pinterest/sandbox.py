@@ -51,7 +51,7 @@ def shadow_pins(workspace: Workspace, connection: PinterestConnection, *, now: d
         if pin.slot_at is not None
         and pin.slot_at <= now < pin.slot_at + SHADOW_FOR
         and shadow.covers(eastern_day(pin.slot_at))
-        and not any(test.kind == "shadow" for test in store.sandbox_tests(pin.id))
+        and "shadow" not in store.sandbox_kinds(pin.id)
     ]
     if not due or not connection.can_read(Environment.SANDBOX):
         return
@@ -74,7 +74,7 @@ def make_pin(
     with _MAKING:
         result = _made(workspace, store, client, pin, now)
         test = SandboxTest(
-            id=f"{pin.id}-{len(store.sandbox_tests(pin.id)) + 1}",
+            id=f"{pin.id}-{len(store.sandbox_kinds(pin.id)) + 1}",
             pin_id=pin.id,
             kind=kind,
             created_at=now,

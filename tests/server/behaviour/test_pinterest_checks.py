@@ -5,6 +5,7 @@ app made in the sandbox for a real one (:class:`~tests.support.pinterest.PinWorl
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from tests.support.pinterest import (
     pin_world,
     published,
     record_sandbox,
+    sandbox_test,
 )
 from tests.support.pinterest_stats import day, hold, sign_in
 from tests.support.t3 import THREAD
@@ -394,7 +396,7 @@ def test_the_read_back_s_boards_replace_the_known_ones(world: PinWorld) -> None:
 
 
 def test_two_boards_of_one_name_are_one_known_board(world: PinWorld) -> None:
-    """One may be a sandbox board made before the seller disconnected, no longer on record."""
+    """One may be a sandbox board whose answer never came, so it isn't on record."""
     _last_week(world)
     world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Hiking Shirts"))
 
@@ -487,12 +489,49 @@ def test_the_read_back_leaves_out_the_sandbox_s_pins_and_boards(world: PinWorld)
     assert [board.id for board in world.store.boards()] == [HIKING]
 
 
-def test_disconnect_forgets_the_sandbox_and_the_boards_ids(world: PinWorld) -> None:
-    record_sandbox(world.workspace, pins=["901"], boards=[SANDBOX_BOARD])
+def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world: PinWorld) -> None:
+    sent = {"title": "Hiking Shirt 1"}
+    made = sandbox_test(1, sandbox_pin_id="901", sent=sent)
+    failed = sandbox_test(2, status="failed", error="Pinterest refused it")
+    for test in (made, failed):
+        world.store.put_sandbox_test(test)
+    world.store.put_sandbox_board("Trail Shirts", SANDBOX_BOARD, now=T0)
 
     disconnect_workspace(world.workspace)
 
-    db = state_db(world.workspace)
-    for table in ("pinterest_sandbox", "pinterest_sandbox_boards"):
-        assert db.rows(f"SELECT * FROM {table}") == []
+    kept = state_db(world.workspace).rows("SELECT id, payload_json FROM pinterest_sandbox")
+    assert [(row, json.loads(payload)) for row, payload in kept] == [
+        (made.id, {"sandbox_pin_id": "901"}),
+        (failed.id, {"sandbox_pin_id": None}),
+    ]
+    assert world.store.sandbox_boards() == {"Trail Shirts": SANDBOX_BOARD}
     assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", None)]
+
+
+def test_after_a_new_sign_in_the_sandbox_s_pins_and_boards_are_still_left_out(
+    world: PinWorld,
+) -> None:
+    """Pinterest keeps the copies through a disconnect, in the account's own list too."""
+    _last_week(world)
+    old, pin = _old_pin(world, 1), _pin(world)
+    record_sandbox(world.workspace, pins=["901", "903"], boards=[SANDBOX_BOARD])
+    world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Trail Shirts"))
+    # Each pin's copies: one known by its own id, one only by its board's.
+    for of, by_id, by_board in ((pin, "901", "902"), (old, "903", "904")):
+        world.api.put_pin(published(of, by_id, HIKING))
+        world.api.put_pin(published(of, by_board, SANDBOX_BOARD))
+
+    disconnect_workspace(world.workspace)
+    sign_in(world.workspace)
+    world.run(at=MONDAY_9AM)
+    world.run(at=T0 + 20 * SECOND)
+    world.post(f"pins/{pin.id}/check")
+
+    assert world.week.readback is not None
+    assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", HIKING)]
+    assert [world.pin(each.id).pinterest_id for each in (old, pin)] == [None, None]
+    assert world.pin(pin.id).status == "scheduled"
+
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 5 * MINUTE))
+    world.run(at=T0 + 10 * MINUTE)
+    assert _is_posted(world.pin(pin.id), "101")

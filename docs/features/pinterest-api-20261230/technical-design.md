@@ -141,8 +141,17 @@ server isn't running there is nothing in memory. `LiveStats` also drops its numb
 where the production token file is gone, so a server that missed the call still forgets within a
 minute.
 
-Pin records keep their Pinterest ids, links and board names: they identify the seller's own pins
-and boards, which the app also learned from its own uploads. Sandbox records are deleted.
+It also clears `pinterest_id` and `url` on every pin record (one `UPDATE` over `pinterest_pins`
+with `json_remove`). Pin records keep their board names, which the seller chose in the app.
+Statuses stay as they are: a `posted` pin stays posted, without its link, and a later read-back
+after `auth` fills the id and link again.
+
+Of the sandbox records it keeps only what tells the test pins apart: `pinterest_sandbox_boards`
+(name and board id), and in each `pinterest_sandbox` row only `sandbox_pin_id`. The rest of the
+payload goes, and Pin details show nothing for such a row. The ids stay because the copies do:
+disconnecting deletes nothing at Pinterest, and after a new `auth` the production pin and board
+lists show the copies again. Without the ids the publish check and the read-back would take a
+copy for the real pin, and a sandbox board of the same name would be created twice.
 
 ## Transport, limits and errors
 
