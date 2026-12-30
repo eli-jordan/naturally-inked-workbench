@@ -128,13 +128,13 @@ def test_a_board_and_a_pin_are_made_in_the_sandbox(ws: Workspace) -> None:
         environment=Environment.SANDBOX,
     )
 
-    board = pinterest.client.create_board(NewBoard(name="Cat Shirts"))
+    board = pinterest.client.create_board(NewBoard(name="Sandbox · Cat Shirts"))
     sent_board = pinterest.api.body
     pin = pinterest.client.create_pin(NEW_PIN)
 
     assert (board.id, pin.id) == ("400000000000000001", "500000000000000001")
     assert pinterest.urls == [f"{SANDBOX_API}/boards", f"{SANDBOX_API}/pins"]
-    assert sent_board == {"name": "Cat Shirts", "description": "", "privacy": "PUBLIC"}
+    assert sent_board == {"name": "Sandbox · Cat Shirts", "description": "", "privacy": "PUBLIC"}
     assert pinterest.api.body == {
         "board_id": "400000000000000001",
         "title": "Retro cat tee",

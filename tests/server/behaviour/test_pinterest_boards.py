@@ -104,7 +104,7 @@ def test_boards_from_the_csv_days_are_confirmed_by_the_first_read(
 
 
 def _in_the_sandbox_s_record(world: PinWorld) -> None:
-    world.store.exclude(boards={"sb-1": "Hiking Shirts"}, now=T0)
+    world.store.put_sandbox_board("Hiking Shirts", "sb-1", now=T0)
 
 
 def _twice_in_production(world: PinWorld) -> None:
@@ -131,12 +131,107 @@ def test_a_name_the_sandbox_may_have_too_holds_its_pins(
 
     assert (world.sent(), _offered(world)) == ([], [])
     assert words in _why_held(world)
-    assert SANDBOX_ONLY in _why_held(world)
-    # Listing the sandbox tells by id.
-    sign_in(world.workspace, Environment.SANDBOX)
+
+
+@pytest.mark.parametrize(
+    ("board", "proposed"), [("Hiking Shirts", {}), ("hiking  shirts", {"new_board": True})]
+)
+def test_a_name_the_sandbox_has_too_holds_its_pins_even_once_told_apart(
+    world: PinWorld, board: str, proposed: dict[str, bool]
+) -> None:
+    """The ids tell which board is the account's, but a CSV has only the name."""
+    _from_csv_days(world, "Hiking Shirts")
+    _approved(world, board, **proposed)
+    world.api.put_board(ApiBoard(id="b-1", name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Hiking Shirts"))
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+
+    world.run()
+
+    assert world.sent() == []
+    assert world.store.own_boards() == {"b-1": "Hiking Shirts"}
+    why = _why_held(world)
+    assert "sandbox has a board named" in why
+    assert "Choose another board" in why
+
+    world.patch(pin_id(1), board="Trail Shirts")
     world.run(at=T0 + MINUTE)
     assert _goes_up(world)
+
+
+def test_pins_go_up_once_the_sandbox_s_board_has_another_name(world: PinWorld) -> None:
+    _from_csv_days(world, "Hiking Shirts")
+    _approved(world)
+    world.api.put_board(ApiBoard(id="b-1", name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Hiking Shirts"))
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+    world.run()
+    assert world.sent() == []
+
+    world.sandbox.put_board(ApiBoard(id="sb-1", name=API_TEST))
+    world.run(at=T0 + DAY + MINUTE)
+
+    assert _goes_up(world)
+
+
+def test_the_sandbox_s_own_boards_hold_no_pins(world: PinWorld) -> None:
+    """Shadow posting's boards and the API test's share no name with the account's."""
+    _from_csv_days(world, "Hiking Shirts")
+    _approved(world)
+    world.api.put_board(ApiBoard(id="b-1", name="Hiking Shirts"))
+    for board_id, name in (("sb-1", "Sandbox · Hiking Shirts"), ("sb-2", API_TEST)):
+        world.sandbox.put_board(ApiBoard(id=board_id, name=name))
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+
+    world.run()
+
+    assert _goes_up(world)
+    assert _offered(world) == ["Hiking Shirts"]
+
+
+# Names kept for the sandbox
+
+
+@pytest.mark.parametrize("name", ["Sandbox · Hiking Shirts", "sandbox  ·  hiking shirts"])
+def test_a_production_board_named_for_the_sandbox_is_never_the_account_s(
+    world: PinWorld, name: str
+) -> None:
+    world.api.put_board(ApiBoard(id="b-1", name="Hiking Shirts"))
+    world.api.put_board(ApiBoard(id="b-2", name=name))
+    world.store.put_board(Board(name=name, id="b-2", vouched=True))
+    _approved(world, name)
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+
+    world.run()
+
+    assert (world.sent(), _offered(world)) == ([], ["Hiking Shirts"])
+    assert [board.name for board in world.store.boards()] == ["Hiking Shirts"]
     assert world.store.own_boards() == {"b-1": "Hiking Shirts"}
+    assert "names that start with Sandbox · are for the app's test boards" in _why_held(world)
+
+
+def test_no_pin_can_be_put_on_a_name_kept_for_the_sandbox(world: PinWorld) -> None:
+    _approved(world)
+    board = "Sandbox · Hiking Shirts"
+
+    refused = world.replace(
+        pin_id(1),
+        ok=False,
+        pattern="mockup",
+        title="t",
+        description="d",
+        board=board,
+        new_board="",
+    )
+    edited = world.client.patch(f"/api/pinterest/pins/{pin_id(1)}", json={"board": board})
+
+    [why] = [error["message"] for error in refused["errors"] if error["field"] == "board"]
+    assert "is a name for the app's test boards" in why
+    assert (edited.status_code, world.pin(pin_id(1)).board) == (422, "Hiking Shirts")
 
 
 @pytest.mark.parametrize("board_id", ["sb-1", None])

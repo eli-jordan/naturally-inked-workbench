@@ -509,6 +509,18 @@ def test_a_live_post_waits_when_its_board_may_be_the_sandbox_s(
     assert _shown(world)["locked"] is False
 
 
+def test_a_live_post_never_makes_a_board_named_for_the_sandbox(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _pin(world, board="Sandbox · Trail Shirts", new_board=True)
+
+    answer = world.post(f"pins/{pin.id}/post-now")
+
+    assert answer.status_code == 422
+    assert "are for the app's test boards" in answer.json()["detail"]
+    assert world.api.creates == []
+
+
 def test_a_pin_posted_now_counts_from_when_it_went_up(world: PinWorld, standard: None) -> None:
     pin = _pin(world)
 
