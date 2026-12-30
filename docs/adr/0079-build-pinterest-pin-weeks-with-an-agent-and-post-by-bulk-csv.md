@@ -1,6 +1,6 @@
 # ADR-0079: Build Pinterest pin weeks with an agent and post them by bulk CSV
 
-Status: accepted. First recorded 2026-12-21. Amended by ADR-0082 (2026-12-30): the app now calls Pinterest's API, so the verify and readback turns, the weekly stats snapshots and "the app never holds a Pinterest credential" are superseded; the CSV upload in Chrome stays only until Standard access. Feature: [weekly Pinterest pins](../features/pinterest-pins-20261220/spec.md).
+Status: accepted. First recorded 2026-12-21. Amended by ADR-0082 (2026-12-30): the app now calls Pinterest's API, so the verify and readback turns, the weekly stats snapshots and "the app never holds a Pinterest credential" are superseded; the CSV upload in Chrome stays only until Standard access. Partly superseded by [ADR-0083](0083-keep-every-pinterest-posting-attempt-in-one-ledger.md) (2026-12-30): "no posting abstraction is built now" no longer holds. Feature: [weekly Pinterest pins](../features/pinterest-pins-20261220/spec.md).
 
 Every week the app prepares the next week's Pinterest pins for the seller to approve. Part of
 that work follows rules: which listings are eligible, how many seasonal, new and best-selling
