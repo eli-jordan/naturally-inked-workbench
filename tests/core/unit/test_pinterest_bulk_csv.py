@@ -67,3 +67,9 @@ def test_the_account_s_zone_and_a_url_without_its_last_slash_change_nothing(
 
 def test_each_media_file_s_place_on_the_pages_site() -> None:
     assert pages_path(f"{MEDIA}.jpg", WEEK) == "media/2026-12-28/2026-12-28-1.jpg"
+
+
+def test_a_pin_posted_early_is_left_out_of_the_csv() -> None:
+    early = PIN.model_copy(update={"id": "2026-12-28-2", "posted_early": True})
+
+    assert _rows(bulk_csv([PIN, early], {}, PostingSettings())) == [ROW]

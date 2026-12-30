@@ -52,6 +52,8 @@ def bulk_csv(
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(COLUMNS)
     for pin in pins:
+        if pin.posted_early:
+            continue
         assert pin.media.file is not None, f"pin {pin.id} has no media to post"
         assert pin.slot_at is not None, f"pin {pin.id} has no slot"
         cover = pin.media.cover

@@ -14350,6 +14350,11 @@
             ],
             "title": "Pinterest Id"
           },
+          "posted_early": {
+            "default": false,
+            "title": "Posted Early",
+            "type": "boolean"
+          },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
             "default": {
@@ -18157,6 +18162,11 @@
               }
             ],
             "title": "Pinterest Id"
+          },
+          "posted_early": {
+            "default": false,
+            "title": "Posted Early",
+            "type": "boolean"
           },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
@@ -32521,6 +32531,49 @@
           }
         },
         "summary": "Pin Picture",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/pins/{pin}/post-now": {
+      "post": {
+        "description": "Post an approved pin now: into the sandbox during Trial, or to Pinterest once Standard\naccess is on (D6, ADR-0082).",
+        "operationId": "post_pin_now_api_pinterest_pins__pin__post_now_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "title": "Pin",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Pin Now",
         "tags": [
           "pinterest"
         ]

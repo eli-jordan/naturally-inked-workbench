@@ -40,6 +40,9 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 NEEDS_YOU_TITLE: Final = "Pinterest needs you"
 NEEDS_YOU_BODY: Final = "Run etsy-listings pinterest auth on the PC."
+SIGN_IN_TEXT: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
+STANDARD_ACCESS: bool = False
+"""Switched on in a later PR after Pinterest grants Standard access (D6, D8, ADR-0082)."""
 
 ConnectionState = Literal["connected", "unconnected", "needs_auth"]
 AccessLevel = Literal["trial", "standard"]
@@ -173,6 +176,7 @@ class PinterestConnection:
             production=production,
             sandbox=sandbox,
             needs_auth=issue,
+            access="standard" if STANDARD_ACCESS else "trial",
             sandbox_shadow_until=None if over else until,
         )
 

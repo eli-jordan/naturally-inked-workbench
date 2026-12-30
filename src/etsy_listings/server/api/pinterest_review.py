@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Query, Request
 from starlette.responses import Response
 
-from etsy_listings.core.application.pinterest import checks, posting, remakes, review
+from etsy_listings.core.application.pinterest import checks, posting, remakes, review, sandbox
 from etsy_listings.core.application.pinterest.config import (
     read_pinterest,
     read_shadow,
@@ -401,6 +401,16 @@ def check_pin(request: Request, services: App, pin: str) -> ReviewPin:
         services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
     )
     return _view_pin(services, found, _shown(request))
+
+
+@router.post("/pins/{pin}/post-now")
+def post_pin_now(request: Request, services: App, pin: str) -> ReviewPin:
+    """Post an approved pin now: into the sandbox during Trial, or to Pinterest once Standard
+    access is on (D6, ADR-0082)."""
+    after = sandbox.post_now(
+        services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
+    )
+    return _view_pin(services, after, _shown(request))
 
 
 class ClicksBar(ApiModel):

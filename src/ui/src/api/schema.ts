@@ -3423,6 +3423,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/pinterest/pins/{pin}/post-now": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post Pin Now
+     * @description Post an approved pin now: into the sandbox during Trial, or to Pinterest once Standard
+     *     access is on (D6, ADR-0082).
+     */
+    post: operations["post_pin_now_api_pinterest_pins__pin__post_now_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pinterest/pins/{pin}/remake": {
     parameters: {
       query?: never;
@@ -11165,6 +11186,11 @@ export interface components {
       /** Pinterest Id */
       pinterest_id?: string | null;
       /**
+       * Posted Early
+       * @default false
+       */
+      posted_early: boolean;
+      /**
        * @default {
        *       "seasonal": [],
        *       "units_sold": 0
@@ -12866,6 +12892,11 @@ export interface components {
       picture_url: string | null;
       /** Pinterest Id */
       pinterest_id?: string | null;
+      /**
+       * Posted Early
+       * @default false
+       */
+      posted_early: boolean;
       /**
        * @default {
        *       "seasonal": [],
@@ -21099,6 +21130,37 @@ export interface operations {
         };
         content: {
           "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  post_pin_now_api_pinterest_pins__pin__post_now_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        pin: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReviewPin"];
         };
       };
       /** @description Validation Error */
