@@ -387,8 +387,9 @@ The OpenAPI schema is exported and the UI client regenerated as for every other 
 
 ## Posting
 
-During Trial the CSV upload below stays; the verify turns are replaced by an app job (the
-[Pinterest API technical design](../pinterest-api-20261230/technical-design.md), *The upload
+During Trial the CSV upload below stays; the verify turns are replaced by an app job that
+confirms each pin when it publishes, and a pin becomes `posted` only when found (the
+[Pinterest API technical design](../pinterest-api-20261230/technical-design.md), *The publish
 check*).
 
 The `pinterest_turns` job sends a **post** turn when a week has `approved` pins whose slot is
@@ -547,8 +548,10 @@ now own everything about the API. Where this document's *Posting*, *Read-back an
 - **Only the app calls Pinterest.** `etsy-listings pinterest auth` signs in on the PC, for
   production and for the sandbox. The tokens are stored outside git, persisted before use and
   **not backed up**. Agents and the pin-media repo never see them.
-- **Posting during Trial** stays the CSV that the agent uploads in Chrome. The upload check and
-  Monday's read-back become app jobs over the API; the verify and readback turns go.
+- **Posting during Trial** stays the CSV that the agent uploads in Chrome; its report of the pins
+  Pinterest accepted confirms the upload. The app then confirms each pin through the API when it
+  publishes (the API doesn't list scheduled pins), and Monday's read-back becomes an app job; the
+  verify and readback turns go. Sandbox pins, which the production pin list includes, are skipped.
 - **Sandbox shadow posting** for 14 days, and **Post now** on approved pins, exercise the real
   posting code in Pinterest's sandbox before the Standard request. Posting to the real account
   through the API waits for Standard access and is a later code change.
@@ -558,4 +561,5 @@ now own everything about the API. Where this document's *Posting*, *Read-back an
   stats snapshots on pins are deleted, and stats views stop at 90 days back.
 - **The agent gets a ranking, not stats**: strong, average or weak per listing and per pin type,
   and board names.
-- **Deletion.** `etsy-listings pinterest disconnect` deletes both tokens and the stats cache.
+- **Deletion.** `etsy-listings pinterest disconnect` deletes both tokens, the stats cache and the
+  sandbox records, and clears the Pinterest ids and links on pins (board names stay).
