@@ -102,6 +102,7 @@ simulator [--workspace --reset --port --host --static] serve a buyer simulator: 
 perf-dashboard [--port --no-browser] show the recorded timings as charts in Grafana, downloaded on the first run
 backup init|run|check|snapshots|restore|status the workspace's restic backup
 marigold setup|status|update install or check the template-preparation worker (Windows CUDA; macOS arm64 for testing)
+pinterest auth [--production-only|--sandbox-only] | disconnect sign in to Pinterest (production, then the Trial sandbox), or delete the sign-ins and what the app holds from Pinterest; the seller runs these, on the PC
 pinterest pin|week|seo|turn ... what the pin-week agent calls in its T3 thread: a thin HTTP client to the running server (--server, else ETSY_LISTINGS_SERVER, else localhost:8000) that prints JSON; the seller never runs it
 ```
 </important>
