@@ -28,8 +28,8 @@ from etsy_listings.core.clients.pinterest import (
     DailyCalls,
     Environment,
     PinterestClient,
+    PinterestError,
     PinterestOAuthClient,
-    PinterestRateLimitedError,
     PinterestTokenStore,
     TokenResponse,
 )
@@ -181,8 +181,8 @@ def _sign_in_environment(
     connection.check_not_paused(environment)
     try:
         complete_pinterest_sign_in(sign_in, redirect, oauth_client=oauth_client, tokens=store)
-    except PinterestRateLimitedError as exc:
-        connection.pause(environment, exc.retry_at)
+    except PinterestError as exc:
+        connection.failed(environment, exc)
         raise
     auth_state.signed_in(workspace, environment)
     typer.echo(f"Signed in to {label}. Checking it ...")

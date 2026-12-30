@@ -168,6 +168,59 @@ describe("Posting states on the desktop week", () => {
   });
 });
 
+describe("Posting that waits for the seller", () => {
+  const why = "The app can't tell whether the board Trail Shirts is yours or the sandbox's";
+
+  it("says which approved pins can't go up, why, and by when", async () => {
+    const held = { status: "approved", posting: { state: "held", why } } as const;
+    const pins = sevenPins().map((p) => (p.id === "p4" ? { ...p, ...held } : p));
+    serveWeek(pinWeek(pins, { held: [{ why, pins: 1, upload_by: slotAt(4, "17:00") }] }));
+    renderWeek();
+
+    fireEvent.click(await card("Thursday Dec 31"));
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      `1 approved pin can't go up yet${why}. Pinterest needs the upload by Thu Dec 31 at 5:00 pm ET.`,
+    );
+    const panel = within(screen.getByRole("complementary"));
+    expect(panel.getByText("Approved, waiting · Thu Dec 31")).toBeInTheDocument();
+    expect(panel.getByText(`${why}.`)).toBeInTheDocument();
+  });
+
+  const upload = {
+    upload: "a1",
+    sent_at: slotAt(1, "15:05"),
+    pins: [
+      { id: "p2", title: "Pin title 2" },
+      { id: "p3", title: "Pin title 3" },
+    ],
+  };
+
+  it.each([
+    ["They're scheduled there", true],
+    ["None is there: upload again", false],
+  ])("keeps an upload nobody answered for apart from a failure: %s", async (label, uploaded) => {
+    const week = pinWeek(sevenPins(), { needs_you: "Chrome is signed out", unanswered: [upload] });
+    const server = serveWeek(week);
+    server.on("POST", "/api/pinterest/weeks/{week}/unanswered", () => week);
+    renderWeek();
+
+    const asked = must((await screen.findByText(/^Upload of 2 pins/)).closest("[role]"));
+    expect(asked).toHaveTextContent(
+      "Upload of 2 pins on Mon Dec 28 at 3:05 pm ET may already be on Pinterest: check your scheduled pins, then confirm.",
+    );
+    expect(asked).toHaveTextContent("Pin title 2");
+    expect(screen.getByText("Chrome is signed out")).toBeInTheDocument();
+    server.on("GET", "/api/pinterest/weeks", () => [{ ...week, unanswered: [] }]);
+    fireEvent.click(screen.getByRole("button", { name: label }));
+
+    await waitFor(() => expect(screen.queryByText(/^Upload of 2 pins/)).toBeNull());
+    const [sent] = server.sent("POST", `/api/pinterest/weeks/${week.id}/unanswered`);
+    expect(sent?.body).toEqual({ upload: "a1", pins: ["p2", "p3"], uploaded });
+  });
+});
+
 describe("Looking for a pin on Pinterest", () => {
   beforeEach(() =>
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T21:14:00-05:00") }),
@@ -264,6 +317,42 @@ describe("Looking for a pin on Pinterest", () => {
       await panel().findByText(/^Pinterest is busy\. Check again after .*3:12 pm\.$/),
     ).toBeInTheDocument();
     expect(panel().getByRole("button", { name: "Check again" })).toBeDisabled();
+  });
+
+  const unsure = "The app can't tell whether it posted: Pinterest lists a pin like it";
+  const uncertain = {
+    unsure: { reason: "sandbox_unread", text: unsure, looks: 1, sandbox_signed_in: false },
+    posting: { state: "uncertain", why: unsure },
+    error: null,
+  } as const;
+
+  it("never says that a pin it can't tell of didn't post", async () => {
+    const server = await openTuesday({ p2: uncertain });
+    const looked = new Date("2026-12-29T21:14:00-05:00");
+    server.on("POST", "/api/pinterest/pins/{pin}/check", () =>
+      reviewPin({
+        id: "p2",
+        slot_at: slotAt(2),
+        status: "scheduled",
+        locked: true,
+        ...uncertain,
+        checked_again_at: looked.toISOString(),
+      }),
+    );
+
+    expect(panel().getByText("Not sure · Tue Dec 29")).toBeInTheDocument();
+    expect(panel().getByText(`${unsure}.`)).toBeInTheDocument();
+    fireEvent.click(panel().getByRole("button", { name: "Check again" }));
+
+    expect(await panel().findByText(/^Still not sure at /)).toBeInTheDocument();
+    expect(panel().queryByText(/Didn't post|not on Pinterest/)).not.toBeInTheDocument();
+  });
+
+  it("counts them apart in the week's heading", async () => {
+    serveWeek({ ...week({ p2: uncertain }), uncertain: 1 });
+    renderWeek();
+
+    expect(await screen.findByText(/ approved · 1 not sure$/)).toBeInTheDocument();
   });
 
   it("counts the pins that need the seller in the week's heading", async () => {

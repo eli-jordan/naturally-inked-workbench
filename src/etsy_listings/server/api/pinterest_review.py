@@ -4,6 +4,7 @@ write answers with the changed pin or the whole week, so the page doesn't read i
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -19,9 +20,10 @@ from etsy_listings.core.application.pinterest.config import (
     read_shadow,
     shop_listings,
 )
+from etsy_listings.core.application.pinterest.inventory import BoardCheck
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
-from etsy_listings.core.application.pinterest.locks import lock_reason
-from etsy_listings.core.application.pinterest.post_now import post_now, say_posted
+from etsy_listings.core.application.pinterest.locks import UNANSWERED, lock_reason
+from etsy_listings.core.application.pinterest.post_now import asked_about, post_now, say_posted
 from etsy_listings.core.application.pinterest.remakes import RemakeRequest
 from etsy_listings.core.application.pinterest.review import (
     EDITABLE,
@@ -38,6 +40,7 @@ from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
+    Candidate,
     Pattern,
     Pin,
     PinStatus,
@@ -121,6 +124,17 @@ class ShadowCopyView(ApiModel):
 
 class PostedAnswer(ApiModel):
     posted: bool
+    address: str | None = None
+    """The pin's on Pinterest, picked from ``candidates`` or pasted."""
+
+
+class PostingState(ApiModel):
+    """Neither on its way as usual nor known to have failed."""
+
+    state: Literal["held", "uncertain"]
+    """``held``: approved, but it can't go up yet. ``uncertain``: it may be on Pinterest, and the
+    app can't tell."""
+    why: str
 
 
 class ReviewPin(Pin):
@@ -131,6 +145,9 @@ class ReviewPin(Pin):
     """Why, while an approved pin is on its way."""
     ask_posted: str | None = None
     """Why the seller must say whether it is on Pinterest: the app can't tell."""
+    candidates: tuple[Candidate, ...] = ()
+    """The pins there that it could be, for the seller to pick from."""
+    posting: PostingState | None = None
     media_url: str | None
     """The rendered image, or a slideshow's MP4, once there is one."""
     cover_url: str | None
@@ -156,6 +173,29 @@ class WeekSlot(ApiModel):
     pin: ReviewPin | None
 
 
+class HeldPins(ApiModel):
+    """Approved pins that can't go up yet for one reason."""
+
+    why: str
+    pins: int
+    upload_by: datetime
+    """When the first of them is too late for Pinterest to schedule."""
+
+
+class AskedPin(ApiModel):
+    id: str
+    title: str
+
+
+class UnansweredUploadView(ApiModel):
+    """An upload that may be on Pinterest: only the seller, who sees the pins scheduled there, can
+    say before their time comes."""
+
+    upload: str | None
+    sent_at: datetime
+    pins: list[AskedPin]
+
+
 class PinWeekView(ApiModel):
     id: date
     """The week's Monday."""
@@ -166,8 +206,12 @@ class PinWeekView(ApiModel):
     """The build ran out of time: some slots may have no pin."""
     needs_you: str | None
     """Why the last post turn failed, until one ends well or Try again."""
+    unanswered: list[UnansweredUploadView]
+    held: list[HeldPins]
     didnt_post: int
-    """Its pins that aren't on Pinterest and need the seller."""
+    """Its pins known not to be on Pinterest, which need the seller."""
+    uncertain: int
+    """Its pins that may be there: the app can't tell."""
     slots: list[WeekSlot]
     empty: int
     """Slots with no pin."""
@@ -212,6 +256,7 @@ class _Shown:
     """Pins are being made in Pinterest's sandbox too."""
     overdue: dict[str, ShadowCopy]
     """The copies not made at their time, by pin."""
+    boards: BoardCheck | None = None
 
 
 def _shown(request: Request) -> _Shown:
@@ -225,6 +270,7 @@ def _shown(request: Request) -> _Shown:
             for copy in PostingLedger(workspace).copies()
             if copy.state == "waiting" and copy.missed is not None
         },
+        boards=BoardCheck(workspace, app_state.services(request).pinterest_connection),
     )
 
 
@@ -261,9 +307,9 @@ def _numbers(live: LiveStats, pin: Pin) -> PinNumbers | None:
     if pin.status != "posted":
         return None
     read = live.numbers()
-    if read is not None and pin.pinterest_id in read.pins:
+    if read is not None and pin.verified_id in read.pins:
         totals = Totals()
-        add_days(totals, read.pins[pin.pinterest_id])
+        add_days(totals, read.pins[pin.verified_id])
         return PinNumbers(state="ready", **asdict(totals))
     posted = posted_on(pin)
     if posted is not None and posted < first_day(live.today()):
@@ -284,11 +330,14 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
 
     claim = PostingLedger(workspace).claim_on(Environment.PRODUCTION, pin.id)
     reason = lock_reason(workspace, pin.id)
+    asked, candidates = asked_about(claim, pin)
     return ReviewPin(
         **pin.model_dump(),
         locked=pin.status not in EDITABLE or reason is not None,
         locked_reason=reason,
-        ask_posted=None if claim is None else claim.review,
+        ask_posted=asked,
+        candidates=candidates,
+        posting=_posting(pin, reason, asked, shown),
         media_url=url("media", pin.media.file),
         cover_url=url("cover", pin.media.cover),
         picture_url=url("picture", review.picture_of(pin)),
@@ -297,6 +346,39 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
         stats=_numbers(services.live_stats, pin),
         sandbox=_sandbox_view(workspace, pin, shown),
     )
+
+
+def _posting(pin: Pin, locked: str | None, asked: str | None, shown: _Shown) -> PostingState | None:
+    uncertain = (
+        asked or (pin.unsure and pin.unsure.text) or (locked if locked == UNANSWERED else None)
+    )
+    if uncertain:
+        return PostingState(state="uncertain", why=uncertain)
+    if locked is None and pin.status == "approved" and shown.boards and shown.boards.holds(pin):
+        return PostingState(state="held", why=shown.boards.why(pin.board))
+    return None
+
+
+def _held(pins: Iterable[ReviewPin]) -> list[HeldPins]:
+    slots: dict[str, list[datetime]] = {}
+    for pin in pins:
+        if pin.posting is not None and pin.posting.state == "held" and pin.slot_at is not None:
+            slots.setdefault(pin.posting.why, []).append(pin.slot_at)
+    return [
+        HeldPins(why=why, pins=len(at), upload_by=min(at) - posting.LEAD)
+        for why, at in slots.items()
+    ]
+
+
+def _unanswered(workspace: Workspace, week: PinWeek) -> list[UnansweredUploadView]:
+    return [
+        UnansweredUploadView(
+            upload=found.upload.id,
+            sent_at=found.upload.sent_at,
+            pins=[AskedPin(id=pin.id, title=pin.title) for pin in found.pins],
+        )
+        for found in posting.unanswered_uploads(workspace, week)
+    ]
 
 
 def _view_week(request: Request, week: PinWeek) -> PinWeekView:
@@ -314,6 +396,8 @@ def _titled_week(request: Request, week: PinWeek, shown: _Shown) -> PinWeekView:
         )
         for n, at in enumerate(week.slots, start=1)
     ]
+    views = [slot.pin for slot in slots if slot.pin is not None]
+    states = [pin.posting.state for pin in views if pin.posting is not None]
     return PinWeekView(
         id=week.id,
         status=week.status,
@@ -321,6 +405,9 @@ def _titled_week(request: Request, week: PinWeek, shown: _Shown) -> PinWeekView:
         ready_at=week.ready_at,
         timed_out=week.timed_out,
         needs_you=None if week.needs_you is None else week.needs_you.reason,
+        unanswered=_unanswered(app_state.workspace(request), week),
+        held=_held(views),
+        uncertain=states.count("uncertain"),
         didnt_post=sum(pin.status in _TO_POST and pin.error is not None for pin in pins),
         slots=slots,
         empty=sum(slot.pin is None for slot in slots),
@@ -454,6 +541,14 @@ def retry_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
     return _view_week(request, posting.retry_week(workspace, week))
 
 
+@router.post("/weeks/{week}/unanswered")
+def answer_upload(
+    request: Request, workspace: Shop, week: date, body: posting.UploadAnswer
+) -> PinWeekView:
+    """The seller's word on one upload that may be on Pinterest: whether its pins are there."""
+    return _view_week(request, posting.answer_upload(workspace, week, body, now=utc_now()))
+
+
 @router.post("/pins/{pin}/retry")
 def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
     """Try again on a pin Pinterest refused: approved again, for the next post turn."""
@@ -482,7 +577,9 @@ def post_pin_now(request: Request, services: App, pin: str) -> ReviewPin:
 @router.post("/pins/{pin}/posted")
 def say_pin_posted(request: Request, services: App, pin: str, body: PostedAnswer) -> ReviewPin:
     """The seller's answer to ``ask_posted``: whether the pin is on Pinterest."""
-    after = say_posted(services.workspace, pin, posted=body.posted, clock=utc_now)
+    after = say_posted(
+        services.workspace, pin, posted=body.posted, address=body.address, clock=utc_now
+    )
     return _view_pin(services, after, _shown(request))
 
 

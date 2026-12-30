@@ -124,8 +124,8 @@ class LiveStats:
             return self._fresh_locked()
 
     def complete(self) -> StatsRead | None:
-        """:meth:`numbers`, once they have every pin whose id is known, and every id has been
-        looked for since the seller signed in."""
+        """:meth:`numbers`, once they have every pin whose id is verified, and every other has been
+        looked for since the seller signed in and isn't on Pinterest."""
         read = self.numbers()
         return read if read is not None and self._has_every_pin(read) else None
 
@@ -245,11 +245,11 @@ class LiveStats:
         store = PinterestStore(self._workspace)
         sandbox = store.sandbox_pin_ids()
         return [
-            pin.pinterest_id
+            pin.verified_id
             for pin in store.pins_with(("posted",))
-            if pin.pinterest_id
-            and pin.pinterest_id not in sandbox
-            and pin.pinterest_id not in read.pins
+            if pin.verified_id
+            and pin.verified_id not in sandbox
+            and pin.verified_id not in read.pins
             and (day := posted_on(pin))
             and read.start <= day <= read.end
         ]

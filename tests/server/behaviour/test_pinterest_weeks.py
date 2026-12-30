@@ -132,6 +132,8 @@ def _seed_ranked_history(world: PinWorld) -> tuple[str, ...]:
         )
     )
     world.store.put_board(Board(name="Camping Shirts", id="b-77124"))
+    own = {"b-77123": "Hiking Shirts", "b-77124": "Camping Shirts"}
+    world.store.put_own_boards(own, now=PREPARE)
     earlier = date(2026, 11, 16)
     world.store.put_week(
         PinWeek(id=earlier, status="done", created_at=PREPARE - timedelta(days=40))
@@ -311,7 +313,7 @@ def test_pin_add_takes_an_unused_variant_and_refuses_a_used_one(built: PinWorld)
 
 
 def test_pin_add_returns_every_refusal_at_once(built: PinWorld) -> None:
-    built.store.put_board(Board(name="New Years Eve Shirts"))
+    built.own_board("New Years Eve Shirts")
     built.add(ok=False)
     built.add(**{"new-board": ""})
 

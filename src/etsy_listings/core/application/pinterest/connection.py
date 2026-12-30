@@ -164,13 +164,12 @@ def _send_back(workspace: Workspace) -> None:
     """The pins approved for a board that goes with the disconnect, as it was never told apart
     from the sandbox's, wait for review again and propose it as a new one."""
     store = PinterestStore(workspace)
-    own = store.own_boards()
-    boards = store.boards()
-    kept = {board.name for board in boards if board.id is None or board.id in own}
-    gone = {board.name for board in boards} - kept
+    kept = {board.name for board in store.lasting_boards()}
+    gone = {board.name for board in store.boards()} - kept
     sent = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.PRODUCTION)}
     for pin in store.pins_with(("approved",)):
-        if pin.board in gone and pin.id not in sent:
+        astray = pin.board in gone or not (pin.new_board or pin.board in kept)
+        if astray and pin.id not in sent:
             store.put_pin(moved(pin, "pending").model_copy(update={"new_board": True}))
 
 
@@ -319,6 +318,15 @@ class PinterestConnection:
             auth_state.update(self._workspace, environment, lambda _held: {"issue": issue})
         self._tell(environment)
 
+    def failed(
+        self, environment: Environment, exc: PinterestError, *, about_one: bool = False
+    ) -> None:
+        """Pauses the environment when a call to it, or to its token endpoint, failed because of
+        the service. ``about_one``: a refusal is about the one pin or board asked for."""
+        if _is_pausing(exc, about_one=about_one):
+            asked = exc.retry_at if isinstance(exc, PinterestRateLimitedError) else None
+            self.pause(environment, asked)
+
     def pause(self, environment: Environment, retry_at: datetime | None) -> None:
         """After a failure: no call before ``retry_at``, Pinterest's own time if it gave one. A
         pause is never shortened, and outlives a restart."""
@@ -455,9 +463,7 @@ class _SignedInClient(PinterestClient):
             self._connection.refused(environment, generation, str(exc))
             raise
         except PinterestError as exc:
-            if _is_pausing(exc, about_one=about_one):
-                asked = exc.retry_at if isinstance(exc, PinterestRateLimitedError) else None
-                self._connection.pause(environment, asked)
+            self._connection.failed(environment, exc, about_one=about_one)
             raise
         self._connection.answered(environment, generation)
         return answer

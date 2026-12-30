@@ -146,9 +146,22 @@ class PinterestOAuthClient:
             raise _unreachable(exc, sent=False) from None
         if response.status_code == TOO_MANY_REQUESTS:
             raise _limited(response, self._now())
+        if response.is_server_error:
+            raise _no_tokens(f"couldn't answer: {_detail(response)}", response)
         if response.is_error:
             raise OAuthError(_grant_error(response), _detail(response))
-        return TokenResponse.parse(_json(response))
+        try:
+            return TokenResponse.parse(_json(response))
+        except (OAuthError, PinterestError) as exc:
+            raise _no_tokens(f"sent an answer the app couldn't read: {exc}", response) from None
+
+
+def _no_tokens(what: str, response: httpx.Response) -> PinterestError:
+    """The service failed, which a new sign-in doesn't fix. The call that wanted the tokens never
+    left."""
+    return PinterestError(
+        f"Pinterest's sign-in service {what}", status=response.status_code, sent=False
+    )
 
 
 _GRANT_ERRORS: Final = frozenset(

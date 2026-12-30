@@ -30,10 +30,11 @@ from etsy_listings.core.application.pinterest.jobs import (
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
-from etsy_listings.core.clients.pinterest import ApiPin, Environment
+from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.pinterest.model import (
+    Board,
     MockupSource,
     Pin,
     PinWeek,
@@ -81,7 +82,8 @@ def pin_id(n: int) -> str:
 
 
 def make_pin(n: int = 1, *, week: date = WEEK, **changes: Any) -> Pin:
-    """Pin ``n`` of the week, a mockup to review, in its ``n``-th evening's slot."""
+    """Pin ``n`` of the week, a mockup to review, in its ``n``-th evening's slot. A Pinterest id
+    given is one the app verified."""
     values = {
         "id": f"{week}-{n}",
         "week_id": week,
@@ -93,6 +95,7 @@ def make_pin(n: int = 1, *, week: date = WEEK, **changes: Any) -> Pin:
         "title": f"Hiking Shirt {n}",
         "description": "A retro hiking shirt.",
         "board": "Hiking Shirts",
+        "id_verified": changes.get("pinterest_id") is not None,
     }
     return Pin.model_validate(values | changes)
 
@@ -265,6 +268,12 @@ class PinWorld:
     @property
     def store(self) -> PinterestStore:
         return PinterestStore(self.workspace)
+
+    def own_board(self, name: str = "Hiking Shirts", board_id: str = "b-1") -> None:
+        """A board the app has told apart as the account's own."""
+        self.api.put_board(ApiBoard(id=board_id, name=name))
+        self.store.put_board(Board(name=name, id=board_id))
+        self.store.put_own_boards({board_id: name}, now=PREPARE)
 
     @property
     def week(self) -> PinWeek:

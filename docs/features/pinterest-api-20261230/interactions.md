@@ -109,11 +109,13 @@ before the first sign-in):
 ![Needs auth](mockups/desktop-05-needs-auth.png)
 
 - Text: "Pinterest needs you: run `etsy-listings pinterest auth` on the PC." and a second line:
-  "Until then the app can't check that pins posted, read Monday's links or load stats." With the
-  sandbox missing too it ends "…, or make test copies."
+  "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check
+  that pins posted, read Monday's links or load stats." With the sandbox missing too it ends "…, or
+  make test copies."
 - When only the sandbox needs a sign-in, the command is `etsy-listings pinterest auth
   --sandbox-only` and the second line "Until then the app can't make test copies in Pinterest's
-  sandbox. Posting, checks and stats still work."
+  sandbox, and an approved pin waits if the app hasn't confirmed its board. Checks and stats still
+  work."
 - The command is in `<code>` with a small copy button (an `IconButton` that writes it to the
   clipboard).
 - No button to sign in from the page: connecting is CLI only.
@@ -197,14 +199,35 @@ The status chip and Pin details follow the publish check:
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
 | Pinterest takes no calls for now | The same with **Check again** off and "Pinterest is busy. Check again after 3:12 pm." **Post now** does the same |
-| A pin like it is there, but the app can't tell whether it's a sandbox copy | "The app can't tell whether it posted…" as the reason. No push, and the app looks again once the sandbox can be read |
-| A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one |
+| A pin like it is there, but the app can't tell whether it's this one | Status **Not sure**, never "Didn't post", with the reason ("The app can't tell whether it posted: …") and **Check again**; still so after it: "Still not sure at 9:14 pm." The week's heading counts it apart: "1 not sure". No push, and the app looks again by itself |
+| A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one. The push "Check a Pinterest pin" goes once |
+| Approved, but its board isn't confirmed as the account's | Status **Approved, waiting**, with why and what to run |
 | The post turn is uploading it | Locked: the edit controls, Undo and Remove are off, with "It's being uploaded to Pinterest" |
-| The upload never answered | Locked with "It may be on Pinterest already" until **Try again** in the week's banner, or its time comes and the check finds it |
+| The upload never answered | Status **Not sure**, locked with "It may be on Pinterest already" until the seller answers in the week's banner (below), or its time comes and the check finds it |
 
 This is today's "Failed" row from the weekly pins interactions with **Check again** instead of
 **Try again**: the pin was uploaded, so sending it again would risk a duplicate. A pin the
 Monday read-back finds later moves to Posted and the reason goes.
+
+### Uploads nobody answered for
+
+Each has its own `warn` alert above the week's list, beside any other: "Upload of 2 pins on Mon Dec
+28 at 3:05 pm ET may already be on Pinterest: check your scheduled pins, then confirm.", the pins'
+titles, and two buttons, **They're scheduled there** and **None is there: upload again**. A line
+under them says to leave it when only some are there, as the app looks for each pin at its time. It
+stays until the seller answers; **Try again** on another turn's failure doesn't touch it.
+
+### Pins held for their board
+
+A `warn` alert for each reason: "**1 approved pin can't go up yet**", why, what to run ("The app
+can't tell whether the board Trail Shirts is yours or the sandbox's. Run etsy-listings pinterest
+auth --sandbox-only on the PC."), and "Pinterest needs the upload by Thu Dec 31 at 5:00 pm ET."
+
+### A live post without an answer
+
+After Standard. Pin details ask whether it is on Pinterest: **It's on Pinterest**, with a field for
+the pin's address (optional), or **It isn't there**. When several pins there could be it, each is
+listed with its time, a link and **It's this one**.
 
 ## Settings: Pinterest connection
 
