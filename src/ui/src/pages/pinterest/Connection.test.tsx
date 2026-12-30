@@ -130,7 +130,7 @@ describe("Settings: ConnectionSection", () => {
     ).toBeInTheDocument();
     expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
     expect(section).toHaveTextContent(
-      "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in and the stats.",
+      "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
     );
   });
 
