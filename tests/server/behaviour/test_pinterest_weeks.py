@@ -4,7 +4,7 @@ thread, and the agent fills the week (:class:`~tests.support.pinterest.PinWorld`
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +12,10 @@ import pytest
 
 from etsy_listings.core.application.follow_up_jobs import server_jobs
 from etsy_listings.core.application.pinterest.jobs import BUILD_JOB, TURNS_JOB
-from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient
+from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
 from etsy_listings.core.config.pinterest import Shares
 from etsy_listings.core.pinterest.adjust import AutoValues, MixShares, write_auto
-from etsy_listings.core.pinterest.model import Board
+from etsy_listings.core.pinterest.model import Board, Pattern, PinWeek
 from etsy_listings.core.push.sender import RecordingSender
 from etsy_listings.server.api.app import create_app
 
@@ -24,16 +24,21 @@ from tests.support.cli_host import ScriptedCliHost
 from tests.support.pinterest import (
     HIKE,
     MOCKUP,
+    PARK,
+    PARK_TEE,
     PREPARE,
+    SHOP_ID,
     WEEK,
     PinWorld,
     fields,
+    make_pin,
     missing,
     photo,
     pin_id,
     pin_shop,
     variant,
 )
+from tests.support.pinterest_stats import day, hold
 from tests.support.t3 import THREAD
 
 
@@ -104,13 +109,114 @@ def test_the_brief_and_the_run_files(built: PinWorld) -> None:
     entry = _entry(built)
     assert (entry["etsy_id"], entry["taken_as"]) == (HIKE, "seasonal")
     assert (entry["mockups"], entry["design"]) == ([MOCKUP], "designs/take-a-hike.png")
+    assert entry["pinterest"] == "unknown"
     # No variants yet: the agent runs pinterest-seo.
     assert (entry["variants"], entry["needs_variants"]) == ([], True)
     assert built.run_file("boards.json") == []
     mix = built.run_file("mix.json")
     # At 7 a week the mix's default 2 AI scenes, from 15 left this month, and 1 video.
     assert (mix["app_made"], mix["scenes"], mix["videos"], mix["scenes_left"]) == (4, 2, 1, 15)
+    assert mix["rankings"] == {"app_made": "unknown", "scenes": "unknown", "videos": "unknown"}
     assert len(mix["slots"]) == 7
+
+
+def _seed_ranked_history(world: PinWorld) -> tuple[str, ...]:
+    """Three listings across three pin types, 5 weeks old (past rest, inside the 8-week window),
+    with distinctive LiveStats numbers and board metadata that must not reach the agent."""
+    world.store.put_board(
+        Board(
+            name="Hiking Shirts",
+            id="b-77123",
+            url="https://www.pinterest.com/shop/hiking-shirts/",
+            pin_count=88421,
+            seen_at=PREPARE - timedelta(days=2),
+        )
+    )
+    world.store.put_board(Board(name="Camping Shirts", id="b-77124", pin_count=55192))
+    earlier = date(2026, 11, 16)
+    world.store.put_week(
+        PinWeek(id=earlier, status="done", created_at=PREPARE - timedelta(days=40))
+    )
+    slot = PREPARE - timedelta(days=35)
+    groups: list[tuple[str, Pattern, tuple[int, int, int, int]]] = [
+        (FIXTURE_LISTING, "mockup", (7319, 91827, 6431, 5129)),
+        ("camp-tee", "video", (3851, 72911, 5103, 4091)),
+        (PARK_TEE, "model", (1237, 84113, 4217, 3917)),
+    ]
+    stats_days = {}
+    seq = 0
+    for listing, pattern, (clicks, impressions, saves, pin_clicks) in groups:
+        for _ in range(3):
+            seq += 1
+            pid = f"p-live-{seq}"
+            world.store.put_pin(
+                make_pin(
+                    seq,
+                    week=earlier,
+                    listing_name=listing,
+                    status="posted",
+                    pattern=pattern,
+                    pinterest_id=pid,
+                    slot_at=slot,
+                )
+            )
+            stats_days[pid] = [
+                day(
+                    date(2026, 11, 25),
+                    clicks,
+                    impressions=impressions,
+                    saves=saves,
+                    pin_clicks=pin_clicks,
+                )
+            ]
+    hold(world.workspace, world.live, stats_days)
+    return (
+        *(str(n) for _, _, nums in groups for n in nums),
+        "88421",
+        "55192",
+        "b-77123",
+        "https://www.pinterest.com/shop/hiking-shirts/",
+        "pin_count",
+        "impressions",
+        "outbound_clicks",
+    )
+
+
+def test_the_run_folder_carries_rankings_and_board_names_without_pinterest_numbers(
+    world: PinWorld,
+) -> None:
+    """D3, ADR-0082: the agent receives rankings and board names, never numbers from LiveStats."""
+    created = int((PREPARE - timedelta(days=10)).timestamp())
+    world.market.seed_listing(
+        market_listing(PARK, shop_id=SHOP_ID, original_creation_timestamp=created)
+    )
+    forbidden = _seed_ranked_history(world)
+
+    world.run(BUILD_JOB)
+
+    by_listing = {
+        entry["listing_name"]: entry["pinterest"]
+        for entry in world.run_file("shortlist.json")["entries"]
+    }
+    assert (by_listing[FIXTURE_LISTING], by_listing[PARK_TEE]) == ("strong", "weak")
+    assert world.run_file("mix.json")["rankings"] == {
+        "app_made": "strong",
+        "scenes": "weak",
+        "videos": "average",
+    }
+    assert world.run_file("boards.json") == ["Camping Shirts", "Hiking Shirts"]
+
+    [sent] = [
+        c.input_text or "" for c in world.host.run_calls if c.argv[1:3] == ["thread", "start"]
+    ]
+    run_texts = [
+        path.read_text(encoding="utf-8")
+        for path in sorted(world.run_folder.rglob("*"))
+        if path.is_file()
+    ]
+    everything = "\n".join([*run_texts, sent])
+    for leaked in forbidden:
+        assert leaked not in everything
 
 
 @pytest.mark.parametrize(("switch", "mix"), [("true", (2, 1, 4)), ("false", (4, 2, 1))])

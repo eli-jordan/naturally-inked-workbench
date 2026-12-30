@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from typing import Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol
 
 from PIL import Image, UnidentifiedImageError
 
@@ -53,6 +53,7 @@ from etsy_listings.core.pinterest.model import (
     Upload,
     moved,
 )
+from etsy_listings.core.pinterest.ranking import Rankings, rank_pins
 from etsy_listings.core.pinterest.render import PinRenderError, check_scene, is_template_render
 from etsy_listings.core.pinterest.scenes import scene_budget, use_scene
 from etsy_listings.core.pinterest.shortlist import Candidate, build_shortlist
@@ -65,6 +66,9 @@ from etsy_listings.core.push.devices import DeviceStore
 from etsy_listings.core.push.needs import needs_you
 from etsy_listings.core.push.sender import Push, PushSender, deliver
 from etsy_listings.core.workspace.workspace import Workspace
+
+if TYPE_CHECKING:
+    from etsy_listings.core.application.pinterest.live_stats import LiveStats
 
 _log = logging.getLogger(__name__)
 
@@ -194,7 +198,12 @@ def thread_title(week: date) -> str:
 
 
 def build_week(
-    workspace: Workspace, t3: T3Client, *, now: datetime, refresh: Callable[[], None]
+    workspace: Workspace,
+    t3: T3Client,
+    *,
+    now: datetime,
+    refresh: Callable[[], None],
+    live: LiveStats | None = None,
 ) -> PinWeek | None:
     """Builds the coming week once its prepare time has passed, unless it exists. ``refresh``
     fills an empty signals cache first, so a wiped ``cache.db`` doesn't empty the shortlist.
@@ -218,8 +227,10 @@ def build_week(
         slots=week_slots(week_id, settings.schedule),
         shortlist=shortlist,
     )
+    read = None if live is None else live.numbers()
+    rankings = rank_pins(store.pins_with(("posted",)), {} if read is None else read.pins, now=now)
     left = scene_budget(workspace, settings.scenes.monthly_budget, now=now).left
-    brief = _write_run(workspace, store, week, left)
+    brief = _write_run(workspace, store, week, left, rankings)
     store.put_week(week)
     agent = settings.agent
     started = t3.start_thread(
@@ -333,7 +344,9 @@ def _mix(slots: int, scenes: int, videos: int) -> dict[str, int]:
     return {"app_made": slots - scenes - videos, "scenes": scenes, "videos": videos}
 
 
-def _write_run(workspace: Workspace, store: PinterestStore, week: PinWeek, left: int) -> str:
+def _write_run(
+    workspace: Workspace, store: PinterestStore, week: PinWeek, left: int, rankings: Rankings
+) -> str:
     """Writes ``.state/pinterest/<week>/run/`` and returns the brief, which is short like a
     design run's: the skill and the files say the rest. ``left`` is the month's scenes left."""
     settings = pin_settings(workspace)
@@ -344,9 +357,15 @@ def _write_run(workspace: Workspace, store: PinterestStore, week: PinWeek, left:
     run.mkdir(parents=True, exist_ok=True)
     slots = [{"slot": n, "at": at.isoformat()} for n, at in enumerate(week.slots, start=1)]
     files = {
-        "shortlist.json": week.shortlist.model_dump(mode="json"),
-        "boards.json": [board.model_dump(mode="json") for board in store.boards()],
-        "mix.json": {"slots": slots, **_mix(len(week.slots), scenes, videos), "scenes_left": left},
+        "shortlist.json": _shortlist_json(week.shortlist, rankings),
+        # Board names only: no pin_count, url or Pinterest id reaches the agent (D3, ADR-0082).
+        "boards.json": [board.name for board in store.boards()],
+        "mix.json": {
+            "slots": slots,
+            **_mix(len(week.slots), scenes, videos),
+            "scenes_left": left,
+            "rankings": dict(rankings.types),
+        },
     }
     for name, content in files.items():
         (run / name).write_bytes(json.dumps(content, indent=2).encode("utf-8"))
@@ -360,6 +379,16 @@ def _write_run(workspace: Workspace, store: PinterestStore, week: PinWeek, left:
     )
     (run / "brief.txt").write_bytes(brief.encode("utf-8"))
     return brief
+
+
+def _shortlist_json(shortlist: Shortlist, rankings: Rankings) -> dict[str, object]:
+    """``shortlist.json`` with each listing's Pinterest tier, never raw numbers (D3, ADR-0082)."""
+    payload = shortlist.model_dump(mode="json")
+    payload["entries"] = [
+        {**entry, "pinterest": rankings.for_listing(entry["listing_name"])}
+        for entry in payload["entries"]
+    ]
+    return payload
 
 
 def turn_brief(
