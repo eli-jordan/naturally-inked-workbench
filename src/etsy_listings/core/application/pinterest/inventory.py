@@ -7,7 +7,9 @@ sandbox has ever listed, and every reader of the account's lists goes through :c
 which leaves those out.
 
 A board the app hasn't met is the account's own only once the sandbox, listed after it was seen,
-doesn't have it. A sandbox pin is always on a sandbox board, so its board tells what a pin is."""
+doesn't have it; or, while the sandbox can't be listed, once production has it under a name that is
+vouched for (:attr:`Board.vouched`) and no sandbox board on record shares. A sandbox pin is always
+on a sandbox board, so its board tells what a pin is."""
 
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.pinterest import inventory_state
 from etsy_listings.core.pinterest.ledger import PostingLedger
-from etsy_listings.core.pinterest.model import Board, Pin, PinStatus, moved
+from etsy_listings.core.pinterest.model import Board, Pin, PinStatus, moved, same_words
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -70,7 +72,7 @@ class Boards:
 
     own: Sequence[ApiBoard]
     unsure: Sequence[ApiBoard] = ()
-    """New ones, while the sandbox can't be listed: nothing may be taken from them yet."""
+    """Those that may be the sandbox's, which can't be listed: nothing may be taken from them."""
 
 
 class Production:
@@ -100,9 +102,21 @@ class Production:
         told_apart = all(board.id in met for board in listed) or self._list_sandbox()
         sandbox = self._store.sandbox_board_ids()
         rest = [board for board in listed if board.id not in sandbox]
-        own = [board for board in rest if told_apart or board.id in known]
+        vouched = frozenset() if told_apart else self._vouched(rest)
+        own = [b for b in rest if told_apart or b.id in known or b.id in vouched]
         self._store.put_own_boards({board.id: board.name for board in own}, now=self._now)
         return Boards(own, [board for board in rest if board not in own])
+
+    def _vouched(self, listed: Sequence[ApiBoard]) -> frozenset[str]:
+        """The ids production has under a vouched name. A name listed twice, or that a sandbox
+        board has too, doesn't tell which is the account's."""
+        sandbox = self._store.sandbox_board_names()
+        found = set()
+        for name in (board.name for board in self._store.boards() if board.vouched):
+            alike = [board.id for board in listed if same_words(board.name, name)]
+            if len(alike) == 1 and not any(same_words(name, other) for other in sandbox):
+                found.add(alike[0])
+        return frozenset(found)
 
     def _list_sandbox(self) -> bool:
         if not self._connection.may_check(Environment.SANDBOX, now=self._now):
@@ -135,7 +149,7 @@ def repair_locked(workspace: Workspace) -> None:
     store = PinterestStore(workspace)
     if store.drop_sandbox_boards():
         _log.warning("a board of Pinterest's sandbox was saved as the account's")
-        inventory_state.set_boards_due(workspace, due=True)
+        inventory_state.set_boards_due(workspace)
     for pin in store.sandbox_posted():
         _log.warning("pin %s was linked to a copy in Pinterest's sandbox", pin.id)
         unlinked = {"status": "scheduled", "pinterest_id": None, "url": None, "checks": 0}
@@ -158,36 +172,70 @@ def save_boards_locked(workspace: Workspace, listed: Boards, *, now: datetime) -
     unsure = {board.name for board in listed.unsure}
     store.replace_boards([*seen, *(board for board in held if board.name in unsure)])
     settle_new_boards(store)
-    names = {board.name for board in store.boards()}
+    names = {board.name for board in store.boards()} | unsure
     claims = PostingLedger(workspace).claims(Environment.PRODUCTION)
     sent = {claim.pin.id for claim in claims}
     free = [pin for pin in store.pins_with(_OPEN) if pin.id not in sent]
     for pin in without_sandbox_boards_locked(store, free):
         if not pin.new_board and pin.board not in names:
             store.put_pin(pin.model_copy(update={"new_board": True}))
-    inventory_state.set_boards_due(workspace, due=bool(listed.unsure))
+    inventory_state.boards_read(workspace, due=bool(listed.unsure), now=now)
 
 
-def boards_to_confirm(workspace: Workspace, connection: PinterestConnection) -> frozenset[str]:
-    """The boards held by name that the next read of the account's will confirm or drop. Until
-    then no pin goes up on one: it may be a sandbox board saved as the account's. One without an
-    id was in the account before the app read it from the API, and waits only while it can."""
-    signed_in = all(connection.can_read(environment) for environment in Environment)
-    due = signed_in and inventory_state.read(workspace).boards_due
-    return frozenset(b.name for b in _unconfirmed(workspace) if due or b.id is not None)
+NOT_TOLD_APART: Final = (
+    "The app can't tell whether the board {name} is yours or the sandbox's. "
+    "Run etsy-listings pinterest auth --sandbox-only on the PC"
+)
+_TWO_OF_A_NAME: Final = (
+    "Pinterest's sandbox has a board named {name} too, so the app can't tell which one is yours. "
+    "Run etsy-listings pinterest auth --sandbox-only on the PC, or choose another board"
+)
+_NOT_READ: Final = (
+    "The app must find the board {name} on Pinterest first. "
+    "Run etsy-listings pinterest auth on the PC"
+)
+_READING_BOARDS: Final = "The app is checking the board {name} on Pinterest first"
 
 
-def boards_are_due(workspace: Workspace) -> bool:
-    """The account's boards must be read again before anything goes up on them."""
-    if inventory_state.read(workspace).boards_due:
-        return True
-    return any(board.id is not None for board in _unconfirmed(workspace))
+class BoardCheck:
+    """Which pins may go up on their board: one that the account is known to have, or one the
+    seller proposes as new. Any other may be a sandbox board saved as the account's, so its pins
+    are held until the app has read the account's boards and can tell."""
+
+    def __init__(self, workspace: Workspace, connection: PinterestConnection) -> None:
+        self._connection = connection
+        store = PinterestStore(workspace)
+        self._own = frozenset(board.name for board in store.verified_boards())
+        self._unresolved = frozenset(board.name for board in store.boards()) - self._own
+        self._sandbox = store.sandbox_board_names()
+        self._read = inventory_state.read(workspace).boards_read_at is not None
+
+    def holds(self, pin: Pin) -> bool:
+        if pin.board in self._own:
+            return False
+        return not pin.new_board or pin.board in self._unresolved
+
+    def why(self, name: str) -> str:
+        """Why a pin on the board is held, and what the seller can do about it."""
+        if not self._connection.can_read(Environment.PRODUCTION):
+            words = _NOT_READ
+        elif not self._read or self._connection.can_read(Environment.SANDBOX):
+            words = _READING_BOARDS
+        elif any(same_words(name, other) for other in self._sandbox):
+            words = _TWO_OF_A_NAME
+        else:
+            words = NOT_TOLD_APART
+        return words.format(name=name)
 
 
-def _unconfirmed(workspace: Workspace) -> list[Board]:
-    store = PinterestStore(workspace)
-    own = store.own_boards()
-    return [board for board in store.boards() if board.id not in own]
+def boards_are_due(workspace: Workspace, *, sandbox_read: bool, now: datetime) -> bool:
+    """The account's boards must be read again before anything goes up on them. While the sandbox
+    can't be listed another read tells no more than the last, so then once a day does."""
+    state, store = inventory_state.read(workspace), PinterestStore(workspace)
+    if not state.boards_due and len(store.verified_boards()) == len(store.boards()):
+        return False
+    last = state.boards_read_at
+    return sandbox_read or last is None or now >= last + inventory_state.EVERY
 
 
 def seen_board(known: Sequence[Board], board_id: str, name: str, now: datetime) -> Board:
@@ -196,8 +244,8 @@ def seen_board(known: Sequence[Board], board_id: str, name: str, now: datetime) 
 
 
 def settle_new_boards(store: PinterestStore) -> None:
-    """Pins proposing a board that exists now no longer propose it."""
-    names = {board.name for board in store.boards()}
+    """Pins proposing a board that the account has now no longer propose it."""
+    names = {board.name for board in store.verified_boards()}
     for pin in store.pins_with((*_OPEN, *PINNED)):
         if pin.new_board and pin.board in names:
             store.put_pin(pin.model_copy(update={"new_board": False}))

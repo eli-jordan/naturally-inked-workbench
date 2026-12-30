@@ -24,6 +24,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestRateLimitedError,
 )
 from etsy_listings.core.pinterest.adjust import read_auto
+from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
 from etsy_listings.core.workspace.sqlite import state_db
 
@@ -254,8 +255,21 @@ def test_the_same_words_pinned_weeks_later_are_the_seller_s_to_look_at(world: Pi
     answer = world.post(f"pins/{pin.id}/check").json()
 
     assert (answer["status"], answer["pinterest_id"]) == ("scheduled", None)
-    assert "a similar pin went up on Feb 5" in answer["error"]
-    assert world.get("weeks")[0]["didnt_post"] == 1
+    assert "a similar pin went up on Feb 5" in answer["posting"]["why"]
+    [week] = world.get("weeks")
+    assert (answer["error"], week["didnt_post"], week["uncertain"]) == (None, 0, 1)
+
+
+def test_a_similar_pin_that_went_up_late_is_pushed_once_as_one_to_check(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 25 * HOUR))
+
+    for hours in (26, 27, 28, 29, 30, 31, 32, 33):
+        world.run(at=T0 + hours * HOUR)
+
+    [push] = world.pushes
+    assert push.title == "Check a Pinterest pin"
+    assert "a similar pin went up on Dec 29" in push.body
 
 
 def test_a_week_stays_on_show_while_a_pin_may_still_turn_up(world: PinWorld) -> None:
@@ -692,7 +706,12 @@ def test_a_match_only_the_sandbox_could_settle_waits_for_it(world: PinWorld) -> 
     _run_out(world)
     waiting = world.pin(pin.id)
     assert (waiting.status, waiting.pinterest_id) == ("scheduled", None)
-    assert "can't tell whether it posted" in (waiting.error or "")
+    assert waiting.error is None
+    assert waiting.unsure is not None
+    assert "can't tell whether it posted" in waiting.unsure.text
+    [week] = world.get("weeks")
+    assert (week["didnt_post"], week["uncertain"]) == (0, 1)
+    assert week["slots"][0]["pin"]["posting"]["state"] == "uncertain"
     assert (world.pushes, len(world.store.boards())) == ([], 1)
 
     sign_in(world.workspace, Environment.SANDBOX)
@@ -700,6 +719,47 @@ def test_a_match_only_the_sandbox_could_settle_waits_for_it(world: PinWorld) -> 
 
     assert _is_posted(world.pin(pin.id), "101")
     assert world.store.own_boards()[TRAIL] == "Trail Shirts"
+
+
+def test_a_copy_nobody_answered_for_doesn_t_keep_the_real_pin_waiting(world: PinWorld) -> None:
+    """The real one is on the account's own board, where no copy can be."""
+    pin = _pin(world)
+    _only_production(world, pin)
+    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=T0)
+    unanswered = {"sent_at": T0, "board_id": "sb-9", "unanswered": "timed out"}
+    assert PostingLedger(world.workspace).claim(claim.model_copy(update=unanswered))
+    world.api.put_pin(published(pin, "101", HIKING))
+
+    for minutes in range(1, 11):
+        world.run(at=T0 + minutes * MINUTE)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert _reads(world) == 1
+
+
+def test_a_pin_on_a_board_pinterest_doesn_t_list_is_looked_for_less_and_less(
+    world: PinWorld,
+) -> None:
+    pin = _pin(world, board="Trail Shirts", new_board=True)
+    world.api.put_pin(published(pin, "101", "b-404"))
+    _run_out(world)
+    unsure = world.pin(pin.id).unsure
+    assert unsure is not None
+    assert unsure.reason == "board_unknown"
+    world.api.calls.clear()
+
+    for minutes in range(1, 180, 3):
+        world.run(at=T0 + 2 * HOUR + minutes * MINUTE)
+    # After 10, 20, 40 and 80 minutes.
+    assert _reads(world) == 4
+
+    for days in range(1, 12):
+        world.run(at=T0 + days * 24 * HOUR)
+    waiting = world.pin(pin.id)
+    assert _reads(world) <= 12
+    assert (waiting.status, waiting.error) == ("scheduled", None)
+    assert waiting.unsure is not None
+    assert waiting.unsure.retry_at is None
 
 
 def test_sandbox_boards_of_one_name_are_all_left_out_and_one_is_used(world: PinWorld) -> None:

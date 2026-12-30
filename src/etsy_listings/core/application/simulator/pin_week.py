@@ -158,7 +158,7 @@ def seed_pin_week(workspace: Workspace, renders: Renders, *, now: datetime) -> P
         entry = _entry(workspace, entries, n, pattern)
         pin = _seeded_pin(workspace, week, n, pattern=pattern, entry=entry, link_base=link_base)
         if not pin.new_board:
-            store.put_board(Board(name=pin.board))
+            store.put_board(Board(name=pin.board, vouched=True))
         store.put_pin(_worded(store, pin, entry, now))
         renders.submit(pin.id)
     _seed_posted_weeks(store, week)

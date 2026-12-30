@@ -66,8 +66,8 @@ export function ConnectionAlert() {
           </IconButton>
         </span>
         <span className="text-ink-soft">
-          Until then the app can&apos;t check that pins posted, read Monday&apos;s links or load
-          stats.
+          Until then an approved pin waits if the app hasn&apos;t confirmed its board, and the app
+          can&apos;t check that pins posted, read Monday&apos;s links or load stats.
         </span>
       </span>
     </Alert>

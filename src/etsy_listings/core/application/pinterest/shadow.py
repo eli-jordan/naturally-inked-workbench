@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from functools import partial
 from typing import Final
 
 from etsy_listings.core.application.pinterest.config import read_shadow
@@ -51,7 +52,7 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
         refresh_sandbox(workspace, connection, now=clock())
         _keep_owed(workspace, shadow)
         if shadow.start is not None:
-            _make_due(workspace, connection, clock)
+            _make_due(workspace, connection, shadow, clock)
             refresh_sandbox(workspace, connection, now=clock())
     except (PinterestError, PinterestAuthError) as exc:
         why = _NO_SIGN_IN
@@ -66,8 +67,9 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
 def _keep_owed(workspace: Workspace, shadow: ShadowSettings) -> None:
     """The copies owed, as the pins and the copies made are now: one whose pin lost its approval
     or its day is cancelled. The seller's own copy stands for one until the pin changes again,
-    and stays on record as theirs. The window's end cancels none, as its last slots may still be
-    caught up on; without a window none is owed, but nothing is forgotten."""
+    and stays on record as theirs, also when nobody could tell whether it was made. The window's end
+    cancels none, as its last slots may still be caught up on; without a window none is owed, but
+    nothing is forgotten."""
     if shadow.start is None:
         return
     store, ledger = PinterestStore(workspace), PostingLedger(workspace)
@@ -102,8 +104,10 @@ def _current(store: PinterestStore, pin: Pin, held: ShadowCopy | None) -> Shadow
         return _finished(copy, made)
     if "shadow" in store.sandbox_kinds(pin.id):
         return copy.model_copy(update={"state": "made", "missed": _BEFORE_DISCONNECT})
-    by_hand = (test for test in tests if test.status == "made" and test.revision == pin.revision)
-    if (made := next(by_hand, None)) is not None:
+    # One that may have been made stands too: another could be its second.
+    done = [test for test in tests if test.status in ("made", "uncertain")]
+    by_hand = [test for test in done if test.revision == pin.revision]
+    if (made := min(by_hand, key=lambda test: test.status != "made", default=None)) is not None:
         return _finished(copy, made)
     if held is not None and held.by_hand and held.pin.revision == pin.revision:
         # Its record went with a disconnect.
@@ -134,7 +138,18 @@ def _waiting(ledger: PostingLedger) -> list[ShadowCopy]:
     return [copy for copy in ledger.copies() if copy.state == "waiting"]
 
 
-def _make_due(workspace: Workspace, connection: PinterestConnection, clock: Clock) -> None:
+def _still_owed(
+    workspace: Workspace, shadow: ShadowSettings, pin_id: str, now: datetime
+) -> Pin | None:
+    """The pin as it is now, unless its copy was made by hand, moved or cancelled meanwhile."""
+    _keep_owed(workspace, shadow)
+    owed = (copy for copy in _waiting(PostingLedger(workspace)) if copy.pin.id == pin_id)
+    return next((copy.pin for copy in owed if copy.slot_at <= now), None)
+
+
+def _make_due(
+    workspace: Workspace, connection: PinterestConnection, shadow: ShadowSettings, clock: Clock
+) -> None:
     """The slots just come, then those missed, the oldest first. A failure that may pass leaves
     the rest for a later run."""
     ledger, now = PostingLedger(workspace), clock()
@@ -142,8 +157,15 @@ def _make_due(workspace: Workspace, connection: PinterestConnection, clock: Cloc
     due.sort(key=lambda copy: (now > copy.is_due_by, copy.slot_at))
     client = connection.client(Environment.SANDBOX)
     for copy in due[:BATCH]:
+        current = partial(_still_owed, workspace, shadow, copy.pin.id, now)
         try:
-            test = make_copy(workspace, client, copy.pin, "shadow", clock=clock)
+            made = make_copy(workspace, client, copy.pin, "shadow", clock=clock, current=current)
         except ClaimedError:
             continue
-        ledger.put_copy(_finished(copy, test))
+        if made is not None:
+            ledger.put_copy(_finished(_held(ledger, copy), made))
+
+
+def _held(ledger: PostingLedger, copy: ShadowCopy) -> ShadowCopy:
+    """``copy`` as it is on record now."""
+    return next((each for each in ledger.copies() if each.pin.id == copy.pin.id), copy)

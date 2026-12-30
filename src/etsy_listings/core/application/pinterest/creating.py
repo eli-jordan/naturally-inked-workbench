@@ -12,7 +12,7 @@ from etsy_listings.core.application.pinterest.config import shop_listings
 from etsy_listings.core.clients.pinterest import ApiPin, NewPin
 from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
-from etsy_listings.core.pinterest.model import Pin, same_words
+from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, same_words
 from etsy_listings.core.pinterest.pin_payload import new_pin
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -85,14 +85,31 @@ def made_by(claim: Claim, listed: Iterable[ApiPin], taken: frozenset[str]) -> li
     board was sent. With several, nothing tells which it is."""
     if claim.board_id is None or claim.sent_at is None:
         return []
-    since, until = claim.sent_at - CLOCKS_APART, claim.sent_at + SETTLE
+    sent = dispatch_of(claim)
     return [
         pin
         for pin in listed
-        if pin.id not in taken and pin.id not in claim.before
-        if pin.created_at is not None and since <= pin.created_at <= until
-        if pin.board_id == claim.board_id and _alike(claim, pin)
+        if pin.id not in taken and may_have_made(sent, pin) and _alike(claim, pin)
     ]
+
+
+def dispatch_of(claim: Claim) -> Dispatch:
+    return Dispatch(
+        sent_at=claim.sent_at or claim.claimed_at, board_id=claim.board_id, before=claim.before
+    )
+
+
+def may_have_made(sent: Dispatch, pin: ApiPin) -> bool:
+    """Whether ``pin``, if it has the same words, may be what a create without an answer made."""
+    if pin.created_at is None or pin.id in sent.before:
+        return False
+    if sent.board_id is not None and pin.board_id != sent.board_id:
+        return False
+    return sent.sent_at - CLOCKS_APART <= pin.created_at <= sent.sent_at + SETTLE
+
+
+def candidates_of(pins: Iterable[ApiPin]) -> tuple[Candidate, ...]:
+    return tuple(Candidate(id=pin.id, created_at=pin.created_at) for pin in pins)
 
 
 def _alike(claim: Claim, pin: ApiPin) -> bool:
@@ -107,8 +124,8 @@ def is_unanswered(claim: Claim, now: datetime) -> bool:
 
 
 def is_absent(ledger: PostingLedger, claim: Claim, looked_at: datetime) -> bool:
-    """Whether the create made nothing, now that a listing asked for at ``looked_at`` doesn't have
-    its pin: only a second one, :data:`LOOKS_APART` after the first, says so."""
+    """Whether a sandbox create made nothing, now that a listing asked for at ``looked_at`` doesn't
+    have its pin: only a second one, :data:`LOOKS_APART` after the first, says so."""
     if claim.absent_at is None:
         ledger.update(claim.model_copy(update={"absent_at": looked_at}))
         return False

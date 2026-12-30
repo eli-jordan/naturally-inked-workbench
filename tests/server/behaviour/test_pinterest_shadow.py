@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest import live_stats, sandbox
+from etsy_listings.core.application.pinterest import live_stats, sandbox, shadow
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.trial import trial_clean_days
@@ -512,6 +513,75 @@ def test_the_seller_s_copy_follows_the_pin_s_approval_and_time(world: PinWorld) 
     assert _copies(world) == []
     # What the seller made stays on record.
     assert [test.kind for test in _tests(world, pin)] == ["post_now"]
+
+
+def test_a_copy_by_hand_that_may_have_been_made_isn_t_made_again(world: PinWorld) -> None:
+    """It stays for the seller to look at, and the day shows nothing of the app."""
+    pin = _pin(world, status="approved", approved_at=T0)
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
+    before = world.now = T0 - 20 * MINUTE
+    with pytest.raises(PinterestError):
+        sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: before)
+    world.sandbox.put_pin(published(pin, "901", "sb-9", created_at=before + MINUTE))
+
+    for minutes in (-10, 0, 1):
+        world.run(at=T0 + minutes * MINUTE)
+
+    assert [(test.kind, test.status) for test in _tests(world, pin)] == [("post_now", "uncertain")]
+    assert world.sandbox.creates.count("create_pin") == 1
+    copy = _copy(world, pin)
+    assert (copy.state, copy.by_hand, copy.is_clean) == ("uncertain", True, False)
+    assert _trial(world, T0 + 12 * HOUR) == CleanDays(0, WEEK, "manual")
+
+
+def _change_first(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> None:
+    """``change`` comes after the job picked a copy that is due and before it makes it."""
+    make = shadow.make_copy
+
+    def later(*args: Any, **options: Any) -> SandboxTest | None:
+        change()
+        return make(*args, **options)
+
+    monkeypatch.setattr(shadow, "make_copy", later)
+
+
+def test_a_copy_made_by_hand_meanwhile_isn_t_made_again(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = _pin(world)
+
+    def by_hand() -> None:
+        sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0)
+
+    _change_first(monkeypatch, by_hand)
+    world.run(at=T0)
+
+    assert [test.kind for test in _tests(world, pin)] == ["post_now"]
+    assert world.sandbox.creates.count("create_pin") == 1
+    assert _copy(world, pin).by_hand
+    assert _trial(world, T0 + 12 * HOUR) == CleanDays(0, WEEK, "manual")
+
+
+@pytest.mark.parametrize(
+    ("changes", "made"),
+    [
+        ({"status": "pending"}, []),
+        ({"slot_at": T0 + 6 * HOUR}, []),
+        ({"title": "After"}, ["After"]),
+    ],
+    ids=["withdrawn", "moved", "reworded"],
+)
+def test_a_copy_is_of_the_pin_as_it_is_when_it_is_made(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any], made: list[str]
+) -> None:
+    pin = _pin(world, title="Before")
+    changed = pin.model_copy(update=changes)
+    _change_first(monkeypatch, lambda: world.store.put_pin(changed))
+
+    world.run(at=T0)
+
+    assert [sent.title for sent in world.sandbox.sent.values()] == made
 
 
 def _trial(world: PinWorld, at: datetime) -> CleanDays:

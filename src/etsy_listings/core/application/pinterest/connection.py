@@ -141,13 +141,12 @@ def _send_back(workspace: Workspace) -> None:
     """The pins approved for a board that goes with the disconnect, as it was never told apart
     from the sandbox's, wait for review again and propose it as a new one."""
     store = PinterestStore(workspace)
-    own = store.own_boards()
-    boards = store.boards()
-    kept = {board.name for board in boards if board.id is None or board.id in own}
-    gone = {board.name for board in boards} - kept
+    kept = {board.name for board in store.lasting_boards()}
+    gone = {board.name for board in store.boards()} - kept
     sent = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.PRODUCTION)}
     for pin in store.pins_with(("approved",)):
-        if pin.board in gone and pin.id not in sent:
+        astray = pin.board in gone or not (pin.new_board or pin.board in kept)
+        if astray and pin.id not in sent:
             store.put_pin(moved(pin, "pending").model_copy(update={"new_board": True}))
 
 

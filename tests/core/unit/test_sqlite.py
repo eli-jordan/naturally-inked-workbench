@@ -612,3 +612,24 @@ def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_pat
     }
     # The old record of a failed copy, which had the pin's details in it.
     assert db.rows("SELECT key FROM kv_state") == [("pinterest_auth",)]
+
+
+@pytest.mark.parametrize("used_the_api", [False, True])
+def test_the_upgrade_vouches_for_boards_the_agent_read_before_the_api(
+    tmp_path: Path, *, used_the_api: bool
+) -> None:
+    """Once the API was used, a board held by name alone may be the sandbox's."""
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "pinterest_claims" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    for name, board_id in (("Hiking Shirts", None), ("Trail Shirts", "b-2")):
+        payload = json.dumps({"name": name, "id": board_id})
+        old.execute("INSERT INTO pinterest_boards VALUES (?, ?)", (name, payload))
+    if used_the_api:
+        old.execute("INSERT INTO kv_state VALUES ('pinterest_calls', 'now', '{}')")
+    close_all_dbs()
+
+    rows = state_db_at(path).rows("SELECT name, payload_json FROM pinterest_boards")
+
+    vouched = {name for name, payload in rows if json.loads(payload).get("vouched")}
+    assert vouched == (set() if used_the_api else {"Hiking Shirts"})

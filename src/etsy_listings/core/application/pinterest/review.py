@@ -78,7 +78,7 @@ class PinChanges(PinModel):
     variant_id: str | None = None
     """One of the listing's variants, whose wording the pin takes."""
     board: str | None = None
-    """``new_board`` follows: set while the board isn't one of the account's yet."""
+    """``new_board`` follows: set while the board isn't known to be one of the account's."""
 
 
 class ImageChange(PinModel):
@@ -192,7 +192,7 @@ def options(workspace: Workspace, pin_id: str) -> PinOptions:
         colours=_swatches(workspace, listing),
         artwork=design_ref(workspace, name, listing) is not None,
         variants=store.seo(name),
-        boards=tuple(sorted(_names(store.boards()))),
+        boards=tuple(sorted(_names(store.verified_boards()))),
     )
 
 
@@ -277,7 +277,7 @@ def _reworded(store: PinterestStore, pin: Pin, changes: PinChanges) -> Pin:
         board = changes.board.strip()
         if not board:
             raise PinRefusedError("name the pin's board")
-        update |= {"board": board, "new_board": board not in _names(store.boards())}
+        update |= {"board": board, "new_board": board not in _names(store.verified_boards())}
     return pin.model_copy(update=update)
 
 
@@ -374,7 +374,7 @@ def fill(
             raise PinRefusedError(f"{name} has no mockup image to pin")
         variant = _next_variant(store.seo(name), (p for p in pins if p.listing_name == name))
         title = found.listing.title
-        board, new_board = _board_for(store.boards(), found)
+        board, new_board = _board_for(store.verified_boards(), found)
         entry = next((e for e in week.shortlist.entries if e.listing_name == name), None)
         pin = Pin(
             id=next_pin_id(week_id, pins),

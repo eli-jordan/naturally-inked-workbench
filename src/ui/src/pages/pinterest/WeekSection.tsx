@@ -3,6 +3,7 @@
 import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { type ReactNode, useState } from "react";
 import { Alert } from "../../components/ui/Alert";
+import { HeldPins, UnansweredUpload } from "./PostingAlerts";
 import type { WeekSlot } from "./week";
 import { type ShownWeek, useWeek, WeekContext } from "./weekActions";
 
@@ -23,6 +24,12 @@ function WeekAlerts() {
           {days} no pin. Fill them or leave them empty.
         </Alert>
       )}
+      {week.held.map((held) => (
+        <HeldPins key={held.why} held={held} />
+      ))}
+      {week.unanswered.map((upload) => (
+        <UnansweredUpload key={upload.sent_at} week={week.id} upload={upload} />
+      ))}
       {week.needs_you && (
         <Alert tone="danger" className="mb-4">
           <div className="pp-needs-you">

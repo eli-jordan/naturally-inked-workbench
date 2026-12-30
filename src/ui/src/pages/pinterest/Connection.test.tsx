@@ -80,7 +80,7 @@ describe("ConnectionAlert", () => {
     expect(banner).toHaveTextContent("Pinterest needs you:");
     expect(banner).toHaveTextContent("etsy-listings pinterest auth");
     expect(banner).toHaveTextContent(
-      "Until then the app can't check that pins posted, read Monday's links or load stats.",
+      "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check that pins posted, read Monday's links or load stats.",
     );
 
     fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
