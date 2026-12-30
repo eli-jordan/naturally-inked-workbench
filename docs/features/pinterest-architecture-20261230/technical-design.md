@@ -57,8 +57,8 @@ One test holds the ownership for all five PRs: `tests/test_pinterest_table_owner
 from table name to the one module under `src/etsy_listings/` that may contain that name.
 `core/workspace/sqlite.py`, which creates the tables, is always allowed. Docstrings count too, so
 `Pin.new_board` in `model.py` says "the account's boards" instead of the table's name. PR 1 adds
-the test with the identity tables, and PRs 2 and 3 add theirs. An Import Linter contract can't do this job, as many
-modules may import `AccountIdentity` and none of them may write its tables.
+the test with the identity tables, and PRs 2 and 3 add theirs. An Import Linter contract can't do
+this job, as many modules may import `AccountIdentity` and none of them may write its tables.
 
 ### Forgetting stays one transaction
 

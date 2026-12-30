@@ -65,7 +65,7 @@ one before.
 | G2 | `env -u ETSY_LISTINGS_ROOT uv run pytest -m browser -k pinterest` passes after `npm run build` in `src/ui`. `poe check` doesn't build `src/ui/dist`. |
 | G3 | CI is green on the PR's final head. |
 | G4 | The GitHub e2e workflow passes on the final head of PR 5 only (`gh workflow run e2e --ref refactor/pinterest-arch-5-lookup`). If it fails, bisect down the stack. |
-| G5 | `git diff <base>...HEAD \| grep -c $'\r'` prints 0. Python writes CRLF on this machine. |
+| G5 | `git diff <base>...HEAD \| tr -cd '\r' \| wc -c` prints 0. Python writes CRLF on Windows. Don't use `grep -c $'\r'`: in Git Bash it printed 0 for a file that had one. |
 | G6 | Total coverage isn't lower than on the PR's base. The PR body gives both numbers. |
 | G7 | Each acceptance test marked *red first* fails on the PR's base for the reason its finding gives. The PR body has the failure line for each. A test through an interface that the base lacks is shown red through the HTTP routes or the jobs. |
 | G8 | When an HTTP model or route changes, `docs/openapi.json` and `src/ui/src/api/schema.ts` are regenerated and committed. In a PR that changes neither, their diff is empty. |
