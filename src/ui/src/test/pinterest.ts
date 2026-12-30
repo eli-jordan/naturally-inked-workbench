@@ -12,13 +12,32 @@ export function slotAt(n: number, time = "20:00"): string {
   return `${day.toISOString().slice(0, 10)}T${time}:00-05:00`;
 }
 
+const STATE: Record<ReviewPin["status"], ReviewPin["state"]> = {
+  pending: "pending",
+  approved: "approved",
+  skipped: "skipped",
+  uploading: "sending",
+  scheduled: "scheduled",
+  posted: "posted",
+  dropped: "missed",
+  removed: "removed",
+};
+
+/** What the server says of a pin at `status` with nothing amiss, which the app next changes at
+ * `slot_at` if it is scheduled. */
+export const atStatus = (status: ReviewPin["status"], slot_at: string | null = null) => ({
+  status,
+  state: STATE[status],
+  due_at: status === "scheduled" ? slot_at : null,
+});
+
 export function reviewPin(over: Partial<ReviewPin> & { id: string }): ReviewPin {
   return {
     week_id: WEEK_ID,
     slot_at: slotAt(1),
     listing_name: "midnight-kiss",
     listing_title: "The Midnight Kiss",
-    status: "pending",
+    ...atStatus(over.status ?? "pending", over.slot_at ?? slotAt(1)),
     pattern: "mockup",
     source: { mockup: "listings/midnight-kiss/mockups/1.jpg" },
     media: { render: "done", file: "media/1.jpg" },

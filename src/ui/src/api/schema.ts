@@ -11967,21 +11967,6 @@ export interface components {
        */
       pages_url: string;
     };
-    /**
-     * PostingState
-     * @description Neither on its way as usual nor known to have failed.
-     */
-    PostingState: {
-      /**
-       * State
-       * @description ``held``: approved, but it can't go up yet. ``uncertain``: it may be on Pinterest, and the
-       *     app can't tell.
-       * @enum {string}
-       */
-      state: "held" | "uncertain";
-      /** Why */
-      why: string;
-    };
     /** PreferProofRequest */
     PreferProofRequest: {
       /**
@@ -13014,6 +12999,8 @@ export interface components {
       /** Description */
       description: string;
       dispatch?: components["schemas"]["Dispatch"] | null;
+      /** Due At */
+      due_at?: string | null;
       /** Error */
       error?: string | null;
       /**
@@ -13070,7 +13057,6 @@ export interface components {
        * @default false
        */
       posted_early: boolean;
-      posting?: components["schemas"]["PostingState"] | null;
       /** Published At */
       published_at?: string | null;
       /**
@@ -13095,6 +13081,22 @@ export interface components {
         | components["schemas"]["ArtworkSource"]
         | components["schemas"]["SceneSource"]
         | components["schemas"]["SlidesSource"];
+      /**
+       * State
+       * @enum {string}
+       */
+      state:
+        | "pending"
+        | "approved"
+        | "held"
+        | "sending"
+        | "uncertain"
+        | "didnt_post"
+        | "scheduled"
+        | "posted"
+        | "skipped"
+        | "missed"
+        | "removed";
       stats?: components["schemas"]["PinNumbers"] | null;
       /**
        * Status
@@ -13121,6 +13123,8 @@ export interface components {
        * Format: date
        */
       week_id: string;
+      /** Why */
+      why?: string | null;
     };
     /** ReviewSetup */
     ReviewSetup: {

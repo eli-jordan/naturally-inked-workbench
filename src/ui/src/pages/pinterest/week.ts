@@ -10,6 +10,7 @@ export type PinWeek = components["schemas"]["PinWeekView"];
 export type WeekSlot = components["schemas"]["WeekSlot"];
 export type Pin = components["schemas"]["ReviewPin"];
 export type PinStatus = Pin["status"];
+export type PinState = Pin["state"];
 export type Pattern = Pin["pattern"];
 export type PinChanges = components["schemas"]["PinChanges"];
 export type ImageChange = components["schemas"]["ImageChange"];
@@ -28,16 +29,11 @@ export const CHECKING_POLL_MS = 30_000;
 const APPROVED_POLL_MS = 5 * 60_000;
 /** The longest a week goes unread, whose next build starts at no time the page knows. */
 const IDLE_POLL_MS = 60 * 60_000;
-/** Pinterest takes hours over a bulk CSV, so an approved pin not uploaded this long before its
- * slot is missed unless it is on its way, which locks it (`LEAD` in the server's `posting.py`). */
-const UPLOAD_LEAD_MS = 3 * 60 * 60_000;
 
-/** Its time has passed and the app is still looking for it on Pinterest. */
-export const checking = (pin: Pin, now: number) =>
-  pin.status === "scheduled" &&
-  pin.error == null &&
-  pin.slot_at !== null &&
-  Date.parse(pin.slot_at) <= now;
+/** Its time has passed and the app is still looking for it on Pinterest. The page tells, so that
+ * it says so on the minute without another read. */
+export const isBeingLookedFor = (pin: Pin, now: number) =>
+  pin.state === "scheduled" && pin.due_at != null && Date.parse(pin.due_at) <= now;
 
 const busy = (week: PinWeek) =>
   week.status === "building" || week.slots.some((s) => s.pin?.media.render === "pending");
@@ -45,22 +41,12 @@ const busy = (week: PinWeek) =>
 const slow = (week: PinWeek) =>
   week.slots.some((s) => s.pin?.remaking != null || s.pin?.stats?.state === "loading");
 
-/** When the app next changes the pin by itself, or `null` for one it is done with. */
-function pinDue(pin: Pin): number | null {
-  if (pin.slot_at === null) return null;
-  const slot = Date.parse(pin.slot_at);
-  if (pin.status === "approved") return pin.locked ? slot : slot - UPLOAD_LEAD_MS;
-  if (pin.status === "scheduled") return pin.error == null ? slot : null;
-  return pin.status === "pending" || pin.status === "uploading" ? slot : null;
-}
-
 /** How long until a week with no work under way may show something new: the next pin's time,
  * and from then on every look the app takes. */
 export function untilDue(weeks: readonly PinWeek[], now: number): number {
   const pins = weeks.flatMap((week) => week.slots.flatMap((s) => (s.pin ? [s.pin] : [])));
   const waits = pins
-    .map(pinDue)
-    .filter((due) => due !== null)
+    .flatMap((pin) => (pin.due_at == null ? [] : [Date.parse(pin.due_at)]))
     .map((due) => (due <= now ? CHECKING_POLL_MS : due - now));
   const approved = pins.some((pin) => pin.status === "approved");
   return Math.min(approved ? APPROVED_POLL_MS : IDLE_POLL_MS, ...waits);

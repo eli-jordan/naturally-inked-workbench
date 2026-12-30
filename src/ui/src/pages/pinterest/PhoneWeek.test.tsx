@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deferred, must } from "../../test/helpers";
 import {
+  atStatus,
   pinWeek,
   reviewPin,
   serveWeek,
@@ -121,7 +122,7 @@ describe("the week's list on a phone", () => {
   });
 
   it("shows the desktop row's chips on each card", async () => {
-    const bestSeller = { reasons: { seasonal: [], units_sold: 4 }, status: "approved" as const };
+    const bestSeller = { reasons: { seasonal: [], units_sold: 4 }, ...atStatus("approved") };
     const pins = pinsWith({
       p3: { pattern: "model", media: { render: "pending" } },
       p4: { board: "Programmer Shirts", new_board: true },
@@ -170,7 +171,7 @@ describe("the week's list on a phone", () => {
   });
 
   it("locks a pin gone to Pinterest: no handle, and a drop that would move it is refused", async () => {
-    const server = await openList(pinsWith({ p2: { status: "scheduled", locked: true } }));
+    const server = await openList(pinsWith({ p2: { ...atStatus("scheduled"), locked: true } }));
     expect(inRow(1).queryByTitle(HANDLE)).toBeNull();
     expect(inRow(1).getByTitle("Gone to Pinterest: it keeps its day")).toBeInTheDocument();
     expect(inRow(1).queryByRole("button", { name: /^Remove/ })).toBeNull();
@@ -253,7 +254,7 @@ describe("a pin's page on a phone", () => {
 
   it("approves and moves on to the next pin to review, then back to the list after the last", async () => {
     // Only Monday and Wednesday wait for review.
-    const approved = { status: "approved" as const };
+    const approved = atStatus("approved");
     const others = { p2: approved, p4: approved, p5: approved, p6: approved, p7: approved };
     const server = renderPhone(pinsWith(others));
     await press(screen, /^Open Wed Dec 30/);
@@ -275,7 +276,7 @@ describe("a pin's page on a phone", () => {
   });
 
   it("offers no decision and no ⋯ on a pin gone to Pinterest", async () => {
-    await openPin("p1", pinsWith({ p1: { status: "scheduled", locked: true } }));
+    await openPin("p1", pinsWith({ p1: { ...atStatus("scheduled"), locked: true } }));
     expect(page().queryByRole("button", { name: "Approve" })).toBeNull();
     expect(page().queryByRole("button", { name: "More actions" })).toBeNull();
   });

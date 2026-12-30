@@ -398,7 +398,7 @@ def test_pins_an_upload_never_answered_for_stay_locked_until_the_seller_says(
     assert len(world.sent()) == 1
     shown = _slot_pin(world)
     assert shown["locked_reason"] == "It may be on Pinterest already"
-    assert shown["posting"]["state"] == "uncertain"
+    assert shown["state"] == "uncertain"
     assert (world.get(f"weeks/{WEEK}")["uncertain"], world.week.needs_you) == (1, None)
     # Try again is about a failure, and says nothing of this one.
     assert world.post(f"weeks/{WEEK}/retry").status_code == 200

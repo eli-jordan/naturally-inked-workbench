@@ -16035,30 +16035,6 @@
         "title": "PostingSettings",
         "type": "object"
       },
-      "PostingState": {
-        "description": "Neither on its way as usual nor known to have failed.",
-        "properties": {
-          "state": {
-            "description": "``held``: approved, but it can't go up yet. ``uncertain``: it may be on Pinterest, and the\napp can't tell.",
-            "enum": [
-              "held",
-              "uncertain"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "why": {
-            "title": "Why",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state",
-          "why"
-        ],
-        "title": "PostingState",
-        "type": "object"
-      },
       "PreferProofRequest": {
         "properties": {
           "proof": {
@@ -18320,6 +18296,18 @@
               }
             ]
           },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
           "error": {
             "anyOf": [
               {
@@ -18455,16 +18443,6 @@
             "title": "Posted Early",
             "type": "boolean"
           },
-          "posting": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PostingState"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "published_at": {
             "anyOf": [
               {
@@ -18538,6 +18516,23 @@
             ],
             "title": "Source"
           },
+          "state": {
+            "enum": [
+              "pending",
+              "approved",
+              "held",
+              "sending",
+              "uncertain",
+              "didnt_post",
+              "scheduled",
+              "posted",
+              "skipped",
+              "missed",
+              "removed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "stats": {
             "anyOf": [
               {
@@ -18602,6 +18597,17 @@
             "format": "date",
             "title": "Week Id",
             "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
           }
         },
         "required": [
@@ -18616,6 +18622,7 @@
           "description",
           "board",
           "locked",
+          "state",
           "media_url",
           "cover_url",
           "picture_url",

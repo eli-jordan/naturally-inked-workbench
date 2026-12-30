@@ -115,26 +115,22 @@ function weekMeta(week: PinWeek): string {
 /** " · 1 needs you · 1 not sure": the pins that didn't post, then those the app can't tell. */
 function needYou({ didnt_post, slots }: PinWeek): string {
   // Counted here, so that it follows the pin a button answered with.
-  const uncertain = slots.filter((s) => s.pin?.posting?.state === "uncertain").length;
+  const uncertain = slots.filter((s) => s.pin?.state === "uncertain").length;
   const parts = [];
   if (didnt_post > 0) parts.push(` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`);
   if (uncertain > 0) parts.push(` · ${uncertain} not sure`);
   return parts.join("");
 }
 
-/** Uploaded, but not on Pinterest 2 hours after its time. */
-export const notFound = (pin: Pin) => pin.status === "scheduled" && pin.error != null;
+/** Uploaded, but not on Pinterest 2 hours after its time; any other pin that didn't post was
+ * refused, and can go up again. */
+export const isMissing = (pin: Pin) => pin.state === "didnt_post" && pin.status === "scheduled";
 
 /** The app's reason without the status chip's words: "Not on Pinterest 2 hours after its time." */
 export function whyNotFound(pin: Pin): string {
-  const why = (pin.error ?? "").replace(/^Didn't post: /, "");
+  const why = (pin.why ?? "").replace(/^Didn't post: /, "");
   return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`;
 }
-
-/** "Didn't post": not found, or an approved pin Pinterest refused from the upload that hasn't been
- * sent again since. */
-export const didntPost = (pin: Pin) =>
-  notFound(pin) || (pin.status === "approved" && pin.error != null && !pin.locked_reason);
 
 const readerTime = (at: Date) =>
   at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
@@ -238,7 +234,7 @@ export function weekView(week: PinWeek, next: PinWeek | undefined, now: number):
   if (!next) return { name, meta: weekMeta(week), earlier: [] };
   const earlier = week.slots.filter((s) => settled(s, now));
   const left = week.slots.filter(
-    (s) => !earlier.includes(s) && s.pin && TO_POST.includes(s.pin.status) && !notFound(s.pin),
+    (s) => !earlier.includes(s) && s.pin && TO_POST.includes(s.pin.status) && !isMissing(s.pin),
   ).length;
   return { name, meta: `${weekDates(week)} · ${left} still to post${needYou(week)}`, earlier };
 }

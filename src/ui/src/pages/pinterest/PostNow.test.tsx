@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import { deferred, must } from "../../test/helpers";
-import { pinWeek, reviewPin, serveWeek, slotAt, videoPin } from "../../test/pinterest";
+import { atStatus, pinWeek, reviewPin, serveWeek, slotAt, videoPin } from "../../test/pinterest";
 import { renderAt } from "../../test/router";
 import { onPhone } from "../../test/touch";
 import { PinterestPage } from "./PinterestPage";
@@ -53,7 +53,13 @@ afterEach(() => {
 
 describe("A live post the app can't settle", () => {
   const why = "Pinterest didn't answer when this was posted, and the app can't find it there";
-  const pin = reviewPin({ id: "p1", status: "approved", locked: true, ask_posted: why });
+  const pin = reviewPin({
+    id: "p1",
+    status: "approved",
+    state: "uncertain",
+    locked: true,
+    ask_posted: why,
+  });
 
   it.each([
     ["It's on Pinterest", true],
@@ -241,7 +247,7 @@ describe("Post now with Standard access", () => {
     const { server, panel } = await openDesktopPin(pin, standard);
     server.on("POST", "/api/pinterest/pins/{pin}/post-now", () => ({
       ...pin,
-      status: "posted" as const,
+      ...atStatus("posted"),
       posted_early: true,
       locked: true,
       pinterest_id: "9001",

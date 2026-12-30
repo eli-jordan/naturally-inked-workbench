@@ -4,6 +4,7 @@ import { must } from "../../test/helpers";
 import { renderAt } from "../../test/router";
 import type { components } from "../../api/schema";
 import {
+  atStatus,
   pinWeek,
   reviewPin,
   serveWeek,
@@ -113,7 +114,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("PinterestPage: the desktop week", () => {
   it("heads the week with its dates, posting days and how many are approved", async () => {
-    renderWeek(pinWeek(pinsWith("p2", { status: "approved" })));
+    renderWeek(pinWeek(pinsWith("p2", atStatus("approved"))));
     const heading = "Dec 28 – Jan 3 · Every day, 8 pm ET · 1 of 7 approved";
     expect(await screen.findByText(heading)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Next week" })).toBeInTheDocument();
@@ -132,7 +133,7 @@ describe("PinterestPage: the desktop week", () => {
   });
 
   it("selects the first pin to review on load, and another when its card is clicked", async () => {
-    renderWeek(pinWeek(pinsWith("p1", { status: "approved" })));
+    renderWeek(pinWeek(pinsWith("p1", atStatus("approved"))));
     expect(await card(TUE)).toHaveAttribute("aria-current", "true");
     expect(panel()).toHaveAccessibleName("Tuesday pin");
     fireEvent.click(await card(THU));
@@ -195,7 +196,7 @@ describe("PinterestPage: the desktop week", () => {
   });
 
   it("gives a pin gone to Pinterest no handle and takes no drop on it", async () => {
-    const server = renderWeek(pinWeek(pinsWith("p2", { status: "scheduled", locked: true })));
+    const server = renderWeek(pinWeek(pinsWith("p2", { ...atStatus("scheduled"), locked: true })));
     const tuesday = await card(TUE);
     expect(tuesday).not.toHaveAttribute("draggable", "true");
     expect(within(tuesday).getByText("Scheduled")).toBeInTheDocument();

@@ -74,8 +74,9 @@ def _why_held(world: PinWorld) -> str:
     """The same on the pin and in the week's heading, with the last hour it can be put right."""
     week, pin = _shown(world)
     [held] = week["held"]
-    assert (pin["posting"], held["pins"]) == ({"state": "held", "why": held["why"]}, 1)
-    assert datetime.fromisoformat(held["upload_by"]) == T0 + 2 * DAY - 3 * HOUR
+    assert (pin["state"], pin["why"], held["pins"]) == ("held", held["why"], 1)
+    last = [datetime.fromisoformat(at) for at in (held["upload_by"], pin["due_at"])]
+    assert last == [T0 + 2 * DAY - 3 * HOUR] * 2
     why: str = held["why"]
     return why
 
@@ -87,7 +88,7 @@ def _offered(world: PinWorld) -> list[str]:
 
 def _goes_up(world: PinWorld) -> bool:
     week, pin = _shown(world)
-    return len(world.sent()) == 1 and week["held"] == [] and pin["posting"] is None
+    return len(world.sent()) == 1 and week["held"] == [] and pin["state"] == "sending"
 
 
 @pytest.mark.parametrize("environments", [(Environment.PRODUCTION,), tuple(Environment)])
