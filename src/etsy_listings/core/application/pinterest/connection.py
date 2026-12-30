@@ -59,9 +59,6 @@ class ConnectionStatus(BaseModel, extra="forbid", frozen=True):
     needs_auth: PinterestAuthIssue | None = None
     access: AccessLevel = "trial"
     sandbox_shadow_until: date | None = None
-    stats_loading: bool = False
-    stats_read_at: AwareDatetime | None = None
-    stats_pins: int = 0
 
 
 _AUTH_STORE = KvStore(

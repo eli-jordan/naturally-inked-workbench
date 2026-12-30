@@ -156,16 +156,6 @@ class Remaking(PinModel):
     deadline: datetime | None = None
 
 
-class PinStats(PinModel):
-    """One read-back's snapshot."""
-
-    read_at: datetime
-    range_end: date
-    impressions: int
-    saves: int
-    outbound_clicks: int
-
-
 class Pin(PinModel):
     id: str
     """``<week>-<n>``."""
@@ -192,7 +182,6 @@ class Pin(PinModel):
     """Why it didn't post, or why it was missed."""
     approved_at: datetime | None = None
     """The seller's latest approval: a post turn waits 10 minutes after the week's last one."""
-    stats: tuple[PinStats, ...] = ()
     history: tuple[PinSource, ...] = ()
     """Replaced sources, so remakes count against the scene budget."""
     remaking: Remaking | None = None

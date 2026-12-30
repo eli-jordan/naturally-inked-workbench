@@ -36,6 +36,7 @@ from etsy_listings.core.application.design_backdrops import wait_for_measuring
 from etsy_listings.core.application.job_gate import JobGate
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.jobs import PinterestPushes, pin_week_jobs
+from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.application.preparation.coordinator import Preparations
 from etsy_listings.core.application.preparation.dependencies import PreparationRuntime
@@ -47,11 +48,17 @@ from etsy_listings.core.application.refusals import (
 from etsy_listings.core.application.scene_warming import SceneWarmer, warm_scene
 from etsy_listings.core.application.scheduler import Scheduler, TimedJob
 from etsy_listings.core.application.simulator.clients import seed_simulator_pinterest_tokens
-from etsy_listings.core.application.simulator.pin_week import RecordingT3, seed_pin_week
+from etsy_listings.core.application.simulator.pin_week import (
+    RecordingT3,
+    seed_pin_days,
+    seed_pin_week,
+)
 from etsy_listings.core.application.simulator.state import SimulatorState
 from etsy_listings.core.application.state_import import ensure_state_imported
 from etsy_listings.core.batches import BatchStore, StagingRefusedError, StagingStore
 from etsy_listings.core.browser_extension import EXTENSION_ORIGIN, install_dir
+from etsy_listings.core.clients.pinterest import Environment
+from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.media import SampleChoice
 from etsy_listings.core.push.devices import DeviceStore
@@ -183,12 +190,17 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
         if push_sender is None
         else push_jobs(workspace, push_devices, push_sender, backup=backups.overview)
     )
-    pin_t3, pin_weeks, pinterest_connection = _pin_weeks(
-        workspace, clients, PinterestPushes(push_devices, sender), simulator
-    )
+    pushes = PinterestPushes(push_devices, sender)
+    pinterest_connection, live_stats = _pinterest_api(workspace, clients, pushes)
+    pin_t3 = _pin_t3(workspace, clients, simulator)
     scheduler = Scheduler(
         workspace,
-        _timed_jobs(workspace, clients, timed_jobs, (*notifying, *pin_weeks)),
+        _timed_jobs(
+            workspace,
+            clients,
+            timed_jobs,
+            (*notifying, *pin_week_jobs(workspace, clients, pushes, live_stats, t3=pin_t3)),
+        ),
         gate=job_gate,
     )
     renders = PinRenders(workspace) if pin_renders is None else pin_renders
@@ -198,7 +210,8 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
         await run_in_threadpool(ensure_state_imported, workspace)
         await run_in_threadpool(preparations.start)
         staging_store.sweep(now=datetime.now(UTC))
-        await run_in_threadpool(_seed_simulator, workspace, simulator, renders)
+        await run_in_threadpool(_seed_simulator, workspace, clients, simulator, renders)
+        await run_in_threadpool(live_stats.start)
         started: tuple[_Starts, ...] = (deployments, ai, scene_warmer, backups, scheduler, renders)
         for worker in started:
             worker.start()
@@ -206,6 +219,7 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
             yield
         finally:
             job_gate.stop()
+            live_stats.stop()
             await run_in_threadpool(renders.stop)
             await run_in_threadpool(scheduler.stop)
             await run_in_threadpool(backups.stop)
@@ -240,9 +254,31 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
         pin_renders=renders,
         pin_t3=pin_t3,
         pinterest_connection=pinterest_connection,
+        live_stats=live_stats,
     )
 
     register_refusals(app)
+    _add_middleware(app, unclaimed_requests)
+
+    for router in API_ROUTERS:
+        app.include_router(router)
+
+    @app.get("/api/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "workspace": str(workspace.root)}
+
+    _serve_pages(app, simulator)
+    return app
+
+
+def _serve_pages(app: FastAPI, simulator: SimulatorMode | None) -> None:
+    if simulator is not None:
+        add_pages(app, simulator)
+    if FRONTEND_DIST.is_dir():
+        _serve_frontend(app, FRONTEND_DIST, kept_by_devices=simulator is None)
+
+
+def _add_middleware(app: FastAPI, unclaimed_requests: UnclaimedRequests) -> None:
     app.add_middleware(_GZipResponses, minimum_size=1024, compresslevel=5)
     # ADR-0066: only the pinned extension calls from another origin (the SPA is same-origin).
     app.add_middleware(
@@ -253,37 +289,37 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
     )
     app.add_middleware(RequestTiming, unclaimed=unclaimed_requests)
 
-    for router in API_ROUTERS:
-        app.include_router(router)
 
-    @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok", "workspace": str(workspace.root)}
-
-    if simulator is not None:
-        add_pages(app, simulator)
-    if FRONTEND_DIST.is_dir():
-        _serve_frontend(app, FRONTEND_DIST, kept_by_devices=simulator is None)
-
-    return app
-
-
-def _pin_weeks(
-    workspace: Workspace,
-    clients: ClientFactories,
-    pushes: PinterestPushes,
-    simulator: SimulatorMode | None,
-) -> tuple[T3Client, tuple[TimedJob, ...], PinterestConnection]:
-    """The pin weeks' T3 Code, jobs and Pinterest API connection; the simulator's T3 records
-    their turns instead of starting T3 threads (plan, P5), unless it runs the real agent."""
+def _pin_t3(
+    workspace: Workspace, clients: ClientFactories, simulator: SimulatorMode | None
+) -> T3Client:
+    """The pin weeks' T3 Code; the simulator's records their turns instead of starting T3 threads
+    (plan, P5), unless it runs the real agent."""
     simulated = simulator is not None and not simulator.pin_agent
-    t3 = RecordingT3(SimulatorState(workspace.root)) if simulated else T3Client(clients.cli_host)
-    connection = PinterestConnection(workspace, clients.pinterest, pushes=pushes)
-    return t3, pin_week_jobs(workspace, clients, pushes, t3=t3), connection
+    return RecordingT3(SimulatorState(workspace.root)) if simulated else T3Client(clients.cli_host)
+
+
+def _pinterest_api(
+    workspace: Workspace, clients: ClientFactories, pushes: PinterestPushes
+) -> tuple[PinterestConnection, LiveStats]:
+    def signed_in() -> None:
+        live.refresh()
+
+    def signed_out() -> None:
+        live.forget()
+
+    connection = PinterestConnection(
+        workspace, clients.pinterest, pushes=pushes, on_refresh=signed_in, on_forget=signed_out
+    )
+    live = LiveStats(workspace, connection)
+    return connection, live
 
 
 def _seed_simulator(
-    workspace: Workspace, simulator: SimulatorMode | None, renders: PinRenders
+    workspace: Workspace,
+    clients: ClientFactories,
+    simulator: SimulatorMode | None,
+    renders: PinRenders,
 ) -> None:
     if simulator is None:
         return
@@ -291,6 +327,9 @@ def _seed_simulator(
     seed_simulator_pinterest_tokens(workspace, now=now)
     if simulator.seed_pin_week:
         seed_pin_week(workspace, renders, now=now)
+        fake = clients.pinterest(workspace, Environment.PRODUCTION)
+        if isinstance(fake, FakePinterest):
+            seed_pin_days(workspace, fake, now=now)
 
 
 def _timed_jobs(

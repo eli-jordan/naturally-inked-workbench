@@ -29,12 +29,15 @@ function renderTab(path: string, state: Connection) {
     path === "/pinterest"
       ? serveWeek(pinWeek(sevenPins()))
       : serveYear().on("GET", "/api/pinterest/stats", () => ({
-          read: false,
-          pins: 0,
-          impressions: 0,
-          outbound_clicks: 0,
-          saves: 0,
-          weeks: [],
+          connected: false,
+          loading: false,
+          error: null,
+          read_at: null,
+          posted: true,
+          tiles: null,
+          granularity: "day",
+          series: [],
+          pending_days: [],
           top: [],
         }));
   server.on("GET", "/api/pinterest/connection", () => state);

@@ -2,7 +2,7 @@
 after each read-back the What to pin balance leans toward the reasons, and the mix toward the pin
 types, whose pins posted in the last 8 weeks earned more outbound clicks a pin.
 
-:func:`adjust` is pure over the pins' stats snapshots; the read-back stores its answer in
+:func:`adjust` is pure over the pins and their clicks; its answer is kept in
 ``kv_state`` (``KV_PINTEREST_AUTO``) with the reasons Settings shows, and ``pinterest.yaml``
 keeps only the hand-set values."""
 
@@ -86,13 +86,25 @@ def write_auto(workspace: Workspace, values: AutoValues) -> None:
     _STORE.write(workspace, values, updated_at=values.at)
 
 
-def adjust(pins: Sequence[Pin], shares: Shares, mix: MixShares, *, now: datetime) -> AutoValues:
-    """The balance and mix after a read-back at ``now``, from ``shares`` and ``mix`` as they
+def adjust(
+    pins: Sequence[Pin],
+    earned: Mapping[str, int],
+    shares: Shares,
+    mix: MixShares,
+    *,
+    now: datetime,
+) -> AutoValues:
+    """``earned`` is each pin's outbound clicks by its id; a pin without any there wasn't read.
+
+    The balance and mix after a read-back at ``now``, from ``shares`` and ``mix`` as they
     stand (the last automatic values, else the hand-set ones)."""
     counted = [
-        (pin, pin.stats[-1].outbound_clicks)
+        (pin, earned[pin.id])
         for pin in pins
-        if pin.status == "posted" and pin.slot_at and now - pin.slot_at <= WINDOW and pin.stats
+        if pin.status == "posted"
+        and pin.slot_at
+        and now - pin.slot_at <= WINDOW
+        and pin.id in earned
     ]
     clicks = sum(c for _, c in counted)
     if clicks < MIN_CLICKS:

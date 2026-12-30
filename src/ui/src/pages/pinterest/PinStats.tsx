@@ -1,7 +1,6 @@
-// Pin stats (interactions, *Pin stats*), lifted from the prototype's PinStats.tsx: a range of
-// whole weeks ending last Sunday, the four tiles, outbound clicks by type a bar a week (a month
-// for Last year) and the top pins as an inset. Weekly only: Monday's read-back is the source
-// until Pinterest's API is connected (technical design, *Read-back and stats*).
+// Pin stats (interactions, *Pin stats*): a range of days inside the last 90, which is all
+// Pinterest keeps (D2, ADR-0082), the four tiles, outbound clicks by type a bar a day or a week,
+// and the top pins as an inset.
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { queryOptions } from "@tanstack/react-query";
 import { useState } from "react";
@@ -11,90 +10,109 @@ import { EmptyState, LoadingLine } from "../../components/ui/EmptyState";
 import { ErrorText } from "../../components/ui/ErrorText";
 import { Menu, MenuItem } from "../../components/ui/Menu";
 import { useMenu } from "../../hooks/useMenuDismiss";
+import { useIsPhone } from "../../phone/usePhone";
 import { loadFailure, useData } from "../../shell/query";
+import { settingsQuery } from "./pinSettings";
 import { squarePin } from "./week";
 
 type Stats = components["schemas"]["PinStatsView"];
-type Week = components["schemas"]["WeekClicksView"];
+type TilesView = components["schemas"]["StatsTiles"];
+type ClicksBar = components["schemas"]["ClicksBar"];
 type TopPin = components["schemas"]["TopPin"];
+/** Days as `2026-12-30`, which also compare in order as text. */
+type Dates = { start: string; end: string };
 
 const TYPES = [
-  { key: "app_made", label: "App-made", css: "app" },
-  { key: "scenes", label: "AI scene", css: "scene" },
-  { key: "videos", label: "Video", css: "video" },
+  { key: "app_made", label: "App-made", css: "app", seg: "pp-chart__seg--app" },
+  { key: "scenes", label: "AI scene", css: "scene", seg: "pp-chart__seg--scene" },
+  { key: "videos", label: "Video", css: "video", seg: "pp-chart__seg--video" },
 ] as const;
 
-export type RangeId = "week" | "month" | "3m" | "year" | "custom";
-const RANGE_LABEL: Record<RangeId, string> = {
-  week: "Last week",
-  month: "Last month",
-  "3m": "Last 3 months",
-  year: "Last year",
-  custom: "Custom dates…",
-};
-const RANGE_IDS: RangeId[] = ["week", "month", "3m", "year", "custom"];
-/** Whole weeks back from last Sunday: a month is 4, 3 months 13, a year 52. */
-const RANGE_WEEKS: Record<Exclude<RangeId, "custom">, number> = {
-  week: 1,
-  month: 4,
-  "3m": 13,
-  year: 52,
-};
+const PENDING =
+  "border border-[color:var(--color-divider)] [background:repeating-linear-gradient(135deg,var(--color-divider)_0_3px,transparent_3px_6px)]";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const iso = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const fromIso = (s: string) => {
-  const [y, m, d] = s.split("-").map(Number);
-  return new Date(y ?? 2026, (m ?? 1) - 1, d ?? 1);
-};
+type RangeId = "7" | "30" | "90" | "custom";
+const RANGES: readonly { id: RangeId; label: string }[] = [
+  { id: "7", label: "Last 7 days" },
+  { id: "30", label: "Last 30 days" },
+  { id: "90", label: "Last 90 days" },
+  { id: "custom", label: "Custom dates…" },
+];
 
-/** The Sunday that ended the last whole week: yesterday on a Monday, last week's on a Sunday,
- * whose own week isn't read back yet. */
-function lastSunday(): Date {
-  const today = new Date();
-  return addDays(today, -(today.getDay() === 0 ? 7 : today.getDay()));
+const LOADING_POLL_MS = 3000;
+/** After a failed read, which the app tries again by itself. */
+const FAILED_POLL_MS = 60_000;
+
+const DAY_MS = 86_400_000;
+const addDays = (day: string, n: number) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** Today in the Pinterest account's zone: its days are the ones Pinterest counts. */
+const todayIn = (timeZone: string) =>
+  // Sweden writes a date as 2026-12-30.
+  new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
+
+const shortDay = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+const span = ({ start, end }: Dates) => `${shortDay(start)} – ${shortDay(end)}`;
+
+function spanWithYear(dates: Dates): string {
+  const [from, to] = [dates.start.slice(0, 4), dates.end.slice(0, 4)];
+  if (from === to) return `${span(dates)}, ${to}`;
+  return `${shortDay(dates.start)}, ${from} – ${shortDay(dates.end)}, ${to}`;
 }
 
-/** "21 Sep – 20 Dec 2026", or with both years when they differ. */
-function spanLabel(start: Date, end: Date): string {
-  const day = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-  if (start.getFullYear() === end.getFullYear())
-    return `${day(start)} – ${day(end)} ${end.getFullYear()}`;
-  return `${day(start)} ${start.getFullYear()} – ${day(end)} ${end.getFullYear()}`;
+const lastDays = (days: number, today: string): Dates => ({
+  start: addDays(today, 1 - days),
+  end: today,
+});
+
+/** The custom dates in order and inside the 90 days: a date can be typed past the picker's own
+ * limits. */
+function inside(custom: Dates, limits: Dates): Dates {
+  const clamp = (day: string) => {
+    if (day < limits.start) return limits.start;
+    return day > limits.end ? limits.end : day;
+  };
+  const [one, other] = [clamp(custom.start), clamp(custom.end)];
+  return one <= other ? { start: one, end: other } : { start: other, end: one };
 }
 
-function rangeDates(id: RangeId, custom: { start: string; end: string }) {
-  if (id !== "custom") {
-    const end = lastSunday();
-    return { start: addDays(end, -7 * RANGE_WEEKS[id] + 1), end };
-  }
-  const start = fromIso(custom.start);
-  const end = fromIso(custom.end);
-  return start <= end ? { start, end } : { start: end, end: start };
-}
-
-const statsQuery = (from: string, to: string) =>
+const statsQuery = ({ start, end }: Dates) =>
   queryOptions({
-    queryKey: ["pinterest", "stats", from, to],
-    queryFn: () => dataOf(client.GET("/api/pinterest/stats", { params: { query: { from, to } } })),
+    queryKey: ["pinterest", "stats", start, end],
+    queryFn: () =>
+      dataOf(client.GET("/api/pinterest/stats", { params: { query: { from: start, to: end } } })),
+    refetchInterval: ({ state: { data } }) => {
+      if (data?.loading) return LOADING_POLL_MS;
+      return data?.error && !data.tiles ? FAILED_POLL_MS : false;
+    },
+    meta: { refresh: "page" },
   });
 
 function RangePicker({
   range,
   custom,
-  label,
+  shown,
+  today,
   onRange,
   onCustom,
 }: {
   range: RangeId;
-  custom: { start: string; end: string };
-  label: string;
+  custom: Dates;
+  shown: Dates;
+  today: string;
   onRange: (r: RangeId) => void;
-  onCustom: (c: { start: string; end: string }) => void;
+  onCustom: (c: Dates) => void;
 }) {
   const { open, setOpen, close, root } = useMenu();
+  const limits = lastDays(90, today);
+  const label = spanWithYear(shown);
+  const name = RANGES.find((r) => r.id === range)?.label;
   return (
     <div className="pt-range">
       <div ref={root} className="relative">
@@ -106,20 +124,25 @@ function RangePicker({
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          {range === "custom" ? label : `${RANGE_LABEL[range]} · ${label}`}
+          {range === "custom" ? label : `${name} · ${label}`}
           <CaretDownIcon aria-hidden="true" />
         </button>
         {open && (
           <Menu className="pt-range__menu" label="Time range" origin="top left">
-            {RANGE_IDS.map((r) => (
+            {RANGES.map((r) => (
               <MenuItem
-                key={r}
+                key={r.id}
                 onClick={() => {
-                  onRange(r);
+                  onRange(r.id);
                   close();
                 }}
               >
-                {RANGE_LABEL[r]}
+                <span className="flex-1">{r.label}</span>
+                <span className="text-sm text-ink-soft font-normal">
+                  {r.id === "custom"
+                    ? "Within the last 90 days"
+                    : span(lastDays(Number(r.id), today))}
+                </span>
               </MenuItem>
             ))}
           </Menu>
@@ -133,7 +156,8 @@ function RangePicker({
               <input
                 className="input"
                 type="date"
-                max={iso(lastSunday())}
+                min={limits.start}
+                max={limits.end}
                 value={custom[edge]}
                 onChange={(e) => e.target.value && onCustom({ ...custom, [edge]: e.target.value })}
               />
@@ -143,30 +167,6 @@ function RangePicker({
       )}
     </div>
   );
-}
-
-type Bar = { label: string; clicks: Week };
-
-/** A bar a week, labelled by its Monday; by month, the weeks starting in each month. */
-function barsOf(weeks: readonly Week[], monthly: boolean): Bar[] {
-  if (!monthly)
-    return weeks.map((w) => {
-      const d = fromIso(w.start);
-      return { label: `${MONTHS[d.getMonth()]} ${d.getDate()}`, clicks: w };
-    });
-  const months = new Map<string, Bar>();
-  for (const w of weeks) {
-    const d = fromIso(w.start);
-    const key = `${d.getFullYear()}-${d.getMonth()}`;
-    const year = d.getMonth() === 0 ? ` ’${String(d.getFullYear()).slice(2)}` : "";
-    const bar = months.get(key) ?? {
-      label: `${MONTHS[d.getMonth()]}${year}`,
-      clicks: { start: w.start, app_made: 0, scenes: 0, videos: 0 },
-    };
-    for (const t of TYPES) bar.clicks[t.key] += w[t.key];
-    months.set(key, bar);
-  }
-  return [...months.values()];
 }
 
 /** The card over the chart's empty upper left: the top pins and their clicks. */
@@ -194,17 +194,48 @@ function TopInset({ top, label }: { top: readonly TopPin[]; label: string }) {
   );
 }
 
-function ClicksChart({ stats, monthly, label }: { stats: Stats; monthly: boolean; label: string }) {
-  const bars = barsOf(stats.weeks, monthly);
-  const totals = bars.map((b) => TYPES.reduce((n, t) => n + b.clicks[t.key], 0));
+/** How many labels fit under the bars: about one per 45px on a phone, as many as a 90-day range's
+ * weeks on a desktop. */
+const MOST_LABELS = { phone: 4, desktop: 14 };
+
+type BarProps = { bar: ClicksBar; weekly: boolean; max: number; label: boolean };
+
+function Bar({ bar, weekly, max, label }: BarProps) {
+  const total = TYPES.reduce((n, t) => n + bar[t.key], 0);
+  const when = weekly ? `Week of ${shortDay(bar.start)}` : shortDay(bar.start);
+  return (
+    <div
+      className="pp-chart__col"
+      title={`${when}: ${total} clicks${bar.pending ? " · Pending" : ""}`}
+    >
+      <div className="pp-chart__stack" style={{ height: `${(total / max) * 100}%` }}>
+        {[...TYPES]
+          .reverse()
+          .filter((t) => bar[t.key] > 0)
+          .map((t) => (
+            <span
+              key={t.key}
+              className={`pp-chart__seg ${bar.pending ? PENDING : t.seg}`}
+              style={{ flexGrow: bar[t.key] }}
+            />
+          ))}
+      </div>
+      {label && <span className="pp-chart__x">{shortDay(bar.start)}</span>}
+    </div>
+  );
+}
+
+function ClicksChart({ stats, label }: { stats: Stats; label: string }) {
+  const bars = stats.series;
+  const weekly = stats.granularity === "week";
+  const totals = bars.map((bar) => TYPES.reduce((n, t) => n + bar[t.key], 0));
   // Headroom over the tallest bar leaves the upper left empty for the inset card.
   const max = Math.max(...totals, 1) * 1.6;
-  const dense = bars.length > 8;
-  const unit = monthly ? "month" : "week";
+  const every = Math.ceil(bars.length / MOST_LABELS[useIsPhone() ? "phone" : "desktop"]);
   return (
     <figure
-      className={dense ? "pp-chart pp-chart--dense pt-chart" : "pp-chart pt-chart"}
-      aria-label={`Outbound clicks by type, one bar a ${unit}`}
+      className={bars.length > 8 ? "pp-chart pp-chart--dense pt-chart" : "pp-chart pt-chart"}
+      aria-label={`Outbound clicks by type, one bar a ${stats.granularity}`}
     >
       <div className="pp-chart__legend">
         {TYPES.map((t) => (
@@ -213,30 +244,18 @@ function ClicksChart({ stats, monthly, label }: { stats: Stats; monthly: boolean
             {t.label}
           </span>
         ))}
+        {stats.pending_days.length > 0 && (
+          <span>
+            <i className={`pp-chart__key ${PENDING}`} />
+            Pending
+          </span>
+        )}
       </div>
       <div className="pt-chart__area">
         <TopInset top={stats.top} label={label} />
         <div className="pp-chart__bars">
           {bars.map((bar, i) => (
-            <div
-              key={bar.clicks.start}
-              className="pp-chart__col"
-              title={`${bar.label}: ${totals[i]} clicks`}
-            >
-              <div
-                className="pp-chart__stack"
-                style={{ height: `${((totals[i] ?? 0) / max) * 100}%` }}
-              >
-                {[...TYPES].reverse().map((t) => (
-                  <span
-                    key={t.key}
-                    className={`pp-chart__seg pp-chart__seg--${t.css}`}
-                    style={{ flexGrow: bar.clicks[t.key] }}
-                  />
-                ))}
-              </div>
-              <span className="pp-chart__x">{bar.label}</span>
-            </div>
+            <Bar key={bar.start} bar={bar} weekly={weekly} max={max} label={i % every === 0} />
           ))}
         </div>
       </div>
@@ -244,59 +263,83 @@ function ClicksChart({ stats, monthly, label }: { stats: Stats; monthly: boolean
   );
 }
 
-function Tiles({ stats }: { stats: Stats }) {
+function Tiles({ totals, pending }: { totals: TilesView; pending: number }) {
   const tiles = [
-    [stats.pins, "pins posted"],
-    [stats.impressions, "impressions"],
-    [stats.outbound_clicks, "outbound clicks"],
-    [stats.saves, "saves"],
+    [totals.pins, "pins posted"],
+    [totals.impressions, "impressions"],
+    [totals.outbound_clicks, "outbound clicks"],
+    [totals.saves, "saves"],
   ] as const;
   return (
-    <ul className="ps-tiles pp-results__tiles" aria-label="Totals">
-      {tiles.map(([n, what]) => (
-        <li key={what} className="card ps-tile">
-          <b>{n.toLocaleString("en-US")}</b>
-          {what}
-        </li>
-      ))}
-    </ul>
+    <div className="mb-6">
+      <ul className="ps-tiles pp-results__tiles mb-2" aria-label="Totals">
+        {tiles.map(([n, what]) => (
+          <li key={what} className="card ps-tile">
+            <b>{n.toLocaleString("en-US")}</b>
+            {what}
+          </li>
+        ))}
+      </ul>
+      {pending > 0 && (
+        <p className="hint m-0">
+          Includes {pending === 1 ? "1 day" : `${pending} days`} Pinterest is still counting.
+        </p>
+      )}
+    </div>
   );
 }
 
-export function PinStatsTab() {
-  const [range, setRange] = useState<RangeId>("3m");
-  const [custom, setCustom] = useState(() => {
-    const { start, end } = rangeDates("3m", { start: "", end: "" });
-    return { start: iso(start), end: iso(end) };
-  });
-  const { start, end } = rangeDates(range, custom);
-  const label = spanLabel(start, end);
-  const read = useData(statsQuery(iso(start), iso(end)));
+const LOADING = <LoadingLine>Loading Pinterest stats…</LoadingLine>;
+
+function StatsShown({ stats, label }: { stats: Stats; label: string }) {
+  if (stats.tiles) {
+    if (!stats.posted) return <EmptyState>No pins posted in the last 90 days.</EmptyState>;
+    return (
+      <>
+        <Tiles totals={stats.tiles} pending={stats.pending_days.length} />
+        <section className="pp-section">
+          <h2 className="mt-0 mb-2 text-lg">Outbound clicks by type</h2>
+          <ClicksChart stats={stats} label={label} />
+        </section>
+      </>
+    );
+  }
+  if (!stats.connected) return <EmptyState>Stats load once Pinterest is connected.</EmptyState>;
+  if (stats.loading || !stats.error) return LOADING;
+  const reason = stats.error.replace(/\.$/, "");
+  return (
+    <ErrorText>
+      {`Couldn't load Pinterest stats: ${reason}. The app tries again in 30 minutes.`}
+    </ErrorText>
+  );
+}
+
+function StatsUpTo({ today }: { today: string }) {
+  const [range, setRange] = useState<RangeId>("30");
+  const [custom, setCustom] = useState(() => lastDays(30, today));
+  const shown =
+    range === "custom" ? inside(custom, lastDays(90, today)) : lastDays(Number(range), today);
+  const read = useData(statsQuery(shown));
   const failed = loadFailure(read);
-  if (failed) return <ErrorText>{failed}</ErrorText>;
-  if (read.data && !read.data.read)
-    return <EmptyState>Stats arrive after Monday's first read-back.</EmptyState>;
   return (
     <>
       <RangePicker
         range={range}
         custom={custom}
-        label={label}
+        shown={shown}
+        today={today}
         onRange={setRange}
         onCustom={setCustom}
       />
-      {read.data ? (
-        <>
-          <Tiles stats={read.data} />
-          <section className="pp-section">
-            <h2 className="mt-0 mb-2 text-lg">Outbound clicks by type</h2>
-            <p className="hint m-0 mb-2">Weekly until Pinterest's API is connected.</p>
-            <ClicksChart stats={read.data} monthly={range === "year"} label={label} />
-          </section>
-        </>
-      ) : (
-        <LoadingLine>Loading the pin stats…</LoadingLine>
-      )}
+      {failed && <ErrorText>{failed}</ErrorText>}
+      {!failed && (read.data ? <StatsShown stats={read.data} label={span(shown)} /> : LOADING)}
     </>
   );
+}
+
+export function PinStatsTab() {
+  const settings = useData(settingsQuery);
+  if (settings.data) return <StatsUpTo today={todayIn(settings.data.posting.account_time_zone)} />;
+  const failed = loadFailure(settings);
+  return failed ? <ErrorText>{failed}</ErrorText> : LOADING;
 }

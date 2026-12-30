@@ -21,6 +21,7 @@ from typer.testing import CliRunner
 from etsy_listings.cli import pinterest as pinterest_cli
 from etsy_listings.cli.app import app as cli_app
 from etsy_listings.core.application.pinterest.jobs import TURNS_JOB, PinterestPushes, pin_week_jobs
+from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
 from etsy_listings.core.pinterest.model import MockupSource, Pin, PinWeek, SeoVariant
@@ -127,7 +128,7 @@ class PinWorld:
         self.now = at or self.now
         clients = FakeClients(cli_host=self.host, etsy_market=self.market).factories()
         pushes = PinterestPushes(DeviceStore(self.workspace), self.sender)
-        jobs = pin_week_jobs(self.workspace, clients, pushes, clock=lambda: self.now)
+        jobs = pin_week_jobs(self.workspace, clients, pushes, self.live, clock=lambda: self.now)
         next(each.run for each in jobs if each.name == job)()
 
     def cli(self, *args: str) -> Any:
@@ -196,6 +197,12 @@ class PinWorld:
     @property
     def pushes(self) -> list[Push]:
         return [push for _device, push in self.sender.sent]
+
+    @property
+    def live(self) -> LiveStats:
+        """The server's Pinterest numbers."""
+        found: LiveStats = self.client.app.state.services.live_stats  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+        return found
 
     @property
     def store(self) -> PinterestStore:

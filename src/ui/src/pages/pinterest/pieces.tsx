@@ -281,11 +281,22 @@ export function PinFacts({ pin, boards }: { pin: Pin; boards: readonly string[] 
   );
 }
 
-/** A posted pin's link and its latest read-back's numbers; the link waits for Monday's
- * read-back (interactions, *Pin details*). */
+function earned(stats: NonNullable<Pin["stats"]>): string {
+  if (stats.state === "loading") return "Loading Pinterest stats…";
+  if (stats.state === "too_old") return "Stats only go back 90 days.";
+  return [
+    [stats.impressions, "impressions"],
+    [stats.saves, "saves"],
+    [stats.pin_clicks, "pin clicks"],
+    [stats.outbound_clicks, "outbound clicks"],
+  ]
+    .map(([n, what]) => `${n?.toLocaleString("en-US")} ${what}`)
+    .join(" · ");
+}
+
+/** A posted pin's link and its last 90 days' numbers; the link waits for Monday's read-back
+ * (interactions, *Pin details: stats*). */
 function OnPinterest({ pin }: { pin: Pin }) {
-  const latest = pin.stats?.at(-1);
-  const n = (count: number) => count.toLocaleString("en-US");
   return (
     <div>
       <dt>
@@ -300,12 +311,7 @@ function OnPinterest({ pin }: { pin: Pin }) {
         ) : (
           <span className="hint m-0">Link arrives with Monday's read-back</span>
         )}
-        {latest && (
-          <span className="hint m-0 block">
-            {n(latest.impressions)} impressions · {n(latest.saves)} saves ·{" "}
-            {n(latest.outbound_clicks)} outbound clicks
-          </span>
-        )}
+        {pin.stats && <span className="hint m-0 block">{earned(pin.stats)}</span>}
       </dd>
     </div>
   );

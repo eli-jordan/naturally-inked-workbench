@@ -85,8 +85,10 @@ message names both `SKILL.md` files in the checkout that runs the server, and ho
    and uploads the CSV. It then checks the pins are scheduled on Pinterest: within a minute or
    so, then with longer waits while any is still missing. Pins show Uploading until it finds them.
 5. Each pin posts at its slot time (8 pm US Eastern by default).
-6. Monday at 9:00 the agent reads back the last 4 weeks' links, boards and stats. Pin stats
-   shows them.
+6. Monday at 9:00 the agent reads back the last 4 weeks' links and boards.
+
+While Pinterest is connected, the app reads the last 90 days of numbers from it once a day, and
+Pin stats shows them.
 
 A pin that isn't approved more than 3 hours before its slot doesn't post that week.
 

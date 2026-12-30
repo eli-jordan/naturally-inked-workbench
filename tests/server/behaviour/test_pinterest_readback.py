@@ -2,7 +2,7 @@
 ``pinterest_turns`` job sends a readback turn into the latest week's thread at 9 am each Monday,
 once, and the agent answers with ``week readback`` (:class:`~tests.support.pinterest.PinWorld`).
 The app matches what the agent found to its own pins by title, board and date, records each
-pin's link and stats snapshot, replaces the boards and runs auto-adjust."""
+pin's link and replaces the boards. Auto-adjust follows, from the numbers in memory (D2)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from etsy_listings.core.pinterest.model import Board, PinWeek, ShortlistReasons
 from etsy_listings.core.pinterest.slots import EASTERN
 
 from tests.support.pinterest import WEEK, PinWorld, evening, fields, make_pin, missing, pin_world
+from tests.support.pinterest_stats import day, hold
 from tests.support.t3 import THREAD
 
 LAST_WEEK = date(2026, 12, 21)
@@ -56,15 +57,12 @@ def _sent(world: PinWorld) -> None:
     world.run()
 
 
-def _found(n: int, *, clicks: int = 3, **changes: Any) -> dict[str, Any]:
+def _found(n: int, **changes: Any) -> dict[str, Any]:
     found = {
         "title": f"Hiking Shirt {n}",
         "board": "Hiking Shirts",
         "date": (LAST_WEEK + timedelta(days=n - 1)).isoformat(),
         "url": f"https://www.pinterest.com/pin/10{n}/",
-        "impressions": 120,
-        "saves": 4,
-        "outbound_clicks": clicks,
     }
     return found | changes
 
@@ -122,35 +120,19 @@ def test_found_pins_are_matched_by_title_board_and_date(world: PinWorld) -> None
     _sent(world)
 
     found = [
-        _found(1, clicks=7),
+        _found(1),
         # Pinterest's own spacing and case don't hide a match.
         _found(2, title="hiking  shirt 2"),
         # Same title and board on another day is another pin.
         _found(3, date="2026-12-25"),
         _found(9),
     ]
-    answer = world.reports("readback", {"pins": found, "range_end": "2026-12-27"})
+    answer = world.reports("readback", {"pins": found})
 
     assert (answer["matched"], answer["not_found"]) == ([one, two], [gone])
     assert answer["unmatched"] == ["Hiking Shirt 3", "Hiking Shirt 9"]
     assert world.pin(one).url == "https://www.pinterest.com/pin/101/"
-    [snapshot] = world.pin(one).stats
-    assert (snapshot.impressions, snapshot.saves, snapshot.outbound_clicks) == (120, 4, 7)
-    assert snapshot.range_end == date(2026, 12, 27)
-    assert (world.pin(gone).url, world.pin(gone).stats) == (None, ())
-
-
-def test_each_readback_adds_a_snapshot(world: PinWorld) -> None:
-    one = _pin(world, 1)
-    _sent(world)
-    world.reports("readback", {"pins": [_found(1, clicks=2)]})
-    world.run(at=MONDAY_9AM + timedelta(days=7))
-
-    world.reports("readback", {"pins": [_found(1, clicks=5)]})
-
-    # Each ends the Sunday before its Monday, as the report names no last day.
-    read = [(stats.outbound_clicks, stats.range_end) for stats in world.pin(one).stats]
-    assert read == [(2, date(2026, 12, 27)), (5, date(2027, 1, 3))]
+    assert world.pin(gone).url is None
 
 
 def test_the_account_s_boards_replace_the_known_ones(world: PinWorld) -> None:
@@ -176,18 +158,48 @@ def test_a_readback_with_no_turn_waiting_is_refused(world: PinWorld) -> None:
     assert fields(refused["errors"]) == ["week"]
 
 
-def test_the_readback_runs_auto_adjust(world: PinWorld) -> None:
+def _read_back(world: PinWorld, *, numbers: bool) -> None:
+    """A seasonal pin with 30 clicks and a best seller's with none, and Monday's read-back done,
+    before or after the app has read their numbers."""
     eve = {"id": "nye", "name": "New Year's Eve", "day": "2026-12-31", "days_until": 3}
-    _pin(world, 1, reasons={"seasonal": [eve]})
-    _pin(world, 2)
+    _pin(world, 1, reasons={"seasonal": [eve]}, pinterest_id="101")
+    _pin(world, 2, pinterest_id="102")
     _sent(world)
+    if numbers:
+        _hold_numbers(world)
+    world.reports("readback", {"pins": [_found(1), _found(2)]})
 
-    world.reports("readback", {"pins": [_found(1, clicks=30), _found(2, clicks=0)]})
 
+def _hold_numbers(world: PinWorld) -> None:
+    # Older than the 8 weeks auto-adjust looks at, so they don't count.
+    old = day(LAST_WEEK - timedelta(weeks=9), 500)
+    days = [old, day(LAST_WEEK, 10), day(LAST_WEEK + timedelta(days=2), 20)]
+    hold(world.workspace, world.live, {"101": days, "102": [day(LAST_WEEK, 0)]})
+
+
+def _expect_adjusted(world: PinWorld) -> None:
     auto = read_auto(world.workspace)
     assert auto is not None
     assert (auto.clicks, auto.shares.seasonal, auto.shares.best) == (30, 70, 10)
     assert auto.balance_reason.startswith("Seasonal pins earned")
+
+
+def test_the_readback_runs_auto_adjust_from_memory(world: PinWorld) -> None:
+    _read_back(world, numbers=True)
+
+    _expect_adjusted(world)
+
+
+def test_auto_adjust_waits_for_the_next_complete_read_then_moves_once(world: PinWorld) -> None:
+    _read_back(world, numbers=False)
+    world.run()
+    assert read_auto(world.workspace) is None
+
+    _hold_numbers(world)
+    for minutes in (1, 2):
+        world.run(at=MONDAY_9AM + timedelta(minutes=minutes))
+
+    _expect_adjusted(world)
 
 
 def test_a_readback_the_agent_can_t_finish_tells_the_seller(world: PinWorld) -> None:

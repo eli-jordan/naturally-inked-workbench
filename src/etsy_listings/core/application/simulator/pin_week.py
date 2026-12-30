@@ -7,14 +7,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, override
 
 from PIL import ImageOps
 
 from etsy_listings.core.ai.host import LOCAL_CLI_HOST
 from etsy_listings.core.application.pinterest.config import read_pinterest
-from etsy_listings.core.application.pinterest.readback import run_adjust
 from etsy_listings.core.application.pinterest.weeks import (
     Renders,
     coming_week,
@@ -23,6 +22,8 @@ from etsy_listings.core.application.pinterest.weeks import (
 )
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimRecords, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
+from etsy_listings.core.clients.pinterest import ApiPin, PinDay
+from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.t3 import Activity, T3Client, ThreadRun, ThreadStart, Wait
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.engine.status import remote_ids
@@ -34,7 +35,6 @@ from etsy_listings.core.pinterest.model import (
     Pin,
     PinMedia,
     PinSource,
-    PinStats,
     PinWeek,
     Readback,
     SceneSource,
@@ -45,6 +45,7 @@ from etsy_listings.core.pinterest.model import (
 from etsy_listings.core.pinterest.render import PORTRAIT_SIZE, plain_mockup
 from etsy_listings.core.pinterest.signals import has_signals, refresh_signals
 from etsy_listings.core.pinterest.slots import EASTERN, week_slots
+from etsy_listings.core.pinterest.stats import DAYS
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.pinterest.video import MIN_SLIDES, pick_slides
 from etsy_listings.core.workspace.workspace import Workspace
@@ -157,11 +158,12 @@ def seed_pin_week(workspace: Workspace, renders: Renders, *, now: datetime) -> P
             store.put_board(Board(name=pin.board))
         store.put_pin(_worded(store, pin, entry, now))
         renders.submit(pin.id)
-    _seed_posted_weeks(workspace, store, week)
+    _seed_posted_weeks(store, week)
     return week
 
 
 _POSTED_WEEKS: Final = 4
+_STILL_COUNTING: Final = 3
 _CLICKS: Final[dict[Pattern, int]] = {
     "mockup": 1,
     "artwork": 1,
@@ -169,14 +171,14 @@ _CLICKS: Final[dict[Pattern, int]] = {
     "flatlay": 2,
     "video": 3,
 }
-"""A seeded pin's outbound clicks a week since it posted, so the types differ on Pin stats."""
+"""A seeded pin's outbound clicks on its best days, so the types differ on Pin stats."""
 
 
-def _seed_posted_weeks(workspace: Workspace, store: PinterestStore, week: PinWeek) -> None:
+def _seed_posted_weeks(store: PinterestStore, week: PinWeek) -> None:
     """The four weeks before this one (the seeded week is next week's), their pins posted and
-    read back each Monday since, then auto-adjust run as a read-back would: Pin stats, a posted
-    pin's details and Settings' automatic values have something to show (plan, PR 13). Each
-    repeats the seeded week's pins that render, with their images."""
+    the last of them read back: Pin stats, a posted pin's details and, once :func:`seed_pin_days`'
+    numbers are read, Settings' automatic values have something to show. Each repeats the seeded
+    week's pins that render, with their images."""
     renderable = [slot for n, slot in enumerate(week.slots, start=1) if n != _FAILED_SLOT]
     pins = [p for p in store.pins(week.id) if p.slot_at in renderable]
     for back in range(_POSTED_WEEKS, 0, -1):
@@ -193,12 +195,11 @@ def _seed_posted_weeks(workspace: Workspace, store: PinterestStore, week: PinWee
         store.put_week(past)
         for n, pin in enumerate(pins, start=1):
             store.put_pin(_posted(pin, past, n, shift, week))
-    run_adjust(workspace, store, read_pinterest(workspace).model, week.created_at)
 
 
 def _done_readback(week: PinWeek) -> Readback:
-    """The Monday before the seeded week, read back: the seeded stats end the Sunday before it,
-    so the turns job doesn't send that Monday's read-back again."""
+    """The Monday before the seeded week, read back: so the turns job doesn't
+    send that Monday's read-back again."""
     monday = week.id - timedelta(weeks=1)
     read = datetime.combine(monday, time(9), UTC)
     return Readback(on=monday, sent_at=read, done_at=read + timedelta(minutes=5))
@@ -216,19 +217,6 @@ def _posted(pin: Pin, past: PinWeek, n: int, shift: timedelta, week: PinWeek) ->
         cover=f"{folder}-cover.jpg" if video else None,
         render="done",
     )
-    # Read back each Monday up to this one: last Sunday ends the latest snapshot.
-    sundays = [week.id - timedelta(days=8 + 7 * k) for k in range(_POSTED_WEEKS)]
-    stats = tuple(
-        PinStats(
-            read_at=datetime.combine(sunday + timedelta(days=1), time(9), UTC),
-            range_end=sunday,
-            impressions=150 * weeks,
-            saves=2 * weeks,
-            outbound_clicks=(_CLICKS[pin.pattern] + n % 2) * weeks,
-        )
-        for sunday in sorted(sundays)
-        if (weeks := (sunday - slot.date()).days // 7 + 1) > 0
-    )
     return pin.model_copy(
         update={
             "id": f"{past.id.isoformat()}-{n}",
@@ -236,12 +224,52 @@ def _posted(pin: Pin, past: PinWeek, n: int, shift: timedelta, week: PinWeek) ->
             "slot_at": slot,
             "status": "posted",
             "media": media,
+            "pinterest_id": f"{past.id:%m%d}{n}",
             "url": f"https://www.pinterest.com/pin/{past.id:%m%d}{n}/",
-            "stats": stats,
             "new_board": False,
             "remaking": None,
         }
     )
+
+
+def seed_pin_days(workspace: Workspace, fake: FakePinterest, *, now: datetime) -> None:
+    """Gives ``fake`` every posted pin with 90 days of numbers, the last 3 still being counted.
+    The fake holds nothing across a restart, so this runs at every start."""
+    store = PinterestStore(workspace)
+    for n, pin in enumerate(store.pins_with(("posted",))):
+        pinterest_id = pin.pinterest_id or _id_in(pin.url)
+        if pinterest_id is None or pin.slot_at is None:
+            continue
+        if pin.pinterest_id is None:
+            store.put_pin(pin.model_copy(update={"pinterest_id": pinterest_id}))
+        made = ApiPin(id=pinterest_id, title=pin.title, link=pin.link, created_at=pin.slot_at)
+        fake.put_pin(made, _days(pin, n, today=now.astimezone(EASTERN).date()))
+
+
+def _id_in(url: str | None) -> str | None:
+    return None if url is None else url.rstrip("/").rpartition("/")[2] or None
+
+
+def _days(pin: Pin, n: int, *, today: date) -> list[PinDay]:
+    assert pin.slot_at is not None
+    posted = pin.slot_at.date()
+    days = []
+    for back in range(DAYS - 1, -1, -1):
+        on = today - timedelta(days=back)
+        live = on >= posted
+        # A busy day in three, on another day for each pin, so the bars differ.
+        clicks = _CLICKS[pin.pattern] if live and (on.toordinal() + n) % 3 == 0 else 0
+        days.append(
+            PinDay(
+                date=on,
+                data_status="PROCESSING" if back < _STILL_COUNTING else "READY",
+                impressions=(20 + 5 * (n % 4) + 30 * clicks) if live else 0,
+                saves=clicks // 2,
+                pin_clicks=clicks * 2,
+                outbound_clicks=clicks,
+            )
+        )
+    return days
 
 
 def _worded(store: PinterestStore, pin: Pin, entry: ShortlistEntry, now: datetime) -> Pin:

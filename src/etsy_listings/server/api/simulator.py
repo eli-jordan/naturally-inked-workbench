@@ -421,7 +421,9 @@ def set_pinterest_auth(
     now = datetime.now(UTC)
     if body.state == "connected":
         seed_simulator_pinterest_tokens(workspace, now=now)
-        return connection_view(services.pinterest_connection.refresh())
+        return connection_view(
+            services.pinterest_connection.refresh(), services.live_stats.status()
+        )
     if body.state == "needs_auth":
         seed_simulator_pinterest_tokens(workspace, now=now)
         write_auth_issue(
@@ -430,10 +432,10 @@ def set_pinterest_auth(
                 environment=body.environment, reason=body.reason, at=now, pushed_at=now
             ),
         )
-        return connection_view(services.pinterest_connection.status())
+        return connection_view(services.pinterest_connection.status(), services.live_stats.status())
     for env in (Environment.PRODUCTION, Environment.SANDBOX):
         connections.pinterest_tokens_file(workspace.root, env).unlink(missing_ok=True)
-    return connection_view(services.pinterest_connection.forget())
+    return connection_view(services.pinterest_connection.forget(), services.live_stats.status())
 
 
 def _run(request: Request, job: str) -> bool:

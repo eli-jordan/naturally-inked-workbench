@@ -1448,9 +1448,6 @@
 .pp-chart--dense .pp-chart__bars {
   gap: 4px;
 }
-.pp-chart--dense .pp-chart__col:nth-child(even) .pp-chart__x {
-  visibility: hidden;
-}
 .pt-range {
   display: flex;
   flex-wrap: wrap;
@@ -1463,7 +1460,7 @@
   top: calc(100% + 6px);
   left: 0;
   z-index: 10;
-  min-width: 200px;
+  min-width: 300px;
 }
 .pt-range__dates {
   display: flex;

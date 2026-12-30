@@ -18,14 +18,15 @@ export type ScenePrompt = components["schemas"]["ScenePrompt"];
 
 /** How often a week with a render or a build still running is read again. */
 const BUSY_POLL_MS = 1500;
-/** A remake's scene takes Kittl a few minutes, so a week waiting only for one is read less
- * often. */
-const REMAKE_POLL_MS = 5000;
+/** A remake's scene, or the app's read of Pinterest's stats, takes minutes, so a week waiting only
+ * for one is read less often. */
+const SLOW_POLL_MS = 5000;
 
 const busy = (week: PinWeek) =>
   week.status === "building" || week.slots.some((s) => s.pin?.media.render === "pending");
 
-const remaking = (week: PinWeek) => week.slots.some((s) => s.pin?.remaking != null);
+const slow = (week: PinWeek) =>
+  week.slots.some((s) => s.pin?.remaking != null || s.pin?.stats?.state === "loading");
 
 /** The weeks building, ready for review or posting, the earliest first; two from next week's
  * build until this week's last pin posts, none before the first build. */
@@ -35,7 +36,7 @@ export const weeksQuery = queryOptions({
   refetchInterval: (query) => {
     const weeks = query.state.data ?? [];
     if (weeks.some(busy)) return BUSY_POLL_MS;
-    return weeks.some(remaking) ? REMAKE_POLL_MS : false;
+    return weeks.some(slow) ? SLOW_POLL_MS : false;
   },
   meta: { refresh: "page" },
 });

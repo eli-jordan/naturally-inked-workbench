@@ -95,9 +95,11 @@ def week_verified(request: Request, workspace: Shop, week: date, body: Verified)
 
 
 @router.post("/weeks/{week}/readback")
-def week_readback(workspace: Shop, week: date, body: ReadBack) -> ReadbackAnswer:
+def week_readback(services: App, week: date, body: ReadBack) -> ReadbackAnswer:
     """``pinterest week readback``: ends Monday's read-back with what the agent found."""
-    return readback.week_readback(workspace, week, body, now=datetime.now(UTC))
+    answer = readback.week_readback(services.workspace, week, body, now=datetime.now(UTC))
+    readback.adjust_if_due(services.workspace, services.live_stats)
+    return answer
 
 
 @router.get("/seo/{listing}")

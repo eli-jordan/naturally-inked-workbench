@@ -140,18 +140,17 @@ Each Monday morning the app asks what Pinterest shows for the last 4 weeks of pi
 
 1. **Read the list.** The brief names `readback-<monday>.json` in the run folder: the app's pins of the last 4 weeks, each with `title`, `board` and `date` (the publish date in the Pinterest account's time zone).
 2. **Read the boards.** Open the profile's boards in Chrome and note every board's name, link and pin count.
-3. **Read the stats.** Open Pinterest Analytics, set the range to the last 4 weeks (ending yesterday, Sunday) and the content type to all pins, and read each pin's impressions, saves and outbound clicks. Open each pin of the list on its board to copy its link (`https://www.pinterest.com/pin/1093453/`).
+3. **Read the links.** Open each pin of the list on its board to copy its link (`https://www.pinterest.com/pin/1093453/`).
 4. **Write what you found** to the file the brief names, one entry for each pin you found, in this shape:
 
    ```json
    {
      "pins": [
-       {"title": "Retro Hiking Shirt for National Park Lovers", "board": "Hiking Shirts", "date": "2026-12-21", "url": "https://www.pinterest.com/pin/1093453/", "impressions": 412, "saves": 9, "outbound_clicks": 6}
+       {"title": "Retro Hiking Shirt for National Park Lovers", "board": "Hiking Shirts", "date": "2026-12-21", "url": "https://www.pinterest.com/pin/1093453/"}
      ],
      "boards": [
        {"name": "Hiking Shirts", "url": "https://www.pinterest.com/naturallyinkedstudio/hiking-shirts/", "pin_count": 12}
-     ],
-     "range_end": "2026-12-27"
+     ]
    }
    ```
 
@@ -162,7 +161,7 @@ Each Monday morning the app asks what Pinterest shows for the last 4 weeks of pi
    etsy-listings pinterest week readback --week 2026-12-28 --file readback-2026-12-28-found.json
    ```
 
-Done when `week readback` answered `ok: true`. Its `not_found` lists the app's pins you didn't report and `unmatched` the titles it couldn't place; their links and stats wait for next Monday's read-back, as the app takes one `week readback` a Monday.
+Done when `week readback` answered `ok: true`. Its `not_found` lists the app's pins you didn't report and `unmatched` the titles it couldn't place; their links wait for next Monday's read-back, as the app takes one `week readback` a Monday.
 
 ## Replacing a pin
 

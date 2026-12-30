@@ -3518,10 +3518,10 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Pin Stats
-     * @description Pin stats for whole weeks, from the read-backs' weekly snapshots.
+     * Read Stats
+     * @description Pin stats for a range of days inside the last 90, in the Pinterest account's time zone.
      */
-    get: operations["pin_stats_api_pinterest_stats_get"];
+    get: operations["read_stats_api_pinterest_stats_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -6412,6 +6412,29 @@ export interface components {
       /** Ok */
       ok: boolean;
     };
+    /**
+     * ClicksBar
+     * @description One bar of Pin stats' chart: outbound clicks by pin type.
+     */
+    ClicksBar: {
+      /** App Made */
+      app_made: number;
+      /**
+       * Pending
+       * @description Pinterest is still counting it.
+       */
+      pending: boolean;
+      /** Scenes */
+      scenes: number;
+      /**
+       * Start
+       * Format: date
+       * @description The day, or the week's Monday, which may be before ``from``.
+       */
+      start: string;
+      /** Videos */
+      videos: number;
+    };
     /** ClientEvent */
     ClientEvent: {
       /** Address */
@@ -8524,23 +8547,8 @@ export interface components {
        * Format: date
        */
       date: string;
-      /**
-       * Impressions
-       * @default 0
-       */
-      impressions: number;
-      /**
-       * Outbound Clicks
-       * @default 0
-       */
-      outbound_clicks: number;
       /** Pinterest Id */
       pinterest_id?: string | null;
-      /**
-       * Saves
-       * @default 0
-       */
-      saves: number;
       /** Title */
       title: string;
       /** Url */
@@ -11209,11 +11217,6 @@ export interface components {
         | components["schemas"]["SceneSource"]
         | components["schemas"]["SlidesSource"];
       /**
-       * Stats
-       * @default []
-       */
-      stats: components["schemas"]["PinStats"][];
-      /**
        * Status
        * @enum {string}
        */
@@ -11301,6 +11304,38 @@ export interface components {
       /** Render Error */
       render_error?: string | null;
     };
+    /**
+     * PinNumbers
+     * @description What a posted pin has earned in the last 90 days.
+     */
+    PinNumbers: {
+      /**
+       * Impressions
+       * @default 0
+       */
+      impressions: number;
+      /**
+       * Outbound Clicks
+       * @default 0
+       */
+      outbound_clicks: number;
+      /**
+       * Pin Clicks
+       * @default 0
+       */
+      pin_clicks: number;
+      /**
+       * Saves
+       * @default 0
+       */
+      saves: number;
+      /**
+       * State
+       * @description The counts mean something only when ``ready``; ``too_old`` went up over 90 days ago.
+       * @enum {string}
+       */
+      state: "ready" | "loading" | "too_old";
+    };
     /** PinOptionsView */
     PinOptionsView: {
       /**
@@ -11334,53 +11369,47 @@ export interface components {
       /** Variants */
       variants: components["schemas"]["SeoVariant"][];
     };
-    /**
-     * PinStats
-     * @description One read-back's snapshot.
-     */
-    PinStats: {
-      /** Impressions */
-      impressions: number;
-      /** Outbound Clicks */
-      outbound_clicks: number;
-      /**
-       * Range End
-       * Format: date
-       */
-      range_end: string;
-      /**
-       * Read At
-       * Format: date-time
-       */
-      read_at: string;
-      /** Saves */
-      saves: number;
-    };
     /** PinStatsView */
     PinStatsView: {
-      /** Impressions */
-      impressions: number;
-      /** Outbound Clicks */
-      outbound_clicks: number;
       /**
-       * Pins
-       * @description Pins posted in the range.
+       * Connected
+       * @description Pinterest is signed in and hasn't refused the sign-in.
        */
-      pins: number;
+      connected: boolean;
       /**
-       * Read
-       * @description Any read-back has recorded stats: before the first, the tab says they're coming.
+       * Error
+       * @description Why the last read failed; the next is within 30 minutes.
        */
-      read: boolean;
-      /** Saves */
-      saves: number;
+      error: string | null;
+      /**
+       * Granularity
+       * @description A bar a day up to 31 days, else a bar a week.
+       * @enum {string}
+       */
+      granularity: "day" | "week";
+      /**
+       * Loading
+       * @description The app is reading Pinterest and has no numbers until it's done.
+       */
+      loading: boolean;
+      /**
+       * Pending Days
+       * @description The range's days Pinterest is still counting; the totals include them.
+       */
+      pending_days: string[];
+      /**
+       * Posted
+       * @description Some pin was posted in the last 90 days.
+       */
+      posted: boolean;
+      /** Read At */
+      read_at: string | null;
+      /** Series */
+      series: components["schemas"]["ClicksBar"][];
+      /** @description ``None`` while the app holds no numbers; the lists below are empty then. */
+      tiles: components["schemas"]["StatsTiles"] | null;
       /** Top */
       top: components["schemas"]["TopPin"][];
-      /**
-       * Weeks
-       * @description Outbound clicks by pin type, one entry per week from ``from``'s Monday to ``to``'s.
-       */
-      weeks: components["schemas"]["WeekClicksView"][];
     };
     /** PinWeekView */
     PinWeekView: {
@@ -12349,8 +12378,6 @@ export interface components {
        * @default []
        */
       pins: components["schemas"]["FoundPin"][];
-      /** Range End */
-      range_end?: string | null;
     };
     /** ReadbackAnswer */
     ReadbackAnswer: {
@@ -12909,11 +12936,7 @@ export interface components {
         | components["schemas"]["ArtworkSource"]
         | components["schemas"]["SceneSource"]
         | components["schemas"]["SlidesSource"];
-      /**
-       * Stats
-       * @default []
-       */
-      stats: components["schemas"]["PinStats"][];
+      stats?: components["schemas"]["PinNumbers"] | null;
       /**
        * Status
        * @enum {string}
@@ -14433,6 +14456,20 @@ export interface components {
        */
       max_spend?: number | string | null;
     };
+    /** StatsTiles */
+    StatsTiles: {
+      /** Impressions */
+      impressions: number;
+      /** Outbound Clicks */
+      outbound_clicks: number;
+      /**
+       * Pins
+       * @description Pins posted in the range.
+       */
+      pins: number;
+      /** Saves */
+      saves: number;
+    };
     /**
      * StepMessage
      * @description What the Next step does about its message to the buyer, and the words for it: the order
@@ -14965,21 +15002,6 @@ export interface components {
       message_id: string;
       /** Url */
       url: string;
-    };
-    /** WeekClicksView */
-    WeekClicksView: {
-      /** App Made */
-      app_made: number;
-      /** Scenes */
-      scenes: number;
-      /**
-       * Start
-       * Format: date
-       * @description The week's Monday.
-       */
-      start: string;
-      /** Videos */
-      videos: number;
     };
     /** WeekSlot */
     WeekSlot: {
@@ -21345,7 +21367,7 @@ export interface operations {
       };
     };
   };
-  pin_stats_api_pinterest_stats_get: {
+  read_stats_api_pinterest_stats_get: {
     parameters: {
       query: {
         from: string;
