@@ -95,7 +95,7 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            13,
+            14,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
@@ -817,3 +817,59 @@ def test_the_upgrade_keeps_the_ids_that_uploads_and_their_claims_have(tmp_path: 
     }
     # The last upload has ended, so the turn has none to end.
     assert _week_payload(db)["turn"] == {"kind": "post", "sent_at": LATER, "upload": None}
+
+
+def test_the_upgrade_moves_what_nobody_could_tell_of_a_pin_into_one_record(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "$.look_again" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    old.execute("INSERT INTO pinterest_weeks VALUES ('2026-12-28', 'running', NULL, 'now', '{}')")
+    late = (
+        "whether it posted: a similar pin went up on Feb 5, more than a day after its time. Check"
+    )
+    unsure = {
+        "p1": {"reason": "board_unknown", "text": "The app can't tell", "looks": 3}
+        | {"retry_at": LATER, "sandbox_signed_in": True},
+        "p2": {"reason": "went_up_late", "text": late, "looks": 1}
+        | {"retry_at": None, "sandbox_signed_in": False},
+        "p3": None,
+    }
+    for pin_id, record in unsure.items():
+        payload = json.dumps({"id": pin_id, "unsure": record})
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, '2026-12-28', NULL, 'tee', 'scheduled', ?)",
+            (pin_id, payload),
+        )
+        copy = json.dumps({"pin": json.loads(payload)})
+        old.execute("INSERT INTO pinterest_claims VALUES ('sandbox', ?, ?)", (pin_id, copy))
+        old.execute(
+            "INSERT INTO pinterest_shadow VALUES (?, ?, 'waiting', ?)", (pin_id, SENT, copy)
+        )
+    look = {"pin_id": "p4", "pinterest_id": "101", "reason": "absent"}
+    state = json.dumps({"writes": 2, "linked": 4, "looks": [look]})
+    old.execute("INSERT INTO kv_state VALUES ('pinterest_inventory', 'now', ?)", (state,))
+    close_all_dbs()
+
+    db = state_db_at(path)
+
+    rows = db.rows("SELECT id, payload_json FROM pinterest_pins")
+    assert {pin_id: json.loads(payload) for pin_id, payload in rows} == {
+        "p1": {
+            "id": "p1",
+            "look_again": {"reason": "board_unknown", "looks": 3, "retry_at": LATER}
+            | {"sandbox_signed_in": True, "sign_in": 0, "went_up_on": None},
+        },
+        "p2": {
+            "id": "p2",
+            "look_again": {"reason": "went_up_late", "looks": 1, "retry_at": None}
+            | {"sandbox_signed_in": False, "sign_in": 0, "went_up_on": "Feb 5"},
+        },
+        "p3": {"id": "p3"},
+    }
+    for table in ("pinterest_claims", "pinterest_shadow"):
+        copies = db.rows(f"SELECT pin_id, payload_json FROM {table}")
+        assert {of: json.loads(payload) for of, payload in copies} == {
+            of: {"pin": {"id": of}} for of in unsure
+        }
+    [(inventory,)] = db.rows("SELECT payload_json FROM kv_state")
+    assert json.loads(inventory) == {"writes": 2, "linked": 4}

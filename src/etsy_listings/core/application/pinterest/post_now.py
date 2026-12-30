@@ -14,17 +14,14 @@ from etsy_listings.core.application.pinterest import connection as pinterest_con
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.creating import (
     Body,
-    Clock,
     Outcome,
     create,
     pin_body,
     settle,
 )
-from etsy_listings.core.application.pinterest.inventory import (
-    Production,
-    settle_new_boards_locked,
-)
+from etsy_listings.core.application.pinterest.inventory import settle_new_boards_locked
 from etsy_listings.core.application.pinterest.locks import MAKING_LOCK, WEEK_LOCK
+from etsy_listings.core.application.pinterest.lookup import Clock, Lookup, Snapshot
 from etsy_listings.core.application.pinterest.sandbox import make_copy, settle_copies
 from etsy_listings.core.application.pinterest.weeks import existing_pin, use_variant_locked
 from etsy_listings.core.clients.pinterest import (
@@ -52,9 +49,9 @@ from etsy_listings.core.pinterest.ledger import (
     Made,
     NotMade,
     PostingLedger,
-    Several,
     save_outcome,
 )
+from etsy_listings.core.pinterest.matching import CLOCKS_APART, Several
 from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, same_words
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
@@ -88,7 +85,7 @@ def post_now(
     _check_post_now(existing_pin(PinterestStore(workspace), pin_id), connection, live=live)
     post = _post_live if live else _post_copy
     try:
-        return post(workspace, connection, pin_id, clock)
+        return post(Lookup(workspace, connection, clock=clock), pin_id)
     except PinterestAuthError as exc:
         raise RefusedError(pinterest_connection.SIGN_IN_TEXT) from exc
     except PinterestPausedError as exc:
@@ -115,17 +112,15 @@ def _approved(pin: Pin) -> Pin:
     return pin
 
 
-def _post_copy(
-    workspace: Workspace, connection: PinterestConnection, pin_id: str, clock: Clock
-) -> Pin:
-    store, ledger = PinterestStore(workspace), PostingLedger(workspace)
+def _post_copy(lookup: Lookup, pin_id: str) -> Pin:
+    store, ledger = PinterestStore(lookup.workspace), PostingLedger(lookup.workspace)
     if (last := ledger.on(Environment.SANDBOX, pin_id)) is not None:
         copies = len(store.sandbox_tests(pin_id))
-        settle_copies(workspace, connection, clock=clock)
+        settle_copies(lookup)
         if last.kind == "post_now" and len(store.sandbox_tests(pin_id)) > copies:
             return existing_pin(store, pin_id)  # the last press is what the seller sees answered
     pin = _approved(existing_pin(store, pin_id))
-    make_copy(workspace, connection.client(Environment.SANDBOX), pin, "post_now", clock=clock)
+    make_copy(lookup, pin, "post_now")
     return existing_pin(store, pin_id)
 
 
@@ -140,30 +135,24 @@ class ProductionCreate:
     kind: Final[AttemptKind] = "post_now"
     may_repeat: Final = False
 
-    def __init__(
-        self, workspace: Workspace, connection: PinterestConnection, *, clock: Clock
-    ) -> None:
-        self.workspace = workspace
-        self._clock = clock
-        self._client = connection.client(Environment.PRODUCTION)
-        self._production = Production(workspace, connection, now=clock())
+    def __init__(self, lookup: Lookup) -> None:
+        self.workspace = lookup.workspace
+        self._clock = lookup.clock
+        self._client = lookup.client(Environment.PRODUCTION)
+        self._lookup = lookup
 
     def body(self, pin: Pin) -> Body:
         if is_reserved(pin.board):
             raise RefusedError(f"{KEPT_NAME.format(name=pin.board)}.")
         return pin_body(self.workspace, pin)
 
-    def list_pins(self, *, since: datetime) -> list[ApiPin]:
-        return self._production.pins(since=since)
-
-    def taken(self) -> frozenset[str]:
-        sandbox = AccountIdentity(self.workspace).sandbox_pin_ids()
-        return PinterestStore(self.workspace).pinterest_ids() | sandbox
+    def look(self, *, since: datetime) -> Snapshot:
+        return self._lookup.production(since=since)
 
     def board_id(self, name: str, *, sending: Callable[[], None]) -> str:
         """Not `upload_check()`'s to say: this create names its board by id, not by a name two may
         have."""
-        boards = self._production.boards()
+        boards = self._lookup.boards()
         board = next((board for board in boards.own if same_words(board.name, name)), None)
         if board is None and any(same_words(board.name, name) for board in boards.unplaced):
             raise RefusedError(f"{NOT_TOLD_APART.format(name=name)}, then try again.")
@@ -188,7 +177,7 @@ class ProductionCreate:
         if isinstance(outcome, Made):
             self._post_locked(ledger, attempt, outcome.pin)
         elif isinstance(outcome, Several):
-            ledger.ask_seller(attempt, _SEVERAL, outcome.pins)
+            ledger.ask_seller(attempt, _SEVERAL, outcome.candidates)
         elif isinstance(outcome, AskSeller):
             ledger.ask_seller(attempt, _GONE)
         elif isinstance(outcome, NotMade):
@@ -217,38 +206,44 @@ def _free(ledger: PostingLedger, attempt: Attempt) -> None:
     )
 
 
-def _post_live(
-    workspace: Workspace, connection: PinterestConnection, pin_id: str, clock: Clock
-) -> Pin:
-    store = PinterestStore(workspace)
-    if PostingLedger(workspace).on(Environment.PRODUCTION, pin_id) is not None:
-        settle_posts(workspace, connection, clock=clock)
+def _post_live(lookup: Lookup, pin_id: str) -> Pin:
+    store = PinterestStore(lookup.workspace)
+    if PostingLedger(lookup.workspace).on(Environment.PRODUCTION, pin_id) is not None:
+        settle_posts(lookup)
         if (pin := existing_pin(store, pin_id)).status == "posted":
             return pin
-    route = ProductionCreate(workspace, connection, clock=clock)
-    create(route, lambda: _approved(existing_pin(store, pin_id)), clock=clock)
+    create(
+        ProductionCreate(lookup),
+        lambda: _approved(existing_pin(store, pin_id)),
+        clock=lookup.clock,
+    )
     return existing_pin(store, pin_id)
 
 
-def settle_posts_if_due(
-    workspace: Workspace, connection: PinterestConnection, *, clock: Clock
-) -> None:
+def settle_posts_if_due(lookup: Lookup) -> None:
     """:func:`settle_posts` for the timed job, which leaves a failure for a later run."""
-    if not connection.may_check(now=clock()):
+    if not lookup.connection.may_check(now=lookup.clock()):
         return
     try:
-        settle_posts(workspace, connection, clock=clock)
+        settle_posts(lookup)
     except PinterestAuthError as exc:
         _log.warning("unanswered posts wait for a sign-in: %s", exc)
     except PinterestError as exc:
         _log.warning("couldn't look for unanswered posts: %s", exc)
 
 
-def settle_posts(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
+def unsettled_since(workspace: Workspace, *, now: datetime) -> datetime | None:
+    """How far back :func:`settle_posts` looks, or ``None`` when it doesn't."""
+    waiting = PostingLedger(workspace).open(Environment.PRODUCTION, "post_now")
+    sent = [each.dispatch.sent_at for each in waiting if each.is_unsettled(now)]
+    return min(sent) - CLOCKS_APART if sent else None
+
+
+def settle_posts(lookup: Lookup) -> None:
     """Finds out, from the account's own pins, what became of each post that had no answer. When
     one listing doesn't tell, only the seller can: the app never posts such a pin again itself."""
-    if PostingLedger(workspace).open(Environment.PRODUCTION, "post_now"):
-        settle(ProductionCreate(workspace, connection, clock=clock), clock=clock)
+    if PostingLedger(lookup.workspace).open(Environment.PRODUCTION, "post_now"):
+        settle(ProductionCreate(lookup), clock=lookup.clock)
 
 
 def asked_about(attempt: Attempt | None, pin: Pin) -> tuple[str | None, tuple[Candidate, ...]]:

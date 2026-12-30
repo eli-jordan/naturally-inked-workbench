@@ -1,25 +1,18 @@
-"""Listing what the account and the sandbox have, and changing pins to match (technical design,
-*Sandbox pins in production lists*; ADR-0082). Whose a board or pin is,
-:class:`~etsy_listings.core.pinterest.identity.AccountIdentity` says: every reader of the
-account's lists goes through :class:`Production`, which leaves out what is the sandbox's."""
+"""Listing the sandbox, and changing pins to match whose each board and pin is (technical design,
+*Sandbox pins in production lists*; ADR-0082). That,
+:class:`~etsy_listings.core.pinterest.identity.AccountIdentity` says. The account's lists are read
+in ``lookup.py`` alone."""
 
 from __future__ import annotations
 
 import logging
 import threading
 from collections.abc import Sequence
-from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Final
 
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
-from etsy_listings.core.clients.pinterest import (
-    ApiPin,
-    Environment,
-    PinterestAuthError,
-    PinterestClient,
-    PinterestError,
-)
+from etsy_listings.core.clients.pinterest import ApiPin, Environment, PinterestClient
 from etsy_listings.core.pinterest import inventory_state, lifecycle
 from etsy_listings.core.pinterest.identity import AccountBoards, AccountIdentity, SignIns
 from etsy_listings.core.pinterest.ledger import PostingLedger
@@ -47,70 +40,11 @@ def read_sandbox(workspace: Workspace, client: PinterestClient, *, now: datetime
         return pins
 
 
-def refresh_sandbox(
-    workspace: Workspace, connection: PinterestConnection, *, now: datetime
-) -> None:
-    """:func:`read_sandbox` when something was sent since the last time, or a day has passed.
-    Without a working sandbox sign-in nothing is made there either, so the ids on record stand."""
-    stale = inventory_state.read(workspace).is_stale(now)
-    if stale and connection.can_read(Environment.SANDBOX):
-        read_sandbox(workspace, connection.client(Environment.SANDBOX), now=now)
-
-
 def sign_ins(connection: PinterestConnection) -> SignIns:
     return SignIns(
         production=connection.can_read(Environment.PRODUCTION),
         sandbox=connection.can_read(Environment.SANDBOX),
     )
-
-
-class Production:
-    """The account's own boards and pins."""
-
-    def __init__(
-        self, workspace: Workspace, connection: PinterestConnection, *, now: datetime
-    ) -> None:
-        self._workspace = workspace
-        self._connection = connection
-        self._now = now
-        self._identity = AccountIdentity(workspace)
-        self._client = connection.client(Environment.PRODUCTION)
-
-    def committing(self) -> AbstractContextManager[None]:
-        """Held while what was read is saved: refused once the sign-in it was read with has
-        ended."""
-        return self._client.committing()
-
-    def refresh_exclusions(self) -> None:
-        """Before the numbers are read. They are asked for verified ids alone, so a sandbox that
-        can't be listed is no reason to go without."""
-        try:
-            refresh_sandbox(self._workspace, self._connection, now=self._now)
-        except (PinterestError, PinterestAuthError) as exc:
-            _log.warning("couldn't list the sandbox before reading the numbers: %s", exc)
-
-    def boards(self) -> AccountBoards:
-        listed = self._client.boards()
-        # The sandbox is listed second, so that it has every board the first list got from it.
-        placed = self._identity.needs_sandbox(listed) and self._list_sandbox()
-        with self.committing():
-            return self._identity.saw_account(listed, sandbox_listed_after=placed, now=self._now)
-
-    def _list_sandbox(self) -> bool:
-        if not self._connection.may_check(Environment.SANDBOX, now=self._now):
-            return False
-        try:
-            client = self._connection.client(Environment.SANDBOX)
-            read_sandbox(self._workspace, client, now=self._now)
-        except (PinterestError, PinterestAuthError) as exc:
-            _log.warning("couldn't tell the sandbox's boards from the account's: %s", exc)
-            return False
-        return True
-
-    def pins(self, *, since: datetime) -> list[ApiPin]:
-        """Without those known to be the sandbox's. One on a board that isn't in
-        :meth:`AccountIdentity.own_board_names` may still be."""
-        return self._identity.own_pins(self._client.pins(since=since))
 
 
 def repair_locked(workspace: Workspace) -> None:

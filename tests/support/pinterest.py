@@ -28,7 +28,9 @@ from etsy_listings.core.application.pinterest.jobs import (
     pin_week_jobs,
 )
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
+from etsy_listings.core.application.pinterest.lookup import Lookup
 from etsy_listings.core.application.pinterest.renders import PinRenders
+from etsy_listings.core.application.pinterest.sandbox import make_copy
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
 from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
@@ -246,8 +248,7 @@ class PinWorld:
         self.now = at or self.now
         clients = FakeClients(cli_host=self.host, etsy_market=self.market).factories()
         pushes = PinterestPushes(DeviceStore(self.workspace), self.sender)
-        services = self.client.app.state.services  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
-        connection: PinterestConnection = services.pinterest_connection
+        connection = self.connection
         jobs = pin_week_jobs(
             self.workspace,
             clients,
@@ -262,6 +263,24 @@ class PinWorld:
         if job == TURNS_JOB:
             found[SHADOW_JOB]()  # as often as the turns, beside them
         connection.clock = utc_now  # the routes'
+
+    @property
+    def connection(self) -> PinterestConnection:
+        """The server's."""
+        found: PinterestConnection = self.client.app.state.services.pinterest_connection  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+        return found
+
+    def lookup(self) -> Lookup:
+        """A run's or a request's."""
+        return Lookup(self.workspace, self.connection, clock=lambda: self.now)
+
+    def copy_by_hand(self, pin: Pin, *, at: datetime) -> SandboxTest | None:
+        """The seller's own copy of ``pin`` in the sandbox."""
+        self.now, self.connection.clock = at, lambda: at
+        try:
+            return make_copy(self.lookup(), pin, "post_now")
+        finally:
+            self.connection.clock = utc_now
 
     def cli(self, *args: str) -> Any:
         return CliRunner().invoke(cli_app, ["pinterest", *args])

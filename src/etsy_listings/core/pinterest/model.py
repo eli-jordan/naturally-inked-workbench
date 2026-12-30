@@ -145,23 +145,32 @@ class Remaking(PinModel):
     deadline: datetime | None = None
 
 
-UnsureReason = Literal["sandbox_unread", "board_unknown", "went_up_late"]
+LookReason = Literal[
+    "sandbox_unread", "board_unknown", "went_up_late", "unlisted", "asked", "absent"
+]
 
 
-class Unsure(PinModel):
-    """Pinterest has a pin like this one, but the app can't tell whether it is this one: neither
-    posted nor known to be missing."""
+class LookAgain(PinModel):
+    """The last look among the account's pins that didn't settle where this one is, and when the
+    next one comes: the only record of it, whichever job looks. It never has an id of
+    Pinterest's."""
 
-    reason: UnsureReason
-    """``sandbox_unread``: it may be a test copy, and the sandbox can't be read.
-    ``board_unknown``: the account's list of boards doesn't have its board. ``went_up_late``: only
-    the seller can tell."""
-    text: str
+    reason: LookReason
+    """``sandbox_unread``: there is one like it that may be a test copy, and the sandbox can't be
+    read. ``board_unknown``: the same, but the account's list of boards doesn't have its board.
+    ``went_up_late``: one like it went up too long after its time, so only the seller can tell.
+    ``unlisted``: the seller says it is there. ``asked``: the seller picks one of several.
+    ``absent``: a posted pin isn't on Pinterest any more."""
     looks: int = 1
+    """How many in a row couldn't tell."""
     retry_at: datetime | None = None
     """When it is looked for again; ``None`` when no look would tell."""
     sandbox_signed_in: bool = False
     """At the last look. A sign-in since then is worth a look at once."""
+    sign_in: int
+    """The production sign-in it was made under, by its ``generation``."""
+    went_up_on: str | None = None
+    """For ``went_up_late``, the day as the seller reads it: ``Feb 5``."""
 
 
 class Candidate(PinModel):
@@ -215,7 +224,7 @@ class Pin(PinModel):
     url: str | None = None
     error: str | None = None
     """Why it didn't post, or why it was missed: only once the app knows that it isn't there."""
-    unsure: Unsure | None = None
+    look_again: LookAgain | None = None
     checks: int = 0
     """How many of the looks for it on Pinterest, from its slot time, didn't find it."""
     checked_again_at: datetime | None = None

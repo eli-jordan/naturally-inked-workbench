@@ -71,11 +71,6 @@ def _pin(world: PinWorld) -> Pin:
     return pin
 
 
-def _connection(world: PinWorld) -> PinterestConnection:
-    connection: PinterestConnection = world.client.app.state.services.pinterest_connection  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
-    return connection
-
-
 @dataclass
 class Side:
     """One place pins are made, and what there is on record of the one pin."""
@@ -96,11 +91,8 @@ class Side:
         return self.world.now
 
     def _route(self) -> CreateRoute:
-        workspace, connection = self.world.workspace, _connection(self.world)
-        if self.is_sandbox:
-            client = connection.client(Environment.SANDBOX)
-            return SandboxCreate(workspace, client, clock=self._clock)
-        return ProductionCreate(workspace, connection, clock=self._clock)
+        lookup = self.world.lookup()
+        return SandboxCreate(lookup) if self.is_sandbox else ProductionCreate(lookup)
 
     def create(self) -> str | None:
         """Why Pinterest refused it, whether that was recorded or raised."""
@@ -129,7 +121,7 @@ class Side:
 
 @pytest.fixture(params=list(Environment), ids=lambda environment: environment.value)
 def side(world: PinWorld, request: pytest.FixtureRequest) -> Iterator[Side]:
-    connection = _connection(world)
+    connection = world.connection
     connection.clock = lambda: world.now
     yield Side(world, request.param, _pin(world))
     connection.clock = utc_now

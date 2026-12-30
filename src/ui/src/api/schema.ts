@@ -9545,6 +9545,35 @@ export interface components {
       /** Video Id */
       video_id: number;
     };
+    /**
+     * LookAgain
+     * @description The last look among the account's pins that didn't settle where this one is, and when the
+     *     next one comes: the only record of it, whichever job looks. It never has an id of
+     *     Pinterest's.
+     */
+    LookAgain: {
+      /**
+       * Looks
+       * @default 1
+       */
+      looks: number;
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: "sandbox_unread" | "board_unknown" | "went_up_late" | "unlisted" | "asked" | "absent";
+      /** Retry At */
+      retry_at?: string | null;
+      /**
+       * Sandbox Signed In
+       * @default false
+       */
+      sandbox_signed_in: boolean;
+      /** Sign In */
+      sign_in: number;
+      /** Went Up On */
+      went_up_on?: string | null;
+    };
     /** MapReadinessResponse */
     MapReadinessResponse: {
       /** Can Render */
@@ -11278,6 +11307,7 @@ export interface components {
       link?: string | null;
       /** Listing Name */
       listing_name: string;
+      look_again?: components["schemas"]["LookAgain"] | null;
       /**
        * @default {
        *       "render": "pending"
@@ -11339,7 +11369,6 @@ export interface components {
         | "removed";
       /** Title */
       title: string;
-      unsure?: components["schemas"]["Unsure"] | null;
       /** Url */
       url?: string | null;
       /** Variant Id */
@@ -13030,6 +13059,7 @@ export interface components {
       locked: boolean;
       /** Locked Reason */
       locked_reason?: string | null;
+      look_again?: components["schemas"]["LookAgain"] | null;
       /**
        * @default {
        *       "render": "pending"
@@ -13113,7 +13143,6 @@ export interface components {
         | "removed";
       /** Title */
       title: string;
-      unsure?: components["schemas"]["Unsure"] | null;
       /** Url */
       url?: string | null;
       /** Variant Id */
@@ -15154,32 +15183,6 @@ export interface components {
        * @enum {string}
        */
       type: "undo";
-    };
-    /**
-     * Unsure
-     * @description Pinterest has a pin like this one, but the app can't tell whether it is this one: neither
-     *     posted nor known to be missing.
-     */
-    Unsure: {
-      /**
-       * Looks
-       * @default 1
-       */
-      looks: number;
-      /**
-       * Reason
-       * @enum {string}
-       */
-      reason: "sandbox_unread" | "board_unknown" | "went_up_late";
-      /** Retry At */
-      retry_at?: string | null;
-      /**
-       * Sandbox Signed In
-       * @default false
-       */
-      sandbox_signed_in: boolean;
-      /** Text */
-      text: string;
     };
     /**
      * UploadAnswer

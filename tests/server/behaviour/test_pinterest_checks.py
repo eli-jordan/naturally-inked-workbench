@@ -1020,9 +1020,8 @@ def test_a_match_only_the_sandbox_could_settle_waits_for_it(world: PinWorld) -> 
     waiting = world.pin(pin.id)
     assert (waiting.status, waiting.pinterest_id) == ("scheduled", None)
     assert waiting.error is None
-    assert waiting.unsure is not None
-    assert "can't tell whether it posted" in waiting.unsure.text
     [week] = world.get("weeks")
+    assert "can't tell whether it posted" in week["slots"][0]["pin"]["why"]
     assert (week["didnt_post"], week["uncertain"]) == (0, 1)
     assert week["slots"][0]["pin"]["state"] == "uncertain"
     assert (world.pushes, len(world.boards)) == ([], 1)
@@ -1056,9 +1055,9 @@ def test_a_pin_on_a_board_pinterest_doesn_t_list_is_looked_for_less_and_less(
     pin = _pin(world, board="Trail Shirts", new_board=True)
     world.api.put_pin(published(pin, "101", "b-404"))
     _run_out(world)
-    unsure = world.pin(pin.id).unsure
-    assert unsure is not None
-    assert unsure.reason == "board_unknown"
+    again = world.pin(pin.id).look_again
+    assert again is not None
+    assert again.reason == "board_unknown"
     world.api.calls.clear()
 
     for minutes in range(1, 180, 3):
@@ -1071,8 +1070,10 @@ def test_a_pin_on_a_board_pinterest_doesn_t_list_is_looked_for_less_and_less(
     waiting = world.pin(pin.id)
     assert _reads(world) <= 12
     assert (waiting.status, waiting.error) == ("scheduled", None)
-    assert waiting.unsure is not None
-    assert waiting.unsure.retry_at is None
+    assert waiting.look_again is not None
+    world.api.calls.clear()
+    world.run(at=T0 + 30 * DAY)
+    assert _reads(world) == 0
 
 
 def test_sandbox_boards_of_one_name_are_all_left_out_and_one_is_used(world: PinWorld) -> None:

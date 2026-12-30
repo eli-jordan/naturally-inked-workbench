@@ -23,6 +23,7 @@ from etsy_listings.core.application.pinterest.config import (
 from etsy_listings.core.application.pinterest.inventory import sign_ins
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.locks import lock_reason
+from etsy_listings.core.application.pinterest.lookup import Lookup
 from etsy_listings.core.application.pinterest.post_now import asked_about, post_now, say_posted
 from etsy_listings.core.application.pinterest.remakes import RemakeRequest
 from etsy_listings.core.application.pinterest.review import (
@@ -549,9 +550,8 @@ def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
 @router.post("/pins/{pin}/check")
 def check_pin(request: Request, services: App, pin: str) -> ReviewPin:
     """Check again on a pin that wasn't on Pinterest: one more look, now."""
-    found = checks.check_again(
-        services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
-    )
+    lookup = Lookup(services.workspace, services.pinterest_connection, clock=utc_now)
+    found = checks.check_again(lookup, pin)
     return _view_pin(services, found, _shown(request))
 
 
