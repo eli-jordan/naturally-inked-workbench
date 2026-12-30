@@ -14,6 +14,8 @@ export function AskPosted({ pin }: { pin: Pin }) {
   const [error, setError] = useState("");
   const [address, setAddress] = useState("");
   const candidates = pin.candidates ?? [];
+  // A posted pin is asked about only because several could be it, so the server needs to hear which.
+  const needsAddress = pin.status === "posted";
 
   async function answer(posted: boolean, there?: string) {
     setSaving(true);
@@ -56,14 +58,14 @@ export function AskPosted({ pin }: { pin: Pin }) {
         className="input"
         value={address}
         aria-label="The pin's address on Pinterest"
-        placeholder={`${addressOf("…")} (optional)`}
+        placeholder={needsAddress ? addressOf("…") : `${addressOf("…")} (optional)`}
         onChange={(e) => setAddress(e.target.value)}
       />
       <span className="inline-flex flex-wrap gap-2">
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          disabled={saving}
+          disabled={saving || (needsAddress && !address.trim())}
           onClick={() => void answer(true, address.trim())}
         >
           It&apos;s on Pinterest
