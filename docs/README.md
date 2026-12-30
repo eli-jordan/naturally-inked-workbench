@@ -57,6 +57,7 @@ identify the start of the work, not its release date.
 | Faster orders and a new look | [Spec](features/faster-orders-new-look-20261222/spec.md) and [technical design](features/faster-orders-new-look-20261222/technical-design.md) | [Interactions](features/faster-orders-new-look-20261222/interactions.md) | [Plan](features/faster-orders-new-look-20261222/plan.md) |
 | Reviewing a batch | [Spec](features/batch-review-20261224/spec.md) and [technical design](features/batch-review-20261224/technical-design.md), [how the design was reached](features/batch-review-20261224/report.md) | [Interactions](features/batch-review-20261224/interactions.md) | [Plan](features/batch-review-20261224/plan.md) |
 | Pinterest API (Trial and Standard) | [Spec](features/pinterest-api-20261230/spec.md) and [technical design](features/pinterest-api-20261230/technical-design.md) | [Interactions](features/pinterest-api-20261230/interactions.md) | [Plan](features/pinterest-api-20261230/plan.md), [Standard access](features/pinterest-api-20261230/standard-access.md), [Go-live check](features/pinterest-api-20261230/check.md) |
+| Pinterest architecture | [Technical design](features/pinterest-architecture-20261230/technical-design.md) | — | [Plan](features/pinterest-architecture-20261230/plan.md) |
 
 Test suite quality also keeps an [audit-to-delivery map](features/test-suite-quality-20261003/coverage-map.md)
 and an [execution record](features/test-suite-quality-20261003/execution.md)
