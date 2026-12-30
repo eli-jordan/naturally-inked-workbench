@@ -1,8 +1,8 @@
 """Monday's read-back (technical design, *Read-back and stats*, *Auto-adjust*; plan, PR 13): the
 ``pinterest_turns`` job sends a readback turn into the latest week's thread at 9 am each Monday,
 once, and the agent answers with ``week readback``: what it found on Pinterest in Chrome. The
-app matches the found pins to its own by title, board and date, adds a stats snapshot to each,
-replaces the known boards with the account's, and runs auto-adjust.
+app matches the found pins to its own by title, board and date, records each one's link and
+replaces the known boards with the account's. Auto-adjust follows from :class:`LiveStats`.
 
 Read from Chrome until the API arrives, rewritten then rather than abstracted now (the seller's
 call, 2026-12-21)."""
@@ -15,9 +15,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Final
 from zoneinfo import ZoneInfo
 
-from pydantic import Field
-
 from etsy_listings.core.application.pinterest.config import read_pinterest
+from etsy_listings.core.application.pinterest.live_stats import LiveStats, StatsRead
 from etsy_listings.core.application.pinterest.posting import settle_new_boards
 from etsy_listings.core.application.pinterest.weeks import (
     FAILED_TITLES,
@@ -31,17 +30,16 @@ from etsy_listings.core.application.pinterest.weeks import (
 )
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import PinterestSettings
-from etsy_listings.core.pinterest.adjust import adjust, mix_shares, read_auto, write_auto
+from etsy_listings.core.pinterest.adjust import WINDOW, adjust, mix_shares, read_auto, write_auto
 from etsy_listings.core.pinterest.model import (
     Board,
     Pin,
     PinModel,
-    PinStats,
     PinWeek,
     Readback,
     same_words,
 )
-from etsy_listings.core.pinterest.stats import monday
+from etsy_listings.core.pinterest.stats import clicks_since, monday
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -60,10 +58,6 @@ class FoundPin(PinModel):
     """Its publish date as Pinterest shows it, in the account's time zone."""
     url: str | None = None
     pinterest_id: str | None = None
-    impressions: int = Field(0, ge=0)
-    saves: int = Field(0, ge=0)
-    outbound_clicks: int = Field(0, ge=0)
-    """Over the last 4 weeks, which for a pin that young is its whole life so far."""
 
 
 class FoundBoard(PinModel):
@@ -79,8 +73,6 @@ class ReadBack(PinModel):
     boards: tuple[FoundBoard, ...] = ()
     """The account's boards. Left empty, the known boards stay: a read-back that saw no board
     didn't see the profile."""
-    range_end: date | None = None
-    """The stats' last day; the Sunday before the read-back's Monday when left out."""
 
 
 class ReadbackAnswer(PinModel):
@@ -181,8 +173,7 @@ def _brief(
 def week_readback(
     workspace: Workspace, week_id: date, found: ReadBack, *, now: datetime
 ) -> ReadbackAnswer:
-    """Ends a readback turn: links and stats on the pins found, the boards replaced, and
-    auto-adjust run over the last 8 weeks."""
+    """Ends a readback turn: links on the pins found, and the boards replaced."""
     store = PinterestStore(workspace)
     settings = read_pinterest(workspace).model
     with WEEK_LOCK:
@@ -191,14 +182,13 @@ def week_readback(
         if readback is None or not readback.waiting:
             refusal = FieldError(field="week", message="no read-back is waiting in this thread")
             return ReadbackAnswer(ok=False, errors=(refusal,))
-        answer = _record_pins(store, settings, readback, found, now)
+        answer = _record_pins(store, settings, readback, found)
         if found.boards:
             store.replace_boards(
                 [Board(**board.model_dump(), seen_at=now) for board in found.boards]
             )
         for each in store.weeks():
             settle_new_boards(store, each.id)
-        run_adjust(workspace, store, settings, readback.sent_at)
         done = readback.model_copy(update={"done_at": now})
         store.put_week(week.model_copy(update={"readback": done}))
     return answer
@@ -209,11 +199,8 @@ def _record_pins(
     settings: PinterestSettings,
     readback: Readback,
     found: ReadBack,
-    now: datetime,
 ) -> ReadbackAnswer:
-    """Each found pin matched to one of this app's, at most once, and given its link and a
-    stats snapshot."""
-    range_end = found.range_end or readback.on - timedelta(days=1)
+    """Each found pin matched to one of this app's, at most once, and given its link."""
     left = readable(store, readback.sent_at)
     matched: list[str] = []
     unmatched: list[str] = []
@@ -223,8 +210,7 @@ def _record_pins(
             unmatched.append(seen.title)
             continue
         left.remove(pin)
-        snapshot = PinStats(read_at=now, range_end=range_end, **_counts(seen))
-        store.put_pin(_read(pin, seen, snapshot))
+        store.put_pin(_linked(pin, seen))
         matched.append(pin.id)
     return ReadbackAnswer(
         ok=True,
@@ -242,29 +228,38 @@ def _matches(pin: Pin, seen: FoundPin, settings: PinterestSettings) -> bool:
     )
 
 
-def _counts(seen: FoundPin) -> dict[str, int]:
-    return {
-        "impressions": seen.impressions,
-        "saves": seen.saves,
-        "outbound_clicks": seen.outbound_clicks,
-    }
-
-
-def _read(pin: Pin, seen: FoundPin, snapshot: PinStats) -> Pin:
+def _linked(pin: Pin, seen: FoundPin) -> Pin:
     return pin.model_copy(
         update={
             "url": seen.url or pin.url,
             "pinterest_id": seen.pinterest_id or pin.pinterest_id,
-            "stats": (*pin.stats, snapshot),
         }
     )
 
 
-def run_adjust(
-    workspace: Workspace, store: PinterestStore, settings: PinterestSettings, now: datetime
+# ---------------------------------------------------------------------------
+# Auto-adjust
+
+
+def adjust_if_due(workspace: Workspace, live: LiveStats) -> None:
+    """Auto-adjust, once for each finished read-back, as soon as the numbers are in memory."""
+    read = live.numbers()
+    if read is None:
+        return
+    store = PinterestStore(workspace)
+    done = [w.readback.sent_at for w in store.weeks() if w.readback and w.readback.done_at]
+    auto = read_auto(workspace)
+    if not done or (auto is not None and auto.at >= max(done)):
+        return
+    _run_adjust(workspace, store, read, live.zone(), max(done))
+
+
+def _run_adjust(
+    workspace: Workspace, store: PinterestStore, read: StatsRead, zone: ZoneInfo, now: datetime
 ) -> None:
     """Auto-adjust from where each value stands: the last automatic one while auto is on,
     else the hand-set one."""
+    settings = read_pinterest(workspace).model
     auto = read_auto(workspace)
     per_week = settings.schedule.pins_per_week
     scenes = min(settings.mix.scenes_per_week, per_week)
@@ -275,4 +270,6 @@ def run_adjust(
     )
     shares = auto.shares if auto and settings.balance.auto else settings.balance.shares
     mix = auto.mix if auto and settings.mix.auto else hand_mix
-    write_auto(workspace, adjust(store.pins_with(("posted",)), shares, mix, now=now))
+    pins = store.pins_with(("posted",))
+    earned = clicks_since(pins, read.pins, (now - WINDOW).astimezone(zone).date())
+    write_auto(workspace, adjust(pins, earned, shares, mix, now=now))

@@ -1,0 +1,47 @@
+"""Pin stats for tests (ADR-0082): one pin's days, a production sign-in, and numbers held as a
+finished read leaves them."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, timedelta
+
+from etsy_listings.core import connections
+from etsy_listings.core.application.pinterest.live_stats import LiveStats, StatsRead
+from etsy_listings.core.clients.pinterest import Environment, PinDay, PinterestTokenStore
+from etsy_listings.core.workspace.workspace import Workspace
+
+from tests.support.pinterest_api import Clock, Grant, pair
+
+
+def day(on: date, clicks: int = 0, *, pending: bool = False, **counts: int) -> PinDay:
+    status = "PROCESSING" if pending else "READY"
+    return PinDay(date=on, data_status=status, outbound_clicks=clicks, **counts)
+
+
+def sign_in(workspace: Workspace, *, at: datetime | None = None) -> None:
+    path = connections.pinterest_tokens_file(workspace.root, Environment.PRODUCTION)
+    clock = Clock(at or datetime.now(UTC))
+    PinterestTokenStore(path, Grant(Environment.PRODUCTION), now=clock).record(pair())
+
+
+def hold(
+    workspace: Workspace,
+    live: LiveStats,
+    pins: Mapping[str, Sequence[PinDay]],
+    *,
+    read_at: datetime | None = None,
+) -> None:
+    """``live`` starts with ``pins``' numbers in a fresh cache file, signed in."""
+    sign_in(workspace)
+    at = read_at or datetime.now(UTC)
+    held = StatsRead(
+        read_at=at,
+        start=at.date() - timedelta(days=89),
+        end=at.date(),
+        pins={pin: tuple(days) for pin, days in pins.items()},
+    )
+    path = workspace.pinterest_stats_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(held.model_dump_json().encode("utf-8"))
+    live.start()

@@ -3,6 +3,7 @@ corrupt-cache recovery, online backup, and Windows handle teardown (ADR-0078, P3
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -93,7 +94,7 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            5,
+            6,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
@@ -518,3 +519,25 @@ def test_concurrent_kv_state_writes_commit_cleanly_under_begin_immediate(
 
     seen = store.read(workspace, _CounterState()).seen
     assert len(seen) == len(set(seen)) == 60
+
+
+def test_the_upgrade_drops_each_pin_s_stats_snapshots_and_nothing_else(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "$.stats" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    old.execute("INSERT INTO pinterest_weeks VALUES ('2026-12-21', 'done', NULL, 'now', '{}')")
+    kept = {"id": "2026-12-21-1", "board": "Hiking Shirts", "url": "https://p/1", "slides": [1, 2]}
+    snapshots = [{"range_end": "2026-12-27", "impressions": 120}]
+    for pin_id, payload in (("one", {**kept, "stats": snapshots}), ("two", kept)):
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, '2026-12-21', NULL, 'tee', 'posted', ?)",
+            (pin_id, json.dumps(payload)),
+        )
+    close_all_dbs()
+
+    rows = state_db_at(path).rows("SELECT * FROM pinterest_pins ORDER BY id")
+
+    assert [row[:5] for row in rows] == [
+        (pin_id, "2026-12-21", None, "tee", "posted") for pin_id in ("one", "two")
+    ]
+    assert [json.loads(row[5]) for row in rows] == [kept, kept]

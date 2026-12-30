@@ -246,7 +246,7 @@ def readback(
     ],
     server: Server = DEFAULT_SERVER,
 ) -> None:
-    """End a readback turn with the pins, stats and boards you found on Pinterest."""
+    """End a readback turn with the pins and boards you found on Pinterest."""
     _call(server, f"/api/pinterest/weeks/{week}/readback", _json_file(file))
 
 

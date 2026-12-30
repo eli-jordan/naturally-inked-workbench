@@ -58,6 +58,10 @@ class FakePinterest(PinterestClient):
         """The next ``times`` calls raise ``error``, after any failures already waiting."""
         self._failures.extend([error] * times)
 
+    def put_pin(self, pin: ApiPin, days: Sequence[PinDay] = ()) -> None:
+        self._pins[pin.id] = pin
+        self._days[pin.id] = list(days)
+
     def rate_limit(self, *, times: int = 1) -> None:
         self.fail(
             PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),

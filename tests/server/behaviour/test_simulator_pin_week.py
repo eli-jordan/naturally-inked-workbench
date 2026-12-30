@@ -15,12 +15,17 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from etsy_listings.core.application.follow_up_jobs import server_jobs
+from etsy_listings.core.application.pinterest import live_stats
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.jobs import (
     BUILD_JOB,
+    STATS_JOB,
     TURNS_JOB,
     PinterestPushes,
     pin_week_jobs,
 )
+from etsy_listings.core.application.pinterest.live_stats import LiveStats
+from etsy_listings.core.application.pinterest.readback import adjust_if_due
 from etsy_listings.core.application.pinterest.weeks import build_week
 from etsy_listings.core.application.simulator.pin_week import RecordingT3
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimulatorState
@@ -80,7 +85,9 @@ def _turns_at(workspace: Workspace, now: datetime) -> list[RecordedTurn]:
     state = SimulatorState(workspace.root)
     clients = FakeClients(cli_host=ScriptedCliHost(installed={})).factories()
     pushes = PinterestPushes(DeviceStore(workspace), RecordingSender())
-    jobs = pin_week_jobs(workspace, clients, pushes, clock=lambda: now, t3=RecordingT3(state))
+    live = LiveStats(workspace, PinterestConnection(workspace, clients.pinterest))
+    t3 = RecordingT3(state)
+    jobs = pin_week_jobs(workspace, clients, pushes, live, clock=lambda: now, t3=t3)
     next(job.run for job in jobs if job.name == TURNS_JOB)()
     return list(state.read().pinterest_turns)
 
@@ -131,38 +138,40 @@ def test_a_listing_with_4_gallery_images_seeds_a_slideshow_with_its_cover(
         assert client.get(video["cover_url"]).headers["content-type"] == "image/jpeg"
 
 
-def test_four_posted_weeks_before_it_have_read_back_stats_and_auto_adjust_s_values(
-    workspace: Workspace, tmp_path: Path
+def test_four_posted_weeks_before_it_have_numbers_and_auto_adjust_s_values(
+    workspace: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """So Pin stats, Pin details' On Pinterest and Settings' automatic values can be clicked
-    through and screenshotted (plan, PR 13)."""
+    through and screenshotted (P2)."""
+    monkeypatch.setattr(live_stats, "CALL_GAP_SECONDS", 0)
     with _simulator(workspace, tmp_path) as client:
         week = date.fromisoformat(client.get("/api/pinterest/weeks").json()[0]["id"])
-        # Read back each Monday up to this one, the Monday before the seeded week: last
-        # Sunday ends the latest snapshot, as on the live app.
-        start, end = week - timedelta(weeks=5), week - timedelta(days=8)
+        live: LiveStats = client.app.state.services.live_stats  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+        live.read_if_due()
+        adjust_if_due(workspace, live)
+        end = live.today()
+        start = end - timedelta(days=89)
         stats = client.get(
             "/api/pinterest/stats", params={"from": start.isoformat(), "to": end.isoformat()}
         ).json()
         settings = client.get("/api/pinterest/settings").json()
         last = client.get(f"/api/pinterest/weeks/{(week - timedelta(weeks=2)).isoformat()}").json()
 
-    assert stats["read"] is True
-    assert stats["pins"] == 24
-    assert len(stats["weeks"]) == 4
-    assert stats["outbound_clicks"] > 0
+    assert stats["tiles"]["pins"] == 24
+    assert stats["tiles"]["outbound_clicks"] > 0
+    assert len(stats["pending_days"]) == 3
     assert stats["top"][0]["image_url"] is not None
     assert settings["automatic"] is not None
     posted = [slot["pin"] for slot in last["slots"] if slot["pin"] is not None]
     assert {pin["status"] for pin in posted} == {"posted"}
-    assert all(pin["url"] and pin["stats"] for pin in posted)
+    assert all(pin["url"] and pin["stats"]["state"] == "ready" for pin in posted)
 
 
 def test_the_seeded_read_back_is_done_so_monday_sends_none(
     workspace: Workspace, tmp_path: Path
 ) -> None:
-    """The seeded stats end last Sunday, as the Monday read-back before the seeded week leaves
-    them: that read-back is recorded as done, so the turns job doesn't send another."""
+    """The read-back of the Monday before the seeded week is recorded as done, so the turns job
+    doesn't send another."""
     with _simulator(workspace, tmp_path) as client:
         week = date.fromisoformat(_seeded(client)[0]["id"])
     monday = datetime.combine(week - timedelta(weeks=1), time(10)).astimezone()
@@ -185,7 +194,7 @@ def test_the_simulator_runs_the_pin_week_jobs(workspace: Workspace, tmp_path: Pa
     client = _simulator(workspace, tmp_path, timed_jobs=server_jobs)
     jobs = client.app.state.services.scheduler.job_names  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
 
-    assert {BUILD_JOB, TURNS_JOB} <= jobs
+    assert {BUILD_JOB, TURNS_JOB, STATS_JOB} <= jobs
 
 
 def test_its_t3_records_a_week_s_turns_instead_of_starting_a_thread(

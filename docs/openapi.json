@@ -3401,6 +3401,43 @@
         "title": "CheckResult",
         "type": "object"
       },
+      "ClicksBar": {
+        "description": "One bar of Pin stats' chart: outbound clicks by pin type.",
+        "properties": {
+          "app_made": {
+            "title": "App Made",
+            "type": "integer"
+          },
+          "pending": {
+            "description": "Pinterest is still counting it.",
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "scenes": {
+            "title": "Scenes",
+            "type": "integer"
+          },
+          "start": {
+            "description": "The day, or the week's Monday, which may be before ``from``.",
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "videos": {
+            "title": "Videos",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "app_made",
+          "scenes",
+          "videos",
+          "pending"
+        ],
+        "title": "ClicksBar",
+        "type": "object"
+      },
       "ClientEvent": {
         "properties": {
           "address": {
@@ -8189,18 +8226,6 @@
             "title": "Date",
             "type": "string"
           },
-          "impressions": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Impressions",
-            "type": "integer"
-          },
-          "outbound_clicks": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Outbound Clicks",
-            "type": "integer"
-          },
           "pinterest_id": {
             "anyOf": [
               {
@@ -8211,12 +8236,6 @@
               }
             ],
             "title": "Pinterest Id"
-          },
-          "saves": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Saves",
-            "type": "integer"
           },
           "title": {
             "title": "Title",
@@ -14439,14 +14458,6 @@
             ],
             "title": "Source"
           },
-          "stats": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/PinStats"
-            },
-            "title": "Stats",
-            "type": "array"
-          },
           "status": {
             "enum": [
               "pending",
@@ -14724,6 +14735,46 @@
         "title": "PinMedia",
         "type": "object"
       },
+      "PinNumbers": {
+        "description": "What a posted pin has earned in the last 90 days.",
+        "properties": {
+          "impressions": {
+            "default": 0,
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "outbound_clicks": {
+            "default": 0,
+            "title": "Outbound Clicks",
+            "type": "integer"
+          },
+          "pin_clicks": {
+            "default": 0,
+            "title": "Pin Clicks",
+            "type": "integer"
+          },
+          "saves": {
+            "default": 0,
+            "title": "Saves",
+            "type": "integer"
+          },
+          "state": {
+            "description": "The counts mean something only when ``ready``; ``too_old`` went up over 90 days ago.",
+            "enum": [
+              "ready",
+              "loading",
+              "too_old"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "PinNumbers",
+        "type": "object"
+      },
       "PinOptionsView": {
         "properties": {
           "artwork": {
@@ -14785,66 +14836,82 @@
         "title": "PinOptionsView",
         "type": "object"
       },
-      "PinStats": {
-        "additionalProperties": false,
-        "description": "One read-back's snapshot.",
-        "properties": {
-          "impressions": {
-            "title": "Impressions",
-            "type": "integer"
-          },
-          "outbound_clicks": {
-            "title": "Outbound Clicks",
-            "type": "integer"
-          },
-          "range_end": {
-            "format": "date",
-            "title": "Range End",
-            "type": "string"
-          },
-          "read_at": {
-            "format": "date-time",
-            "title": "Read At",
-            "type": "string"
-          },
-          "saves": {
-            "title": "Saves",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "read_at",
-          "range_end",
-          "impressions",
-          "saves",
-          "outbound_clicks"
-        ],
-        "title": "PinStats",
-        "type": "object"
-      },
       "PinStatsView": {
         "properties": {
-          "impressions": {
-            "title": "Impressions",
-            "type": "integer"
-          },
-          "outbound_clicks": {
-            "title": "Outbound Clicks",
-            "type": "integer"
-          },
-          "pins": {
-            "description": "Pins posted in the range.",
-            "title": "Pins",
-            "type": "integer"
-          },
-          "read": {
-            "description": "Any read-back has recorded stats: before the first, the tab says they're coming.",
-            "title": "Read",
+          "connected": {
+            "description": "Pinterest is signed in and hasn't refused the sign-in.",
+            "title": "Connected",
             "type": "boolean"
           },
-          "saves": {
-            "title": "Saves",
-            "type": "integer"
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last read failed; the next is within 30 minutes.",
+            "title": "Error"
+          },
+          "granularity": {
+            "description": "A bar a day up to 31 days, else a bar a week.",
+            "enum": [
+              "day",
+              "week"
+            ],
+            "title": "Granularity",
+            "type": "string"
+          },
+          "loading": {
+            "description": "The app is reading Pinterest and has no numbers until it's done.",
+            "title": "Loading",
+            "type": "boolean"
+          },
+          "pending_days": {
+            "description": "The range's days Pinterest is still counting; the totals include them.",
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Pending Days",
+            "type": "array"
+          },
+          "posted": {
+            "description": "Some pin was posted in the last 90 days.",
+            "title": "Posted",
+            "type": "boolean"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/ClicksBar"
+            },
+            "title": "Series",
+            "type": "array"
+          },
+          "tiles": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatsTiles"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "``None`` while the app holds no numbers; the lists below are empty then."
           },
           "top": {
             "items": {
@@ -14852,23 +14919,18 @@
             },
             "title": "Top",
             "type": "array"
-          },
-          "weeks": {
-            "description": "Outbound clicks by pin type, one entry per week from ``from``'s Monday to ``to``'s.",
-            "items": {
-              "$ref": "#/components/schemas/WeekClicksView"
-            },
-            "title": "Weeks",
-            "type": "array"
           }
         },
         "required": [
-          "read",
-          "pins",
-          "impressions",
-          "outbound_clicks",
-          "saves",
-          "weeks",
+          "connected",
+          "loading",
+          "error",
+          "read_at",
+          "posted",
+          "tiles",
+          "granularity",
+          "series",
+          "pending_days",
           "top"
         ],
         "title": "PinStatsView",
@@ -17031,18 +17093,6 @@
             },
             "title": "Pins",
             "type": "array"
-          },
-          "range_end": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Range End"
           }
         },
         "title": "ReadBack",
@@ -18243,12 +18293,14 @@
             "title": "Source"
           },
           "stats": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/PinStats"
-            },
-            "title": "Stats",
-            "type": "array"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PinNumbers"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "enum": [
@@ -21719,6 +21771,35 @@
         "title": "StartSamplesRunRequest",
         "type": "object"
       },
+      "StatsTiles": {
+        "properties": {
+          "impressions": {
+            "title": "Impressions",
+            "type": "integer"
+          },
+          "outbound_clicks": {
+            "title": "Outbound Clicks",
+            "type": "integer"
+          },
+          "pins": {
+            "description": "Pins posted in the range.",
+            "title": "Pins",
+            "type": "integer"
+          },
+          "saves": {
+            "title": "Saves",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pins",
+          "impressions",
+          "outbound_clicks",
+          "saves"
+        ],
+        "title": "StatsTiles",
+        "type": "object"
+      },
       "StepMessage": {
         "description": "What the Next step does about its message to the buyer, and the words for it: the order\npage, the Orders row and the phone's swipe draw it and decide nothing.",
         "properties": {
@@ -23009,36 +23090,6 @@
           "url"
         ],
         "title": "WantedAttachment",
-        "type": "object"
-      },
-      "WeekClicksView": {
-        "properties": {
-          "app_made": {
-            "title": "App Made",
-            "type": "integer"
-          },
-          "scenes": {
-            "title": "Scenes",
-            "type": "integer"
-          },
-          "start": {
-            "description": "The week's Monday.",
-            "format": "date",
-            "title": "Start",
-            "type": "string"
-          },
-          "videos": {
-            "title": "Videos",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "start",
-          "app_made",
-          "scenes",
-          "videos"
-        ],
-        "title": "WeekClicksView",
         "type": "object"
       },
       "WeekSlot": {
@@ -32881,8 +32932,8 @@
     },
     "/api/pinterest/stats": {
       "get": {
-        "description": "Pin stats for whole weeks, from the read-backs' weekly snapshots.",
-        "operationId": "pin_stats_api_pinterest_stats_get",
+        "description": "Pin stats for a range of days inside the last 90, in the Pinterest account's time zone.",
+        "operationId": "read_stats_api_pinterest_stats_get",
         "parameters": [
           {
             "in": "query",
@@ -32927,7 +32978,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Pin Stats",
+        "summary": "Read Stats",
         "tags": [
           "pinterest"
         ]

@@ -1,7 +1,7 @@
 """Auto-adjust (technical design, *Auto-adjust*; spec, *Which listings get pinned*): after each
 read-back the balance leans toward the reasons, and the mix toward the pin types, whose pins
-posted in the last 8 weeks earned more outbound clicks a pin. A pure function over the pins'
-stats snapshots, so it is tested without the scheduler."""
+posted in the last 8 weeks earned more outbound clicks a pin. A pure function over the pins and
+their clicks, so it is tested without the scheduler."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from etsy_listings.core.pinterest.adjust import (
     mix_shares,
     mix_slots,
 )
-from etsy_listings.core.pinterest.model import Pin, PinStats, SeasonalOccasion, ShortlistReasons
+from etsy_listings.core.pinterest.model import Pin, SeasonalOccasion, ShortlistReasons
 
 from tests.support.pinterest import make_pin
 
@@ -38,18 +38,16 @@ REASONS: dict[str, dict[str, Any]] = {
 _count = iter(range(1, 10_000))
 
 
-def _pin(clicks: int, *reasons: str, **changes: Any) -> Pin:
+def _pin(clicks: int, *reasons: str, **changes: Any) -> tuple[Pin, int]:
     """A pin posted 10 days ago that earned ``clicks``, picked for ``reasons``."""
     held = {name: value for reason in reasons for name, value in REASONS[reason].items()}
-    snapshot = PinStats(
-        read_at=NOW, range_end=date(2026, 12, 27), impressions=100, saves=3, outbound_clicks=clicks
-    )
     given = {"slot_at": NOW - timedelta(days=10), "status": "posted", **changes}
-    return make_pin(next(_count), reasons=ShortlistReasons(**held), stats=(snapshot,), **given)
+    return make_pin(next(_count), reasons=ShortlistReasons(**held), **given), clicks
 
 
-def _adjusted(*pins: Pin, start: Shares = DEFAULT) -> AutoValues:
-    return adjust(pins, start, MIX, now=NOW)
+def _adjusted(*pins: tuple[Pin, int], start: Shares = DEFAULT) -> AutoValues:
+    clicks = {pin.id: earned for pin, earned in pins}
+    return adjust([pin for pin, _ in pins], clicks, start, MIX, now=NOW)
 
 
 def _shares(values: Shares) -> tuple[int, int, int]:

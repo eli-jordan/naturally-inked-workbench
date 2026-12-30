@@ -17,6 +17,7 @@ from etsy_listings.core.application.pinterest.connection import (
     ConnectionState,
     ConnectionStatus,
 )
+from etsy_listings.core.application.pinterest.live_stats import StatsStatus
 from etsy_listings.core.application.yaml_documents import DocumentView
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.clients.t3 import T3Client
@@ -365,7 +366,7 @@ class PinterestConnectionView(ApiModel):
     stats_pins: int = 0
 
 
-def connection_view(status: ConnectionStatus) -> PinterestConnectionView:
+def connection_view(status: ConnectionStatus, stats: StatsStatus) -> PinterestConnectionView:
     issue = (
         None
         if status.needs_auth is None
@@ -382,25 +383,28 @@ def connection_view(status: ConnectionStatus) -> PinterestConnectionView:
         needs_auth=issue,
         access=status.access,
         sandbox_shadow_until=status.sandbox_shadow_until,
-        stats_loading=status.stats_loading,
-        stats_read_at=status.stats_read_at,
-        stats_pins=status.stats_pins,
+        stats_loading=stats.loading,
+        stats_read_at=stats.read_at,
+        stats_pins=stats.pins,
     )
 
 
 @router.get("/connection")
 def read_connection(services: App) -> PinterestConnectionView:
     """Pinterest API connection state for the needs-you banner and Settings section."""
-    return connection_view(services.pinterest_connection.status())
+    status = services.pinterest_connection.status()
+    return connection_view(status, services.live_stats.status())
 
 
 @router.post("/connection/refresh")
 def refresh_connection(services: App) -> PinterestConnectionView:
     """Called by ``etsy-listings pinterest auth`` after writing fresh tokens."""
-    return connection_view(services.pinterest_connection.refresh())
+    status = services.pinterest_connection.refresh()
+    return connection_view(status, services.live_stats.status())
 
 
 @router.post("/connection/forget")
 def forget_connection(services: App) -> PinterestConnectionView:
     """Called by ``etsy-listings pinterest disconnect`` to drop needs-you state and cached stats."""
-    return connection_view(services.pinterest_connection.forget())
+    status = services.pinterest_connection.forget()
+    return connection_view(status, services.live_stats.status())

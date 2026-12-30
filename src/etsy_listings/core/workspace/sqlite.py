@@ -420,6 +420,8 @@ STATE_MIGRATIONS: tuple[str, ...] = (
         payload_json TEXT NOT NULL
     );
     """,
+    # Pinterest's numbers live a day at most, outside this file (ADR-0082).
+    "UPDATE pinterest_pins SET payload_json = json_remove(payload_json, '$.stats')",
 )
 
 

@@ -1,7 +1,7 @@
 """The weekly Pinterest pins' timed jobs (technical design, *Timed jobs*; ADR-0067).
 
-``pinterest_signals`` runs with the server's jobs. ``pinterest_build`` and ``pinterest_turns``
-push to the seller, so ``create_app`` makes them with its own device store and sender."""
+``pinterest_signals`` runs with the server's jobs. The rest push to the seller or hold numbers
+the routes answer with, so ``create_app`` makes them with its own services."""
 
 from __future__ import annotations
 
@@ -11,8 +11,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from etsy_listings.core.application.dependencies import ClientFactories
+from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.posting import run_turns
-from etsy_listings.core.application.pinterest.readback import send_readback
+from etsy_listings.core.application.pinterest.readback import adjust_if_due, send_readback
 from etsy_listings.core.application.pinterest.remakes import end_overdue_remakes
 from etsy_listings.core.application.pinterest.weeks import (
     PinterestPushes,
@@ -28,8 +29,9 @@ from etsy_listings.core.workspace.workspace import Workspace
 SIGNALS_JOB: Final = "pinterest_signals"
 BUILD_JOB: Final = "pinterest_build"
 TURNS_JOB: Final = "pinterest_turns"
+STATS_JOB: Final = "pinterest_stats"
 
-__all__ = ["BUILD_JOB", "SIGNALS_JOB", "TURNS_JOB", "PinterestPushes", "pin_week_jobs"]
+__all__ = ["BUILD_JOB", "SIGNALS_JOB", "STATS_JOB", "TURNS_JOB", "PinterestPushes", "pin_week_jobs"]
 
 _log = logging.getLogger(__name__)
 
@@ -43,10 +45,11 @@ def pinterest_jobs(workspace: Workspace, clients: ClientFactories) -> tuple[Time
     )
 
 
-def pin_week_jobs(
+def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams with a default
     workspace: Workspace,
     clients: ClientFactories,
     pushes: PinterestPushes,
+    live: LiveStats,
     *,
     clock: Callable[[], datetime] = utc_now,
     t3: T3Client | None = None,
@@ -61,16 +64,23 @@ def pin_week_jobs(
         )
 
     def turns() -> None:
-        """The build and remake timeouts, posting, then Monday's read-back."""
+        """The build and remake timeouts, posting, Monday's read-back, then what follows from the
+        stats."""
         now = clock()
         end_timed_out_builds(workspace, pushes, now=now)
         end_overdue_remakes(workspace, pushes, now=now)
         run_turns(workspace, agent, pushes, now=now)
         send_readback(workspace, agent, pushes, now=now)
+        live.expire()
+        adjust_if_due(workspace, live)
 
     return (
         TimedJob(BUILD_JOB, timedelta(minutes=5), build, label="Building next week's pins"),
         TimedJob(TURNS_JOB, timedelta(minutes=1), turns, label="Checking Pinterest turns"),
+        # Reads once a day; a minute's wait at most after a restart, a sign-in or a retry's time.
+        TimedJob(
+            STATS_JOB, timedelta(minutes=1), live.read_if_due, label="Reading Pinterest stats"
+        ),
     )
 
 
