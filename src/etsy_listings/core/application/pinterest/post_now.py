@@ -23,8 +23,6 @@ from etsy_listings.core.application.pinterest.creating import (
     pin_body,
 )
 from etsy_listings.core.application.pinterest.inventory import (
-    KEPT_NAME,
-    NOT_TOLD_APART,
     Production,
     settle_new_boards,
 )
@@ -38,11 +36,16 @@ from etsy_listings.core.clients.pinterest import (
     PinterestClient,
     PinterestError,
     PinterestPausedError,
-    is_sandbox_name,
 )
 from etsy_listings.core.errors import MissingError, RefusedError
+from etsy_listings.core.pinterest.identity import (
+    KEPT_NAME,
+    NOT_TOLD_APART,
+    AccountIdentity,
+    is_reserved,
+)
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
-from etsy_listings.core.pinterest.model import Board, Candidate, Pin, moved, same_words
+from etsy_listings.core.pinterest.model import Candidate, Pin, moved, same_words
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -159,22 +162,21 @@ def _made(
     clock: Clock,
 ) -> ApiPin:
     pin = attempt.claim.pin
-    if is_sandbox_name(pin.board):
+    if is_reserved(pin.board):
         raise RefusedError(f"{KEPT_NAME.format(name=pin.board)}.")
     body = pin_body(workspace, pin)
-    production, store = Production(workspace, connection, now=clock()), PinterestStore(workspace)
+    production = Production(workspace, connection, now=clock())
     boards = production.boards()
+    # Not `upload_check()`: this create names its board by id, not by a name two may have.
     board = next((board for board in boards.own if same_words(board.name, pin.board)), None)
-    if board is None and any(same_words(board.name, pin.board) for board in boards.unsure):
+    if board is None and any(same_words(board.name, pin.board) for board in boards.unplaced):
         raise RefusedError(f"{NOT_TOLD_APART.format(name=pin.board)}, then try again.")
     attempt.listed(production.pins(since=clock() - _LOOK_BACK))
     if board is None:
         attempt.sending()
         board = client.create_board(NewBoard(name=pin.board))
-        with client.committing():
-            store.put_own_boards({board.id: board.name}, now=clock())
     with client.committing():
-        store.put_board(Board(name=board.name, id=board.id, seen_at=clock()))
+        AccountIdentity(workspace).made_board(board, now=clock())
     sent = body(board.id)
     attempt.sending(board.id)
     return client.create_pin(sent)
@@ -196,7 +198,7 @@ def _finish_locked(workspace: Workspace, claim: Claim, made: ApiPin, clock: Cloc
         }
     )
     PostingLedger(workspace).finish_post(claim, posted)
-    settle_new_boards(store)
+    settle_new_boards(workspace)
     use_variant(store, posted, clock())
     return posted
 
@@ -284,7 +286,7 @@ def say_posted(
         if claim is None:
             if address is None:
                 raise RefusedError(_NO_ADDRESS)
-            there = _addressed(store, pin, address)
+            there = _addressed(workspace, pin, address)
             store.put_pin(there)
             return there
         if not posted:
@@ -299,19 +301,20 @@ def say_posted(
             }
         )
         if address is not None:
-            there = _addressed(store, there, address)
+            there = _addressed(workspace, there, address)
         ledger.finish_post(claim, there)
         use_variant(store, there, clock())
     return there
 
 
-def _addressed(store: PinterestStore, pin: Pin, address: str) -> Pin:
+def _addressed(workspace: Workspace, pin: Pin, address: str) -> Pin:
     """``pin`` as the one at ``address``, which the seller picked or pasted."""
     if (found := _ADDRESS.fullmatch(address.strip())) is None:
         raise RefusedError(_NO_ADDRESS)
     made = found[1]
     before = () if pin.dispatch is None else pin.dispatch.before
-    if made in {*before, *store.pinterest_ids(), *store.sandbox_pin_ids()}:
+    known = PinterestStore(workspace).pinterest_ids()
+    if made in {*before, *known, *AccountIdentity(workspace).sandbox_pin_ids()}:
         raise RefusedError(_OTHER_PIN)
     link = f"https://www.pinterest.com/pin/{made}/"
     return pin.model_copy(

@@ -222,7 +222,7 @@ class Pin(PinModel):
     """``None`` after a hand edit."""
     board: str
     new_board: bool = False
-    """Until the board appears in ``pinterest_boards``."""
+    """Until the board is one of the account's boards."""
     link: str | None = None
     pinterest_id: str | None = None
     id_verified: bool = False

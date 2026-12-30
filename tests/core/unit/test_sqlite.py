@@ -95,12 +95,13 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            10,
+            11,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
             "pinterest_sandbox pinterest_sandbox_boards pinterest_sandbox_pin "
             "pinterest_excluded pinterest_claims pinterest_shadow "
+            "pinterest_own_boards pinterest_unresolved_boards "
             "idx_batch_rows_listing idx_orders_custom idx_conversations_msg "
             "idx_pinterest_pins_week idx_pinterest_pins_listing_status",
         ),
@@ -600,6 +601,23 @@ def test_the_upgrade_drops_the_pinterest_numbers_kept_beyond_a_day(tmp_path: Pat
     assert values == {KV_PINTEREST_AUTO: kept, "schedule": {"clicks": 1}}
     [(payload,)] = new.rows("SELECT payload_json FROM pinterest_boards")
     assert json.loads(payload) == board
+
+
+def test_the_upgrade_from_the_csv_days_knows_of_no_unresolved_board(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "$.stats" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    old.execute(
+        "INSERT INTO pinterest_boards VALUES ('Hiking Shirts', ?)",
+        (json.dumps({"name": "Hiking Shirts"}),),
+    )
+    close_all_dbs()
+
+    new = state_db_at(path)
+
+    assert new.rows("SELECT * FROM pinterest_unresolved_boards") == []
+    [(name,)] = new.rows("SELECT name FROM pinterest_boards")
+    assert name == "Hiking Shirts"
 
 
 def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_path: Path) -> None:

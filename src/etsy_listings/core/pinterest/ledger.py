@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Final, Literal
 
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.pinterest.model import (
@@ -25,6 +25,10 @@ from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
 ClaimKind = Literal["shadow", "post_now", "csv"]
+
+LOST_TRACK: Final = (
+    "Pinterest was disconnected before the app knew whether this was posted. Look on Pinterest"
+)
 
 
 class Claim(PinModel):
@@ -148,6 +152,24 @@ class PostingLedger:
         """Every copy owed or done, the earliest slot first."""
         found = self._db.records(ShadowCopy, "SELECT payload_json FROM pinterest_shadow")
         return sorted(found, key=lambda copy: (copy.slot_at, copy.pin.id))
+
+
+def forget_in(conn: sqlite3.Connection) -> None:
+    """The creates whose outcome isn't known when a disconnect gives up their sign-in: of a copy
+    only its id is kept once it is found, and a real pin is the seller's to look for."""
+    conn.execute(
+        "UPDATE pinterest_claims SET payload_json = "
+        "json_set(payload_json, '$.forgotten', json('true')) WHERE environment = 'sandbox'"
+    )
+    # The review text of a live post, whose board and look-alikes were known by id.
+    conn.execute(
+        "UPDATE pinterest_claims SET payload_json = json_remove("
+        "json_set(payload_json, '$.review', ?), '$.board_id', '$.before', "
+        "'$.candidates') "
+        "WHERE environment = 'production' AND "
+        "json_extract(payload_json, '$.kind') = 'post_now'",
+        (LOST_TRACK,),
+    )
 
 
 def _claim(conn: sqlite3.Connection, claim: Claim) -> bool:

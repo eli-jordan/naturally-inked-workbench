@@ -515,6 +515,15 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     WHERE key = 'pinterest_auto';
     UPDATE pinterest_boards SET payload_json = json_remove(payload_json, '$.pin_count');
     """,
+    # The boards in the account's list that may be the sandbox's (ADR-0082): empty until the next
+    # read of it.
+    """
+    CREATE TABLE IF NOT EXISTS pinterest_unresolved_boards (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+    );
+    """,
 )
 
 

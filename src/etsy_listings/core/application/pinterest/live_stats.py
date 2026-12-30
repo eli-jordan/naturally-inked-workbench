@@ -28,6 +28,7 @@ from etsy_listings.core.clients.pinterest import (
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import INTERNAL_ERROR_MESSAGE, UserFacingError
 from etsy_listings.core.pinterest import auth_state
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.retention import delete_stats
 from etsy_listings.core.pinterest.stats import first_day, posted_on, stats_day
 from etsy_listings.core.pinterest.store import PinterestStore
@@ -243,7 +244,7 @@ class LiveStats:
     def _unread(self, read: StatsRead) -> list[str]:
         """The ids of the pins posted in the days of ``read`` that it doesn't have."""
         store = PinterestStore(self._workspace)
-        sandbox = store.sandbox_pin_ids()
+        sandbox = AccountIdentity(self._workspace).sandbox_pin_ids()
         return [
             pin.verified_id
             for pin in store.pins_with(("posted",))

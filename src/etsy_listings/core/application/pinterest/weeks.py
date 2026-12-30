@@ -27,7 +27,6 @@ from etsy_listings.core.ai.listing_inputs import stock_design_image
 from etsy_listings.core.application.orders.t3_project import SERVER_VAR, own_checkout
 from etsy_listings.core.application.pinterest.config import read_pinterest, shop_listings
 from etsy_listings.core.application.pinterest.locks import lock_reason
-from etsy_listings.core.clients.pinterest import is_sandbox_name
 from etsy_listings.core.clients.t3 import T3Client, ThreadRun, ThreadStart
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.media import media_kind
@@ -36,6 +35,7 @@ from etsy_listings.core.engine.lock import to_workspace_relative_posix
 from etsy_listings.core.engine.stages.render import entry_image
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest.adjust import effective, read_auto
+from etsy_listings.core.pinterest.identity import AccountIdentity, is_reserved
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
@@ -236,7 +236,7 @@ def build_week(
     read = None if live is None else live.numbers()
     rankings = rank_pins(store.pins_with(("posted",)), {} if read is None else read.pins, now=now)
     left = scene_budget(workspace, settings.scenes.monthly_budget, now=now).left
-    brief = _write_run(workspace, store, week, left, rankings)
+    brief = _write_run(workspace, week, left, rankings)
     store.put_week(week)
     agent = settings.agent
     started = t3.start_thread(
@@ -350,9 +350,7 @@ def _mix(slots: int, scenes: int, videos: int) -> dict[str, int]:
     return {"app_made": slots - scenes - videos, "scenes": scenes, "videos": videos}
 
 
-def _write_run(
-    workspace: Workspace, store: PinterestStore, week: PinWeek, left: int, rankings: Rankings
-) -> str:
+def _write_run(workspace: Workspace, week: PinWeek, left: int, rankings: Rankings) -> str:
     """Writes ``.state/pinterest/<week>/run/`` and returns the brief, which is short like a
     design run's: the skill and the files say the rest. ``left`` is the month's scenes left."""
     settings = pin_settings(workspace)
@@ -365,7 +363,7 @@ def _write_run(
     files = {
         "shortlist.json": _shortlist_json(week.shortlist, rankings),
         # Board names only: no pin_count, url or Pinterest id reaches the agent (D3, ADR-0082).
-        "boards.json": [board.name for board in store.verified_boards()],
+        "boards.json": [board.name for board in AccountIdentity(workspace).offerable()],
         "mix.json": {
             "slots": slots,
             **_mix(len(week.slots), scenes, videos),
@@ -614,7 +612,7 @@ def _checked(  # noqa: PLR0913 -- the week, its pins and the pin's fields
     _mockup_refusal(workspace, entry, fields, refused)
     source = _source(workspace, week, entry, fields, refused)
     _wording_refusals(store, listing, fields, refused)
-    _board_refusal(store, fields, refused)
+    _board_refusal(workspace, fields, refused)
     if fields.shows_model and fields.pattern not in _MAY_SHOW_A_MODEL:
         refused["shows_model"] = "--shows-model is for a video"
     if refused or source is None:
@@ -825,12 +823,12 @@ def _wording_refusals(
         )
 
 
-def _board_refusal(store: PinterestStore, fields: PinFields, refused: dict[str, str]) -> None:
+def _board_refusal(workspace: Workspace, fields: PinFields, refused: dict[str, str]) -> None:
     board = fields.board.strip()
-    known = board in {b.name for b in store.verified_boards()}
+    known = board in {b.name for b in AccountIdentity(workspace).offerable()}
     if not board:
         refused["board"] = "name the pin's board"
-    elif is_sandbox_name(board):
+    elif is_reserved(board):
         refused["board"] = f"{board} is a name for the app's test boards: use another"
     elif known and fields.new_board:
         refused["new_board"] = f"{board} is already a board: leave out --new-board"

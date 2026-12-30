@@ -41,7 +41,7 @@ from etsy_listings.core.config.secrets import (
     PinterestAppKey,
 )
 from etsy_listings.core.pinterest import auth_state, inventory_state
-from etsy_listings.core.pinterest.store import PinterestStore
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.workspace.workspace import Workspace
 
 _NOTIFY_TIMEOUT_SECONDS: Final = 10.0
@@ -199,7 +199,7 @@ def _verify_environment(
         typer.echo(f"Connected to Pinterest as {account.username} ({kind})")
         return
     read_sandbox(workspace, client, now=back.now())
-    boards = PinterestStore(workspace).sandbox_boards()
+    boards = AccountIdentity(workspace).sandbox_boards()
     typer.echo(f"Connected to Pinterest sandbox ({len(boards)} board(s)).")
 
 

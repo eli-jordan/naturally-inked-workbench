@@ -20,7 +20,7 @@ from etsy_listings.core.application.pinterest.config import (
     read_shadow,
     shop_listings,
 )
-from etsy_listings.core.application.pinterest.inventory import BoardCheck
+from etsy_listings.core.application.pinterest.inventory import sign_ins
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.locks import UNANSWERED, lock_reason
 from etsy_listings.core.application.pinterest.post_now import asked_about, post_now, say_posted
@@ -38,6 +38,7 @@ from etsy_listings.core.application.pinterest.trial import trial_copies
 from etsy_listings.core.clients.pinterest import AiDisclosure, Environment
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest.identity import AccountIdentity, UploadCheck
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
     Candidate,
@@ -256,11 +257,12 @@ class _Shown:
     """Pins are being made in Pinterest's sandbox too."""
     overdue: dict[str, ShadowCopy]
     """The copies not made at their time, by pin."""
-    boards: BoardCheck | None = None
+    boards: UploadCheck | None = None
 
 
 def _shown(request: Request) -> _Shown:
     workspace = app_state.workspace(request)
+    connection = app_state.services(request).pinterest_connection
     today = eastern_day(datetime.now(UTC))
     return _Shown(
         {each.name: each.title for each in shop_listings(workspace) if each.title},
@@ -270,7 +272,7 @@ def _shown(request: Request) -> _Shown:
             for copy in PostingLedger(workspace).copies()
             if copy.state == "waiting" and copy.missed is not None
         },
-        boards=BoardCheck(workspace, app_state.services(request).pinterest_connection),
+        boards=AccountIdentity(workspace).upload_check(sign_ins(connection)),
     )
 
 
@@ -354,9 +356,10 @@ def _posting(pin: Pin, locked: str | None, asked: str | None, shown: _Shown) -> 
     )
     if uncertain:
         return PostingState(state="uncertain", why=uncertain)
-    if locked is None and pin.status == "approved" and shown.boards and shown.boards.holds(pin):
-        return PostingState(state="held", why=shown.boards.why(pin.board))
-    return None
+    if locked is not None or pin.status != "approved" or shown.boards is None:
+        return None
+    held = shown.boards.why_held(pin)
+    return None if held is None else PostingState(state="held", why=held)
 
 
 def _held(pins: Iterable[ReviewPin]) -> list[HeldPins]:

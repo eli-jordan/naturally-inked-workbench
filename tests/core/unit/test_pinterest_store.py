@@ -1,4 +1,4 @@
-"""``core/pinterest/store.py``: pin weeks, pins, boards and SEO variants round-trip through
+"""``core/pinterest/store.py``: pin weeks, pins and SEO variants round-trip through
 ``state.db`` (technical design, *Data model*), and the last time each listing was pinned."""
 
 from __future__ import annotations
@@ -9,7 +9,6 @@ import pytest
 
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
-    Board,
     MockupSource,
     Pin,
     PinWeek,
@@ -93,14 +92,11 @@ def test_weeks_list_newest_first(store: PinterestStore) -> None:
     assert [w.id for w in store.weeks()] == [after, WEEK, before]
 
 
-def test_boards_and_seo_variants_round_trip(store: PinterestStore) -> None:
-    board = Board(name="Plant shirts", url="https://pinterest.com/x/plant-shirts/")
+def test_seo_variants_round_trip(store: PinterestStore) -> None:
     moss = variant("v1", "Moss tee", "Green.", keywords=("moss",))
 
-    store.put_board(board)
     store.put_seo("moss", (moss,))
 
-    assert store.boards() == [board]
     assert (store.seo("moss"), store.seo("fern")) == ((moss,), ())
 
 

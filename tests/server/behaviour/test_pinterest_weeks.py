@@ -13,6 +13,7 @@ import pytest
 from etsy_listings.core.application.follow_up_jobs import server_jobs
 from etsy_listings.core.application.pinterest.jobs import BUILD_JOB, TURNS_JOB
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
+from etsy_listings.core.clients.pinterest import ApiBoard
 from etsy_listings.core.config.pinterest import Shares
 from etsy_listings.core.pinterest.adjust import AutoValues, MixShares, write_auto
 from etsy_listings.core.pinterest.model import Board, Pattern, PinWeek
@@ -36,6 +37,7 @@ from tests.support.pinterest import (
     photo,
     pin_id,
     pin_shop,
+    saved_by_an_earlier_version,
     variant,
 )
 from tests.support.pinterest_stats import day, hold
@@ -123,17 +125,11 @@ def test_the_brief_and_the_run_files(built: PinWorld) -> None:
 def _seed_ranked_history(world: PinWorld) -> tuple[str, ...]:
     """Three listings across three pin types, 5 weeks old (past rest, inside the 8-week window),
     with distinctive LiveStats numbers and board metadata that must not reach the agent."""
-    world.store.put_board(
-        Board(
-            name="Hiking Shirts",
-            id="b-77123",
-            url="https://www.pinterest.com/shop/hiking-shirts/",
-            seen_at=PREPARE - timedelta(days=2),
-        )
-    )
-    world.store.put_board(Board(name="Camping Shirts", id="b-77124"))
-    own = {"b-77123": "Hiking Shirts", "b-77124": "Camping Shirts"}
-    world.store.put_own_boards(own, now=PREPARE)
+    address = "https://www.pinterest.com/shop/hiking-shirts/"
+    saved_by_an_earlier_version(world.workspace, Board(name="Hiking Shirts", url=address))
+    for board_id, name in (("b-77123", "Hiking Shirts"), ("b-77124", "Camping Shirts")):
+        seen = PREPARE - timedelta(days=2)
+        world.identity.made_board(ApiBoard(id=board_id, name=name), now=seen)
     earlier = date(2026, 11, 16)
     world.store.put_week(
         PinWeek(id=earlier, status="done", created_at=PREPARE - timedelta(days=40))
