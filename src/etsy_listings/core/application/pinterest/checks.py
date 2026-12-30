@@ -23,7 +23,6 @@ from etsy_listings.core.application.pinterest.inventory import (
 )
 from etsy_listings.core.application.pinterest.locks import WEEK_LOCK
 from etsy_listings.core.application.pinterest.weeks import (
-    DIDNT_POST,
     PinterestPushes,
     existing_pin,
     existing_week,
@@ -37,34 +36,18 @@ from etsy_listings.core.clients.pinterest import (
     PinterestError,
 )
 from etsy_listings.core.errors import RefusedError
-from etsy_listings.core.pinterest import auth_state, inventory_state
+from etsy_listings.core.pinterest import auth_state, inventory_state, lifecycle
 from etsy_listings.core.pinterest.identity import AccountBoards, AccountIdentity
 from etsy_listings.core.pinterest.inventory_state import LinkLook, LinkReason
 from etsy_listings.core.pinterest.ledger import candidates_of, may_have_made
-from etsy_listings.core.pinterest.model import (
-    Pin,
-    Readback,
-    Unsure,
-    UnsureReason,
-    moved,
-    same_words,
-)
-from etsy_listings.core.pinterest.slots import EASTERN
+from etsy_listings.core.pinterest.lifecycle import DIDNT_POST, PUBLISH_CHECKS, Look, look_wait
+from etsy_listings.core.pinterest.model import Pin, Readback, same_words
 from etsy_listings.core.pinterest.stats import DAYS, monday
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 _log = logging.getLogger(__name__)
 
-PUBLISH_CHECKS: Final = (
-    timedelta(seconds=20),
-    timedelta(minutes=1),
-    timedelta(minutes=10),
-    timedelta(minutes=30),
-    timedelta(hours=1),
-    timedelta(hours=2),
-)
-"""When a pin is looked for, from its slot time; one still missing at the last didn't post."""
 READ_BACK: Final = timedelta(weeks=4)
 """How far back Monday's read-back looks."""
 LINK_BACK: Final = timedelta(days=DAYS)
@@ -77,27 +60,8 @@ _LATEST: Final = timedelta(hours=24)
 """How long after its slot. The same listing is pinned again with the same words weeks later, so a
 pin made after this is the seller's to look at, not the app's to take for this one."""
 _LIST_BACK: Final = timedelta(days=1)
-_NOT_THERE: Final = "not on Pinterest 2 hours after its time"
-NOT_POSTED: Final = f"{DIDNT_POST}: {_NOT_THERE}"
-_MAY_BE_A_COPY: Final = (
-    "The app can't tell whether it posted: Pinterest lists a pin like it that may be a test copy, "
-    "and the sandbox can't be read. Run etsy-listings pinterest auth --sandbox-only on the PC"
-)
-_BOARD_UNKNOWN: Final = (
-    "The app can't tell whether it posted: Pinterest lists a pin like it, but not the board it is "
-    "on. The app keeps looking"
-)
-_WENT_UP_LATE: Final = (
-    "The app can't tell whether it posted: a similar pin went up on {on:%b} {on.day}, more than a "
-    "day after its time. Check on Pinterest whether it's this one"
-)
 CHECK_PIN: Final = "Check a Pinterest pin"
 """The push about a pin only the seller can tell."""
-_LOOK_AGAIN: Final = timedelta(minutes=10)
-"""After the first look that couldn't tell; each wait after that is twice as long."""
-_LOOK_DAILY: Final = timedelta(days=1)
-_GIVE_UP: Final = timedelta(days=7)
-"""How long after its slot a pin nobody can tell is looked for, but for Monday's read-back."""
 _SIGN_IN: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
 _UNREAD: Final = (PinterestError, PinterestAuthError)
 
@@ -156,8 +120,11 @@ def check_published(
         listing = _listing(workspace, production, due)
         with WEEK_LOCK, production.committing():
             missing = _post_found_locked(workspace, listing, due, now)
-            look = _Look(listing, now, sandbox=connection.can_read(Environment.SANDBOX))
-            missed = [_missed(store, pin, look) for pin in missing]
+            sandbox = connection.can_read(Environment.SANDBOX)
+            looks = [(pin, _look(pin, listing, now, sandbox=sandbox)) for pin in missing]
+            missed = [lifecycle.not_found(pin, look) for pin, look in looks]
+            for pin in missed:
+                store.put_pin(pin)
     except _UNREAD as exc:
         _log.warning("couldn't look for %d pins on Pinterest: %s", len(due), exc)
         return
@@ -188,50 +155,14 @@ def _is_due(pin: Pin, now: datetime, *, sandbox: bool) -> bool:
     return now >= pin.slot_at + PUBLISH_CHECKS[pin.checks]
 
 
-@dataclass(frozen=True)
-class _Look:
-    listing: _Listing
-    at: datetime
-    sandbox: bool
-    """The sandbox was signed in."""
-
-    def outcome(self, pin: Pin) -> dict[str, object]:
-        """Why a pin whose time is up wasn't found: known to be missing, or unsure."""
-        if (reason := self.listing.why_unsure(pin)) is not None:
-            text = _MAY_BE_A_COPY if reason == "sandbox_unread" else _BOARD_UNKNOWN
-            return self._unsure(pin, reason, text)
-        if (late := _late_twin(pin, self.listing)) is not None:
-            text = _WENT_UP_LATE.format(on=late.astimezone(EASTERN))
-            return {"error": None, "unsure": Unsure(reason="went_up_late", text=text)}
-        return {"error": NOT_POSTED, "unsure": None}
-
-    def _unsure(self, pin: Pin, reason: UnsureReason, text: str) -> dict[str, object]:
-        assert pin.slot_at is not None
-        looks = 1 if pin.unsure is None else pin.unsure.looks + 1
-        wait = _wait(looks)
-        over = self.at + wait > pin.slot_at + _GIVE_UP
-        unsure = Unsure(
-            reason=reason,
-            text=text,
-            looks=looks,
-            retry_at=None if over else self.at + wait,
-            sandbox_signed_in=self.sandbox,
-        )
-        return {"error": None, "unsure": unsure}
-
-
-def _wait(looks: int) -> timedelta:
-    doubled: int = 2 ** min(looks - 1, 10)
-    return min(_LOOK_AGAIN * doubled, _LOOK_DAILY)
-
-
-def _missed(store: PinterestStore, pin: Pin, look: _Look) -> Pin:
-    checks = min(pin.checks + 1, len(PUBLISH_CHECKS))
-    missed = pin.model_copy(update={"checks": checks})
-    if checks == len(PUBLISH_CHECKS):
-        missed = missed.model_copy(update=look.outcome(pin))
-    store.put_pin(missed)
-    return missed
+def _look(pin: Pin, listing: _Listing, now: datetime, *, sandbox: bool) -> Look:
+    """What the ``listing`` without the pin says of it."""
+    return Look(
+        at=now,
+        sandbox_signed_in=sandbox,
+        reason=listing.why_unsure(pin),
+        late_twin_at=_late_twin(pin, listing),
+    )
 
 
 def _late_twin(pin: Pin, listing: _Listing) -> datetime | None:
@@ -256,11 +187,10 @@ def check_again(
     try:
         listing = _listing(workspace, production, [pin])
         with WEEK_LOCK, production.committing():
-            look = _Look(listing, now, sandbox=connection.can_read(Environment.SANDBOX))
+            sandbox = connection.can_read(Environment.SANDBOX)
             for missing in _post_found_locked(workspace, listing, [pin], now):
-                over = missing.error is not None or missing.unsure is not None
-                update = look.outcome(missing) if over else {}
-                store.put_pin(missing.model_copy(update={**update, "checked_again_at": now}))
+                look = replace(_look(missing, listing, now, sandbox=sandbox), by_seller=True)
+                store.put_pin(lifecycle.not_found(missing, look))
     except _UNREAD as exc:
         raise RefusedError(str(exc)) from exc
     return existing_pin(store, pin_id)
@@ -372,7 +302,7 @@ class _Links:
             pinterest_id=pin.pinterest_id,
             reason=reason,
             looks=looks,
-            retry_at=None if reason in ("absent", "asked") else now + _wait(looks),
+            retry_at=None if reason in ("absent", "asked") else now + look_wait(looks),
             sandbox_signed_in=sandbox,
         )
 
@@ -496,7 +426,7 @@ def _post_found_locked(
     missing = [pin for pin in pins if pin.id not in matches]
     for pin in pins:
         if pin.id in matches:
-            store.put_pin(_posted(pin, matches[pin.id]))
+            store.put_pin(lifecycle.found(pin, matches[pin.id]))
     if matches:
         _record_boards(identity, listing, matches.values(), now)
         settle_new_boards_locked(workspace)
@@ -521,8 +451,7 @@ def _ask_which(
         found = [each for each in listing.pins if _is_same(pin, each, listing, recorded)]
         if len(found) > 1:
             asked.add(pin.id)
-            dispatch = pin.dispatch.model_copy(update={"candidates": candidates_of(found)})
-            store.put_pin(pin.model_copy(update={"dispatch": dispatch}))
+            store.put_pin(lifecycle.several(pin, candidates_of(found)))
     return asked
 
 
@@ -572,19 +501,3 @@ def _apart(pin: Pin, found: ApiPin) -> timedelta:
     if pin.went_up_at is None or found.created_at is None:
         return timedelta.max
     return abs(found.created_at - pin.went_up_at)
-
-
-def _posted(pin: Pin, found: ApiPin) -> Pin:
-    posted = pin if pin.status == "posted" else moved(pin, "posted")
-    return posted.model_copy(
-        update={
-            "pinterest_id": found.id,
-            "id_verified": True,
-            "url": f"https://www.pinterest.com/pin/{found.id}/",
-            "new_board": False,
-            "error": None,
-            "unsure": None,
-            "dispatch": None,
-            "checked_again_at": None,
-        }
-    )

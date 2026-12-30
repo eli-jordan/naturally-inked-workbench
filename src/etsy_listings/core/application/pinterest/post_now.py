@@ -37,6 +37,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestPausedError,
 )
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.identity import (
     KEPT_NAME,
     NOT_TOLD_APART,
@@ -54,7 +55,7 @@ from etsy_listings.core.pinterest.ledger import (
     Several,
     save_outcome,
 )
-from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, moved, same_words
+from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, same_words
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -194,19 +195,10 @@ class ProductionCreate:
             _free(ledger, attempt)
 
     def _post_locked(self, ledger: PostingLedger, attempt: Attempt, made: ApiPin) -> None:
+        at = attempt.dispatch.sent_at
+
         def posted(pin: Pin) -> Pin:
-            return moved(pin, "posted").model_copy(
-                update={
-                    "posted_early": True,
-                    "published_at": attempt.sent_at,
-                    "pinterest_id": made.id,
-                    "id_verified": True,
-                    "url": _address_of(made.id),
-                    "new_board": False,
-                    "error": None,
-                    "checked_again_at": None,
-                }
-            )
+            return lifecycle.posted_now(pin, made, at=at)
 
         if ledger.finish(attempt, lambda conn: save_outcome(conn, attempt, posted)):
             settle_new_boards_locked(self.workspace)
@@ -221,14 +213,8 @@ def _free(ledger: PostingLedger, attempt: Attempt) -> None:
     _log.warning("pin %s wasn't posted: %s", attempt.pin.id, attempt.unanswered)
     ledger.finish(
         attempt,
-        lambda conn: save_outcome(
-            conn, attempt, lambda pin: pin.model_copy(update={"error": _NOT_POSTED})
-        ),
+        lambda conn: save_outcome(conn, attempt, lambda pin: lifecycle.refused(pin, _NOT_POSTED)),
     )
-
-
-def _address_of(pinterest_id: str) -> str:
-    return f"https://www.pinterest.com/pin/{pinterest_id}/"
 
 
 def _post_live(
@@ -288,7 +274,7 @@ def say_posted(
         if asked_about(attempt, pin)[0] is None or (attempt is None and not posted):
             raise RefusedError(f"nobody is asking whether pin {pin_id} is on Pinterest")
         if attempt is None:
-            store.put_pin(_with_chosen(pin, _chosen_id(workspace, pin.dispatch, address)))
+            store.put_pin(lifecycle.chosen(pin, _chosen_id(workspace, pin.dispatch, address)))
         elif posted:
             _confirm_locked(workspace, ledger, attempt, address, clock)
         else:
@@ -303,14 +289,8 @@ def _confirm_locked(
     chosen = None if address is None else _chosen_id(workspace, sent, address)
 
     def there(pin: Pin) -> Pin:
-        update = {
-            "posted_early": True,
-            "published_at": attempt.sent_at,
-            "error": None,
-            "dispatch": sent,
-        }
-        posted = moved(pin, "posted").model_copy(update=update)
-        return posted if chosen is None else _with_chosen(posted, chosen)
+        posted = lifecycle.said_posted(pin, sent)
+        return posted if chosen is None else lifecycle.chosen(posted, chosen)
 
     if ledger.finish(attempt, lambda conn: save_outcome(conn, attempt, there)):
         use_variant_locked(PinterestStore(workspace), attempt.pin, clock())
@@ -325,17 +305,3 @@ def _chosen_id(workspace: Workspace, sent: Dispatch | None, address: str | None)
     if found[1] in {*before, *known, *AccountIdentity(workspace).sandbox_pin_ids()}:
         raise RefusedError(_OTHER_PIN)
     return found[1]
-
-
-def _with_chosen(pin: Pin, chosen: str) -> Pin:
-    """What was known when it was sent stays until Pinterest lists the pin under that id."""
-    assert pin.dispatch is not None
-    dispatch = pin.dispatch.model_copy(update={"chosen": chosen, "candidates": ()})
-    return pin.model_copy(
-        update={
-            "pinterest_id": chosen,
-            "id_verified": False,
-            "url": _address_of(chosen),
-            "dispatch": dispatch,
-        }
-    )

@@ -644,11 +644,23 @@ def refused(pin: Pin, why: str) -> Pin: ...
 def retried(pin: Pin) -> Pin: ...
 def posted_now(pin: Pin, made: ApiPin, *, at: datetime) -> Pin: ...
 def said_posted(pin: Pin, sent: Dispatch) -> Pin: ...
+def several(pin: Pin, candidates: tuple[Candidate, ...]) -> Pin:
+    """Several pins there could be it: the seller picks."""
 def chosen(pin: Pin, pinterest_id: str) -> Pin: ...
 def found(pin: Pin, made: ApiPin) -> Pin: ...
 def not_found(pin: Pin, look: Look) -> Pin: ...
 def unlinked(pin: Pin) -> Pin:
     """Its id was a sandbox copy's: it is looked for again."""
+
+@dataclass(frozen=True)
+class Look:
+    """A search of the account's pins that didn't find this one."""
+    at: datetime
+    sandbox_signed_in: bool
+    reason: Literal["sandbox_unread", "board_unknown"] | None = None
+    late_twin_at: datetime | None = None
+    by_seller: bool = False
+    """Check again, which uses up none of the publish checks."""
 
 # Answers
 @dataclass(frozen=True)
@@ -660,7 +672,7 @@ class Shown:
 
 def shown(pin: Pin, *, locked: str | None, asked: str | None, held: str | None) -> Shown: ...
 def may_edit(pin: Pin, *, locked: str | None) -> bool: ...
-def counts_as_pinned(pin: Pin) -> bool: ...
+def counts_as_pinned(status: PinStatus) -> bool: ...
 def may_turn_up(pin: Pin, *, now: datetime) -> bool: ...
 ```
 
@@ -669,11 +681,15 @@ def may_turn_up(pin: Pin, *, now: datetime) -> bool: ...
 - **Fields.** `status`, `pinterest_id`, `id_verified`, `url`, `error`, `unsure`, `checks`,
   `checked_again_at`, `posted_early`, `published_at` and `dispatch` of `Pin`. The words, picture,
   board and slot stay with `review.py`, `weeks.py`, `remakes.py` and `renders.py`.
-- **The status diagram.** `_MOVES` and `moved()` move here from `model.py` and `moved()` becomes
-  private. `scheduled → pending` stays illegal.
+- **The status diagram.** `_MOVES` moves here from `model.py` and lists, for each move, the statuses
+  it starts from and where each ends. `moved()` becomes private. `scheduled → pending` stays
+  illegal, and `scheduled()` can't take a posted pin back, as only `unlinked()` may.
+- **The words and waits of a look that failed.** `not_found()` counts the look, says why the pin is
+  missing or can't be told, and works out when to look again. `checks.py` says only what the listing
+  had. `LEAD` and `PUBLISH_CHECKS` are here too, as `due_at` and `not_found()` read them.
 - **Unlinking as a move.** `repair_locked()` sets `scheduled` on a posted pin with `model_copy`,
   past the diagram. `unlinked()` makes that `posted → scheduled` step a legal one, and the only way
-  to take it. Reopening the finished week stays with `repair_locked()`.
+  to take it. A pin still `scheduled` can have a wrong id too, as the seller may have pasted it. Reopening the finished week stays with `repair_locked()`.
 - **The precedence of states.** `shown()` answers in the order the page uses now: uncertain, held,
   didn't post, then the plain status. `sending` is an approved pin with an open production attempt,
   or one left at `uploading` by a version from before the API, until the next run moves it on.
@@ -681,9 +697,10 @@ def may_turn_up(pin: Pin, *, now: datetime) -> bool: ...
 `tests/test_pinterest_pin_writer.py` holds the ownership. It parses `core/pinterest/` and
 `core/application/pinterest/` and fails on a dict literal with the key `pinterest_id`, `id_verified`,
 `checks`, `checked_again_at`, `posted_early`, `published_at`, `dispatch` or `unsure`, and on any
-import of `_MOVES`, outside `lifecycle.py`. `status`, `error` and `url` are keys of other records
-too, so the test can't look for those, and the PR's review does. The simulator builds whole `Pin`
-records and is not covered.
+import of `_MOVES`, outside `lifecycle.py`. One function is let off by name: the validator of
+`ShadowCopy` in `model.py`, which takes the ids off its own record of the pin. `status`, `error` and
+`url` are keys of other records too, so the test can't look for those, and the PR's review does. The
+simulator builds whole `Pin` records and is not covered.
 
 ### The page
 
@@ -696,7 +713,7 @@ records and is not covered.
 | `week.ts`: `pinDue()`, `UPLOAD_LEAD_MS` | Deleted. `untilDue()` reads `due_at` |
 | `weekPage.ts`: `notFound()`, `didntPost()` | Deleted. `state`, with `status` telling an upload's refusal from a pin that isn't there |
 | `weekPage.ts`: `needYou()`, `weekView()`; `weekActions.ts`: `withSlots()` | Count `state` |
-| `pieces.tsx`: `PinStatusTag`, `PostingNote` | Look up `state`. `sending` shows the "Approved" chip, as today |
+| `pieces.tsx`: `PinStatusTag`, `PostingNote` | Look up `state`. `sending` shows the "Approved" chip, as today, or "Uploading" for a pin left at that status |
 
 The clock stays in the page for one thing, whether `due_at` has passed, so that "Checking
 Pinterest…" still appears on the minute without a read. Nothing looks different.

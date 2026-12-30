@@ -40,13 +40,12 @@ from etsy_listings.core.clients.pinterest import oauth as pinterest_oauth
 from etsy_listings.core.clients.pinterest.tokens import rotation_lock
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
-from etsy_listings.core.pinterest import auth_state, inventory_state
+from etsy_listings.core.pinterest import auth_state, inventory_state, lifecycle
 from etsy_listings.core.pinterest.auth_state import EnvironmentAuth, PinterestAuthIssue
 from etsy_listings.core.pinterest.clean_days import DayOutcome
 from etsy_listings.core.pinterest.forgetting import forget_pinterest
 from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.ledger import PostingLedger
-from etsy_listings.core.pinterest.model import moved
 from etsy_listings.core.pinterest.retention import delete_stats
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
@@ -173,7 +172,7 @@ def _send_back(workspace: Workspace) -> None:
     for pin in store.pins_with(("approved",)):
         astray = pin.board in gone or not (pin.new_board or pin.board in kept)
         if astray and pin.id not in sent:
-            store.put_pin(moved(pin, "pending").model_copy(update={"new_board": True}))
+            store.put_pin(lifecycle.back_to_review(pin, proposing_board=True))
 
 
 class PinterestConnection:

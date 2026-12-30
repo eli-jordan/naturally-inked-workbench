@@ -33,6 +33,7 @@ from etsy_listings.core.config.pinterest import PinterestSettings
 from etsy_listings.core.engine.lock import to_workspace_relative_posix
 from etsy_listings.core.engine.stages.render import entry_image
 from etsy_listings.core.errors import MissingError
+from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.adjust import effective, read_auto
 from etsy_listings.core.pinterest.csv_upload import CsvUploads, Upload, UploadRefusal
 from etsy_listings.core.pinterest.identity import AccountIdentity, is_reserved
@@ -51,7 +52,6 @@ from etsy_listings.core.pinterest.model import (
     SlidesSource,
     Turn,
     TurnKind,
-    moved,
 )
 from etsy_listings.core.pinterest.ranking import Rankings, rank_pins
 from etsy_listings.core.pinterest.render import PinRenderError, check_scene, is_template_render
@@ -86,7 +86,6 @@ _PREPARE_DAYS: Final = {"fri": 3, "sat": 2, "sun": 1}
 """How many days before the week's Monday each ``schedule.prepare`` day is."""
 HEX: Final = re.compile(r"#[0-9a-fA-F]{6}")
 _SCENE_SUFFIXES: Final = frozenset({".png", ".jpg", ".jpeg", ".webp"})
-_REPLACEABLE: Final = frozenset({"pending", "approved", "skipped"})
 """A remake puts the pin back to review; one already going to Pinterest stays as it is."""
 
 
@@ -488,7 +487,7 @@ def replace_pin(
         checked = _checked(
             workspace, store, week, pins, fields, listing=own.listing_name, own=own, now=now
         )
-        if own.status not in _REPLACEABLE:
+        if not lifecycle.may_edit(own, locked=None):
             refusal = FieldError(field="pin", message=f"pin {pin_id} is {own.status}: it stays")
             checked = [refusal, *(checked if isinstance(checked, list) else [])]
         elif (locked := lock_reason(workspace, pin_id)) is not None:
@@ -522,7 +521,7 @@ def _kept_variant(own: Pin, fields: PinFields) -> str | None:
 
 
 def to_review(pin: Pin) -> Pin:
-    return pin if pin.status == "pending" else moved(pin, "pending")
+    return pin if pin.status == "pending" else lifecycle.back_to_review(pin)
 
 
 def with_image(pin: Pin, pattern: Pattern, source: PinSource) -> Pin:
@@ -906,8 +905,6 @@ def _partly_ready(count: int, week: PinWeek) -> str:
     return f"{count} of {slots} pins ready, {empty} {noun}{'' if empty == 1 else 's'} to fill"
 
 
-DIDNT_POST: Final = "Didn't post"
-"""The push about a pin that isn't on Pinterest."""
 FAILED_TITLES: Final[dict[TurnKind, str]] = {
     "build": "Next week's Pinterest pins need you",
     "remake": "A Pinterest remake needs you",

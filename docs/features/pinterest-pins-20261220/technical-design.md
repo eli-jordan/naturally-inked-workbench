@@ -79,7 +79,8 @@ flowchart LR
 | `core/pinterest/signals.py` | Units sold from orders; Etsy creation date, views and favourites from the cache |
 | `core/pinterest/shortlist.py` | Eligibility, reasons, the balance and the shortlist |
 | `core/pinterest/slots.py` | A pin week's slots from the schedule settings |
-| `core/pinterest/model.py` | `PinWeek`, `Pin`, statuses and their transitions (Pydantic) |
+| `core/pinterest/model.py` | `PinWeek`, `Pin` and their statuses (Pydantic) |
+| `core/pinterest/lifecycle.py` | The moves between a pin's statuses, and the state the page shows |
 | `core/pinterest/store.py` | `PinterestStore` over the state tables |
 | `core/pinterest/render.py` | Plain mockup crop, artwork alone, the logo, AI scene intake |
 | `core/pinterest/video.py` | The slideshow (PyAV) |

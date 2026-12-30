@@ -22,11 +22,10 @@ from etsy_listings.core.application.pinterest.config import (
 )
 from etsy_listings.core.application.pinterest.inventory import sign_ins
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
-from etsy_listings.core.application.pinterest.locks import UNANSWERED, lock_reason
+from etsy_listings.core.application.pinterest.locks import lock_reason
 from etsy_listings.core.application.pinterest.post_now import asked_about, post_now, say_posted
 from etsy_listings.core.application.pinterest.remakes import RemakeRequest
 from etsy_listings.core.application.pinterest.review import (
-    EDITABLE,
     Fill,
     FillListing,
     ImageChange,
@@ -38,9 +37,11 @@ from etsy_listings.core.application.pinterest.trial import trial_copies
 from etsy_listings.core.clients.pinterest import AiDisclosure, Environment
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.csv_upload import CsvUploads
 from etsy_listings.core.pinterest.identity import AccountIdentity, UploadCheck
 from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.lifecycle import LEAD, UNANSWERED
 from etsy_listings.core.pinterest.model import (
     Candidate,
     Pattern,
@@ -337,7 +338,7 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
     asked, candidates = asked_about(attempt, pin)
     return ReviewPin(
         **pin.model_dump(),
-        locked=pin.status not in EDITABLE or reason is not None,
+        locked=not lifecycle.may_edit(pin, locked=reason),
         locked_reason=reason,
         ask_posted=asked,
         candidates=candidates,
@@ -369,10 +370,7 @@ def _held(pins: Iterable[ReviewPin]) -> list[HeldPins]:
     for pin in pins:
         if pin.posting is not None and pin.posting.state == "held" and pin.slot_at is not None:
             slots.setdefault(pin.posting.why, []).append(pin.slot_at)
-    return [
-        HeldPins(why=why, pins=len(at), upload_by=min(at) - posting.LEAD)
-        for why, at in slots.items()
-    ]
+    return [HeldPins(why=why, pins=len(at), upload_by=min(at) - LEAD) for why, at in slots.items()]
 
 
 def _unanswered(workspace: Workspace, week: PinWeek) -> list[UnansweredUploadView]:

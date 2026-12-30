@@ -16,6 +16,7 @@ from typing import Final
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.pinterest.csv_upload import CsvUploads
 from etsy_listings.core.pinterest.ledger import Attempt, PostingLedger
+from etsy_listings.core.pinterest.lifecycle import UNANSWERED, UPLOADING
 from etsy_listings.core.workspace.workspace import Workspace
 
 MAKING_LOCK: Final = threading.Lock()
@@ -23,9 +24,6 @@ MAKING_LOCK: Final = threading.Lock()
 WEEK_LOCK: Final = threading.Lock()
 """One pin week change at a time in this process (the server is the only writer), so two
 ``pin add`` calls never fill one slot."""
-
-UPLOADING: Final = "It's being uploaded to Pinterest"
-UNANSWERED: Final = "It may be on Pinterest already"
 
 
 def lock_reason(workspace: Workspace, pin_id: str) -> str | None:

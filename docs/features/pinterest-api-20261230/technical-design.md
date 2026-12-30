@@ -91,6 +91,7 @@ returns a new refresh token.
 | `core/application/pinterest/trial.py` | What the shadow trial has shown: its copies and clean days |
 | `core/application/pinterest/post_now.py` | Post now, in the sandbox and for real (`ProductionCreate`) |
 | `core/pinterest/ledger.py` | `PostingLedger`: every posting attempt, from before it is sent until its outcome is saved ([ADR-0083](../../adr/0083-keep-every-pinterest-posting-attempt-in-one-ledger.md)) |
+| `core/pinterest/lifecycle.py` | Every change to a pin's status and to what links it to the real pin, and the one state the page shows |
 | `core/pinterest/csv_upload.py` | `CsvUploads`: what became of each CSV upload, with its pins' attempts and the week's post turn |
 | `core/pinterest/shadow_copies.py` | `ShadowCopies`: the copies shadow posting owes and has made |
 | `cli/pinterest.py` | New `auth` and `disconnect` commands, which run locally like `etsy-listings auth` |
