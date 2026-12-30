@@ -4,6 +4,7 @@ listings as the occasions match them."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
@@ -24,10 +25,13 @@ from etsy_listings.core.config.pinterest import (
     AgentSettings,
     Occasion,
     PinterestSettings,
+    ShadowSettings,
 )
-from etsy_listings.core.errors import MissingError
+from etsy_listings.core.errors import MissingError, UserFacingError
 from etsy_listings.core.pinterest.occasions import ListingText
 from etsy_listings.core.workspace.workspace import Workspace
+
+_log = logging.getLogger(__name__)
 
 PINTEREST: YamlDocument[PinterestSettings] = YamlDocument(
     PinterestSettings,
@@ -54,6 +58,16 @@ class OccasionMissingError(MissingError):
 
 def read_pinterest(workspace: Workspace) -> DocumentView[PinterestSettings]:
     return read_document(workspace, PINTEREST)
+
+
+def read_shadow(workspace: Workspace) -> ShadowSettings:
+    """When pins are also made in Pinterest's sandbox; off while ``pinterest.yaml`` can't be
+    read."""
+    try:
+        return read_pinterest(workspace).model.api.sandbox_shadow
+    except UserFacingError as exc:
+        _log.warning("shadow posting is off: %s", exc)
+        return ShadowSettings()
 
 
 def edit_pinterest_settings(

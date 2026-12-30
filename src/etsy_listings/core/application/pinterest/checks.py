@@ -167,7 +167,7 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
     client = connection.client(Environment.PRODUCTION)
     wanted = _unlinked(store, now)
     try:
-        boards = ProductionOnly.of(store).boards(client.boards())
+        boards = _production_boards(store, client)
         listing = _listing(store, client, wanted, boards) if wanted else None
     except _UNREAD as exc:
         _log.warning("Monday's read of Pinterest waits for the next run: %s", exc)
@@ -209,17 +209,23 @@ def _listing(
 ) -> _Listing:
     """The pins made since a day before the oldest of ``pins``, and the boards by id: read only
     when a pin that may be one of ``pins`` is on a board the app doesn't know."""
-    only = ProductionOnly.of(store)
     since = min(pin.slot_at for pin in pins if pin.slot_at is not None) - _LIST_BACK
-    listed = only.pins(client.pins(since=since))
+    found_there = client.pins(since=since)
+    # Looked up after the listing: a copy made meanwhile is on record by now, or its board is.
+    listed = ProductionOnly.of(store).pins(found_there)
     names = {board.id: board.name for board in store.boards() if board.id is not None}
     unknown = any(
         found.board_id not in names and _alike(pin, found) for pin in pins for found in listed
     )
     if boards is None and unknown:
-        boards = only.boards(client.boards())
+        boards = _production_boards(store, client)
     names |= {board.id: board.name for board in boards or ()}
     return _Listing(listed, names)
+
+
+def _production_boards(store: PinterestStore, client: PinterestClient) -> list[ApiBoard]:
+    listed = client.boards()
+    return ProductionOnly.of(store).boards(listed)
 
 
 def _alike(pin: Pin, found: ApiPin) -> bool:

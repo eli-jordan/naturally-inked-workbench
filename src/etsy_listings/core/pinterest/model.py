@@ -278,6 +278,28 @@ class PinWeek(PinModel):
         return _without(record, "turn") if verifying else record
 
 
+SandboxKind = Literal["shadow", "post_now"]
+
+
+class SandboxTest(PinModel):
+    """A pin's copy in Pinterest's sandbox, or why there is none."""
+
+    id: str
+    """``<pin id>-<n>``."""
+    pin_id: str
+    kind: SandboxKind
+    """Made at the pin's slot time, or by the seller."""
+    created_at: datetime
+    status: Literal["made", "failed", "skipped"]
+    sandbox_pin_id: str | None = None
+    """Pinterest's own."""
+    board: str
+    error: str | None = None
+    """Why it wasn't made."""
+    sent: dict[str, Any] | None = None
+    """What Pinterest took, less the picture."""
+
+
 class Board(PinModel):
     name: str
     id: str | None = None

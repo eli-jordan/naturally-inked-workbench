@@ -19,10 +19,15 @@ def day(on: date, clicks: int = 0, *, pending: bool = False, **counts: int) -> P
     return PinDay(date=on, data_status=status, outbound_clicks=clicks, **counts)
 
 
-def sign_in(workspace: Workspace, *, at: datetime | None = None) -> None:
-    path = connections.pinterest_tokens_file(workspace.root, Environment.PRODUCTION)
+def sign_in(
+    workspace: Workspace,
+    environment: Environment = Environment.PRODUCTION,
+    *,
+    at: datetime | None = None,
+) -> None:
+    path = connections.pinterest_tokens_file(workspace.root, environment)
     clock = Clock(at or datetime.now(UTC))
-    PinterestTokenStore(path, Grant(Environment.PRODUCTION), now=clock).record(pair())
+    PinterestTokenStore(path, Grant(environment), now=clock).record(pair())
 
 
 def hold(

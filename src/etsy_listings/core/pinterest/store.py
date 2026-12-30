@@ -9,7 +9,14 @@ from typing import Final
 
 from pydantic import TypeAdapter
 
-from etsy_listings.core.pinterest.model import Board, Pin, PinStatus, PinWeek, SeoVariant
+from etsy_listings.core.pinterest.model import (
+    Board,
+    Pin,
+    PinStatus,
+    PinWeek,
+    SandboxTest,
+    SeoVariant,
+)
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -107,6 +114,37 @@ class PinterestStore:
 
     def sandbox_board_ids(self) -> frozenset[str]:
         return self._ids("SELECT board_id FROM pinterest_sandbox_boards")
+
+    def put_sandbox_test(self, test: SandboxTest) -> None:
+        self._db.execute(
+            "INSERT INTO pinterest_sandbox (id, pin_id, kind, created_at, payload_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                test.id,
+                test.pin_id,
+                test.kind,
+                test.created_at.isoformat(),
+                test.model_dump_json(),
+            ),
+        )
+
+    def sandbox_tests(self, pin_id: str) -> list[SandboxTest]:
+        """The pin's, the latest last."""
+        sql = "SELECT payload_json FROM pinterest_sandbox WHERE pin_id = ? ORDER BY rowid"
+        return self._db.records(SandboxTest, sql, pin_id)
+
+    def put_sandbox_board(self, name: str, board_id: str, *, now: datetime) -> None:
+        self._db.execute(
+            "INSERT INTO pinterest_sandbox_boards (name, board_id, created_at) VALUES (?, ?, ?)",
+            (name, board_id, now.isoformat()),
+        )
+
+    def sandbox_boards(self) -> dict[str, str]:
+        """Pinterest's id of each board the app made in the sandbox, by name."""
+        return dict(self._db.rows("SELECT name, board_id FROM pinterest_sandbox_boards"))
+
+    def sandbox_board(self, name: str) -> str | None:
+        return self.sandbox_boards().get(name)
 
     def _ids(self, sql: str) -> frozenset[str]:
         return frozenset(found for (found,) in self._db.rows(sql) if found is not None)

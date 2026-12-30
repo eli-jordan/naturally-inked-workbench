@@ -38,6 +38,7 @@ class FakePinterest(PinterestClient):
         pins: Iterable[ApiPin] = (),
         days: Mapping[str, Sequence[PinDay]] | None = None,
     ) -> None:
+        self._sandbox: FakePinterest | None = None
         self._environment = environment
         self._account = ApiAccount(username=username, account_type="BUSINESS")
         self._boards = {board.id: board for board in boards}
@@ -57,6 +58,17 @@ class FakePinterest(PinterestClient):
     def fail(self, error: Exception, *, times: int = 1) -> None:
         """The next ``times`` calls raise ``error``, after any failures already waiting."""
         self._failures.extend([error] * times)
+
+    def share_account(self, sandbox: FakePinterest) -> None:
+        """This one lists ``sandbox``'s boards and pins too, as Pinterest's production does
+        (ADR-0082)."""
+        self._sandbox = sandbox
+
+    def own_boards(self) -> list[ApiBoard]:
+        return list(self._boards.values())
+
+    def own_pins(self) -> list[ApiPin]:
+        return list(self._pins.values())
 
     def put_pin(self, pin: ApiPin, days: Sequence[PinDay] = ()) -> None:
         self._pins[pin.id] = pin
@@ -79,12 +91,14 @@ class FakePinterest(PinterestClient):
     @override
     def boards(self) -> list[ApiBoard]:
         self._called("boards")
-        return list(self._boards.values())
+        shared = [] if self._sandbox is None else self._sandbox.own_boards()
+        return [*self.own_boards(), *shared]
 
     @override
     def pins(self, *, since: datetime | None = None) -> list[ApiPin]:
         self._called("pins")
-        pins = self._pins.values()
+        shared = [] if self._sandbox is None else self._sandbox.own_pins()
+        pins = [*self.own_pins(), *shared]
         return [pin for pin in pins if since is None or not pin.created_before(since)]
 
     @override
@@ -99,7 +113,7 @@ class FakePinterest(PinterestClient):
     @override
     def create_board(self, board: NewBoard) -> ApiBoard:
         self._called("create_board")
-        made = ApiBoard(id=str(next(self._ids)), name=board.name)
+        made = ApiBoard(id=self._new_id(), name=board.name)
         self._boards[made.id] = made
         return made
 
@@ -109,7 +123,7 @@ class FakePinterest(PinterestClient):
         if pin.board_id not in self._boards:
             raise PinterestError("Board not found.", status=404)
         made = ApiPin(
-            id=str(next(self._ids)),
+            id=self._new_id(),
             board_id=pin.board_id,
             title=pin.title,
             link=pin.link,
@@ -118,6 +132,10 @@ class FakePinterest(PinterestClient):
         self._pins[made.id] = made
         self.sent[made.id] = pin
         return made
+
+    def _new_id(self) -> str:
+        ids = (str(number) for number in self._ids)
+        return next(new for new in ids if new not in self._boards and new not in self._pins)
 
     def _called(self, name: str) -> None:
         with self._guard:

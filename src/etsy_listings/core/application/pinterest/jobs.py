@@ -17,6 +17,7 @@ from etsy_listings.core.application.pinterest.connection import PinterestConnect
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.posting import run_turns
 from etsy_listings.core.application.pinterest.remakes import end_overdue_remakes
+from etsy_listings.core.application.pinterest.sandbox import shadow_pins
 from etsy_listings.core.application.pinterest.weeks import (
     PinterestPushes,
     build_week,
@@ -72,7 +73,7 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
 
     def turns() -> None:
         """The build and remake timeouts, posting, what is on Pinterest by now, then what follows
-        from the stats."""
+        from the stats, and last the test copies, whose uploads take a while."""
         now = clock()
         end_timed_out_builds(workspace, pushes, now=now)
         end_overdue_remakes(workspace, pushes, now=now)
@@ -81,6 +82,7 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
         read_back(workspace, connection, now=now)
         live.expire()
         adjust_if_due(workspace, live)
+        shadow_pins(workspace, connection, now=now)
 
     return (
         TimedJob(BUILD_JOB, timedelta(minutes=5), build, label="Building next week's pins"),

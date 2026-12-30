@@ -12,6 +12,7 @@ from typing import Final, Literal, Protocol, override
 from pydantic import AwareDatetime, BaseModel
 
 from etsy_listings.core import connections
+from etsy_listings.core.application.pinterest.config import read_shadow
 from etsy_listings.core.application.pinterest.weeks import PinterestPushes
 from etsy_listings.core.clients.oauth_callback import Callback
 from etsy_listings.core.clients.pinterest import (
@@ -31,6 +32,7 @@ from etsy_listings.core.clients.pinterest import (
 from etsy_listings.core.clients.pinterest import oauth as pinterest_oauth
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
+from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH
 from etsy_listings.core.workspace.state_kv import KvStore
@@ -164,8 +166,14 @@ class PinterestConnection:
             state = "connected"
         else:
             state = "unconnected"
+        until = read_shadow(self._workspace).last_day
+        over = until is None or eastern_day(self._now()) > until
         return ConnectionStatus(
-            state=state, production=production, sandbox=sandbox, needs_auth=issue
+            state=state,
+            production=production,
+            sandbox=sandbox,
+            needs_auth=issue,
+            sandbox_shadow_until=None if over else until,
         )
 
     def record_auth_failure(self, environment: Environment, reason: str) -> PinterestAuthIssue:

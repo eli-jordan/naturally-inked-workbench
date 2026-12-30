@@ -12805,6 +12805,8 @@ export interface components {
     };
     /** ReviewPin */
     ReviewPin: {
+      /** Ai Labels */
+      ai_labels: ("AI_MODIFIED" | "SYNTHETIC_PERFORMER")[];
       /** Approved At */
       approved_at?: string | null;
       /** Board */
@@ -12872,6 +12874,7 @@ export interface components {
        */
       reasons: components["schemas"]["ShortlistReasons"];
       remaking?: components["schemas"]["Remaking"] | null;
+      sandbox?: components["schemas"]["SandboxTestView"] | null;
       /**
        * Shows Model
        * @default false
@@ -13376,6 +13379,24 @@ export interface components {
        *     exists.
        */
       thread: components["schemas"]["AgentThread"] | null;
+    };
+    /**
+     * SandboxTestView
+     * @description The pin's latest copy in Pinterest's sandbox, or why there is none.
+     */
+    SandboxTestView: {
+      /**
+       * At
+       * Format: date-time
+       */
+      at: string;
+      /** Error */
+      error: string | null;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "made" | "failed" | "skipped";
     };
     /**
      * SceneCheckResponse
