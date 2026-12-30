@@ -24,7 +24,13 @@ from etsy_listings.core.application.pinterest.weeks import (
 )
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimRecords, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
-from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, PinDay
+from etsy_listings.core.clients.pinterest import (
+    ApiBoard,
+    ApiPin,
+    PinDay,
+    is_sandbox_name,
+    sandbox_board_name,
+)
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.t3 import Activity, T3Client, ThreadRun, ThreadStart, Wait
 from etsy_listings.core.clock import utc_now
@@ -267,13 +273,16 @@ def _seed_sandbox_tests(store: PinterestStore, pins: list[Pin]) -> None:
         store.put_sandbox_test(SandboxTest(**test, created_at=pin.slot_at, **result))
     made = pins[0]
     if store.sandbox_board(made.board) is None and made.slot_at is not None:
-        store.put_sandbox_board(made.board, "sim-sandbox-board-1", now=made.slot_at)
+        twin = sandbox_board_name(made.board)
+        store.put_sandbox_board(twin, "sim-sandbox-board-1", now=made.slot_at)
 
 
 def seed_sandbox_boards(workspace: Workspace, fake: FakePinterest) -> None:
-    """Gives ``fake`` the sandbox boards on record, which it forgets across a restart."""
+    """Gives ``fake`` the sandbox boards on record, which it forgets across a restart, but for
+    those an earlier version named as the account's: they would hold the pins on their twins."""
     for name, board_id in PinterestStore(workspace).sandbox_boards().items():
-        fake.put_board(ApiBoard(id=board_id, name=name))
+        if is_sandbox_name(name):
+            fake.put_board(ApiBoard(id=board_id, name=name))
 
 
 def _done_readback(week: PinWeek) -> Readback:

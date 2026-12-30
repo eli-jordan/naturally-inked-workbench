@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from itertools import count
 from typing import override
 
+from etsy_listings.core.clients.pinterest.board_names import check_board_name
 from etsy_listings.core.clients.pinterest.client import PinterestClient
 from etsy_listings.core.clients.pinterest.models import (
     ApiAccount,
@@ -129,6 +130,7 @@ class FakePinterest(PinterestClient):
 
     @override
     def create_board(self, board: NewBoard) -> ApiBoard:
+        check_board_name(self.environment, board.name)
         lost = self._called("create_board")
         made = ApiBoard(id=self._new_id(), name=board.name)
         self._boards[made.id] = made

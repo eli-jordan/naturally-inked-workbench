@@ -189,8 +189,41 @@ def test_a_new_board_is_made_in_the_sandbox_once_and_used_again(world: PinWorld)
     assert [_test(world, pin).status for pin in (*pins, later)] == ["made"] * 3
     assert world.sandbox.creates.count("create_board") == 1
     [board] = world.sandbox.boards()
-    assert (board.name, board.id) == ("Trail Shirts", world.store.sandbox_board("Trail Shirts"))
+    assert board.name == "Sandbox · Trail Shirts"
+    assert board.id == world.store.sandbox_board("Trail Shirts")
     assert {sent.board_id for sent in world.sandbox.sent.values()} == {board.id}
+    assert _test(world, later).board == "Trail Shirts"
+
+
+def test_two_boards_whose_long_names_start_alike_get_a_sandbox_board_each(world: PinWorld) -> None:
+    long = "Hiking and Camping Shirts for the Whole Family"
+    pins = [_pin(world, n, board=f"{long} {n}", new_board=True) for n in (1, 2)]
+
+    world.run(at=T0)
+
+    boards = {board.id: board.name for board in world.sandbox.boards()}
+    assert len(set(boards.values())) == 2
+    assert all(len(name) <= 50 for name in boards.values())
+    assert [world.store.sandbox_board(pin.board) for pin in pins] == [
+        sent.board_id for sent in world.sandbox.sent.values()
+    ]
+
+
+def test_a_sandbox_board_named_as_the_account_s_is_left_out_and_not_used_again(
+    world: PinWorld,
+) -> None:
+    """As earlier versions made them, in development workspaces only."""
+    world.store.put_sandbox_board("Hiking Shirts", "sb-9", now=T0)
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    pin = _pin(world)
+
+    world.run(at=T0)
+
+    boards = {board.id: board.name for board in world.sandbox.boards()}
+    [sent] = world.sandbox.sent.values()
+    assert boards[sent.board_id] == "Sandbox · Hiking Shirts"
+    assert _test(world, pin).status == "made"
+    assert world.store.own_boards() == {HIKING: "Hiking Shirts"}
 
 
 def test_a_board_is_on_record_even_when_its_pin_is_refused(
@@ -363,7 +396,7 @@ def test_a_copy_the_sandbox_lists_late_isn_t_made_twice(
 
 def test_a_pin_like_it_from_before_isn_t_taken_for_the_copy(world: PinWorld) -> None:
     pin = _pin(world)
-    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Sandbox · Hiking Shirts"))
     world.sandbox.put_pin(published(pin, "901", "sb-9", created_at=T0 - MINUTE))
     # Within the seconds the two clocks may differ by, but listed before the create left.
     world.sandbox.put_pin(published(pin, "902", "sb-9", created_at=T0 - SECOND))
@@ -380,7 +413,7 @@ def test_a_pin_like_it_from_before_isn_t_taken_for_the_copy(world: PinWorld) -> 
 
 def test_several_pins_that_could_be_the_copy_leave_it_uncertain(world: PinWorld) -> None:
     pin = _pin(world)
-    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Sandbox · Hiking Shirts"))
     world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
     world.run(at=T0)
     world.sandbox.put_pin(published(pin, "901", "sb-9", created_at=T0 + MINUTE))
@@ -398,7 +431,7 @@ def test_several_pins_that_could_be_the_copy_leave_it_uncertain(world: PinWorld)
 def test_a_copy_the_app_stopped_in_the_middle_of_is_looked_for_first(world: PinWorld) -> None:
     pin = _pin(world)
     ledger = PostingLedger(world.workspace)
-    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Sandbox · Hiking Shirts"))
     claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=T0)
     assert ledger.claim(claim.model_copy(update={"sent_at": T0, "board_id": "sb-9"}))
     world.sandbox.put_pin(published(pin, "901", "sb-9"))
@@ -518,7 +551,7 @@ def test_the_seller_s_copy_follows_the_pin_s_approval_and_time(world: PinWorld) 
 def test_a_copy_by_hand_that_may_have_been_made_isn_t_made_again(world: PinWorld) -> None:
     """It stays for the seller to look at, and the day shows nothing of the app."""
     pin = _pin(world, status="approved", approved_at=T0)
-    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Sandbox · Hiking Shirts"))
     world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
     before = world.now = T0 - 20 * MINUTE
     with pytest.raises(PinterestError):
@@ -801,8 +834,8 @@ def test_a_copy_made_while_the_account_is_listed_isn_t_taken_for_the_real_one(
     pin = _pin(world)
 
     def listed(*, since: datetime | None = None) -> list[ApiPin]:
-        world.store.put_sandbox_board("Hiking Shirts", "sb-1", now=T0)
-        world.sandbox.put_board(ApiBoard(id="sb-1", name="Hiking Shirts"))
+        world.store.put_sandbox_board("Sandbox · Hiking Shirts", "sb-1", now=T0)
+        world.sandbox.put_board(ApiBoard(id="sb-1", name="Sandbox · Hiking Shirts"))
         return [published(pin, "901", "sb-1")]
 
     monkeypatch.setattr(world.api, "pins", listed)

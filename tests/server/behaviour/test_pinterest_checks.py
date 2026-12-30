@@ -765,7 +765,7 @@ def test_a_pin_on_a_board_pinterest_doesn_t_list_is_looked_for_less_and_less(
 def test_sandbox_boards_of_one_name_are_all_left_out_and_one_is_used(world: PinWorld) -> None:
     sign_in(world.workspace, Environment.SANDBOX)
     for board_id in ("sb-1", "sb-2"):
-        world.sandbox.put_board(ApiBoard(id=board_id, name="Trail Shirts"))
+        world.sandbox.put_board(ApiBoard(id=board_id, name="Sandbox · Trail Shirts"))
 
     world.run()
 

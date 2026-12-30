@@ -40,6 +40,11 @@ data the guidelines say an app may not store.
   sandbox listing made after it was seen doesn't have it; until then nothing is taken from it. A
   board the app already knew by name to be the account's, from before the API or a disconnect, is
   also confirmed when production alone lists it, unless the sandbox has that name too.
+- **The app's sandbox boards are named `Sandbox · <board>`.** A bulk CSV picks its board by name, so a
+  sandbox board of the same name could take a real pin. The app never makes a sandbox board without
+  the prefix, and never takes a production board that has it for the account's own. Should a sandbox
+  board still share a name with one of the account's, its pins aren't uploaded until the seller
+  chooses another board.
 - **A create with no answer is looked for, never sent again blindly.** Create Pin has no
   idempotency key. Who is posting a pin, and exactly what, is saved before the request leaves, and
   only one poster can hold a pin. When no answer comes, the environment's list says whether the pin
@@ -49,7 +54,8 @@ data the guidelines say an app may not store.
   they are locked from the moment the post turn is sent until the agent, or the seller, answers for
   that upload, by its id.
 - **Shadow posting in the sandbox.** For 14 days from a configured start date, the posting code
-  also creates every approved image pin in the sandbox at its slot time, its new board first. A
+  also creates every approved image pin in the sandbox at its slot time, on a board of the
+  sandbox's own, which it makes first if there is none. A
   slot missed while the PC was off is caught up on and stays on record as late; three posting days
   in a row with every copy on time are the evidence for Standard.
   Sandbox pins are recorded apart from live pins and never affect a pin's status or the stats.
@@ -113,4 +119,5 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
 - After `disconnect` and a new `auth`, links come back with the next Monday read-back.
 - While the sandbox can't be listed, a pin on a board the app hasn't met waits to be confirmed, and
   an approved pin on one isn't uploaded. Pins on the account's known boards don't wait.
+- The seller can't use a board whose name starts with `Sandbox · `.
 - After Standard, the sandbox token, shadow posting and the CSV path are removed in one PR.

@@ -27,6 +27,7 @@ from etsy_listings.core.ai.listing_inputs import stock_design_image
 from etsy_listings.core.application.orders.t3_project import SERVER_VAR, own_checkout
 from etsy_listings.core.application.pinterest.config import read_pinterest, shop_listings
 from etsy_listings.core.application.pinterest.locks import lock_reason
+from etsy_listings.core.clients.pinterest import is_sandbox_name
 from etsy_listings.core.clients.t3 import T3Client, ThreadRun, ThreadStart
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.media import media_kind
@@ -829,6 +830,8 @@ def _board_refusal(store: PinterestStore, fields: PinFields, refused: dict[str, 
     known = board in {b.name for b in store.verified_boards()}
     if not board:
         refused["board"] = "name the pin's board"
+    elif is_sandbox_name(board):
+        refused["board"] = f"{board} is a name for the app's test boards: use another"
     elif known and fields.new_board:
         refused["new_board"] = f"{board} is already a board: leave out --new-board"
     elif not known and not fields.new_board:
