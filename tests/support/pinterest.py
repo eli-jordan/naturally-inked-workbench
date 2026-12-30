@@ -257,11 +257,14 @@ class PinWorld:
         return json.loads((self.run_folder / name).read_text(encoding="utf-8"))
 
 
+_FLAGS = ("new-board", "shows-model")
+
+
 def _options(given: dict[str, str]) -> list[str]:
     found: list[str] = []
     for name, value in given.items():
         if value:
-            found += [f"--{name}"] if name == "new-board" else [f"--{name}", value]
+            found += [f"--{name}"] if name in _FLAGS else [f"--{name}", value]
     return found
 
 

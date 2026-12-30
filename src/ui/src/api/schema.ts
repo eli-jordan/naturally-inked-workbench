@@ -9991,6 +9991,11 @@ export interface components {
       pattern: "model" | "flatlay" | "mockup" | "artwork" | "video";
       /** Prompt */
       prompt?: string | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Slot */
       slot: number;
       /** Title */
@@ -11167,6 +11172,11 @@ export interface components {
        */
       reasons: components["schemas"]["ShortlistReasons"];
       remaking?: components["schemas"]["Remaking"] | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Slot At */
       slot_at: string | null;
       /** Source */
@@ -11243,6 +11253,11 @@ export interface components {
       pattern: "model" | "flatlay" | "mockup" | "artwork" | "video";
       /** Prompt */
       prompt?: string | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Title */
       title: string;
       /** Variant */
@@ -12857,6 +12872,11 @@ export interface components {
        */
       reasons: components["schemas"]["ShortlistReasons"];
       remaking?: components["schemas"]["Remaking"] | null;
+      /**
+       * Shows Model
+       * @default false
+       */
+      shows_model: boolean;
       /** Slot At */
       slot_at: string | null;
       /** Source */

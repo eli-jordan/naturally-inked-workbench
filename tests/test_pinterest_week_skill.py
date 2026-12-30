@@ -104,3 +104,11 @@ def test_the_build_section_explains_the_pinterest_rankings() -> None:
 
     for word in ("strong", "weak", "unknown", "rankings"):
         assert word in build
+
+
+def test_the_agent_says_when_a_slideshow_shows_a_model() -> None:
+    # D7, ADR-0082: Pinterest is told of an AI-made person, and only the agent sees the photos.
+    text = SKILL.read_text(encoding="utf-8")
+    [video] = re.findall(r"^ *- `video`: .*$", text, re.MULTILINE)
+
+    assert "`--shows-model`" in video

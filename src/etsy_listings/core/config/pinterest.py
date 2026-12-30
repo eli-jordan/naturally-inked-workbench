@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from datetime import date, timedelta
 from typing import Annotated, Final, Literal
 
 import yaml
@@ -308,6 +309,30 @@ class PostingSettings(_Model):
     """The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC."""
 
 
+class ShadowSettings(_Model):
+    """While its days last, each uploaded pin is also made in Pinterest's sandbox at its time
+    (D5, ADR-0082)."""
+
+    start: date | None = None
+    """The first day, US Eastern; null turns shadow posting off."""
+    days: int = Field(14, ge=1, le=365)
+
+    @property
+    def last_day(self) -> date | None:
+        return None if self.start is None else self.start + timedelta(days=self.days - 1)
+
+    def covers(self, day: date) -> bool:
+        return self.start is not None and self.start <= day < self.start + timedelta(days=self.days)
+
+
+class ApiSettings(_Model):
+    """What the app does through Pinterest's API."""
+
+    sandbox_shadow: ShadowSettings = Field(default_factory=ShadowSettings)
+
+    _blank = field_validator("sandbox_shadow", mode="before")(section_or_empty)
+
+
 DEFAULT_LOGO: Final = "common-media/pinterest-logo.png"
 
 
@@ -318,12 +343,13 @@ class PinterestSettings(_Model):
     scenes: ScenesSettings = Field(default_factory=ScenesSettings)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     posting: PostingSettings = Field(default_factory=PostingSettings)
+    api: ApiSettings = Field(default_factory=ApiSettings)
     logo: str = DEFAULT_LOGO
     """Workspace-relative."""
     occasions: tuple[Occasion, ...] = SEEDED_OCCASIONS
 
     _blank = field_validator(
-        "schedule", "balance", "mix", "scenes", "agent", "posting", mode="before"
+        "schedule", "balance", "mix", "scenes", "agent", "posting", "api", mode="before"
     )(section_or_empty)
     # ``occasions:`` written empty means none, not the seeded ones.
     _no_occasions = field_validator("occasions", mode="before")(list_or_empty)

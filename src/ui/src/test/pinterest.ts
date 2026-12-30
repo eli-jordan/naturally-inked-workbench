@@ -36,6 +36,7 @@ export function reviewPin(over: Partial<ReviewPin> & { id: string }): ReviewPin 
     new_board: false,
     link: "https://naturallyinkedstudio.etsy.com/listing/111",
     checks: 0,
+    shows_model: false,
     locked: false,
     history: [],
     stats: null,

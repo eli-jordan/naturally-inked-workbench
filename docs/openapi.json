@@ -11515,6 +11515,11 @@
             ],
             "title": "Prompt"
           },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
+          },
           "slot": {
             "title": "Slot",
             "type": "integer"
@@ -14362,6 +14367,11 @@
               }
             ]
           },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
+          },
           "slot_at": {
             "anyOf": [
               {
@@ -14592,6 +14602,11 @@
               }
             ],
             "title": "Prompt"
+          },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
           },
           "title": {
             "title": "Title",
@@ -18148,6 +18163,11 @@
                 "type": "null"
               }
             ]
+          },
+          "shows_model": {
+            "default": false,
+            "title": "Shows Model",
+            "type": "boolean"
           },
           "slot_at": {
             "anyOf": [

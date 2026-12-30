@@ -173,6 +173,8 @@ class Pin(PinModel):
     status: PinStatus
     pattern: Pattern
     source: PinSource
+    shows_model: bool = False
+    """A person is in its picture or, in a slideshow, in any of them."""
     media: PinMedia = PinMedia()
     reasons: ShortlistReasons = ShortlistReasons()
     title: str
