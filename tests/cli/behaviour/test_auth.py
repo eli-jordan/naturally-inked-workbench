@@ -27,8 +27,8 @@ import typer
 from etsy_listings.cli import prompts
 from etsy_listings.cli.auth import Backends, run_auth
 from etsy_listings.core.clients.etsy import oauth
-from etsy_listings.core.clients.etsy.callback import Callback
 from etsy_listings.core.clients.etsy.oauth import OAuthError, TokenResponse
+from etsy_listings.core.clients.oauth_callback import Callback
 from etsy_listings.core.clients.printify.fakes import FakePrintifyClient
 from etsy_listings.core.clients.printify.models import Shop
 from etsy_listings.core.config.secrets import (

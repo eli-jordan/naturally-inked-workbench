@@ -17,9 +17,9 @@ import pytest
 
 from etsy_listings.core.application import credentials
 from etsy_listings.core.clients.etsy import oauth
-from etsy_listings.core.clients.etsy.callback import Callback
 from etsy_listings.core.clients.etsy.oauth import TokenResponse
 from etsy_listings.core.clients.etsy.tokens import TokenStore
+from etsy_listings.core.clients.oauth_callback import Callback
 from etsy_listings.core.config.secrets import (
     BACKUP_PASSWORD_VAR,
     ETSY_KEYSTRING_VAR,

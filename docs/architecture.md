@@ -1893,7 +1893,8 @@ entry's sample choice and saved preview signature separate.
   its 90 days is only ever a warning: the credential still works, and
   refusing two weeks early would break commands over a failure that has not
   happened. OAuth consent and the loopback callback are a credential workflow,
-  not the application server.
+  not the application server; `core/clients/oauth_callback.py` is the one
+  callback server, given each vendor's registered redirect URI.
 - **Secrets never enter the repo.** Tokens in `.auth/`, keys in `.env`, both
   gitignored, and both in the *workspace*, not the repo. `core/config/secrets.py`
   is the reader for environment/file API keys; `core/clients/etsy/tokens.py`

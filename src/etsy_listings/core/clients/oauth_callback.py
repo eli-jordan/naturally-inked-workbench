@@ -1,4 +1,4 @@
-"""The loopback server that catches Etsy's redirect."""
+"""The one-request loopback server that catches a vendor's OAuth redirect (ADR-0026)."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlsplit
 
-from etsy_listings.core.clients.etsy.oauth import REDIRECT_URI, OAuthError
+from etsy_listings.core.clients.oauth_grant import OAuthError
 
 DEFAULT_TIMEOUT_SECONDS = 300.0
-"""Five minutes to click through Etsy's consent screen, sign in if the browser
+"""Five minutes to click through the consent screen, sign in if the browser
 was not already, and come back. Long enough not to punish a password manager;
 short enough that an abandoned run does not hold a port forever."""
 
@@ -28,7 +28,7 @@ _PAGE = """<!doctype html>
 class CallbackError(RuntimeError):
     """The redirect could not be received at all -- a port already in use, or
     nobody came back before the timeout. Distinct from :class:`OAuthError`,
-    which means Etsy answered and said no."""
+    which means the vendor answered and said no."""
 
 
 @dataclass(frozen=True)
@@ -39,14 +39,14 @@ class Callback:
 
 def wait_for_redirect(
     *,
-    redirect_uri: str = REDIRECT_URI,
+    redirect_uri: str,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     monotonic: Any = time.monotonic,
 ) -> Callback:
     split = urlsplit(redirect_uri)
     path = split.path or "/"
     port = split.port
-    if port is None:  # pragma: no cover - the constant always carries one
+    if port is None:  # pragma: no cover - the constants always carry one
         raise CallbackError(f"the redirect URI {redirect_uri} names no port")
 
     result: dict[str, Callback | OAuthError] = {}
@@ -119,9 +119,9 @@ def _serve(port: int, handler: type[BaseHTTPRequestHandler]) -> HTTPServer:
         return _LoopbackServer(("127.0.0.1", port), handler)
     except OSError as exc:
         raise CallbackError(
-            f"port {port} is already in use, so Etsy's redirect cannot be received. "
-            f"The port is not ours to change -- it is registered with the Etsy app as "
-            f"part of the callback URL -- so stop whatever is holding it and try again."
+            f"port {port} is already in use, so the sign-in redirect cannot be received. "
+            f"The port is not ours to change -- it is registered with the app as "
+            f"part of its callback URL -- so stop whatever is holding it and try again."
         ) from exc
 
 

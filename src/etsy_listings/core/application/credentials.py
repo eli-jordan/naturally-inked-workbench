@@ -15,10 +15,10 @@ from typing import Protocol
 
 from etsy_listings.core import connections
 from etsy_listings.core.clients.etsy import oauth
-from etsy_listings.core.clients.etsy.callback import Callback
 from etsy_listings.core.clients.etsy.oauth import TokenResponse
 from etsy_listings.core.clients.etsy.tokens import RENEW_WARNING, StoredTokens, TokenStore
 from etsy_listings.core.clients.etsy.transport import Transport
+from etsy_listings.core.clients.oauth_callback import Callback
 from etsy_listings.core.clients.printify.models import Shop
 from etsy_listings.core.clients.printify.products import PrintifyClient
 from etsy_listings.core.config.secrets import (
