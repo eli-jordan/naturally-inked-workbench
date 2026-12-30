@@ -6,10 +6,10 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Final, Literal, Protocol, override
 
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.config import read_shadow
@@ -34,7 +34,7 @@ from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
-from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH
+from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH, KV_PINTEREST_SHADOW
 from etsy_listings.core.workspace.state_kv import KvStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -43,6 +43,9 @@ NEEDS_YOU_BODY: Final = "Run etsy-listings pinterest auth on the PC."
 SIGN_IN_TEXT: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
 STANDARD_ACCESS: bool = False
 """Switched on in a later PR after Pinterest grants Standard access (D6, D8, ADR-0082)."""
+
+HOLD: Final = timedelta(minutes=10)
+"""The wait after Pinterest fails a read: a retry each minute would spend the day's calls."""
 
 ConnectionState = Literal["connected", "unconnected", "needs_auth"]
 AccessLevel = Literal["trial", "standard"]
@@ -68,6 +71,18 @@ class ConnectionStatus(BaseModel, extra="forbid", frozen=True):
 
 _AUTH_STORE = KvStore(
     KV_PINTEREST_AUTH, PinterestAuthIssue, warn="ignoring the Pinterest needs-you record"
+)
+
+
+class ShadowFailures(BaseModel, extra="forbid", frozen=True):
+    """``KV_PINTEREST_SHADOW``: why each shadow copy still being tried has failed so far."""
+
+    failing: dict[str, str] = Field(default_factory=dict)
+    """By pin id."""
+
+
+SHADOW_FAILURES = KvStore(
+    KV_PINTEREST_SHADOW, ShadowFailures, warn="ignoring why the shadow copies failed so far"
 )
 
 
@@ -110,13 +125,15 @@ def write_auth_issue(workspace: Workspace, issue: PinterestAuthIssue) -> None:
 
 
 def disconnect_workspace(workspace: Workspace) -> None:
-    """Delete both token files, the one-day stats cache, any needs-you record, the sandbox
-    records, and Pinterest ids and URLs, keeping pins' board names and statuses (D1, ADR-0082)."""
+    """Delete both token files, the one-day stats cache, any needs-you record, and Pinterest ids
+    and URLs, keeping pins' board names and statuses, and of the sandbox records only the ids that
+    tell its pins and boards apart (D1, ADR-0082)."""
     for environment in (Environment.PRODUCTION, Environment.SANDBOX):
         connections.pinterest_tokens_file(workspace.root, environment).unlink(missing_ok=True)
     workspace.pinterest_stats_file().unlink(missing_ok=True)
     if workspace.state_db_file().is_file():
         _AUTH_STORE.delete(workspace)
+        SHADOW_FAILURES.delete(workspace)
         PinterestStore(workspace).forget_pinterest()
 
 
@@ -141,6 +158,7 @@ class PinterestConnection:
         self._on_refresh = on_refresh
         self._on_forget = on_forget
         self._lock = threading.Lock()
+        self._held_until: datetime | None = None
 
     def has_token(self, environment: Environment) -> bool:
         """Reads the token file without refreshing it (ADR-0027)."""
@@ -158,6 +176,15 @@ class PinterestConnection:
     def can_read(self, environment: Environment) -> bool:
         """Signed in, and Pinterest hasn't refused the sign-in."""
         return self.has_token(environment) and self.needs_auth(environment) is None
+
+    def hold(self, *, now: datetime) -> None:
+        """Pinterest failed a read: the timed checks wait :data:`HOLD` before the next."""
+        self._held_until = now + HOLD
+
+    def may_check(self, *, now: datetime) -> bool:
+        """Whether a timed check of the account's pins may be made now."""
+        held = self._held_until is not None and now < self._held_until
+        return not held and self.can_read(Environment.PRODUCTION)
 
     def status(self) -> ConnectionStatus:
         production = self.has_token(Environment.PRODUCTION)

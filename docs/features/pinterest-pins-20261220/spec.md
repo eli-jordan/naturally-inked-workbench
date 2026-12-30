@@ -181,9 +181,10 @@ This needs the PC on, with Chrome open and signed in to Pinterest. If an upload 
 says so and tries again on its next run. Media older than 4 weeks is deleted from the Pages site
 (Pinterest keeps its own copy once the pin is made).
 
-A new app got Trial access on 2026-12-30. The [Pinterest API feature](../pinterest-api-20261230/spec.md) moves
-the check in step 3 to the API, tests posting in Pinterest's sandbox, and prepares the request for
-Standard access. Posting itself moves to the API only after Standard access, in a later change.
+A new app got Trial access on 2026-12-30. The [Pinterest API feature](../pinterest-api-20261230/spec.md)
+replaces the check in step 3: the upload turn's own report confirms the upload, and the app
+confirms each pin through the API when it publishes. It also tests posting in Pinterest's sandbox
+and prepares the request for Standard access. Posting itself moves to the API only after Standard access, in a later change.
 
 ## After posting
 
