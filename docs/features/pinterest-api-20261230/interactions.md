@@ -158,8 +158,24 @@ On a phone the tab is the same, stacked, with weekly bars from 31 days up as on 
 Once posted, a pin's details show **Impressions**, **Saves**, **Pin clicks** and **Outbound
 clicks** for the last 90 days (or since it was posted), from memory. While stats load the row
 says "Loading Pinterest stats…". A pin posted more than 90 days ago says "Stats only go back 90
-days." **On Pinterest ↗** now arrives with the check after the upload, not the next Monday, so
-"Link arrives with Monday's read-back" goes.
+days." **On Pinterest ↗** now arrives within minutes of the pin's time, when the publish check
+finds it, not the next Monday, so "Link arrives with Monday's read-back" goes.
+
+## Scheduled, then Posted
+
+The status chip and Pin details follow the publish check:
+
+| State | Shows |
+|---|---|
+| Accepted by the upload, before its time | "Scheduled · Thu Dec 31", as today |
+| Its time has passed, not found yet (up to 2 hours) | "Scheduled · Thu Dec 31", and in details a `.hint` under the status: "Checking Pinterest…" |
+| Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
+| Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
+| Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
+
+This is today's "Failed" row from the weekly pins interactions with **Check again** instead of
+**Try again**: the pin was uploaded, so sending it again would risk a duplicate. A pin the
+Monday read-back finds later moves to Posted and the reason goes.
 
 ## Settings: Pinterest connection
 
@@ -171,8 +187,8 @@ A fourth section at the top of Settings, read only:
 - **Access**: "Trial: pins post by bulk CSV; sandbox tests until Jan 13" (the shadow window's
   last day), or after Standard "Standard";
 - **Stats**: "Read today at 6:02 am · 87 pins" or "Loading…";
-- a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in and
-  the stats."
+- a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in, the
+  stats and the pins' Pinterest links."
 
 ## Removed
 
