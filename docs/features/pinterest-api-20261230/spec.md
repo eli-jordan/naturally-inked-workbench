@@ -71,7 +71,11 @@ What changes is what happens after:
 - The test pins the app makes in the sandbox also show up in the account's pin list. The app
   ignores them everywhere it reads that list, so they never pass for a real pin, add a board or
   count in stats. A new board it can't tell from the sandbox's, because the sandbox needs a
-  sign-in, waits: nothing is posted on it or taken from it until the app can.
+  sign-in, waits: nothing is posted on it or taken from it until the app can. The page says which
+  approved pins wait, why, and what to do before their upload is too late.
+- When the app can't tell whether a pin is on Pinterest, it says that. **Didn't post** is only for a
+  pin it knows isn't there, and a pin or upload that may be there is never sent again without the
+  seller's word.
 
 ## Sandbox tests
 

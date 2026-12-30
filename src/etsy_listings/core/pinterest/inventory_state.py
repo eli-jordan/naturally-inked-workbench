@@ -26,6 +26,9 @@ class InventoryState(BaseModel, extra="forbid", frozen=True):
     """The account's boards must be read again: a sandbox board was saved as one of them, one
     couldn't be told apart, or there is a new sign-in."""
 
+    boards_read_at: AwareDatetime | None = None
+    """When the account's boards were last read, since the latest sign-in."""
+
     def is_stale(self, now: datetime) -> bool:
         return self.read_at is None or self.writes != self.seen or now >= self.read_at + EVERY
 
@@ -46,13 +49,18 @@ def sandbox_read(workspace: Workspace, writes: int, *, now: datetime) -> None:
     _update(workspace, lambda _state: {"read_at": now, "seen": writes})
 
 
-def set_boards_due(workspace: Workspace, *, due: bool) -> None:
-    _update(workspace, lambda _state: {"boards_due": due})
+def set_boards_due(workspace: Workspace) -> None:
+    _update(workspace, lambda _state: {"boards_due": True, "boards_read_at": None})
+
+
+def boards_read(workspace: Workspace, *, due: bool, now: datetime) -> None:
+    """``due``: some couldn't be told apart, so they must be read again."""
+    _update(workspace, lambda _state: {"boards_due": due, "boards_read_at": now})
 
 
 def forget_reading(workspace: Workspace) -> None:
     """A sign-in began or ended: the sandbox is listed again, and then the account's boards."""
-    _update(workspace, lambda _state: {"read_at": None, "boards_due": True})
+    _update(workspace, lambda _state: {"read_at": None, "boards_due": True, "boards_read_at": None})
 
 
 def _update(workspace: Workspace, change: Callable[[InventoryState], dict[str, object]]) -> None:

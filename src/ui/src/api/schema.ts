@@ -3789,6 +3789,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/pinterest/weeks/{week}/unanswered": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Answer Upload
+     * @description The seller's word on one upload that may be on Pinterest: whether its pins are there.
+     */
+    post: operations["answer_upload_api_pinterest_weeks__week__unanswered_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/pinterest/weeks/{week}/uploaded": {
     parameters: {
       query?: never;
@@ -5339,6 +5359,13 @@ export interface components {
       /** Colour */
       colour: string;
     };
+    /** AskedPin */
+    AskedPin: {
+      /** Id */
+      id: string;
+      /** Title */
+      title: string;
+    };
     /**
      * AskingCard
      * @description *What was this message?* on the Next card: a seller message no T3 Code turn placed.
@@ -6325,6 +6352,16 @@ export interface components {
       mask_edits?: components["schemas"]["MaskEdit"][];
       /** Request Id */
       request_id: string;
+    };
+    /**
+     * Candidate
+     * @description A pin on Pinterest that may be the one posted.
+     */
+    Candidate: {
+      /** Created At */
+      created_at?: string | null;
+      /** Id */
+      id: string;
     };
     /**
      * CanvasMediaEntry
@@ -7504,6 +7541,30 @@ export interface components {
       /** Endpoint */
       endpoint: string;
     };
+    /**
+     * Dispatch
+     * @description What the app knew when it sent a pin to which Pinterest gave no answer. It is kept until
+     *     the pin's id is known, as only this tells the pin from others like it.
+     */
+    Dispatch: {
+      /**
+       * Before
+       * @default []
+       */
+      before: string[];
+      /** Board Id */
+      board_id?: string | null;
+      /**
+       * Candidates
+       * @default []
+       */
+      candidates: components["schemas"]["Candidate"][];
+      /**
+       * Sent At
+       * Format: date-time
+       */
+      sent_at: string;
+    };
     /** DisplaceConfig */
     DisplaceConfig: {
       /**
@@ -8653,6 +8714,22 @@ export interface components {
       report: components["schemas"]["CaptureReport"];
       /** Version */
       version: string | null;
+    };
+    /**
+     * HeldPins
+     * @description Approved pins that can't go up yet for one reason.
+     */
+    HeldPins: {
+      /** Pins */
+      pins: number;
+      /**
+       * Upload By
+       * Format: date-time
+       * @description When the first of them is too late for Pinterest to schedule.
+       */
+      upload_by: string;
+      /** Why */
+      why: string;
     };
     /** HistoryEntry */
     HistoryEntry: {
@@ -11175,6 +11252,7 @@ export interface components {
       checks: number;
       /** Description */
       description: string;
+      dispatch?: components["schemas"]["Dispatch"] | null;
       /** Error */
       error?: string | null;
       /**
@@ -11254,6 +11332,7 @@ export interface components {
         | "removed";
       /** Title */
       title: string;
+      unsure?: components["schemas"]["Unsure"] | null;
       /** Url */
       url?: string | null;
       /** Variant Id */
@@ -11443,7 +11522,7 @@ export interface components {
     PinWeekView: {
       /**
        * Didnt Post
-       * @description Its pins that aren't on Pinterest and need the seller.
+       * @description Its pins known not to be on Pinterest, which need the seller.
        */
       didnt_post: number;
       /**
@@ -11451,6 +11530,8 @@ export interface components {
        * @description Slots with no pin.
        */
       empty: number;
+      /** Held */
+      held: components["schemas"]["HeldPins"][];
       /**
        * Id
        * Format: date
@@ -11478,6 +11559,13 @@ export interface components {
        * @description The build ran out of time: some slots may have no pin.
        */
       timed_out: boolean;
+      /** Unanswered */
+      unanswered: components["schemas"]["UnansweredUploadView"][];
+      /**
+       * Uncertain
+       * @description Its pins that may be there: the app can't tell.
+       */
+      uncertain: number;
     };
     /**
      * PinterestConnectionView
@@ -11835,6 +11923,11 @@ export interface components {
     };
     /** PostedAnswer */
     PostedAnswer: {
+      /**
+       * Address
+       * @description The pin's on Pinterest, picked from ``candidates`` or pasted.
+       */
+      address?: string | null;
       /** Posted */
       posted: boolean;
     };
@@ -11867,6 +11960,21 @@ export interface components {
        * @default https://eli-jordan.github.io/naturallyinkedstudio-pins/
        */
       pages_url: string;
+    };
+    /**
+     * PostingState
+     * @description Neither on its way as usual nor known to have failed.
+     */
+    PostingState: {
+      /**
+       * State
+       * @description ``held``: approved, but it can't go up yet. ``uncertain``: it may be on Pinterest, and the
+       *     app can't tell.
+       * @enum {string}
+       */
+      state: "held" | "uncertain";
+      /** Why */
+      why: string;
     };
     /** PreferProofRequest */
     PreferProofRequest: {
@@ -12883,6 +12991,11 @@ export interface components {
       ask_posted?: string | null;
       /** Board */
       board: string;
+      /**
+       * Candidates
+       * @default []
+       */
+      candidates: components["schemas"]["Candidate"][];
       /** Checked Again At */
       checked_again_at?: string | null;
       /**
@@ -12894,6 +13007,7 @@ export interface components {
       cover_url: string | null;
       /** Description */
       description: string;
+      dispatch?: components["schemas"]["Dispatch"] | null;
       /** Error */
       error?: string | null;
       /**
@@ -12945,6 +13059,7 @@ export interface components {
        * @default false
        */
       posted_early: boolean;
+      posting?: components["schemas"]["PostingState"] | null;
       /** Published At */
       published_at?: string | null;
       /**
@@ -12985,6 +13100,7 @@ export interface components {
         | "removed";
       /** Title */
       title: string;
+      unsure?: components["schemas"]["Unsure"] | null;
       /** Url */
       url?: string | null;
       /** Variant Id */
@@ -15000,6 +15116,22 @@ export interface components {
        */
       upload?: string | null;
     };
+    /**
+     * UnansweredUploadView
+     * @description An upload that may be on Pinterest: only the seller, who sees the pins scheduled there, can
+     *     say before their time comes.
+     */
+    UnansweredUploadView: {
+      /** Pins */
+      pins: components["schemas"]["AskedPin"][];
+      /**
+       * Sent At
+       * Format: date-time
+       */
+      sent_at: string;
+      /** Upload */
+      upload: string | null;
+    };
     /** Undo */
     Undo: {
       /**
@@ -15007,6 +15139,44 @@ export interface components {
        * @enum {string}
        */
       type: "undo";
+    };
+    /**
+     * Unsure
+     * @description Pinterest has a pin like this one, but the app can't tell whether it is this one: neither
+     *     posted nor known to be missing.
+     */
+    Unsure: {
+      /**
+       * Looks
+       * @default 1
+       */
+      looks: number;
+      /**
+       * Reason
+       * @enum {string}
+       */
+      reason: "sandbox_unread" | "board_unknown" | "went_up_late";
+      /** Retry At */
+      retry_at?: string | null;
+      /**
+       * Sandbox Signed In
+       * @default false
+       */
+      sandbox_signed_in: boolean;
+      /** Text */
+      text: string;
+    };
+    /**
+     * UploadAnswer
+     * @description What the seller found on Pinterest for one upload nobody answered for.
+     */
+    UploadAnswer: {
+      /** Pins */
+      pins: string[];
+      /** Upload */
+      upload: string | null;
+      /** Uploaded */
+      uploaded: boolean;
     };
     /** Uploaded */
     Uploaded: {
@@ -21867,6 +22037,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AgentAnswer"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  answer_upload_api_pinterest_weeks__week__unanswered_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        week: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UploadAnswer"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PinWeekView"];
         };
       };
       /** @description Validation Error */

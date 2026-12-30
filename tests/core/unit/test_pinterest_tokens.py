@@ -191,13 +191,13 @@ def test_a_refused_refresh_re_reads_the_file_once_then_asks_for_a_sign_in(path: 
     assert "pinr_" not in str(refused.value)
 
 
-def test_a_token_endpoint_that_is_down_is_not_a_dead_sign_in(path: Path) -> None:
-    class Down(Grant):
+def test_a_refusal_that_is_not_about_the_grant_is_not_a_dead_sign_in(path: Path) -> None:
+    class Refusing(Grant):
         def refresh(self, refresh_token: str) -> TokenResponse:
-            raise OAuthError("http_503", "try later")
+            raise OAuthError("http_403", "try later")
 
     clock = Clock()
-    store = signed_in(path, Down(), clock)
+    store = signed_in(path, Refusing(), clock)
     clock.advance(NEARLY_SPENT)
 
     with pytest.raises(PinterestError, match="try later"):

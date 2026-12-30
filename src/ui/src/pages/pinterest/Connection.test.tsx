@@ -83,7 +83,7 @@ describe("ConnectionAlert", () => {
     expect(banner).toHaveTextContent("Pinterest needs you:");
     expect(banner).toHaveTextContent("etsy-listings pinterest auth");
     expect(banner).toHaveTextContent(
-      "Until then the app can't check that pins posted, read Monday's links or load stats, or make test copies.",
+      "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check that pins posted, read Monday's links or load stats, or make test copies.",
     );
 
     fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
@@ -120,7 +120,7 @@ describe("ConnectionAlert for the sandbox alone", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("run etsy-listings pinterest auth --sandbox-only on the PC.");
     expect(alert).toHaveTextContent(
-      "Until then the app can't make test copies in Pinterest's sandbox. Posting, checks and stats still work.",
+      "Until then the app can't make test copies in Pinterest's sandbox, and an approved pin waits if the app hasn't confirmed its board. Checks and stats still work.",
     );
     fireEvent.click(within(alert).getByRole("button", { name: "Copy the command" }));
     await waitFor(() =>

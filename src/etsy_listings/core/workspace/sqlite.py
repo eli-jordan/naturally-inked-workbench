@@ -453,7 +453,9 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     # Every pin and board the sandbox has ever listed, which the account's own lists show too.
     # The board new sandbox pins go on stays in pinterest_sandbox_boards. Then who is posting each
     # pin, the copies shadow posting owes, and the boards known to be the account's own (ADR-0082).
-    # The pins of an upload already with the agent are claimed for it.
+    # The pins of an upload already with the agent are claimed for it, as they are now: what its
+    # CSV had wasn't kept. Boards held by name alone are vouched for where the API was never used:
+    # the agent read them in the seller's own account.
     """
     CREATE TABLE IF NOT EXISTS pinterest_excluded (
         kind TEXT NOT NULL,
@@ -497,6 +499,10 @@ STATE_MIGRATIONS: tuple[str, ...] = (
         json_each(upload.value, '$.pin_ids') AS sent
         JOIN pinterest_pins AS pins ON pins.id = sent.value
     WHERE json_extract(upload.value, '$.uploaded_at') IS NULL AND pins.status = 'approved';
+    UPDATE pinterest_boards SET payload_json = json_set(payload_json, '$.vouched', json('true'))
+    WHERE json_extract(payload_json, '$.id') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM kv_state WHERE key = 'pinterest_calls')
+        AND NOT EXISTS (SELECT 1 FROM pinterest_sandbox);
     DELETE FROM kv_state WHERE key = 'pinterest_shadow';
     """,
     # It held one refusal for both environments; the next call finds any again.

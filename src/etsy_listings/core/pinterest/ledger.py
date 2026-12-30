@@ -12,6 +12,7 @@ from typing import Literal
 
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.pinterest.model import (
+    Candidate,
     Pin,
     PinModel,
     PinWeek,
@@ -46,9 +47,11 @@ class Claim(PinModel):
     """The pins like it that Pinterest listed just before the create, by Pinterest's id: none of
     them is what it made."""
     absent_at: datetime | None = None
-    """When a listing first didn't have it."""
+    """When a listing of the sandbox first didn't have it."""
     review: str | None = None
     """Why only the seller can tell whether a real pin was posted. It isn't looked for again."""
+    candidates: tuple[Candidate, ...] = ()
+    """The pins it could be, when that is because there are several."""
     forgotten: bool = False
     """Its sign-in was given up: of a copy it made, only the id is kept."""
 

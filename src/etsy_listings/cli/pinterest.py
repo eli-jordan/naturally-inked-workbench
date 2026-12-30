@@ -57,7 +57,7 @@ app.add_typer(seo_app, name="seo")
 
 Upload = Annotated[
     str | None,
-    typer.Option("--upload", help="A post turn: its upload, as the brief names it, upload-<n>."),
+    typer.Option("--upload", help="A post turn: its upload, as the brief names it."),
 ]
 Server = Annotated[
     str,

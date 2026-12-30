@@ -88,10 +88,12 @@ function weekMeta(week: PinWeek): string {
   return `${weekDates(week)} · ${when} · ${approved} of ${week.slots.length} approved${needYou(week)}`;
 }
 
-/** " · 1 needs you", for the pins that didn't post. */
-function needYou({ didnt_post }: PinWeek): string {
-  if (didnt_post === 0) return "";
-  return ` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`;
+/** " · 1 needs you · 1 not sure": the pins that didn't post, then those the app can't tell. */
+function needYou({ didnt_post, uncertain }: PinWeek): string {
+  const parts = [];
+  if (didnt_post > 0) parts.push(` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`);
+  if (uncertain > 0) parts.push(` · ${uncertain} not sure`);
+  return parts.join("");
 }
 
 /** Uploaded, but not on Pinterest 2 hours after its time. */

@@ -30,6 +30,7 @@ from etsy_listings.core.clients.pinterest import (
     OAuthError,
     PinterestAuthError,
     PinterestClient,
+    PinterestError,
     PinterestPausedError,
     PinterestRateLimitedError,
     PinterestUnreachableError,
@@ -49,7 +50,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support import scripted
 from tests.support.pinterest import WEEK, make_pin
-from tests.support.pinterest_api import pair
+from tests.support.pinterest_api import oauth_client, pair
 
 T0 = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 
@@ -423,6 +424,51 @@ def test_a_limit_on_the_code_exchange_pauses_the_app(
 
     assert auth_state.read(harness.workspace, Environment.PRODUCTION).paused_until == until
     assert harness.server.posted == []
+
+
+def _exchange_answered(
+    harness: PinterestAuthHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: httpx.Response | httpx.TransportError,
+) -> None:
+    """The real token client, over ``answer``."""
+    monkeypatch.setattr(harness.oauth, "client", lambda _key, env: oauth_client(env, answer)[0])
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [httpx.ReadTimeout("slow"), httpx.Response(503, text="<html></html>")],
+    ids=["a timeout", "a 503"],
+)
+@pytest.mark.parametrize("environment", list(Environment))
+def test_an_exchange_that_pinterest_couldn_t_answer_pauses_the_app(
+    harness: PinterestAuthHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: httpx.Response | httpx.TransportError,
+    environment: Environment,
+) -> None:
+    own = environment is Environment.PRODUCTION
+    _exchange_answered(harness, monkeypatch, answer)
+
+    with pytest.raises(PinterestError):
+        harness.auth(production_only=own, sandbox_only=not own)
+
+    paused = auth_state.read(harness.workspace, environment).paused_until
+    assert paused == T0 + timedelta(minutes=10)
+    assert harness.server.posted == []
+    said = _expect_exit(harness, monkeypatch) if own else ""
+    assert not own or "waiting before it calls Pinterest again" in said
+
+
+def test_a_refused_code_doesn_t_pause_the_app(
+    harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _exchange_answered(harness, monkeypatch, httpx.Response(400, json={"error": "invalid_grant"}))
+
+    with pytest.raises(OAuthError):
+        harness.auth(production_only=True)
+
+    assert auth_state.read(harness.workspace, Environment.PRODUCTION).paused_until is None
 
 
 def test_a_limit_on_the_check_pauses_the_app_and_keeps_the_sign_in(
