@@ -81,7 +81,9 @@ returns a new refresh token.
 | `core/application/pinterest/connection.py` | `PinterestConnection`: which tokens exist, the needs-you record and its push, `client(env)` |
 | `core/application/pinterest/live_stats.py` | `LiveStats`: the in-memory stats, the cache file, the daily read |
 | `core/application/pinterest/checks.py` | The publish check and Monday's read-back as app jobs (replace the verify and readback turns) |
-| `core/application/pinterest/inventory.py` | `read_sandbox`, `Production` (the account's own boards and pins), and changing pins to match what `identity.py` says |
+| `core/application/pinterest/inventory.py` | `read_sandbox`, and changing pins to match what `identity.py` says |
+| `core/application/pinterest/lookup.py` | `Lookup`: what Pinterest has, listed at most once for each environment in a run, and the `Snapshot` a listing gives |
+| `core/pinterest/matching.py` | `Listing.match()`: which listed pin each pin became, or why nobody can tell |
 | `core/pinterest/identity.py` | `AccountIdentity`: whose a board or pin is, which board name holds a pin, and the tables behind both |
 | `core/pinterest/forgetting.py` | `forget_pinterest`: everything a disconnect drops, in one transaction |
 | `core/application/pinterest/creating.py` | `create()` and `settle()`: making a pin and finding an unanswered one, for either `CreateRoute` |
@@ -307,7 +309,7 @@ account.
 
 **`Pin` gains** `shows_model: bool = False` (*AI disclosures*), `checks: int = 0` (*The publish
 check*) and `posted_early: bool = False` (after Standard, for Post now), whose
-`published_at` is when it went up. It also gains `unsure` (*The publish check*) and `dispatch`
+`published_at` is when it went up. It also gains `look_again` (*The publish check*) and `dispatch`
 (*Creates with no answer*).
 
 **`Upload` leaves the week's payload** for a table of its own, `pinterest_uploads`, with an `id` (a
@@ -495,7 +497,7 @@ A pin's next check is `slot_at + PUBLISH_CHECKS[pin.checks]`; `Pin` gains
    in Pin details (`POST /api/pinterest/pins/{id}/check`, one more check now), still moves it to
    `posted` and clears the error if the pin turns up.
 5. **Can't tell.** `error` is only for a pin known not to be there. When the last check found a pin
-   like it, `Pin.unsure` says why the app can't tell, and the pin counts as uncertain, not as one
+   like it, `Pin.look_again` says why the app can't tell, and the pin counts as uncertain, not as one
    that didn't post:
 
    | `reason` | What was found | Looked for again |
@@ -505,7 +507,8 @@ A pin's next check is `slot_at + PUBLISH_CHECKS[pin.checks]`; `Pin` gains
    | `went_up_late` | One made more than a day after the slot: the text names the day, and the push "Check a Pinterest pin" goes once | No: only the seller can tell |
 
    The time of the next look is saved with it, so a pin nobody can settle doesn't use up the day's
-   calls. Monday's read-back and **Check again** look for all three.
+   calls. A look counts only when its listing began at or after the time it was due. Monday's
+   read-back and **Check again** look for all three.
 6. A match is on one of the account's own boards, where no sandbox copy can be. So neither an
    unanswered sandbox create of the same pin nor a sandbox that is down keeps a pin from it.
 7. Boards seen on matched pins are recorded (`_record_boards`, `settle_new_boards`).
@@ -541,8 +544,9 @@ whatever its title says now; otherwise a match on such a board replaces it. All 
 looked for once for each production sign-in, and the first read after the upgrade is one. After that
 a pin posted, or given another id, since the last look is due at once. One listing serves them all.
 
-`KV_PINTEREST_INVENTORY` keeps the `generation` this was done for, and `looks`, how the last look
-for each pin still without an id went:
+`KV_PINTEREST_INVENTORY` keeps the `generation` this was done for. `Pin.look_again` keeps how the
+last look for each pin still without an id went. It is the record the publish check uses too, so a
+pin waits on one clock whichever job looks:
 
 | `reason` | Next look | The numbers are complete without it |
 |---|---|---|
@@ -580,7 +584,7 @@ share one (`core/clients/pinterest/board_names.py`):
   no record of the real board's id, which a proposed board doesn't have yet. Pinterest's OpenAPI
   description gives no limit for a board's name; 50 is what published guides say.
 - **A production board whose name starts with `Sandbox · ` is never one of the account's.**
-  `Production` leaves it out, so the picker, `boards.json` and Fill don't have it. `pin add`,
+  `AccountIdentity` leaves it out, so the picker, `boards.json` and Fill don't have it. `pin add`,
   `pin replace`, an edit, Fill and a live Post now refuse the name, and a pin that has it anyway is
   held. Case and spacing make no difference. The seller must not name a real board that way.
 - A sandbox board that an earlier version made under the real board's name stays excluded by its
@@ -594,8 +598,9 @@ saves their ids. It runs:
 - after a sign-in, when a day has passed since the last listing, and when a create has been sent
   to the sandbox since then, answered or not (`KV_PINTEREST_INVENTORY` counts the creates before
   they leave);
-- just before each copy is made, and before a create that had no answer is settled (*Creates with
-  no answer*);
+- before a create that had no answer is settled (*Creates with no answer*), and before the first copy
+  of a run is made. Later copies of the run use that listing, unless something else was sent to the
+  sandbox meanwhile;
 - whenever the account's list has a board the app hasn't met, even minutes after the last listing:
   the board may have been made in the sandbox since, by other means.
 
@@ -612,9 +617,12 @@ nothing is taken from the others. They aren't saved as the account's, a pin on o
 matched nor counted as missing, and a live post on a board of that name is refused.
 `pinterest_unresolved_boards` holds them, replaced by each read of the account's list.
 
-`Production` is the only reader of the account's lists: the publish check, Check again, the
-read-back, the board list and Post now all go through it. It leaves out every excluded pin and
-board, and every pin on an excluded board, and splits the boards into own and unsure.
+`Lookup` is the only reader of the account's lists: the publish check, Check again, the
+read-back, the board list and Post now all go through it. Each run of a job, and each request, makes
+one of its own and lists each environment at most once. The account's boards are listed before the
+sandbox. The sandbox is listed a second time when the account turns out to have a board the app
+hasn't met. What it gives leaves out every excluded pin and board, and every pin on an excluded
+board, and splits the boards into own and unsure.
 
 **Only a verified board is offered or uploaded to.** `pinterest_boards` also holds boards that
 aren't resolved yet, so the board picker, the agent's `boards.json`, `pin add` and Fill read
@@ -740,7 +748,7 @@ before, is on record for another, or is the sandbox's.
 
 `creating.py` holds what shadow posting, Post now and, after Standard, real posting share:
 
-1. **Board.** Production after Standard: the account's own boards, read then (`Production`).
+1. **Board.** Production after Standard: the account's own boards, read then (`Lookup.boards()`).
    Sandbox: look up `Sandbox · <board>` in `pinterest_sandbox_boards`; if missing, `POST /v5/boards`
    `{name, description: "", privacy: "PUBLIC"}` with that name and record its id. This is how a pin with
    `new_board` gets its board first.
@@ -791,7 +799,7 @@ or any turn. A test asserts the run folder holds no number taken from `LiveStats
 |---|---|---|
 | `pinterest_turns` | 1 min | No longer sends verify or readback turns, and no longer marks pins posted when the slot passes; runs the sandbox repair, the publish checks, Monday's read-back and the cache-age check |
 | `pinterest_sign_in` | 1 day | New: renews unused sign-ins, and tells the seller of a missing one |
-| `pinterest_shadow` | 1 min | New: settles unanswered sandbox creates, makes the copies due, lists the sandbox daily |
+| `pinterest_shadow` | 1 min | New: settles unanswered sandbox creates, makes the copies due, lists the sandbox daily and in the run after a create |
 | `pinterest_stats` | 1 min | New: the stats read, when one is due |
 | `pinterest_build`, `pinterest_signals` | as before | Unchanged |
 
