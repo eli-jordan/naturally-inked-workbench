@@ -99,9 +99,12 @@ function weekActions(week: PinWeek, failure: string, setFailure: (failure: strin
         () => dataOf(client.POST("/api/pinterest/pins/{pin}/remake", { ...path(pin), body })),
         showPin,
       ),
-    /** Try again on a pin that didn't post: approved again for the next upload. */
+    /** Try again on a pin Pinterest refused: approved again for the next upload. */
     retryPin: (pin: string) =>
       run(() => dataOf(client.POST("/api/pinterest/pins/{pin}/retry", path(pin))), showPin),
+    /** Check again on a pin that isn't on Pinterest: one more look now. */
+    checkPin: (pin: string) =>
+      run(() => dataOf(client.POST("/api/pinterest/pins/{pin}/check", path(pin))), showPin),
     /** The posting-needs-you banner's Try again: the app sends the turn on its next run. */
     retryWeek: () =>
       run(() => dataOf(client.POST("/api/pinterest/weeks/{week}/retry", weekPath)), showWeek),
