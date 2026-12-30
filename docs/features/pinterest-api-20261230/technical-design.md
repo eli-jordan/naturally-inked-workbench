@@ -81,7 +81,9 @@ returns a new refresh token.
 | `core/application/pinterest/connection.py` | `PinterestConnection`: which tokens exist, the needs-you record and its push, `client(env)` |
 | `core/application/pinterest/live_stats.py` | `LiveStats`: the in-memory stats, the cache file, the daily read |
 | `core/application/pinterest/checks.py` | The publish check and Monday's read-back as app jobs (replace the verify and readback turns) |
-| `core/application/pinterest/inventory.py` | `read_sandbox`, `Production` (the account's own boards and pins) and the repair |
+| `core/application/pinterest/inventory.py` | `read_sandbox`, `Production` (the account's own boards and pins), and changing pins to match what `identity.py` says |
+| `core/pinterest/identity.py` | `AccountIdentity`: whose a board or pin is, which board name holds a pin, and the tables behind both |
+| `core/pinterest/forgetting.py` | `forget_pinterest`: everything a disconnect drops, in one transaction |
 | `core/application/pinterest/creating.py` | What making a pin shares: the claimed attempt, the body, finding an unanswered one |
 | `core/application/pinterest/sandbox.py` | Copies in the sandbox and their records |
 | `core/application/pinterest/shadow.py` | Shadow posting: what is owed, and catching up |
@@ -197,7 +199,7 @@ with `json_remove`). Pin records keep their board names, which the seller chose 
 Statuses stay as they are: a `posted` pin stays posted, without its link, until the first stats read
 after `auth` has looked for it (*Links after a sign-in*).
 
-The boards go the same way. One rule (`PinterestStore.lasting_boards`) says which stay: those whose
+The boards go the same way. One rule (`AccountIdentity.lasting`) says which stay: those whose
 id was verified, and those vouched for by name (*Sandbox pins in production lists*). They lose
 their id and are vouched for from then on, and `pinterest_own_boards` is emptied. Any other is
 deleted, with or without an id, as nothing would find it out later, and pins approved for it go
@@ -600,6 +602,7 @@ is always on a sandbox board, so a pin's board tells whose it is. When the sandb
 or doesn't answer, boards the app hasn't met are **unsure**: the known ones go on being used, and
 nothing is taken from the others. They aren't saved as the account's, a pin on one is neither
 matched nor counted as missing, and a live post on a board of that name is refused.
+`pinterest_unresolved_boards` holds them, replaced by each read of the account's list.
 
 `Production` is the only reader of the account's lists: the publish check, Check again, the
 read-back, the board list and Post now all go through it. It leaves out every excluded pin and
@@ -607,8 +610,9 @@ board, and every pin on an excluded board, and splits the boards into own and un
 
 **Only a verified board is offered or uploaded to.** `pinterest_boards` also holds boards that
 aren't resolved yet, so the board picker, the agent's `boards.json`, `pin add` and Fill read
-`PinterestStore.verified_boards`. An approved pin goes in a CSV when its board is verified, or when
-it proposes a new board of a name that isn't unresolved (`BoardCheck`). Any other is **held**: the
+`AccountIdentity.offerable`. An approved pin goes in a CSV when its board is verified, or when
+it proposes a new board, unless an unresolved board has the name in any case and spacing: a verified
+board waits too while an unfamiliar one shares its name (`UploadCheck`). Any other is **held**: the
 seller's words for the board stay on the pin, and the pin and the week's heading say why, what to
 run, and by when Pinterest needs the upload. The account's boards are read as soon as one is
 unresolved; while the sandbox can't be listed, once a day after that.

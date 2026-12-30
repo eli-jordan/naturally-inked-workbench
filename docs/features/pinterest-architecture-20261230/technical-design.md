@@ -142,6 +142,8 @@ class AccountIdentity:
     def boards_are_due(self, *, sandbox_readable: bool, now: datetime) -> bool: ...
     def lasting(self) -> list[Board]:
         """The boards a disconnect keeps, as it leaves them."""
+    def fleeting_names(self) -> frozenset[str]:
+        """Of the boards on record that a disconnect drops, as they were never told apart."""
 
 
 class UploadCheck:
@@ -158,8 +160,9 @@ def forget_in(conn: sqlite3.Connection) -> None: ...
 ```
 
 `boards()`, `verified_boards()`, `own_boards()`, `put_board()`, `put_own_boards()` and the rest
-leave `PinterestStore`. Callers that asked for all boards on record (`connection._send_back`) ask
-for `lasting()` and compare names.
+leave `PinterestStore`. `connection._send_back`, which asked for all boards on record, asks for
+`lasting()` and `fleeting_names()`: a pin that proposes a name on record that was never told apart
+goes back to review too, which `lasting()` alone can't tell.
 
 ### What it owns
 
@@ -244,7 +247,7 @@ can't vouch for a board that appeared between the two.
 | `posting.py`: `_send_turn` | `BoardCheck(...)` | `upload_check()` |
 | `review.py`: `options`, `_reworded`, `_check_own_name`, `fill` | `verified_boards()`, `is_sandbox_name` | `offerable()`, `is_reserved(name)` |
 | `weeks.py`: `_board_refusal`, the brief's `boards.json` | The same two | The same two |
-| `connection.py`: `made`, `_send_back` | `store.exclude`, `lasting_boards`, `boards` | `made_in_sandbox()`, `lasting()` |
+| `connection.py`: `made`, `_send_back` | `store.exclude`, `lasting_boards`, `boards` | `made_in_sandbox()`, `lasting()`, `fleeting_names()` |
 | `live_stats.py`: `_unread` | `store.sandbox_pin_ids()` | `identity.sandbox_pin_ids()` |
 | `cli/pinterest_auth.py`: `_verify_environment` | `store.sandbox_boards()` | `identity.sandbox_boards()` |
 | `store.py`: `write_sandbox_test`, `sandbox_posted` | `_exclude(conn, …)`, a join on `pinterest_excluded` | `identity.exclude_in(conn, …)`. `sandbox_posted` moves to `repair_locked`, over `sandbox_pin_ids()` |
