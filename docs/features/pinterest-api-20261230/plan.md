@@ -254,8 +254,9 @@ Exit when:
   reused; shadow posting at the slot time and not before, once per pin, only inside
   `[start, start + 14 days)`, none with `start: null`; a video recorded as skipped; a sandbox
   refusal recorded as failed and not retried; a 429, 5xx or timeout retried within the hour
-  after the slot, and failed only when still failing at its end; the pin's status, the week's counts and the stats
-  route unchanged by any sandbox row; the sandbox client used, never production;
+  after the slot, and failed only when still failing at its end; the pin's status, the week's
+  counts and the stats route unchanged by any sandbox row; the sandbox client used, never
+  production;
 - Vitest covers the sandbox line's made, failed and skipped texts and its absence outside the
   window;
 - G1, G2 and G3 pass.

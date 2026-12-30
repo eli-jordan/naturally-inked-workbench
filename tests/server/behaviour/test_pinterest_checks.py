@@ -12,7 +12,11 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest.connection import disconnect_workspace
+from etsy_listings.core.application.pinterest.connection import (
+    SHADOW_FAILURES,
+    ShadowFailures,
+    disconnect_workspace,
+)
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
@@ -496,6 +500,7 @@ def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world:
     for test in (made, failed):
         world.store.put_sandbox_test(test)
     world.store.put_sandbox_board("Trail Shirts", SANDBOX_BOARD, now=T0)
+    SHADOW_FAILURES.write(world.workspace, ShadowFailures(failing={failed.pin_id: "Down"}))
 
     disconnect_workspace(world.workspace)
 
@@ -504,6 +509,7 @@ def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world:
         (made.id, {"sandbox_pin_id": "901"}),
         (failed.id, {"sandbox_pin_id": None}),
     ]
+    assert SHADOW_FAILURES.read_or_none(world.workspace) is None
     assert world.store.sandbox_boards() == {"Trail Shirts": SANDBOX_BOARD}
     assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", None)]
 
