@@ -1,5 +1,6 @@
-"""Confirming on Pinterest, through its API, the pins a CSV upload scheduled (D4, ADR-0082): the
-publish check from each pin's slot time, the seller's Check again and Monday's read-back.
+"""Finding the app's pins on Pinterest, through its API (D4, ADR-0082): the publish check from
+each pin's slot time, the seller's Check again, Monday's read-back, and every link again after a
+sign-in.
 
 Pinterest lists a scheduled pin only once it publishes, so a pin is known by its title, link,
 board and time."""
@@ -38,11 +39,11 @@ from etsy_listings.core.clients.pinterest import (
     PinterestError,
 )
 from etsy_listings.core.errors import RefusedError
-from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import Pin, Readback, moved, same_words
 from etsy_listings.core.pinterest.slots import EASTERN
-from etsy_listings.core.pinterest.stats import monday
+from etsy_listings.core.pinterest.stats import DAYS, monday
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -59,6 +60,8 @@ PUBLISH_CHECKS: Final = (
 """When a pin is looked for, from its slot time; one still missing at the last didn't post."""
 READ_BACK: Final = timedelta(weeks=4)
 """How far back Monday's read-back looks."""
+LINK_BACK: Final = timedelta(days=DAYS)
+"""How far back pins are looked for after a sign-in: as far as their stats go."""
 READ_BACK_AT: Final = time(9)
 """On the PC's clock each Monday."""
 _EARLY: Final = timedelta(hours=1)
@@ -186,7 +189,7 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
     if not connection.may_check(now=now):
         return
     production = Production(workspace, connection, now=now)
-    wanted = _unlinked(store, now)
+    wanted = _unlinked(store, now, READ_BACK)
     try:
         boards = production.boards()
         listing = _listing(store, production, wanted, boards) if wanted else None
@@ -199,6 +202,31 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
             store.put_week(week.model_copy(update={"readback": done}))
     except _UNREAD as exc:
         _log.warning("Monday's read of Pinterest waits: %s", exc)
+
+
+def links_due(workspace: Workspace) -> bool:
+    return inventory_state.read(workspace).linked != _sign_in(workspace)
+
+
+def recover_links(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
+    """Once for each sign-in: the ids and links of the last 90 days' pins that have none, which a
+    disconnect clears. A pin without its id has no stats, so until this is done no read of them
+    is whole."""
+    sign_in = _sign_in(workspace)
+    if not links_due(workspace):
+        return
+    store = PinterestStore(workspace)
+    production = Production(workspace, connection, now=now)
+    wanted = _unlinked(store, now, LINK_BACK)
+    listing = _listing(store, production, wanted) if wanted else None
+    with WEEK_LOCK, production.committing():
+        if listing is not None:
+            _post_found(workspace, listing, wanted, now)
+        inventory_state.set_linked(workspace, sign_in)
+
+
+def _sign_in(workspace: Workspace) -> int:
+    return auth_state.read(workspace, Environment.PRODUCTION).generation
 
 
 def keep_to_own(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
@@ -222,11 +250,11 @@ def keep_to_own(workspace: Workspace, connection: PinterestConnection, *, now: d
         _log.warning("couldn't read the account's boards: %s", exc)
 
 
-def _unlinked(store: PinterestStore, now: datetime) -> list[Pin]:
+def _unlinked(store: PinterestStore, now: datetime, back: timedelta) -> list[Pin]:
     return [
         pin
         for pin in store.pins_with(PINNED)
-        if _wanted(pin) and pin.slot_at is not None and now - READ_BACK <= pin.slot_at <= now
+        if _wanted(pin) and pin.went_up_at is not None and now - back <= pin.went_up_at <= now
     ]
 
 
@@ -248,7 +276,7 @@ def _listing(
 ) -> _Listing:
     """The pins made since a day before the oldest of ``pins``, and the boards by id: read only
     when a pin that may be one of ``pins`` is on a board the app doesn't know."""
-    since = min(pin.slot_at for pin in pins if pin.slot_at is not None) - _LIST_BACK
+    since = min(pin.went_up_at for pin in pins if pin.went_up_at is not None) - _LIST_BACK
     listed = production.pins(since=since)
     names = {board.id: board.name for board in store.boards() if board.id is not None}
     unknown = any(
@@ -266,9 +294,9 @@ def _same_words(pin: Pin, found: ApiPin) -> bool:
 
 
 def _in_time(pin: Pin, found: ApiPin) -> bool:
-    if pin.slot_at is None or found.created_at is None:
+    if pin.went_up_at is None or found.created_at is None:
         return False
-    return pin.slot_at - _EARLY <= found.created_at <= pin.slot_at + _LATEST
+    return pin.went_up_at - _EARLY <= found.created_at <= pin.went_up_at + _LATEST
 
 
 def _post_found(
@@ -333,9 +361,9 @@ def _is_same(pin: Pin, found: ApiPin, listing: _Listing, recorded: frozenset[str
 
 
 def _apart(pin: Pin, found: ApiPin) -> timedelta:
-    if pin.slot_at is None or found.created_at is None:
+    if pin.went_up_at is None or found.created_at is None:
         return timedelta.max
-    return abs(found.created_at - pin.slot_at)
+    return abs(found.created_at - pin.went_up_at)
 
 
 def _posted(pin: Pin, found: ApiPin) -> Pin:

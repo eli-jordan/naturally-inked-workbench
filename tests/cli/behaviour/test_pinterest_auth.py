@@ -72,7 +72,9 @@ class FakeOAuth:
         self._code_n += 1
         return Callback(code=f"code-{self._code_n}", state=self.consent()["state"])
 
-    def client(self, app_key: PinterestAppKey, environment: Environment) -> Any:
+    def client(
+        self, _workspace: Workspace, app_key: PinterestAppKey, environment: Environment
+    ) -> Any:
         outer = self
 
         class _Endpoint:

@@ -103,7 +103,6 @@ export function settings(over: Partial<Settings> = {}): Settings {
       pages_url: "u",
       pages_clone: null,
       link_base: "l",
-      account_time_zone: "America/New_York",
     },
     logo: "common-media/pinterest-logo.png",
     ...over,

@@ -4,16 +4,14 @@ and in one cache file; Pinterest's rules on keeping its data mean neither outliv
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final
-from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
-from etsy_listings.core.application.pinterest.config import read_pinterest
+from etsy_listings.core.application.pinterest.checks import links_due, recover_links
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.inventory import Production
 from etsy_listings.core.clients.pinterest import (
@@ -25,7 +23,8 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import INTERNAL_ERROR_MESSAGE, UserFacingError
-from etsy_listings.core.pinterest.stats import first_day, posted_on
+from etsy_listings.core.pinterest.retention import delete_stats
+from etsy_listings.core.pinterest.stats import first_day, posted_on, stats_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.atomic import write_bytes_atomic
 from etsy_listings.core.workspace.workspace import Workspace
@@ -35,13 +34,12 @@ READ_AGAIN: Final = timedelta(hours=23)
 """Before :data:`KEEP` runs out, so the numbers don't vanish while the next read takes its minutes
 or has to try twice."""
 RETRY: Final = timedelta(minutes=30)
-CALL_GAP_SECONDS: Final = 1.1
-"""Pinterest allows 60 analytics calls a minute."""
 NOT_FOUND: Final = 404
 
 
 class StatsRead(BaseModel, extra="forbid", frozen=True):
-    """One complete read, as the cache file holds it."""
+    """One complete read, as the cache file holds it. Every number in it was read within a day of
+    ``read_at``."""
 
     read_at: AwareDatetime
     start: date
@@ -81,17 +79,16 @@ class LiveStats:
         connection: PinterestConnection,
         *,
         now: Callable[[], datetime] = utc_now,
-        monotonic: Callable[[], float] = time.monotonic,
-        pause: Callable[[float], object] | None = None,
     ) -> None:
         self._workspace = workspace
         self._connection = connection
         self._now = now
-        self._monotonic = monotonic
         self._stopping = threading.Event()
-        self._pause = pause or self._stopping.wait
         self._lock = threading.Lock()
         self._held: StatsRead | None = None
+        self._partial: StatsRead | None = None
+        """The pins that did answer before the last read was cut short, which the next one goes
+        on from: starting again each time could spend the day's calls and never end."""
         self._failure: _Failure | None = None
         self._reading = False
         self._asked = False
@@ -112,17 +109,20 @@ class LiveStats:
     def stop(self) -> None:
         self._stopping.set()
 
-    def zone(self) -> ZoneInfo:
-        """The Pinterest account's, whose days its numbers are counted in."""
-        return ZoneInfo(read_pinterest(self._workspace).model.posting.account_time_zone)
-
     def today(self) -> date:
-        return self._now().astimezone(self.zone()).date()
+        """The day Pinterest is counting now."""
+        return stats_day(self._now())
 
     def numbers(self) -> StatsRead | None:
         """The last complete read, while it is less than a day old."""
         with self._lock:
             return self._fresh_locked()
+
+    def complete(self) -> StatsRead | None:
+        """:meth:`numbers`, once they have every pin whose id is known, and every id has been
+        looked for since the seller signed in."""
+        read = self.numbers()
+        return read if read is not None and self._has_every_pin(read) else None
 
     def status(self) -> StatsStatus:
         connected = self._may_read()
@@ -149,27 +149,33 @@ class LiveStats:
         """The seller signed in: the next :meth:`read_if_due` reads."""
         with self._lock:
             self._failure = None
+            self._partial = None
             self._asked = True
 
     def forget(self) -> None:
         with self._lock:
             self._forgotten += 1
             self._held = None
+            self._partial = None
             self._failure = None
             self._delete_file_locked()
 
     def read_if_due(self) -> None:
+        """The day's read, or, when a pin's id has been found since, that pin's numbers."""
         self.expire()
         if not self._connection.may_check(now=self._now()):
             return
         with self._lock:
-            if not self._due_locked():
+            if self._is_waiting_locked():
+                return
+            base = self._base_locked()
+            if base is self._held and self._has_every_pin(base):
                 return
             self._reading, self._asked = True, False
             begun = self._forgotten
         client = self._connection.client(Environment.PRODUCTION)
         try:
-            read = self._read(client, begun)
+            read = self._read(client, base, begun)
             with client.committing():
                 self._keep(read, begun)
         except (_CutShortError, PinterestSignedOutError):
@@ -186,27 +192,41 @@ class LiveStats:
     def _may_read(self) -> bool:
         return self._connection.can_read(Environment.PRODUCTION)
 
-    def _due_locked(self) -> bool:
+    def _is_waiting_locked(self) -> bool:
+        return self._failure is not None and self._now() - self._failure.at < RETRY
+
+    def _base_locked(self) -> StatsRead:
+        """What to add the missing pins to: the numbers held, a read cut short today, or nothing."""
+        now, today, held = self._now(), self.today(), self._held
+        if held is not None and not self._asked and now - held.read_at < READ_AGAIN:
+            return held
+        if self._partial is not None and self._partial.end == today:
+            return self._partial
+        return StatsRead(read_at=now, start=first_day(today), end=today, pins={})
+
+    def _has_every_pin(self, read: StatsRead) -> bool:
+        return not links_due(self._workspace) and not self._unread(read)
+
+    def _read(self, client: PinterestClient, base: StatsRead, begun: int) -> StatsRead:
         now = self._now()
-        if self._failure is not None and now - self._failure.at < RETRY:
-            return False
-        return self._asked or self._held is None or now - self._held.read_at >= READ_AGAIN
+        # Pinterest refuses a day before the first, which the numbers held may start on.
+        start = max(base.start, first_day(self.today()))
+        pins = dict(base.pins)
+        try:
+            recover_links(self._workspace, self._connection, now=now)
+            Production(self._workspace, self._connection, now=now).refresh_exclusions()
+            for pin_id in self._unread(base):
+                self._check_wanted(begun)
+                pins[pin_id] = _days(client, pin_id, start, base.end)
+        finally:
+            read = base.model_copy(update={"pins": pins})
+            with self._lock:
+                if self._forgotten == begun:
+                    self._partial = read
+        return read
 
-    def _read(self, client: PinterestClient, begun: int) -> StatsRead:
-        read_at, zone, today = self._now(), self.zone(), self.today()
-        start = first_day(today)
-        Production(self._workspace, self._connection, now=read_at).refresh_exclusions()
-        pins: dict[str, tuple[PinDay, ...]] = {}
-        next_call = self._monotonic()
-        for pin_id in self._pins_since(start, zone):
-            if (wait := next_call - self._monotonic()) > 0:
-                self._pause(wait)
-            self._check_wanted(begun)
-            next_call = self._monotonic() + CALL_GAP_SECONDS
-            pins[pin_id] = _days(client, pin_id, start, today)
-        return StatsRead(read_at=read_at, start=start, end=today, pins=pins)
-
-    def _pins_since(self, start: date, zone: ZoneInfo) -> list[str]:
+    def _unread(self, read: StatsRead) -> list[str]:
+        """The ids of the pins posted in the days of ``read`` that it doesn't have."""
         store = PinterestStore(self._workspace)
         sandbox = store.sandbox_pin_ids()
         return [
@@ -214,8 +234,9 @@ class LiveStats:
             for pin in store.pins_with(("posted",))
             if pin.pinterest_id
             and pin.pinterest_id not in sandbox
-            and (day := posted_on(pin, zone))
-            and day >= start
+            and pin.pinterest_id not in read.pins
+            and (day := posted_on(pin))
+            and read.start <= day <= read.end
         ]
 
     def _check_wanted(self, begun: int) -> None:
@@ -229,6 +250,7 @@ class LiveStats:
             if self._forgotten != begun:
                 return
             self._held = read
+            self._partial = None
             self._failure = None
             path = self._workspace.pinterest_stats_file()
             write_bytes_atomic(path, read.model_dump_json().encode("utf-8"))
@@ -244,12 +266,14 @@ class LiveStats:
         return held if held is not None and self._now() - held.read_at < KEEP else None
 
     def _drop_old_locked(self) -> None:
+        if self._partial is not None and self._now() - self._partial.read_at >= KEEP:
+            self._partial = None
         if self._fresh_locked() is None:
             self._held = None
             self._delete_file_locked()
 
     def _delete_file_locked(self) -> None:
-        self._workspace.pinterest_stats_file().unlink(missing_ok=True)
+        delete_stats(self._workspace)
 
 
 def _days(client: PinterestClient, pin_id: str, start: date, end: date) -> tuple[PinDay, ...]:

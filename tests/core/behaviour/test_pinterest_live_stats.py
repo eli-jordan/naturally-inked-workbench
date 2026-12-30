@@ -1,4 +1,4 @@
-"""``LiveStats`` (D2, ADR-0082; technical design, *Stats*): the daily paced read of each posted
+"""``LiveStats`` (D2, ADR-0082; technical design, *Stats*): the daily read of each posted
 pin, the numbers in memory, and the cache file that outlives a restart for less than a day."""
 
 from __future__ import annotations
@@ -26,27 +26,24 @@ from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.pinterest import make_pin, record_sandbox
-from tests.support.pinterest_stats import day, sign_in
+from tests.support.pinterest_stats import day, linked, sign_in
 
 T0 = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)
-"""Still Dec 29 in New York, the account's default zone."""
-TODAY = date(2026, 12, 29)
+"""Still Dec 29 in New York, but Pinterest's days are UTC."""
+TODAY = date(2026, 12, 30)
 WEEK = date(2026, 12, 21)
 
 
 class RecordingPinterest(FakePinterest):
     """Notes when each pin's analytics were asked for, and runs ``during`` first."""
 
-    def __init__(self, monotonic: Callable[[], float]) -> None:
+    def __init__(self) -> None:
         super().__init__()
-        self._monotonic = monotonic
         self.asked: list[tuple[str, date, date]] = []
-        self.times: list[float] = []
         self.during: Callable[[], None] = lambda: None
 
     def pin_analytics(self, pin_id: str, start: date, end: date) -> list[PinDay]:
         self.asked.append((pin_id, start, end))
-        self.times.append(self._monotonic())
         self.during()
         return super().pin_analytics(pin_id, start, end)
 
@@ -55,13 +52,12 @@ class RecordingPinterest(FakePinterest):
 class World:
     workspace: Workspace
     now: datetime = T0
-    seconds: float = 0.0
     api: RecordingPinterest = field(init=False)
     connection: PinterestConnection = field(init=False)
     live: LiveStats = field(init=False)
 
     def __post_init__(self) -> None:
-        self.api = RecordingPinterest(lambda: self.seconds)
+        self.api = RecordingPinterest()
         self.connection = PinterestConnection(
             self.workspace,
             lambda _workspace, _environment: self.api,
@@ -71,20 +67,11 @@ class World:
         self.restart()
 
     def restart(self) -> None:
-        self.live = LiveStats(
-            self.workspace,
-            self.connection,
-            now=lambda: self.now,
-            monotonic=lambda: self.seconds,
-            pause=self._pause,
-        )
+        self.live = LiveStats(self.workspace, self.connection, now=lambda: self.now)
         self.live.start()
 
     def _signed_in(self) -> None:
         self.live.refresh()
-
-    def _pause(self, seconds: float) -> None:
-        self.seconds += seconds
 
     def pin(self, n: int, slot: datetime | None = None, clicks: int = 1, **changes: object) -> None:
         store = PinterestStore(self.workspace)
@@ -108,6 +95,7 @@ class World:
 def world(workspace_root: Path) -> World:
     workspace = Workspace.discover(root_override=workspace_root)
     sign_in(workspace, at=T0)
+    linked(workspace)
     world = World(workspace)
     for n in (1, 2, 3):
         world.pin(n)
@@ -115,21 +103,17 @@ def world(workspace_root: Path) -> World:
 
 
 def test_the_read_asks_once_for_each_posted_pin_of_the_last_90_days(world: World) -> None:
-    first = datetime(2026, 10, 1, 20, tzinfo=UTC)
+    first = datetime(2026, 10, 2, tzinfo=UTC)
     world.pin(4, first)
-    world.pin(5, first - timedelta(days=1))
+    world.pin(5, first - timedelta(minutes=1))
     world.pin(6, status="scheduled")
     world.pin(7, pinterest_id=None)
 
     world.live.read_if_due()
 
     assert [pin for pin, _, _ in world.api.asked] == ["id-4", "id-1", "id-2", "id-3"]
-    # Today and 89 days before it, in the account's zone.
-    assert {(start, end) for _, start, end in world.api.asked} == {(date(2026, 10, 1), TODAY)}
-    gaps = [
-        after - before for before, after in zip(world.api.times, world.api.times[1:], strict=False)
-    ]
-    assert all(gap == pytest.approx(1.1) for gap in gaps)
+    # Today and 89 days before it.
+    assert {(start, end) for _, start, end in world.api.asked} == {(date(2026, 10, 2), TODAY)}
 
 
 def test_the_read_never_asks_for_a_pin_made_in_the_sandbox(world: World) -> None:
@@ -320,3 +304,82 @@ def test_nothing_is_read_while_pinterest_needs_the_seller_and_auth_starts_a_read
     world.live.read_if_due()
 
     assert world.clicks() == {"id-1": 1, "id-2": 1, "id-3": 1}
+
+
+def _asked(world: World) -> list[str]:
+    return [pin for pin, *_ in world.api.asked]
+
+
+def _busy_after(world: World, answered: int) -> None:
+    def busy() -> None:
+        if len(world.api.asked) > answered:
+            raise PinterestError("Pinterest refused the request with 503: busy", status=503)
+
+    world.api.during = busy
+
+
+def test_a_read_cut_short_goes_on_where_it_stopped(world: World) -> None:
+    _busy_after(world, 2)
+    world.live.read_if_due()
+    assert world.clicks() is None
+
+    world.api.during = lambda: None
+    world.now += timedelta(minutes=30)
+    world.live.read_if_due()
+
+    assert _asked(world) == ["id-1", "id-2", "id-3", "id-3"]
+    assert world.clicks() == {"id-1": 1, "id-2": 1, "id-3": 1}
+    # The first numbers are the oldest, and none may be kept over a day.
+    assert world.live.status().read_at == T0
+
+
+def test_a_read_cut_short_yesterday_starts_again(world: World) -> None:
+    world.now = T0.replace(hour=23, minute=50)
+    _busy_after(world, 2)
+    world.live.read_if_due()
+
+    world.api.during = lambda: None
+    world.now += timedelta(minutes=30)
+    world.live.read_if_due()
+
+    assert _asked(world)[3:] == ["id-1", "id-2", "id-3"]
+
+
+def test_a_pin_whose_id_turns_up_later_is_added_to_the_numbers_held(world: World) -> None:
+    world.live.read_if_due()
+    read = world.live.complete()
+    world.pin(4, T0 - timedelta(days=36), clicks=9)
+    assert (read, world.live.complete()) == (world.live.numbers(), None)
+
+    world.now += timedelta(hours=1)
+    world.live.read_if_due()
+    world.live.read_if_due()
+
+    assert _asked(world)[3:] == ["id-4"]
+    assert world.clicks() == {"id-1": 1, "id-2": 1, "id-3": 1, "id-4": 9}
+    assert world.live.complete() == world.live.numbers()
+    assert world.live.status().read_at == T0
+    world.restart()
+    assert world.clicks() is not None
+
+
+def test_a_pin_posted_after_the_read_waits_for_tomorrow_s(world: World) -> None:
+    world.live.read_if_due()
+
+    world.now += timedelta(hours=22)
+    world.pin(4, world.now)
+    world.live.read_if_due()
+
+    assert len(world.api.asked) == 3
+    assert world.live.complete() is not None
+
+
+def test_no_number_is_kept_when_the_temporary_file_of_a_write_is_left_over(world: World) -> None:
+    world.live.read_if_due()
+    leftover = world.file.with_name(f".{world.file.name}.k3j2a9.tmp")
+    leftover.write_bytes(world.file.read_bytes())
+
+    world.live.forget()
+
+    assert not world.file.exists()
+    assert not leftover.exists()

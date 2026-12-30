@@ -1,12 +1,14 @@
 """Copies the live workspace into the simulator's own, caches included so renders and
 Marigold preparations aren't made again, leaving out what could reach the real shop or
 belongs to real buyers: the server's state, which holds the orders (every receipt's one record
-since ADR-0070) and the conversations, Etsy's sign-in and backups. Of the server's
+since ADR-0070) and the conversations, Etsy's and Pinterest's sign-ins and backups, and
+Pinterest's numbers, which may be nowhere but in the live cache (ADR-0082). Of the server's
 state it copies only the confirmed batches and the AI proposals, which hold no buyer's data
 (ADR-0071)."""
 
 from __future__ import annotations
 
+import fnmatch
 import shutil
 import sqlite3
 from datetime import datetime
@@ -16,6 +18,7 @@ from typing import Final
 import yaml
 from pydantic import BaseModel
 
+from etsy_listings.core.config.secrets import PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, write_json_atomic
@@ -23,11 +26,17 @@ from etsy_listings.core.workspace.sqlite import backup_sqlite, close_workspace_d
 from etsy_listings.core.workspace.trees import remove_tree
 
 _LEFT_OUT: Final = (layout.STATE_DIR, layout.AUTH_DIR, layout.SIMULATOR_DIR, ".git")
-"""Top-level entries never copied. Without ``.auth`` the copy cannot sign in to Etsy, so
-nothing in it can rotate the live shop's refresh token."""
+"""Top-level entries never copied. Without ``.auth`` the copy cannot sign in to Etsy or
+Pinterest, so nothing in it can rotate the live shop's refresh tokens."""
 
-_LIVE_CACHE_DB: Final = tuple(layout.CACHE_DB_FILE + suffix for suffix in ("", "-wal", "-shm"))
-_DROPPED_SECRET: Final = "ETSY_LISTINGS_BACKUP_PASSWORD"
+_LIVE_CACHE: Final = (
+    *(layout.CACHE_DB_FILE + suffix for suffix in ("", "-wal", "-shm")),
+    f"*{layout.PINTEREST_STATS_FILE}*",
+)
+"""Patterns in ``.cache``. The last one is also the temporary file of a write under way."""
+_DROPPED_SECRETS: Final = frozenset(
+    {"ETSY_LISTINGS_BACKUP_PASSWORD", PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR}
+)
 _KEPT_STATE_TABLES: Final = ("batches", "batch_rows", "proposals")
 
 
@@ -67,19 +76,31 @@ def prepare(live: Path, copy: Path, *, reset: bool, now: datetime) -> CopyRecord
                 f"{copy} exists but is not a simulator workspace; choose another --workspace"
             )
         if not reset:
+            # A copy made before one of these was left out still has it.
+            _drop_secrets(copy / layout.ENV_FILE)
             return record
         close_workspace_dbs(copy)
         remove_tree(copy)
     if not (live / layout.SHOP_FILE).is_file():
         raise RefusedError(f"{live} is not a workspace: it has no {layout.SHOP_FILE}")
-    left_out = {live: _LEFT_OUT, live / layout.CACHE_DIR: _LIVE_CACHE_DB}
-    shutil.copytree(live, copy, ignore=lambda folder, _names: left_out.get(Path(folder), ()))
+    _copy_files(live, copy)
     _copy_kept_records(live, copy)
     _drop_backups(copy / layout.SETTINGS_FILE)
-    _drop_secret(copy / layout.ENV_FILE)
+    _drop_secrets(copy / layout.ENV_FILE)
     record = CopyRecord(copied_from=str(live), copied_at=now)
     write_json_atomic(_marker(copy), record.model_dump(mode="json"))
     return record
+
+
+def _copy_files(live: Path, copy: Path) -> None:
+    left_out = {live: _LEFT_OUT, live / layout.CACHE_DIR: _LIVE_CACHE}
+
+    def ignored(folder: str, names: list[str]) -> set[str]:
+        return {
+            name for each in left_out.get(Path(folder), ()) for name in fnmatch.filter(names, each)
+        }
+
+    shutil.copytree(live, copy, ignore=ignored)
 
 
 def _only_reads_live(
@@ -128,8 +149,14 @@ def _drop_backups(settings: Path) -> None:
         settings.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-def _drop_secret(env: Path) -> None:
-    if env.is_file():
-        lines = env.read_text(encoding="utf-8").splitlines(keepends=True)
-        kept = [line for line in lines if line.split("=", 1)[0].strip() != _DROPPED_SECRET]
+def _drop_secrets(env: Path) -> None:
+    if not env.is_file():
+        return
+    lines = env.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if _name(line) not in _DROPPED_SECRETS]
+    if kept != lines:
         env.write_text("".join(kept), encoding="utf-8")
+
+
+def _name(line: str) -> str:
+    return line.split("=", 1)[0].strip().removeprefix("export ").strip()

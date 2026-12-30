@@ -87,15 +87,17 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
         """The build and remake timeouts, posting, what is on Pinterest by now, then what follows
         from the stats."""
         now = clock()
-        end_timed_out_builds(workspace, pushes, now=now)
-        end_overdue_remakes(workspace, pushes, now=now)
-        keep_to_own(workspace, connection, now=now)
-        settle_posts_if_due(workspace, connection, clock=clock)
-        run_turns(workspace, agent, pushes, now=now)
-        check_published(workspace, connection, pushes, now=now)
-        read_back(workspace, connection, now=now)
-        live.expire()
-        adjust_if_due(workspace, live)
+        _run_each(
+            lambda: end_timed_out_builds(workspace, pushes, now=now),
+            lambda: end_overdue_remakes(workspace, pushes, now=now),
+            lambda: keep_to_own(workspace, connection, now=now),
+            lambda: settle_posts_if_due(workspace, connection, clock=clock),
+            lambda: run_turns(workspace, agent, pushes, now=now),
+            lambda: check_published(workspace, connection, pushes, now=now),
+            lambda: read_back(workspace, connection, now=now),
+            live.expire,
+            lambda: adjust_if_due(workspace, live),
+        )
 
     def shadow() -> None:
         run_shadow(workspace, connection, clock=clock)
@@ -116,6 +118,19 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
             label="Renewing the Pinterest sign-ins",
         ),
     )
+
+
+def _run_each(*steps: Callable[[], None]) -> None:
+    """Every step, whichever of them fails: one that fails each minute would otherwise keep the
+    ones after it from ever running. The scheduler logs what is raised."""
+    failures: list[Exception] = []
+    for step in steps:
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 -- raised below, once every step has run
+            failures.append(exc)
+    if failures:
+        raise ExceptionGroup("some of the Pinterest steps failed", failures)
 
 
 def _refresh_signals(workspace: Workspace, clients: ClientFactories) -> None:

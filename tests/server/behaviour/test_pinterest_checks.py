@@ -12,7 +12,9 @@ from typing import Any
 
 import pytest
 
+from etsy_listings.core.application.pinterest import jobs
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
+from etsy_listings.core.application.pinterest.jobs import STATS_JOB
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
@@ -21,6 +23,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestError,
     PinterestRateLimitedError,
 )
+from etsy_listings.core.config.pinterest import Shares
 from etsy_listings.core.pinterest.adjust import read_auto
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
 from etsy_listings.core.workspace.sqlite import state_db
@@ -538,8 +541,113 @@ def test_auto_adjust_follows_the_read_back_once_the_numbers_are_in(
 
     auto = read_auto(world.workspace)
     assert auto is not None
-    assert (auto.clicks, auto.shares.seasonal, auto.shares.best) == (30, 70, 10)
-    assert auto.balance_reason.startswith("Seasonal pins earned")
+    assert (auto.enough, auto.shares.seasonal, auto.shares.best) == (True, 70, 10)
+    assert auto.pins == (f"{LAST_WEEK}-1", f"{LAST_WEEK}-2")
+
+
+def test_auto_adjust_waits_for_every_pin_s_numbers(world: PinWorld) -> None:
+    _seasonal_and_best(world)
+    _old_pin(world, 3, pinterest_id="103", url="https://p/103")
+    _hold_numbers(world)  # not the third's
+    world.live.read_if_due = lambda: None  # type: ignore[method-assign]  # -- keeps the gap open
+
+    world.run(at=MONDAY_9AM)
+
+    assert read_auto(world.workspace) is None
+
+
+def test_a_pin_found_after_the_read_back_corrects_it_from_where_it_started(
+    world: PinWorld,
+) -> None:
+    _seasonal_and_best(world)
+    _hold_numbers(world)
+    world.run(at=MONDAY_9AM)
+    first = read_auto(world.workspace)
+
+    best = ShortlistReasons(units_sold=3)
+    _old_pin(world, 3, reasons=best, pinterest_id="103", url="https://p/103")
+    days = {"101": [day(LAST_WEEK, 30)], "102": [], "103": [day(LAST_WEEK, 600)]}
+    hold(world.workspace, world.live, days)
+    for minutes in (1, 2):
+        world.run(at=MONDAY_9AM + minutes * MINUTE)
+
+    corrected = read_auto(world.workspace)
+    assert first is not None
+    assert corrected is not None
+    assert corrected.at == first.at
+    # A point under 10 from the hand-set 60, not from the 70 the first answer gave.
+    assert (first.shares.seasonal, corrected.shares.seasonal) == (70, 50)
+    assert corrected.before == first.before
+
+
+def test_clicks_only_on_pins_the_seller_chose_stop_nothing(world: PinWorld) -> None:
+    _last_week(world)
+    _old_pin(world, 1, pinterest_id="101", url="https://p/101")
+    hold(world.workspace, world.live, {"101": [day(LAST_WEEK, 30)]})
+
+    world.run(at=MONDAY_9AM)
+
+    auto = read_auto(world.workspace)
+    assert auto is not None
+    assert (auto.enough, auto.shares) == (True, Shares())
+
+
+def test_a_step_that_fails_each_minute_keeps_no_other_from_running(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = _pin(world)
+    world.api.put_pin(published(pin, "101", HIKING))
+
+    def broken(*_args: object, **_given: object) -> None:
+        raise IndexError("a defect")
+
+    monkeypatch.setattr(jobs, "end_timed_out_builds", broken)
+    with pytest.raises(ExceptionGroup) as failed:
+        world.run(at=T0 + 20 * SECOND)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert [type(each) for each in failed.value.exceptions] == [IndexError]
+
+
+# Every link again after a sign-in
+
+
+def test_signing_in_again_finds_90_days_of_pins_before_their_stats_count(world: PinWorld) -> None:
+    _last_week(world)
+    now = datetime.now(UTC)
+    pins = []
+    for n, ago in enumerate((5, 36, 89, 95), start=1):
+        pin = _old_pin(world, n, slot_at=now - timedelta(days=ago), pinterest_id=str(100 + n))
+        world.api.put_pin(published(pin, str(100 + n), HIKING), [day(now.date(), n)])
+        pins.append(pin)
+    disconnect_workspace(world.workspace, now=now)
+    assert {world.pin(pin.id).pinterest_id for pin in pins} == {None}
+
+    sign_in(world.workspace)
+    world.live.refresh()
+    world.api.calls.clear()
+    world.run(STATS_JOB, at=now)
+    world.run(STATS_JOB, at=now)
+
+    assert [world.pin(pin.id).pinterest_id for pin in pins] == ["101", "102", "103", None]
+    read = world.live.complete()
+    assert read is not None
+    assert set(read.pins) == {"101", "102", "103"}
+    assert world.api.calls[0] == "pins"
+    assert world.api.calls.count("pin_analytics") == 3
+
+
+def test_stats_don_t_count_while_the_links_can_t_be_looked_for(world: PinWorld) -> None:
+    _last_week(world)
+    _old_pin(world, 1, slot_at=datetime.now(UTC) - timedelta(days=5))
+    world.live.refresh()
+    world.api.fail(PinterestError("Pinterest is down", status=503), on="pins")
+
+    world.run(STATS_JOB, at=datetime.now(UTC))
+
+    status = world.live.status()
+    assert (status.loading, status.error) == (False, "Pinterest is down")
+    assert (world.live.numbers(), world.live.complete()) == (None, None)
 
 
 # The sandbox's pins, which the production list has too

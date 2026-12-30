@@ -14,8 +14,12 @@ from etsy_listings.core.config.pinterest import PinterestSettings, Shares
 from etsy_listings.core.pinterest.adjust import (
     AutoValues,
     MixShares,
+    Reasons,
+    Standing,
     adjust,
     effective,
+    explain,
+    measured,
     mix_shares,
     mix_slots,
 )
@@ -47,7 +51,12 @@ def _pin(clicks: int, *reasons: str, **changes: Any) -> tuple[Pin, int]:
 
 def _adjusted(*pins: tuple[Pin, int], start: Shares = DEFAULT) -> AutoValues:
     clicks = {pin.id: earned for pin, earned in pins}
-    return adjust([pin for pin, _ in pins], clicks, start, MIX, now=NOW)
+    counted = measured([pin for pin, _ in pins], clicks, at=NOW)
+    return adjust(counted, Standing(shares=start, mix=MIX), now=NOW)
+
+
+def _explained(*pins: tuple[Pin, int]) -> Reasons:
+    return explain(_adjusted(*pins), pins)
 
 
 def _shares(values: Shares) -> tuple[int, int, int]:
@@ -55,18 +64,22 @@ def _shares(values: Shares) -> tuple[int, int, int]:
 
 
 def test_under_20_clicks_in_8_weeks_nothing_moves() -> None:
-    auto = _adjusted(_pin(15, "seasonal"), _pin(4, "new"))
+    pins = _pin(15, "seasonal"), _pin(4, "new")
 
-    assert (_shares(auto.shares), auto.mix, auto.clicks) == ((60, 20, 20), MIX, 19)
-    assert "20" in auto.balance_reason
+    auto = _adjusted(*pins)
+
+    assert (_shares(auto.shares), auto.mix, auto.enough) == ((60, 20, 20), MIX, False)
+    assert "Fewer than 20" in _explained(*pins).balance
 
 
-def test_clicks_older_than_8_weeks_and_unposted_pins_dont_count() -> None:
+def test_only_pins_posted_in_the_8_weeks_before_the_read_back_count() -> None:
     old = _pin(30, "new", slot_at=NOW - timedelta(weeks=9))
+    since = _pin(30, "new", slot_at=NOW + timedelta(hours=1))
+    counting = _pin(5, "seasonal")
 
-    auto = _adjusted(old, _pin(30, "new", status="scheduled"), _pin(5, "seasonal"))
+    auto = _adjusted(old, since, _pin(30, "new", status="scheduled"), counting)
 
-    assert auto.clicks == 5
+    assert (auto.pins, auto.enough) == ((counting[0].id,), False)
 
 
 @pytest.mark.parametrize(
@@ -113,19 +126,50 @@ def test_a_pin_with_two_reasons_counts_half_to_each() -> None:
 def test_the_reason_says_which_reason_earned_more(
     seasonal: int, new: int, best: int, reason: str
 ) -> None:
-    auto = _adjusted(_pin(seasonal, "seasonal"), _pin(best, "best"), _pin(new, "new"))
+    pins = _pin(seasonal, "seasonal"), _pin(best, "best"), _pin(new, "new")
 
-    assert auto.balance_reason == reason
+    assert _explained(*pins).balance == reason
 
 
 def test_the_mix_leans_toward_the_type_with_more_clicks_per_pin() -> None:
     earned = {"mockup": 5, "artwork": 5, "video": 30, "model": 5}
 
-    auto = _adjusted(*(_pin(n, "best", pattern=pattern) for pattern, n in earned.items()))
+    pins = [_pin(n, "best", pattern=pattern) for pattern, n in earned.items()]
+
+    auto = _adjusted(*pins)
 
     assert auto.mix.videos == 24
     assert auto.mix.app_made + auto.mix.scenes + auto.mix.videos == 100
-    assert auto.mix_reason.startswith("Videos earned")
+    assert _explained(*pins).mix.startswith("Videos earned")
+
+
+def test_clicks_on_pins_the_seller_chose_move_the_mix_and_leave_the_balance() -> None:
+    chosen = [_pin(30, pattern="video"), _pin(2, pattern="mockup")]
+    unclicked = _pin(0, "seasonal")
+
+    for pins in (chosen, [*chosen, unclicked]):
+        auto = _adjusted(*pins)
+
+        assert (_shares(auto.shares), auto.enough) == ((60, 20, 20), True)
+        assert auto.mix.videos == 24
+        why = _explained(*pins)
+        assert why.balance.endswith("so it stays")
+        assert why.mix.startswith("Videos earned")
+
+
+def test_what_is_kept_has_no_number_of_pinterest_s_and_the_reasons_need_them() -> None:
+    pins = _pin(4321, "seasonal"), _pin(1234, "best")
+
+    auto = _adjusted(*pins)
+
+    kept = auto.model_dump_json()
+    assert not [number for number in ("4321", "1234", "5555", "3.5") if number in kept]
+    assert "3.5×" in explain(auto, pins).balance
+    without = explain(auto, None)
+    assert (without.balance, without.mix) == (
+        "Set from the outbound clicks on the last 8 weeks' pins",
+        "Set from the outbound clicks on the last 8 weeks' pins",
+    )
 
 
 @pytest.mark.parametrize("per_week", [1, 2, 7, 14])
@@ -145,11 +189,8 @@ def test_the_mix_turns_into_slots_for_the_pins_per_week_and_back() -> None:
 def test_auto_adjust_s_values_replace_the_hand_set_ones_only_while_auto_is_on() -> None:
     auto = AutoValues(
         at=NOW,
-        clicks=40,
         shares=Shares(seasonal=30, new=20, best=50),
-        balance_reason="Best sellers earned 2× the clicks of seasonal pins in 8 weeks",
         mix=MixShares(app_made=30, scenes=10, videos=60),
-        mix_reason="Videos earned 3× the clicks of app-made pins in 8 weeks",
     )
     settings = PinterestSettings()
     off = PinterestSettings.model_validate({"balance": {"auto": False}, "mix": {"auto": False}})

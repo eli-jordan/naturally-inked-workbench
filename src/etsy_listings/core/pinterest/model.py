@@ -371,7 +371,6 @@ class Board(PinModel):
     id: str | None = None
     """Pinterest's own, once the app has seen the board there."""
     url: str | None = None
-    pin_count: int | None = None
     seen_at: datetime | None = None
 
 

@@ -15,7 +15,7 @@ import httpx
 from etsy_listings.core.clients.call_span import call_span
 from etsy_listings.core.clients.oauth_grant import OAuthError
 from etsy_listings.core.clients.pinterest import oauth
-from etsy_listings.core.clients.pinterest.budget import DailyCalls
+from etsy_listings.core.clients.pinterest.budget import CallKind, DailyCalls
 from etsy_listings.core.clients.pinterest.models import (
     PinterestError,
     PinterestRateLimitedError,
@@ -66,14 +66,12 @@ class PinterestTransport:
     def keep_signed_in(self) -> None:
         self._tokens.access_token(margin=RENEW_BEFORE)
 
-    def request(
-        self, method: str, path: str, *, daily_limit: int | None = None, **kwargs: Any
-    ) -> Any:
-        """The answer's JSON. Refused before it is sent once the day has had ``daily_limit``
-        calls."""
+    def request(self, method: str, path: str, *, kind: CallKind, **kwargs: Any) -> Any:
+        """The answer's JSON. Refused before it is sent once the day's calls of its ``kind`` are
+        spent."""
 
         def send(token: str) -> httpx.Response:
-            return self._send(method, path, token, daily_limit, kwargs)
+            return self._send(method, path, token, kind, kwargs)
 
         with call_span("pinterest", method, path) as call:
             token = self._tokens.access_token()
@@ -91,9 +89,9 @@ class PinterestTransport:
         return _json(response)
 
     def _send(
-        self, method: str, path: str, token: str, daily_limit: int | None, kwargs: dict[str, Any]
+        self, method: str, path: str, token: str, kind: CallKind, kwargs: dict[str, Any]
     ) -> httpx.Response:
-        self._calls.spend(limit=daily_limit)
+        self._calls.take(kind)
         try:
             response = self._client.request(
                 method,
@@ -116,12 +114,14 @@ class PinterestOAuthClient:
         self,
         app_key: Callable[[], PinterestAppKey],
         environment: Environment,
+        calls: DailyCalls,
         *,
         client: httpx.Client | None = None,
         now: Callable[[], datetime] = utcnow,
     ) -> None:
         self._app_key = app_key
         self._environment = environment
+        self._calls = calls
         self._client = client or httpx.Client(timeout=TIMEOUT_SECONDS)
         self._now = now
 
@@ -137,6 +137,7 @@ class PinterestOAuthClient:
 
     def _post(self, form: dict[str, str]) -> TokenResponse:
         key = self._app_key()
+        self._calls.take("write")
         try:
             response = self._client.post(
                 self._environment.token_url, data=form, auth=(key.app_id, key.app_secret)

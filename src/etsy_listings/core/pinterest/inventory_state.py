@@ -1,4 +1,4 @@
-"""When the sandbox was last listed and what must be read again (``KV_PINTEREST_INVENTORY``)."""
+"""When the sandbox was last listed and what must be read (``KV_PINTEREST_INVENTORY``)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ class InventoryState(BaseModel, extra="forbid", frozen=True):
     """Creates sent to the sandbox so far."""
     seen: int = 0
     """The ``writes`` before the last listing began, so one sent meanwhile isn't taken as seen."""
+    linked: int | None = None
+    """The production sign-in, by its ``generation``, under which every pin's id and link was
+    last looked for."""
     boards_due: bool = False
     """A sandbox board was saved as the account's: its boards must be read again."""
 
@@ -47,6 +50,10 @@ def sandbox_read(workspace: Workspace, writes: int, *, now: datetime) -> None:
 
 def set_boards_due(workspace: Workspace, *, due: bool) -> None:
     _update(workspace, lambda _state: {"boards_due": due})
+
+
+def set_linked(workspace: Workspace, generation: int) -> None:
+    _update(workspace, lambda _state: {"linked": generation})
 
 
 def forget_reading(workspace: Workspace) -> None:

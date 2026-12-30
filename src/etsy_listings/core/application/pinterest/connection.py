@@ -43,6 +43,7 @@ from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.pinterest.auth_state import EnvironmentAuth, PinterestAuthIssue
 from etsy_listings.core.pinterest.clean_days import clean_days
 from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.retention import delete_stats
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace import layout
@@ -145,7 +146,7 @@ def disconnect_workspace(workspace: Workspace, *, now: datetime) -> None:
     with rotation_lock(production), rotation_lock(sandbox), _commit_lock(workspace):
         production.unlink(missing_ok=True)
         sandbox.unlink(missing_ok=True)
-        workspace.pinterest_stats_file().unlink(missing_ok=True)
+        delete_stats(workspace)
         if workspace.state_db_file().is_file():
             for environment in Environment:
                 auth_state.signed_out(workspace, environment, now=now)
@@ -253,7 +254,8 @@ class PinterestConnection:
 
     def forget(self) -> ConnectionStatus:
         """The seller disconnected, which the CLI has recorded."""
-        self._workspace.pinterest_stats_file().unlink(missing_ok=True)
+        with _commit_lock(self._workspace):
+            delete_stats(self._workspace)
         if self._on_forget is not None:
             self._on_forget()
         return self.status()

@@ -14796,6 +14796,15 @@
             "description": "Why the last read failed; the next is within 30 minutes.",
             "title": "Error"
           },
+          "estimated_days": {
+            "description": "The range's days Pinterest gave an estimate for; the totals include them.",
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Estimated Days",
+            "type": "array"
+          },
           "granularity": {
             "description": "A bar a day up to 31 days, else a bar a week.",
             "enum": [
@@ -14872,6 +14881,7 @@
           "granularity",
           "series",
           "pending_days",
+          "estimated_days",
           "top"
         ],
         "title": "PinStatsView",
@@ -15768,12 +15778,6 @@
       "PostingSettings": {
         "additionalProperties": false,
         "properties": {
-          "account_time_zone": {
-            "default": "America/New_York",
-            "description": "The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC.",
-            "title": "Account Time Zone",
-            "type": "string"
-          },
           "link_base": {
             "default": "https://naturallyinkedstudio.etsy.com/listing/",
             "title": "Link Base",
@@ -32961,7 +32965,7 @@
     },
     "/api/pinterest/stats": {
       "get": {
-        "description": "Pin stats for a range of days inside the last 90, in the Pinterest account's time zone.",
+        "description": "Pin stats for a range of days inside the last 90, as Pinterest counts them, UTC.",
         "operationId": "read_stats_api_pinterest_stats_get",
         "parameters": [
           {

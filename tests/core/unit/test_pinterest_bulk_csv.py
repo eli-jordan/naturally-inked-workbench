@@ -6,8 +6,6 @@ from __future__ import annotations
 import csv
 import io
 
-import pytest
-
 from etsy_listings.core.config.pinterest import PostingSettings
 from etsy_listings.core.pinterest.bulk_csv import bulk_csv, pages_path
 from etsy_listings.core.pinterest.model import PinMedia, SlidesSource
@@ -52,16 +50,9 @@ def test_a_video_pin_s_row_names_its_cover_as_the_thumbnail() -> None:
     assert row["Thumbnail"] == f"{PAGES}media/2026-12-28/2026-12-28-1-cover.jpg"
 
 
-@pytest.mark.parametrize(
-    "settings",
-    [
-        PostingSettings(account_time_zone="America/Los_Angeles"),
-        PostingSettings(pages_url=PAGES.rstrip("/")),
-    ],
-)
-def test_the_account_s_zone_and_a_url_without_its_last_slash_change_nothing(
-    settings: PostingSettings,
-) -> None:
+def test_a_url_without_its_last_slash_changes_nothing() -> None:
+    settings = PostingSettings(pages_url=PAGES.rstrip("/"))
+
     assert _rows(bulk_csv([PIN], {}, settings)) == [ROW]
 
 

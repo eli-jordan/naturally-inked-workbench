@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.live_stats import LiveStats, StatsRead
 from etsy_listings.core.clients.pinterest import Environment, PinDay, PinterestTokenStore
-from etsy_listings.core.pinterest import auth_state
+from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.pinterest_api import Clock, Grant, pair
@@ -32,6 +32,12 @@ def sign_in(
     auth_state.signed_in(workspace, environment)
 
 
+def linked(workspace: Workspace) -> None:
+    """The pins' links have been looked for since the sign-in."""
+    signed_in = auth_state.read(workspace, Environment.PRODUCTION)
+    inventory_state.set_linked(workspace, signed_in.generation)
+
+
 def hold(
     workspace: Workspace,
     live: LiveStats,
@@ -39,8 +45,10 @@ def hold(
     *,
     read_at: datetime | None = None,
 ) -> None:
-    """``live`` starts with ``pins``' numbers in a fresh cache file, signed in."""
+    """``live`` starts with ``pins``' numbers in a fresh cache file, signed in, with every pin's
+    link looked for."""
     sign_in(workspace)
+    linked(workspace)
     at = read_at or datetime.now(UTC)
     held = StatsRead(
         read_at=at,

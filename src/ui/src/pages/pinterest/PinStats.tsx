@@ -12,7 +12,6 @@ import { Menu, MenuItem } from "../../components/ui/Menu";
 import { useMenu } from "../../hooks/useMenuDismiss";
 import { useIsPhone } from "../../phone/usePhone";
 import { loadFailure, useData } from "../../shell/query";
-import { settingsQuery } from "./pinSettings";
 import { squarePin } from "./week";
 
 type Stats = components["schemas"]["PinStatsView"];
@@ -47,10 +46,8 @@ const DAY_MS = 86_400_000;
 const addDays = (day: string, n: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
-/** Today in the Pinterest account's zone: its days are the ones Pinterest counts. */
-const todayIn = (timeZone: string) =>
-  // Sweden writes a date as 2026-12-30.
-  new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
+/** Pinterest counts its days in UTC, wherever the account is. */
+const today = () => new Date().toISOString().slice(0, 10);
 
 const shortDay = (day: string) =>
   new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
@@ -263,7 +260,11 @@ function ClicksChart({ stats, label }: { stats: Stats; label: string }) {
   );
 }
 
-function Tiles({ totals, pending }: { totals: TilesView; pending: number }) {
+const daysOf = (n: number) => (n === 1 ? "1 day" : `${n} days`);
+
+function Tiles({ totals, stats }: { totals: TilesView; stats: Stats }) {
+  const pending = stats.pending_days.length;
+  const estimated = stats.estimated_days.length;
   const tiles = [
     [totals.pins, "pins posted"],
     [totals.impressions, "impressions"],
@@ -281,9 +282,10 @@ function Tiles({ totals, pending }: { totals: TilesView; pending: number }) {
         ))}
       </ul>
       {pending > 0 && (
-        <p className="hint m-0">
-          Includes {pending === 1 ? "1 day" : `${pending} days`} Pinterest is still counting.
-        </p>
+        <p className="hint m-0">Includes {daysOf(pending)} Pinterest is still counting.</p>
+      )}
+      {estimated > 0 && (
+        <p className="hint m-0">Includes {daysOf(estimated)} Pinterest has only estimated.</p>
       )}
     </div>
   );
@@ -296,7 +298,7 @@ function StatsShown({ stats, label }: { stats: Stats; label: string }) {
     if (!stats.posted) return <EmptyState>No pins posted in the last 90 days.</EmptyState>;
     return (
       <>
-        <Tiles totals={stats.tiles} pending={stats.pending_days.length} />
+        <Tiles totals={stats.tiles} stats={stats} />
         <section className="pp-section">
           <h2 className="mt-0 mb-2 text-lg">Outbound clicks by type</h2>
           <ClicksChart stats={stats} label={label} />
@@ -314,11 +316,12 @@ function StatsShown({ stats, label }: { stats: Stats; label: string }) {
   );
 }
 
-function StatsUpTo({ today }: { today: string }) {
+export function PinStatsTab() {
+  const upTo = today();
   const [range, setRange] = useState<RangeId>("30");
-  const [custom, setCustom] = useState(() => lastDays(30, today));
+  const [custom, setCustom] = useState(() => lastDays(30, upTo));
   const shown =
-    range === "custom" ? inside(custom, lastDays(90, today)) : lastDays(Number(range), today);
+    range === "custom" ? inside(custom, lastDays(90, upTo)) : lastDays(Number(range), upTo);
   const read = useData(statsQuery(shown));
   const failed = loadFailure(read);
   return (
@@ -327,7 +330,7 @@ function StatsUpTo({ today }: { today: string }) {
         range={range}
         custom={custom}
         shown={shown}
-        today={today}
+        today={upTo}
         onRange={setRange}
         onCustom={setCustom}
       />
@@ -335,11 +338,4 @@ function StatsUpTo({ today }: { today: string }) {
       {!failed && (read.data ? <StatsShown stats={read.data} label={span(shown)} /> : LOADING)}
     </>
   );
-}
-
-export function PinStatsTab() {
-  const settings = useData(settingsQuery);
-  if (settings.data) return <StatsUpTo today={todayIn(settings.data.posting.account_time_zone)} />;
-  const failed = loadFailure(settings);
-  return failed ? <ErrorText>{failed}</ErrorText> : LOADING;
 }
