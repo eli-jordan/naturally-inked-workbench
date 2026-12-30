@@ -99,3 +99,4 @@ so the trade-off remains visible.
 | 0079 | [Build Pinterest pin weeks with an agent and post them by bulk CSV](0079-build-pinterest-pin-weeks-with-an-agent-and-post-by-bulk-csv.md) | 2026-12-21 |
 | 0080 | [Send the messages the seller approves from the extension](0080-send-the-messages-the-seller-approves-from-the-extension.md) | 2026-12-21 |
 | 0081 | [Open the app from the copy the device keeps](0081-open-the-app-from-the-copy-the-device-keeps.md) | 2026-12-28 |
+| 0082 | [Talk to Pinterest through the API: sandbox shadow posting on Trial, stats in memory with a one-day cache](0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md) | 2026-12-30 |

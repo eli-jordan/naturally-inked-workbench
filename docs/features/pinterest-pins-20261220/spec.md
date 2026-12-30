@@ -181,8 +181,10 @@ This needs the PC on, with Chrome open and signed in to Pinterest. If an upload 
 says so and tries again on its next run. Media older than 4 weeks is deleted from the Pages site
 (Pinterest keeps its own copy once the pin is made).
 
-When API access arrives (applied 2026-12-20, denied 2026-12-23; the seller will ask for a re-review), posting moves to the API and
-this part is rewritten under the rules in the technical design's "When the API arrives". That is not part of this feature.
+A new app got Trial access on 2026-12-30. The [Pinterest API feature](../pinterest-api-20261230/spec.md)
+replaces the check in step 3: the upload turn's own report confirms the upload, and the app
+confirms each pin through the API when it publishes. It also tests posting in Pinterest's sandbox
+and prepares the request for Standard access. Posting itself moves to the API only after Standard access, in a later change.
 
 ## After posting
 
@@ -194,8 +196,11 @@ Each Monday the app reads, from Pinterest in the seller's Chrome:
 - the account's current boards.
 
 **Pin stats** shows pins, impressions, outbound clicks and saves (in that order) for a chosen
-range (last week, last month, last 3 months, last year, custom dates), a bar chart of clicks,
-and an inset with clicks per pin. Until the API arrives the numbers are weekly, not daily.
+range, a bar chart of clicks, and an inset with clicks per pin.
+
+Since the [Pinterest API feature](../pinterest-api-20261230/spec.md), links and boards come from
+the API, not Chrome, and stats come from a daily API read of the last 90 days, kept for at most a
+day: the ranges are the last 7, 30 or 90 days or custom dates inside them, with daily bars.
 
 ## Notifications
 
@@ -220,7 +225,7 @@ On the existing iPhone push (Admin → Notifications gets a **Pinterest** switch
 
 ## Out of scope
 
-- Posting through the Pinterest API (after access is granted, a follow-up).
+- Posting through the Pinterest API (the [Pinterest API feature](../pinterest-api-20261230/spec.md), after Standard access).
 - Instagram.
 - Idea pins, carousels with several listings, and text overlays.
 - Promoted (paid) pins.

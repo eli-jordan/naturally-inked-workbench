@@ -62,7 +62,14 @@ Answers now come in through the report artifact (https://claude.ai/artifact/3GpR
 
 **Settles:** how pin stats are gathered before approval, and how long until posting can be automated.
 
-**Result:** denied (2026-12-23). The seller will ask for a re-review through a ticket; the API design below follows the policy review of 2026-12-23 (https://claude.ai/artifact/PvAig4to2wEFWYSRM3ypam).
+**Result:** a new app, "Naturally Inked Workbench" (App ID 1662703), was **approved for Trial
+access on 2026-12-30**, with the redirect URI `http://localhost:8518/pinterest/callback`. With
+its production token, user account, boards, pins and single-pin analytics work; the multi-pin
+analytics endpoint answers 401 code 3 ("restricted feature"). The
+[Pinterest API feature](../pinterest-api-20261230/spec.md) builds on it. The first app's history
+follows.
+
+**First app:** denied (2026-12-23). The seller will ask for a re-review through a ticket; the API design below follows the policy review of 2026-12-23 (https://claude.ai/artifact/PvAig4to2wEFWYSRM3ypam).
 - App "Naturally Inked Studio Pin Scheduler" submitted 2026-12-20, id 1658836. Company website and privacy policy on https://eli-jordan.github.io/naturallyinkedstudio-pins/.
 - The form's code requires the privacy URL to contain the company website's second-level domain label (`hostname.split(".").slice(-2,-1)[0]`), so etsy.com as the website needed "etsy" in the privacy URL. Both now sit on the same github.io site.
 - The app page shows "Trial access pending" and hides the app secret until approval, so OAuth can't start yet. Pinterest states no wait time.
