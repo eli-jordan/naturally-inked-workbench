@@ -29,11 +29,13 @@ _LEFT_OUT: Final = (layout.STATE_DIR, layout.AUTH_DIR, layout.SIMULATOR_DIR, ".g
 """Top-level entries never copied. Without ``.auth`` the copy cannot sign in to Etsy or
 Pinterest, so nothing in it can rotate the live shop's refresh tokens."""
 
+_STATS_FILES: Final = f"*{layout.PINTEREST_STATS_FILE}*"
+"""The temporary file of a write under way too."""
 _LIVE_CACHE: Final = (
     *(layout.CACHE_DB_FILE + suffix for suffix in ("", "-wal", "-shm")),
-    f"*{layout.PINTEREST_STATS_FILE}*",
+    _STATS_FILES,
 )
-"""Patterns in ``.cache``. The last one is also the temporary file of a write under way."""
+"""Patterns in ``.cache``."""
 _DROPPED_SECRETS: Final = frozenset(
     {"ETSY_LISTINGS_BACKUP_PASSWORD", PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR}
 )
@@ -78,6 +80,7 @@ def prepare(live: Path, copy: Path, *, reset: bool, now: datetime) -> CopyRecord
         if not reset:
             # A copy made before one of these was left out still has it.
             _drop_secrets(copy / layout.ENV_FILE)
+            _drop_stats(copy / layout.CACHE_DIR)
             return record
         close_workspace_dbs(copy)
         remove_tree(copy)
@@ -138,6 +141,13 @@ def _copy_kept_records(live: Path, copy: Path) -> None:
                 conn.execute("INSERT INTO meta (key, value) VALUES ('legacy_imported', '1')")
         finally:
             close_workspace_dbs(copy)
+
+
+def _drop_stats(cache: Path) -> None:
+    """The live account's numbers, with what an unfinished write of them left; the simulator reads
+    its own again."""
+    for found in cache.glob(_STATS_FILES):
+        found.unlink(missing_ok=True)
 
 
 def _drop_backups(settings: Path) -> None:

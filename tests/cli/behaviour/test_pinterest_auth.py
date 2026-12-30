@@ -416,7 +416,8 @@ def test_a_limit_on_the_code_exchange_pauses_the_app(
     def limited(*_args: object) -> TokenResponse:
         raise PinterestRateLimitedError("Too many calls", status=429, retry_at=until)
 
-    endpoint = harness.oauth.client(PinterestAppKey("1", "s"), Environment.PRODUCTION)
+    key = PinterestAppKey("1", "s")
+    endpoint = harness.oauth.client(harness.workspace, key, Environment.PRODUCTION)
     monkeypatch.setattr(type(endpoint), "exchange", limited)
     monkeypatch.setattr(harness.oauth, "client", lambda *_: endpoint)
 

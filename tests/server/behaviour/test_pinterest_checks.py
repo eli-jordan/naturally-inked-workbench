@@ -27,6 +27,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.config.pinterest import Shares
 from etsy_listings.core.pinterest.adjust import read_auto
+from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
 from etsy_listings.core.workspace.sqlite import state_db
 
@@ -628,6 +629,7 @@ def test_signing_in_again_finds_90_days_of_pins_before_their_stats_count(world: 
     assert {world.pin(pin.id).pinterest_id for pin in pins} == {None}
 
     sign_in(world.workspace)
+    sign_in(world.workspace, Environment.SANDBOX)
     world.live.refresh()
     world.api.calls.clear()
     world.run(STATS_JOB, at=now)
@@ -639,6 +641,61 @@ def test_signing_in_again_finds_90_days_of_pins_before_their_stats_count(world: 
     assert set(read.pins) == {"101", "102", "103"}
     assert world.api.calls[0] == "pins"
     assert world.api.calls.count("pin_analytics") == 3
+
+
+def test_a_pin_being_copied_at_the_sign_in_is_looked_for_once_that_is_settled(
+    world: PinWorld,
+) -> None:
+    _last_week(world)
+    now = datetime.now(UTC)
+    pin = _old_pin(world, 1, slot_at=now - timedelta(days=42))
+    world.api.put_pin(published(pin, "101", HIKING), [day(now.date(), 7)])
+    ledger = PostingLedger(world.workspace)
+    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=now)
+    ledger.claim(claim)
+    sign_in(world.workspace)
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.live.refresh()
+
+    world.run(STATS_JOB, at=now)
+    assert world.pin(pin.id).pinterest_id is None
+    assert world.live.numbers() is not None
+    assert world.live.complete() is None
+    world.api.calls.clear()
+    world.run(STATS_JOB, at=now + MINUTE)
+    assert world.api.calls == []  # nothing changed, so nothing is asked
+
+    ledger.release(claim)
+    world.run(STATS_JOB, at=now + 2 * MINUTE)
+
+    assert world.pin(pin.id).pinterest_id == "101"
+    read = world.live.complete()
+    assert read is not None
+    assert [each.outbound_clicks for each in read.pins["101"]] == [7]
+
+
+def test_a_pin_like_a_test_copy_is_looked_for_again_once_the_sandbox_is_read(
+    world: PinWorld,
+) -> None:
+    _last_week(world)
+    now = datetime.now(UTC)
+    pin = _old_pin(world, 1, slot_at=now - timedelta(days=42))
+    world.api.put_pin(published(pin, "101", HIKING), [day(now.date(), 7)])
+    disconnect_workspace(world.workspace, now=now)
+    sign_in(world.workspace)
+    world.live.refresh()
+
+    world.run(STATS_JOB, at=now)
+    assert (world.pin(pin.id).pinterest_id, world.live.complete()) == (None, None)
+    world.api.calls.clear()
+    world.run(STATS_JOB, at=now + MINUTE)
+    assert world.api.calls == []
+
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.run(STATS_JOB, at=now + 2 * MINUTE)
+
+    assert world.pin(pin.id).pinterest_id == "101"
+    assert world.live.complete() is not None
 
 
 def test_stats_don_t_count_while_the_links_can_t_be_looked_for(world: PinWorld) -> None:

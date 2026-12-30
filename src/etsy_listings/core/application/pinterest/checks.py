@@ -98,6 +98,9 @@ class _Listing:
         board = self.unsure.get(found.board_id, pin.board)
         return same_words(board, pin.board) and _same_words(pin, found) and _in_time(pin, found)
 
+    def is_unsure(self, pin: Pin) -> bool:
+        return any(self.may_be_a_copy(pin, found) for found in self.pins)
+
     def is_alike(self, pin: Pin, found: ApiPin) -> bool:
         """The same title, link and board."""
         board = self.boards.get(found.board_id or "")
@@ -159,7 +162,7 @@ def _missed(store: PinterestStore, pin: Pin, listing: _Listing) -> Pin:
 
 def _why_missing(pin: Pin, listing: _Listing) -> str:
     assert pin.slot_at is not None
-    if any(listing.may_be_a_copy(pin, found) for found in listing.pins):
+    if listing.is_unsure(pin):
         return UNSURE
     recent = pin.slot_at + _LATEST
     late = [
@@ -232,25 +235,49 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
         _log.warning("Monday's read of Pinterest waits: %s", exc)
 
 
-def links_due(workspace: Workspace) -> bool:
+def links_due(workspace: Workspace, *, now: datetime) -> bool:
+    """A pin's id may be missing though the pin is on Pinterest."""
+    return _is_new_sign_in(workspace) or bool(_deferred(workspace, now))
+
+
+def can_look_for_links(
+    workspace: Workspace, connection: PinterestConnection, *, now: datetime
+) -> bool:
+    """A look could find more than the last one did."""
+    if _is_new_sign_in(workspace):
+        return True
+    copying = _copying(workspace)
+    settled = any(pin.id not in copying for pin in _deferred(workspace, now))
+    return settled and connection.may_check(Environment.SANDBOX, now=now)
+
+
+def _is_new_sign_in(workspace: Workspace) -> bool:
     return inventory_state.read(workspace).linked != _sign_in(workspace)
+
+
+def _deferred(workspace: Workspace, now: datetime) -> list[Pin]:
+    ids = frozenset(inventory_state.read(workspace).deferred)
+    return [pin for pin in _unlinked(PinterestStore(workspace), now, LINK_BACK) if pin.id in ids]
 
 
 def recover_links(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
     """Once for each sign-in: the ids and links of the last 90 days' pins that have none, which a
     disconnect clears. A pin without its id has no stats, so until this is done no read of them
-    is whole."""
+    is whole. A pin that couldn't be told is owed another look; one that isn't there is not."""
     sign_in = _sign_in(workspace)
-    if not links_due(workspace):
+    if not can_look_for_links(workspace, connection, now=now):
         return
     store = PinterestStore(workspace)
     production = Production(workspace, connection, now=now)
     wanted = _unlinked(store, now, LINK_BACK)
     listing = _listing(store, production, wanted) if wanted else None
     with WEEK_LOCK, production.committing():
+        deferred: set[str] = set()
         if listing is not None:
-            _post_found(workspace, listing, wanted, now)
-        inventory_state.set_linked(workspace, sign_in)
+            missing = _post_found(workspace, listing, wanted, now)
+            deferred = {pin.id for pin in missing if listing.is_unsure(pin)}
+            deferred |= _copying(workspace) & {pin.id for pin in wanted}
+        inventory_state.set_linked(workspace, sign_in, deferred=sorted(deferred))
 
 
 def _sign_in(workspace: Workspace) -> int:
@@ -338,7 +365,7 @@ def _post_found(
     they are now. The listing was read without the lock, so a pin may have changed since, or one
     in the listing be known as the sandbox's by now. A pin whose own copy may be in the sandbox,
     unanswered, waits until that is known."""
-    copying = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.SANDBOX)}
+    copying = _copying(workspace)
     store = PinterestStore(workspace)
     listing = replace(listing, pins=own_pins(store, listing.pins))
     pins = [
@@ -354,6 +381,12 @@ def _post_found(
         _record_boards(store, listing, matches.values(), now)
         settle_new_boards(store)
     return [pin for pin in pins if pin.id not in matches]
+
+
+def _copying(workspace: Workspace) -> frozenset[str]:
+    """The pins whose copy may be in the sandbox, unanswered."""
+    claims = PostingLedger(workspace).claims(Environment.SANDBOX)
+    return frozenset(claim.pin.id for claim in claims)
 
 
 def _record_boards(

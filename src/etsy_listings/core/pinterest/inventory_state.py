@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -25,6 +25,9 @@ class InventoryState(BaseModel, extra="forbid", frozen=True):
     linked: int | None = None
     """The production sign-in, by its ``generation``, under which every pin's id and link was
     last looked for."""
+    deferred: tuple[str, ...] = ()
+    """The pins, by this app's id, that one look couldn't tell: a copy of theirs was still under
+    way, or a pin like theirs may be the sandbox's. They are looked for again."""
     boards_due: bool = False
     """The account's boards must be read again: a sandbox board was saved as one of them, one
     couldn't be told apart, or there is a new sign-in."""
@@ -53,8 +56,8 @@ def set_boards_due(workspace: Workspace, *, due: bool) -> None:
     _update(workspace, lambda _state: {"boards_due": due})
 
 
-def set_linked(workspace: Workspace, generation: int) -> None:
-    _update(workspace, lambda _state: {"linked": generation})
+def set_linked(workspace: Workspace, generation: int, *, deferred: Iterable[str] = ()) -> None:
+    _update(workspace, lambda _state: {"linked": generation, "deferred": tuple(deferred)})
 
 
 def forget_reading(workspace: Workspace) -> None:

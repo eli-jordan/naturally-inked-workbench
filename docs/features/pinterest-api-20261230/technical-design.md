@@ -326,6 +326,9 @@ a sign-in, or when nothing is held.
 
 0. After a sign-in, the links first (*Links after a sign-in*). A pin without its id has no stats,
    so a read before that would look whole and not be.
+   A read belongs to the production sign-in it began under, by its `generation`. After another
+   sign-in or a disconnect it is dropped, whether it is under way, cut short, held or in the file,
+   so numbers from two sign-ins never mix.
 1. Pins to read: every `posted` pin with a `pinterest_id` whose slot is in the last 90 days.
    Never a sandbox pin id (*Sandbox pins in production lists*).
 2. For each, `GET /v5/pins/{pin_id}/analytics?start_date=<today-89>&end_date=<today>&metric_types=IMPRESSION,SAVE,PIN_CLICK,OUTBOUND_CLICK`
@@ -355,21 +358,22 @@ a sign-in, or when nothing is held.
 
 ### In memory
 
-`LiveStats` holds `{read_at, start, end, pins: {pin_id: [PinDay…]}}` and a `loading` flag. It is
+`LiveStats` holds `{sign_in, read_at, start, end, pins: {pin_id: [PinDay…]}}` and a `loading` flag. It is
 created in the server lifespan, like the render queue, and is the only reader and writer of the
 cache file.
 
 ### The cache file
 
-`.cache/pinterest-stats.json`: `{read_at, start, end, pins}`. One file, replaced by each
+`.cache/pinterest-stats.json`: `{sign_in, read_at, start, end, pins}`. One file, replaced by each
 complete read. Deleted when:
 
 - it is more than a day old (`LiveStats` checks on every tick of `pinterest_turns`, and at
   startup);
-- `disconnect` runs;
+- `disconnect` runs, or the seller signs in again;
 - a read fails or is cut short.
 
-At startup `LiveStats` loads the file when `now - read_at < 1 day`, otherwise deletes it and
+At startup `LiveStats` loads the file when `now - read_at < 1 day` and its sign-in is still the
+current one, otherwise deletes it and
 starts a read; `loading` is true until it ends.
 
 ### What reads the numbers
@@ -389,8 +393,8 @@ and the days in range that are pending or estimated.
 ### Auto-adjust
 
 `adjust_if_due` runs with `pinterest_turns`, once for each finished read-back, from
-`LiveStats.complete()`. That is the numbers held once they have every pin whose id is known and the
-links have been looked for since the sign-in; until then it waits. A read that missed pins would
+`LiveStats.complete()`. That is the numbers held once they have every pin whose id is known, the
+links have been looked for since the sign-in and no pin is owed another look; until then it waits. A read that missed pins would
 otherwise count them as pins without clicks.
 
 - `KV_PINTEREST_AUTO` keeps the shares and the mix, whether there were 20 clicks, what the values
@@ -498,7 +502,12 @@ Auto-adjust follows as soon as the numbers are complete (*Auto-adjust*).
 days back. So `recover_links` runs once for each production sign-in, before its first stats read:
 `GET /v5/pins` back to the oldest of the last 90 days' pins without an id or link, matched as in the
 publish check from when each went up. `KV_PINTEREST_INVENTORY` keeps the `generation` it was done
-for. A pin it doesn't find isn't on Pinterest any more, so it doesn't hold the stats back. When
+for. A pin it doesn't find isn't on Pinterest any more, so it doesn't hold the stats back.
+
+A pin it can't tell is another matter: its copy may still be under way in the sandbox, or Pinterest
+lists one like it on a board not told apart from the sandbox's. Its id goes in the same record's
+`deferred`, and the numbers aren't complete while one is there. Once its copy is settled and the
+sandbox can be read, the next tick looks again. Until then nothing is asked for it. When
 Pinterest can't be asked, the stats read fails with that reason and is tried again.
 
 ### Sandbox pins in production lists
@@ -726,8 +735,8 @@ state tells the seller to run `etsy-listings pinterest auth`.
   pins, 90 days of metrics with the last 3 days `PROCESSING`, and one board. `KV_PINTEREST_AUTH`
   can be set from the simulator to show the needs-you banner.
 - The simulator's copy of a workspace leaves out `.auth/`, the stats file with any unfinished write
-  of it, and `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` in `.env`. A copy made earlier loses the
-  key the next time the simulator starts.
+  of it, and `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` in `.env`. A copy made earlier loses
+  the key and those files the next time the simulator starts.
 - Contract tests replay recorded answers (cassettes, ADR-0010) for `user_account`, `boards`,
   `pins` with a bookmark, `pins/{id}/analytics`, `boards` create and `pins` create in the
   sandbox, a 429 with `Retry-After`, a 401 code 3 and a refresh. Recorded with the real account

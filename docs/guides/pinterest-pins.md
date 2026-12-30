@@ -259,6 +259,9 @@ back. After you switch to a [restored workspace](restore-a-backup.md), run
 `etsy-listings pinterest auth` again, both halves. The app then reads the last 90 days of stats
 from Pinterest.
 
+Backups made before the app read stats from Pinterest's API still hold the click numbers of those
+weeks. The app doesn't edit old backups, so delete them if you want the numbers gone.
+
 ## What each push means
 
 A push about one pin opens that pin's page; the others open the Pinterest page.
