@@ -4,7 +4,7 @@ that keep the seller's comments (ADR-0055)."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +15,13 @@ from httpx import Response
 
 from etsy_listings.core.config.pinterest import SEEDED_OCCASIONS, Shares
 from etsy_listings.core.pinterest.adjust import AutoValues, MixShares, write_auto
+from etsy_listings.core.pinterest.model import PinWeek, ShortlistReasons
 from etsy_listings.core.pinterest.scenes import use_scene
+from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
+
+from tests.support.pinterest import WEEK, make_pin
+from tests.support.pinterest_stats import day, hold
 
 
 def test_with_no_file_the_settings_are_the_specs_defaults(
@@ -146,24 +151,45 @@ def test_the_settings_carry_auto_adjust_s_values_and_reasons(
     client: TestClient, workspace_root: Path
 ) -> None:
     assert client.get("/api/pinterest/settings").json()["automatic"] is None
+    workspace = Workspace.discover(root_override=workspace_root)
+    at = datetime(2026, 12, 28, 14, tzinfo=UTC)
     write_auto(
-        Workspace.discover(root_override=workspace_root),
+        workspace,
         AutoValues(
-            at=datetime(2026, 12, 28, 14, tzinfo=UTC),
-            clicks=40,
+            at=at,
             shares=Shares(seasonal=55, new=25, best=20),
-            balance_reason="Seasonal pins earned 2.6× the clicks of new listings in 8 weeks",
             mix=MixShares(app_made=57, scenes=29, videos=14),
-            mix_reason="Videos earned 2× the clicks of AI scenes in 8 weeks",
         ),
     )
+    _two_measured_pins(client, workspace, at - timedelta(days=3))
     _save(client, {"schedule": {"pins_per_week": 14}})
 
     automatic = client.get("/api/pinterest/settings").json()["automatic"]
 
     assert automatic["shares"] == {"seasonal": 55, "new": 25, "best": 20}
-    assert automatic["balance_reason"].startswith("Seasonal pins earned 2.6×")
+    assert automatic["balance_reason"] == (
+        "New listings earned 3× the clicks of best sellers in 8 weeks"
+    )
     # The mix's shares, as slots of this week's 14 pins.
     assert (automatic["scenes_per_week"], automatic["videos_per_week"]) == (4, 2)
-    assert automatic["mix_reason"].startswith("Videos earned")
+    assert automatic["mix_reason"] == "Videos earned 3× the clicks of app-made pins in 8 weeks"
     assert automatic["at"].startswith("2026-12-28")
+
+    client.post("/api/pinterest/connection/forget")
+    forgotten = client.get("/api/pinterest/settings").json()["automatic"]
+    assert forgotten["shares"] == automatic["shares"]
+    assert "3×" not in forgotten["balance_reason"] + forgotten["mix_reason"]
+
+
+def _two_measured_pins(client: TestClient, workspace: Workspace, posted: datetime) -> None:
+    """A new listing's slideshow with 30 clicks and a best seller's mockup with 10."""
+    store = PinterestStore(workspace)
+    store.put_week(PinWeek(id=WEEK, status="done", created_at=posted))
+    given = {"status": "posted", "slot_at": posted}
+    new = ShortlistReasons(created_at=posted)
+    best = ShortlistReasons(units_sold=3)
+    store.put_pin(make_pin(1, reasons=new, pattern="video", pinterest_id="p-1", **given))
+    store.put_pin(make_pin(2, reasons=best, pinterest_id="p-2", **given))
+    live = client.app.state.services.live_stats  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+    on = posted.date()
+    hold(workspace, live, {"p-1": [day(on, 30)], "p-2": [day(on, 10)]})

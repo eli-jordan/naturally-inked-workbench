@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -308,6 +309,132 @@ def test_a_thread_t3_won_t_take_a_turn_on_needs_you(world: PinWorld) -> None:
     assert world.week.needs_you is not None
     assert "T3 Code" in world.week.needs_you.reason
     assert _titles(world) == ["Pinterest posting needs you"]
+
+
+def test_pins_an_upload_never_answered_for_stay_locked_until_the_seller_tries_again(
+    world: PinWorld,
+) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+    needs = world.week.needs_you
+    assert needs is not None
+    assert "may be on Pinterest already" in needs.reason
+
+    world.run(at=T0 + 2 * HOUR)
+    assert len(world.sent()) == 1
+    assert _slot_pin(world)["locked_reason"] == "It may be on Pinterest already"
+
+    assert world.post(f"weeks/{WEEK}/retry").status_code == 200
+    assert _slot_pin(world)["locked"] is False
+    world.run(at=T0 + 2 * HOUR + MINUTE)
+    assert len(world.sent()) == 2
+
+
+def test_an_upload_told_of_late_still_schedules_its_pins(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    _uploaded(world, 1)
+
+    assert _statuses(world) == ["scheduled"]
+    assert (world.week.needs_you, _slot_pin(world)["locked_reason"]) == (None, None)
+    [upload] = world.week.uploads
+    assert upload.uploaded_at is not None
+
+
+def test_a_late_word_that_the_upload_failed_frees_its_pins(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    world.ends(*SIGNED_OUT)
+
+    assert world.week.needs_you is not None
+    assert world.week.needs_you.reason == "Chrome is signed out"
+    assert _slot_pin(world)["locked"] is False
+
+
+def test_a_pin_never_answered_for_is_looked_for_from_its_time(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    world.run(at=T0 + DAY)
+
+    assert (_statuses(world), world.week.needs_you) == (["scheduled"], None)
+
+
+def test_a_turn_t3_may_have_taken_isn_t_sent_twice(world: PinWorld) -> None:
+    """T3 Code gave no answer in time, and the agent is working on it."""
+    _approved(world, 1)
+
+    def silent(*_args: object, **_kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("t3", 60)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(world.host, "run", silent)
+        world.run()
+    world.run(at=T0 + MINUTE)
+
+    assert (world.week.needs_you, world.sent()) == (None, [])
+    _uploaded(world, 1)
+    assert _statuses(world) == ["scheduled"]
+
+
+# What the seller approved is what goes up
+
+
+def _slot_pin(world: PinWorld, slot: int = 1) -> dict[str, Any]:
+    pin: dict[str, Any] = world.get(f"weeks/{WEEK}")["slots"][slot - 1]["pin"]
+    return pin
+
+
+def test_a_pin_being_uploaded_can_t_change(world: PinWorld) -> None:
+    _approved(world)
+    _pin(world, 2, T0 + 2 * DAY, "pending")
+    world.run()
+    before = world.pin(pin_id(1))
+    assert _slot_pin(world)["locked_reason"] == "It's being uploaded to Pinterest"
+
+    changes = [{"title": "Another"}, {"board": "Other"}, {"status": "pending"}]
+    refused = [world.patch(pin_id(1), **change) for change in (*changes, {"status": "removed"})]
+    refused.append(world.post(f"pins/{pin_id(1)}/move", {"slot": 2}))
+    refused.append(world.post(f"pins/{pin_id(2)}/move", {"slot": 1}))
+    image = {"pattern": "artwork", "colour": "#000000"}
+    refused.append(world.post(f"pins/{pin_id(1)}/image", image))
+    refused.append(world.post(f"pins/{pin_id(1)}/remake", {"pattern": "model"}))
+
+    assert [answer.status_code for answer in refused] == [422] * 8
+    assert "being uploaded" in refused[0].json()["detail"]
+    assert world.pin(pin_id(1)) == before
+    assert _slot_pin(world, 2)["locked"] is False
+
+    _uploaded(world, 1)
+    assert world.pin(pin_id(1)) == before.model_copy(update={"status": "scheduled"})
+
+
+def test_the_agent_can_t_replace_a_pin_it_is_uploading(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+
+    refused = world.replace(
+        pin_id(1), ok=False, pattern="mockup", title="t", description="d", board="b"
+    )
+
+    assert "being uploaded" in refused["errors"][0]["message"]
+
+
+def test_what_was_uploaded_is_scheduled_even_if_the_pin_changed_since(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    sent = world.pin(pin_id(1))
+    world.store.put_pin(sent.model_copy(update={"title": "Another"}))
+
+    _uploaded(world, 1)
+
+    assert world.pin(pin_id(1)).title == sent.title
 
 
 # The reminder

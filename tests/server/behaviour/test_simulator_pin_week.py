@@ -15,7 +15,6 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from etsy_listings.core.application.follow_up_jobs import server_jobs
-from etsy_listings.core.application.pinterest import live_stats
 from etsy_listings.core.application.pinterest.auto_adjust import adjust_if_due
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.jobs import (
@@ -144,11 +143,10 @@ def test_a_listing_with_4_gallery_images_seeds_a_slideshow_with_its_cover(
 
 
 def test_four_posted_weeks_before_it_have_numbers_and_auto_adjust_s_values(
-    workspace: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    workspace: Workspace, tmp_path: Path
 ) -> None:
     """So Pin stats, Pin details' On Pinterest and Settings' automatic values can be clicked
     through and screenshotted (P2)."""
-    monkeypatch.setattr(live_stats, "CALL_GAP_SECONDS", 0)
     with _simulator(workspace, tmp_path) as client:
         week = date.fromisoformat(client.get("/api/pinterest/weeks").json()[-1]["id"])
         live: LiveStats = client.app.state.services.live_stats  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp

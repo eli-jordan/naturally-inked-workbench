@@ -29,7 +29,7 @@ const APPROVED_POLL_MS = 5 * 60_000;
 /** The longest a week goes unread, whose next build starts at no time the page knows. */
 const IDLE_POLL_MS = 60 * 60_000;
 /** Pinterest takes hours over a bulk CSV, so an approved pin not uploaded this long before its
- * slot is missed (`LEAD` in the server's `posting.py`). */
+ * slot is missed unless it is on its way, which locks it (`LEAD` in the server's `posting.py`). */
 const UPLOAD_LEAD_MS = 3 * 60 * 60_000;
 
 /** Its time has passed and the app is still looking for it on Pinterest. */
@@ -49,7 +49,7 @@ const slow = (week: PinWeek) =>
 function pinDue(pin: Pin): number | null {
   if (pin.slot_at === null) return null;
   const slot = Date.parse(pin.slot_at);
-  if (pin.status === "approved") return slot - UPLOAD_LEAD_MS;
+  if (pin.status === "approved") return pin.locked ? slot : slot - UPLOAD_LEAD_MS;
   if (pin.status === "scheduled") return pin.error == null ? slot : null;
   return pin.status === "pending" || pin.status === "uploading" ? slot : null;
 }

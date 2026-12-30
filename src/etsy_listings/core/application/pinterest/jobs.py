@@ -12,12 +12,13 @@ from typing import Final
 
 from etsy_listings.core.application.dependencies import ClientFactories
 from etsy_listings.core.application.pinterest.auto_adjust import adjust_if_due
-from etsy_listings.core.application.pinterest.checks import check_published, read_back
+from etsy_listings.core.application.pinterest.checks import check_published, keep_to_own, read_back
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
+from etsy_listings.core.application.pinterest.post_now import settle_posts_if_due
 from etsy_listings.core.application.pinterest.posting import run_turns
 from etsy_listings.core.application.pinterest.remakes import end_overdue_remakes
-from etsy_listings.core.application.pinterest.sandbox import shadow_pins
+from etsy_listings.core.application.pinterest.shadow import run_shadow
 from etsy_listings.core.application.pinterest.weeks import (
     PinterestPushes,
     build_week,
@@ -32,9 +33,20 @@ from etsy_listings.core.workspace.workspace import Workspace
 SIGNALS_JOB: Final = "pinterest_signals"
 BUILD_JOB: Final = "pinterest_build"
 TURNS_JOB: Final = "pinterest_turns"
+SHADOW_JOB: Final = "pinterest_shadow"
 STATS_JOB: Final = "pinterest_stats"
+SIGN_IN_JOB: Final = "pinterest_sign_in"
 
-__all__ = ["BUILD_JOB", "SIGNALS_JOB", "STATS_JOB", "TURNS_JOB", "PinterestPushes", "pin_week_jobs"]
+__all__ = [
+    "BUILD_JOB",
+    "SHADOW_JOB",
+    "SIGNALS_JOB",
+    "SIGN_IN_JOB",
+    "STATS_JOB",
+    "TURNS_JOB",
+    "PinterestPushes",
+    "pin_week_jobs",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -73,25 +85,52 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
 
     def turns() -> None:
         """The build and remake timeouts, posting, what is on Pinterest by now, then what follows
-        from the stats, and last the test copies, whose uploads take a while."""
+        from the stats."""
         now = clock()
-        end_timed_out_builds(workspace, pushes, now=now)
-        end_overdue_remakes(workspace, pushes, now=now)
-        run_turns(workspace, agent, pushes, now=now)
-        check_published(workspace, connection, pushes, now=now)
-        read_back(workspace, connection, now=now)
-        live.expire()
-        adjust_if_due(workspace, live)
-        shadow_pins(workspace, connection, now=now)
+        _run_each(
+            lambda: end_timed_out_builds(workspace, pushes, now=now),
+            lambda: end_overdue_remakes(workspace, pushes, now=now),
+            lambda: keep_to_own(workspace, connection, now=now),
+            lambda: settle_posts_if_due(workspace, connection, clock=clock),
+            lambda: run_turns(workspace, agent, pushes, now=now),
+            lambda: check_published(workspace, connection, pushes, now=now),
+            lambda: read_back(workspace, connection, now=now),
+            live.expire,
+            lambda: adjust_if_due(workspace, live),
+        )
+
+    def shadow() -> None:
+        run_shadow(workspace, connection, clock=clock)
 
     return (
         TimedJob(BUILD_JOB, timedelta(minutes=5), build, label="Building next week's pins"),
         TimedJob(TURNS_JOB, timedelta(minutes=1), turns, label="Checking Pinterest turns"),
+        # Apart from the turns, whose reads could make a copy late.
+        TimedJob(SHADOW_JOB, timedelta(minutes=1), shadow, label="Making Pinterest test copies"),
         # Reads once a day; a minute's wait at most after a restart, a sign-in or a retry's time.
         TimedJob(
             STATS_JOB, timedelta(minutes=1), live.read_if_due, label="Reading Pinterest stats"
         ),
+        TimedJob(
+            SIGN_IN_JOB,
+            timedelta(days=1),
+            connection.keep_signed_in,
+            label="Renewing the Pinterest sign-ins",
+        ),
     )
+
+
+def _run_each(*steps: Callable[[], None]) -> None:
+    """Every step, whichever of them fails: one that fails each minute would otherwise keep the
+    ones after it from ever running. The scheduler logs what is raised."""
+    failures: list[Exception] = []
+    for step in steps:
+        try:
+            step()
+        except Exception as exc:  # noqa: BLE001 -- raised below, once every step has run
+            failures.append(exc)
+    if failures:
+        raise ExceptionGroup("some of the Pinterest steps failed", failures)
 
 
 def _refresh_signals(workspace: Workspace, clients: ClientFactories) -> None:

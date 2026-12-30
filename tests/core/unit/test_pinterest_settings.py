@@ -91,3 +91,12 @@ def test_shadow_posting_runs_its_days_from_the_start() -> None:
     assert shadow.last_day == date(2027, 1, 17)
     days = [date(2027, 1, 3), date(2027, 1, 4), date(2027, 1, 17), date(2027, 1, 18)]
     assert [shadow.covers(day) for day in days] == [False, True, True, False]
+
+
+def test_a_file_saved_with_the_account_s_time_zone_still_reads() -> None:
+    posting = {"account_time_zone": "America/New_York", "pages_repo": "someone/pins"}
+
+    read = PinterestSettings.model_validate({"posting": posting})
+
+    assert read.posting.pages_repo == "someone/pins"
+    assert "account_time_zone" not in read.model_dump()["posting"]

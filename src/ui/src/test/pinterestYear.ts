@@ -103,7 +103,6 @@ export function settings(over: Partial<Settings> = {}): Settings {
       pages_url: "u",
       pages_clone: null,
       link_base: "l",
-      account_time_zone: "America/New_York",
     },
     logo: "common-media/pinterest-logo.png",
     ...over,
@@ -115,9 +114,8 @@ export function serveYear(rows: Row[] = yearRows()) {
   return fakeApi()
     .on("GET", "/api/pinterest/connection", () => ({
       state: "connected",
-      production: true,
-      sandbox: true,
-      needs_auth: null,
+      production: { state: "working" },
+      sandbox: { state: "working" },
       access: "trial",
       sandbox_shadow_until: null,
       stats_loading: false,

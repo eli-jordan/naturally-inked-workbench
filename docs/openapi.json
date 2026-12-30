@@ -1160,30 +1160,6 @@
         "title": "AttachmentSaved",
         "type": "object"
       },
-      "AuthIssueView": {
-        "description": "Why Pinterest needs a fresh sign-in from the CLI.",
-        "properties": {
-          "at": {
-            "format": "date-time",
-            "title": "At",
-            "type": "string"
-          },
-          "environment": {
-            "$ref": "#/components/schemas/Environment"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "environment",
-          "reason",
-          "at"
-        ],
-        "title": "AuthIssueView",
-        "type": "object"
-      },
       "AutomaticView": {
         "description": "Auto-adjust's values after the latest read-back, with why (interactions, *Settings*):\nshown while its switch is on, used by the next week's build.",
         "properties": {
@@ -14355,6 +14331,18 @@
             "title": "Posted Early",
             "type": "boolean"
           },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
             "default": {
@@ -14808,6 +14796,15 @@
             "description": "Why the last read failed; the next is within 30 minutes.",
             "title": "Error"
           },
+          "estimated_days": {
+            "description": "The range's days Pinterest gave an estimate for; the totals include them.",
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Estimated Days",
+            "type": "array"
+          },
           "granularity": {
             "description": "A bar a day up to 31 days, else a bar a week.",
             "enum": [
@@ -14884,6 +14881,7 @@
           "granularity",
           "series",
           "pending_days",
+          "estimated_days",
           "top"
         ],
         "title": "PinStatsView",
@@ -14980,7 +14978,7 @@
         "type": "object"
       },
       "PinterestConnectionView": {
-        "description": "Whether Pinterest is connected, any refresh failure, access tier and stats freshness.",
+        "description": "How each Pinterest sign-in is doing, access tier and stats freshness.",
         "properties": {
           "access": {
             "enum": [
@@ -14990,23 +14988,11 @@
             "title": "Access",
             "type": "string"
           },
-          "needs_auth": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AuthIssueView"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "production": {
-            "title": "Production",
-            "type": "boolean"
+            "$ref": "#/components/schemas/SignInStatus"
           },
           "sandbox": {
-            "title": "Sandbox",
-            "type": "boolean"
+            "$ref": "#/components/schemas/SignInStatus"
           },
           "sandbox_shadow_until": {
             "anyOf": [
@@ -15019,6 +15005,18 @@
               }
             ],
             "title": "Sandbox Shadow Until"
+          },
+          "shadow_clean_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many posting days in a row, up to the latest, had every test copy made on time;\n``None`` before the first is due.",
+            "title": "Shadow Clean Days"
           },
           "state": {
             "enum": [
@@ -15780,12 +15778,6 @@
       "PostingSettings": {
         "additionalProperties": false,
         "properties": {
-          "account_time_zone": {
-            "default": "America/New_York",
-            "description": "The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC.",
-            "title": "Account Time Zone",
-            "type": "string"
-          },
           "link_base": {
             "default": "https://naturallyinkedstudio.etsy.com/listing/",
             "title": "Link Base",
@@ -18108,6 +18100,17 @@
             "title": "Locked",
             "type": "boolean"
           },
+          "locked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Reason"
+          },
           "media": {
             "$ref": "#/components/schemas/PinMedia",
             "default": {
@@ -18167,6 +18170,18 @@
             "default": false,
             "title": "Posted Early",
             "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
@@ -19421,6 +19436,18 @@
               }
             ],
             "title": "Error"
+          },
+          "late_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long after the pin's time the app made it, when that was late.",
+            "title": "Late Minutes"
           },
           "status": {
             "enum": [
@@ -20684,6 +20711,48 @@
           }
         },
         "title": "ShortlistReasons",
+        "type": "object"
+      },
+      "SignInStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "paused_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Until"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "working",
+              "missing",
+              "refused"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "SignInStatus",
         "type": "object"
       },
       "SimAction": {
@@ -32896,7 +32965,7 @@
     },
     "/api/pinterest/stats": {
       "get": {
-        "description": "Pin stats for a range of days inside the last 90, in the Pinterest account's time zone.",
+        "description": "Pin stats for a range of days inside the last 90, as Pinterest counts them, UTC.",
         "operationId": "read_stats_api_pinterest_stats_get",
         "parameters": [
           {

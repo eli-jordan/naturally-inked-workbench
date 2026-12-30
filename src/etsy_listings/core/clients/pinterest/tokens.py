@@ -3,7 +3,6 @@ them."""
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -17,13 +16,13 @@ from etsy_listings.core.clients.pinterest.models import PinterestError
 from etsy_listings.core.clients.pinterest.oauth import Environment, TokenResponse
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.workspace.atomic import read_model, write_bytes_atomic
-from etsy_listings.core.workspace.locks import keyed_lock
+from etsy_listings.core.workspace.process_lock import LockBusyError, process_lock
 
 REFRESH_MARGIN = timedelta(minutes=5)
 
 ROTATION_WAIT_SECONDS = 300.0
-"""How long a call waits for another store's refresh of the same file; only a wedged refresh
-takes this long."""
+"""How long a call waits for another store's refresh of the same file, in this process or
+another; only a wedged refresh takes this long."""
 
 
 def utcnow() -> datetime:
@@ -76,8 +75,24 @@ class PinterestTokens(BaseModel):
             scope=response.scope,
         )
 
-    def is_fresh(self, now: datetime) -> bool:
-        return now + REFRESH_MARGIN < self.expires_at
+    def is_fresh(self, now: datetime, margin: timedelta = REFRESH_MARGIN) -> bool:
+        return now + margin < min(self.expires_at, self.refresh_expires_at)
+
+
+@contextmanager
+def rotation_lock(path: Path) -> Iterator[None]:
+    """Whoever writes or deletes the token file at ``path`` holds this, from before a refresh is
+    asked for until its pair is written: a sign-in or a disconnect can't be undone by an older
+    refresh."""
+    try:
+        with process_lock(path.with_suffix(".lock"), wait=ROTATION_WAIT_SECONDS):
+            yield
+    except LockBusyError:
+        raise PinterestError(
+            f"Another call is still refreshing the Pinterest sign-in after "
+            f"{ROTATION_WAIT_SECONDS:.0f}s. If it keeps happening, restart the app.",
+            sent=False,
+        ) from None
 
 
 class PinterestTokenStore:
@@ -98,39 +113,28 @@ class PinterestTokenStore:
         return found if found is not None and found.environment is self.environment else None
 
     def record(self, response: TokenResponse) -> PinterestTokens:
-        tokens = PinterestTokens.bought(response, self.environment, self._now())
-        document = tokens.model_dump_json(indent=2) + "\n"
-        # Its temporary file, and so the token file, is readable by its owner only.
-        write_bytes_atomic(self._path, document.encode("utf-8"), durable=True)
-        return tokens
+        with rotation_lock(self._path):
+            tokens = PinterestTokens.bought(response, self.environment, self._now())
+            document = tokens.model_dump_json(indent=2) + "\n"
+            # Its temporary file, and so the token file, is readable by its owner only.
+            write_bytes_atomic(self._path, document.encode("utf-8"), durable=True)
+            return tokens
 
-    def access_token(self) -> str:
-        with self._rotation_lock():
+    def access_token(self, *, margin: timedelta = REFRESH_MARGIN) -> str:
+        """Refreshed first when it, or the refresh token, has ``margin`` left or less."""
+        with rotation_lock(self._path):
             stored = self._signed_in()
-            if stored.is_fresh(self._now()):
+            if stored.is_fresh(self._now(), margin):
                 return stored.access_token
             return self._rotate_locked(stored).access_token
 
     def replace(self, rejected: str) -> str:
         """An access token other than ``rejected``, which Pinterest answered with a 401."""
-        with self._rotation_lock():
+        with rotation_lock(self._path):
             stored = self._signed_in()
             if stored.access_token != rejected and stored.is_fresh(self._now()):
                 return stored.access_token
             return self._rotate_locked(stored).access_token
-
-    @contextmanager
-    def _rotation_lock(self) -> Iterator[None]:
-        lock = keyed_lock(os.path.normcase(str(self._path.resolve())))
-        if not lock.acquire(timeout=ROTATION_WAIT_SECONDS):
-            raise PinterestError(
-                f"Another call is still refreshing the Pinterest sign-in after "
-                f"{ROTATION_WAIT_SECONDS:.0f}s. If it keeps happening, restart the app."
-            )
-        try:
-            yield
-        finally:
-            lock.release()
 
     def _signed_in(self) -> PinterestTokens:
         stored = self.load()
@@ -145,7 +149,9 @@ class PinterestTokenStore:
             response = self._grants.refresh(stored.refresh_token)
         except OAuthError as exc:
             if not exc.is_grant_failure:
-                raise PinterestError(f"Pinterest didn't refresh the sign-in: {exc}") from exc
+                raise PinterestError(
+                    f"Pinterest didn't refresh the sign-in: {exc}", sent=False
+                ) from exc
             current = self.load() if reread else None
             if current is None or current.refresh_token == stored.refresh_token:
                 raise PinterestAuthError(

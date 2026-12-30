@@ -94,7 +94,7 @@ def test_weeks_list_newest_first(store: PinterestStore) -> None:
 
 
 def test_boards_and_seo_variants_round_trip(store: PinterestStore) -> None:
-    board = Board(name="Plant shirts", url="https://pinterest.com/x/plant-shirts/", pin_count=4)
+    board = Board(name="Plant shirts", url="https://pinterest.com/x/plant-shirts/")
     moss = variant("v1", "Moss tee", "Green.", keywords=("moss",))
 
     store.put_board(board)

@@ -1,294 +1,165 @@
 """Pins made in Pinterest's sandbox (D5, ADR-0082; technical design, *Sandbox posting*), whose
-records are apart from the real pins: nothing here changes one.
-
-The account's own list has the sandbox's pins and boards too, so each is on record as soon as
-Pinterest answers: ``checks`` drops only the ones it can look up."""
+records are apart from the real pins: nothing here changes one."""
 
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Iterable
-from datetime import datetime, timedelta
-from http import HTTPStatus
+from datetime import datetime
 from typing import Any, Final
 
-from etsy_listings.core.application.pinterest import connection as pinterest_connection
-from etsy_listings.core.application.pinterest.checks import ProductionOnly, settle_new_boards
-from etsy_listings.core.application.pinterest.config import read_shadow, shop_listings
-from etsy_listings.core.application.pinterest.connection import (
-    SHADOW_FAILURES,
-    PinterestConnection,
-    ShadowFailures,
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.creating import (
+    MAKING,
+    Attempt,
+    Clock,
+    is_settled,
+    is_unanswered,
+    made_by,
+    pin_body,
 )
-from etsy_listings.core.application.pinterest.weeks import WEEK_LOCK, existing_pin
+from etsy_listings.core.application.pinterest.inventory import read_sandbox
 from etsy_listings.core.clients.pinterest import (
+    ApiPin,
     Environment,
     NewBoard,
     PinterestAuthError,
     PinterestClient,
     PinterestError,
     PinterestRateLimitedError,
-    PinterestUnreachableError,
+    PinterestSignedOutError,
 )
-from etsy_listings.core.errors import MissingError, RefusedError
-from etsy_listings.core.pinterest.model import (
-    Board,
-    Pin,
-    PinStatus,
-    SandboxKind,
-    SandboxTest,
-    moved,
-    same_words,
-)
-from etsy_listings.core.pinterest.pin_payload import new_pin
-from etsy_listings.core.pinterest.slots import eastern_day
+from etsy_listings.core.errors import MissingError
+from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
+from etsy_listings.core.pinterest.model import Pin, SandboxKind, SandboxTest
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 _log = logging.getLogger(__name__)
 
-SHADOW_FOR: Final = timedelta(hours=1)
-"""How long after its slot a pin is still made: the server may have been off at the time."""
 NO_VIDEO: Final = "Videos can't go in the sandbox"
-NO_VIDEO_POST_NOW: Final = "Videos can't be tested in the sandbox."
-NO_VIDEO_LIVE: Final = "Videos aren't posted through the API yet."
-_UPLOADED: Final[tuple[PinStatus, ...]] = ("uploading", "scheduled", "posted")
-_MAKING = threading.Lock()
-"""One pin at a time, so two on the same new board don't both make it."""
+_NOT_MADE: Final = "Pinterest didn't answer, and the copy isn't in the sandbox"
 
 
-def shadow_pins(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
-    """Makes a copy of each uploaded pin whose slot has come, once. A pin waits for a later tick
-    of its hour while the sandbox needs a sign-in or its failure may pass; one still failing when
-    the hour is over has failed."""
-    shadow = read_shadow(workspace)
-    if shadow.start is None:
-        return
-    store = PinterestStore(workspace)
-    failing = SHADOW_FAILURES.read(workspace, ShadowFailures()).failing
-    left = _without_ended(store, failing, now)
-    due = [
-        pin
-        for pin in store.pins_with(_UPLOADED)
-        if pin.slot_at is not None
-        and pin.slot_at <= now < pin.slot_at + SHADOW_FOR
-        and shadow.covers(eastern_day(pin.slot_at))
-        and "shadow" not in store.sandbox_kinds(pin.id)
-    ]
-    if due and connection.can_read(Environment.SANDBOX):
-        left = _try_each(workspace, connection.client(Environment.SANDBOX), due, left, now)
-    if left != failing:
-        SHADOW_FAILURES.write(workspace, ShadowFailures(failing=left), updated_at=now)
-
-
-def _without_ended(store: PinterestStore, failing: dict[str, str], now: datetime) -> dict[str, str]:
-    """``failing`` without the pins whose hour is over, each now on record as failed."""
-    left: dict[str, str] = {}
-    for pin_id, error in failing.items():
-        pin = store.pin(pin_id)
-        if pin is None or pin.slot_at is None:
-            continue
-        if now < pin.slot_at + SHADOW_FOR:
-            left[pin_id] = error
-        else:
-            _record(store, pin, "shadow", now, {"status": "failed", "error": error})
-    return left
-
-
-def _try_each(
-    workspace: Workspace,
-    client: PinterestClient,
-    due: list[Pin],
-    failing: dict[str, str],
-    now: datetime,
-) -> dict[str, str]:
-    """Why each pin still to be tried again has failed so far."""
-    left = dict(failing)
-    for pin in due:
-        try:
-            make_pin(workspace, client, pin, "shadow", now=now)
-        except PinterestAuthError as exc:
-            _log.warning("shadow posting waits for a sign-in: %s", exc)
-            break
-        except PinterestError as exc:
-            _log.warning("pin %s is tried in the sandbox again: %s", pin.id, exc)
-            left[pin.id] = str(exc)
-        else:
-            left.pop(pin.id, None)
-    return left
-
-
-def make_pin(
-    workspace: Workspace, client: PinterestClient, pin: Pin, kind: SandboxKind, *, now: datetime
+def make_copy(
+    workspace: Workspace, client: PinterestClient, pin: Pin, kind: SandboxKind, *, clock: Clock
 ) -> SandboxTest:
     """Makes ``pin``, its board first when the sandbox hasn't one of that name, and records how
-    it went. A refused sign-in is raised, with nothing recorded, and so is a shadow copy's
-    failure that may pass."""
+    it went. A refused sign-in is raised with nothing recorded, and so is a shadow copy's failure
+    that may pass. When no answer came, the claim stays for :func:`settle_copies` and it is
+    raised too."""
     if client.environment is not Environment.SANDBOX:
         raise ValueError("test copies are made in the sandbox only")
-    store = PinterestStore(workspace)
-    with _MAKING:
+    ledger = PostingLedger(workspace)
+    claim = Claim(environment=Environment.SANDBOX, kind=kind, pin=pin, claimed_at=clock())
+    with MAKING:
+        attempt = Attempt(ledger, claim, clock)
         try:
-            result = _made(workspace, store, client, pin, now)
+            result = _made(workspace, client, pin, attempt)
+        except PinterestAuthError:
+            attempt.release()
+            raise
         except (PinterestError, MissingError) as exc:
+            if _is_unknown(exc):
+                attempt.unanswered(str(exc))
+                raise
             if kind == "shadow" and _may_pass(exc):
+                attempt.release()
                 raise
             result = {"status": "failed", "error": str(exc)}
-        return _record(store, pin, kind, now, result)
+        try:
+            with client.committing():
+                return _record(workspace, attempt.claim, clock(), result)
+        except PinterestSignedOutError as exc:
+            attempt.unanswered(str(exc))
+            raise
+
+
+def _is_unknown(exc: Exception) -> bool:
+    return isinstance(exc, PinterestError) and exc.may_have_worked
 
 
 def _may_pass(exc: Exception) -> bool:
-    """Pinterest was busy, down or out of reach. Not an answer that couldn't be read: Pinterest
-    may have made the pin."""
-    if isinstance(exc, PinterestRateLimitedError | PinterestUnreachableError):
-        return True
-    status = exc.status if isinstance(exc, PinterestError) else None
-    return status is not None and status >= HTTPStatus.INTERNAL_SERVER_ERROR
+    """Pinterest was busy or out of reach, and has made nothing."""
+    if not isinstance(exc, PinterestError):
+        return False
+    return isinstance(exc, PinterestRateLimitedError) or not exc.sent
+
+
+def _made(
+    workspace: Workspace, client: PinterestClient, pin: Pin, attempt: Attempt
+) -> dict[str, Any]:
+    if pin.pattern == "video":
+        return {"status": "skipped", "error": NO_VIDEO}
+    body = pin_body(workspace, pin)
+    board_id = PinterestStore(workspace).sandbox_board(pin.board)
+    if board_id is None:
+        attempt.sending()
+        inventory_state.sandbox_written(workspace)
+        board_id = client.create_board(NewBoard(name=pin.board)).id
+        PinterestStore(workspace).put_sandbox_board(
+            pin.board, board_id, now=attempt.claim.claimed_at
+        )
+    sent = body(board_id)
+    attempt.sending(board_id)
+    inventory_state.sandbox_written(workspace)
+    made = client.create_pin(sent)
+    details = sent.model_dump(exclude={"media_source"})
+    return {"status": "made", "sandbox_pin_id": made.id, "sent": details}
 
 
 def _record(
-    store: PinterestStore, pin: Pin, kind: SandboxKind, now: datetime, result: dict[str, Any]
+    workspace: Workspace, claim: Claim, now: datetime, result: dict[str, Any]
 ) -> SandboxTest:
+    assert claim.kind != "csv"
+    pin = claim.pin
     test = SandboxTest(
-        id=f"{pin.id}-{len(store.sandbox_kinds(pin.id)) + 1}",
+        id=f"{pin.id}-{len(PinterestStore(workspace).sandbox_kinds(pin.id)) + 1}",
         pin_id=pin.id,
-        kind=kind,
+        kind=claim.kind,
         created_at=now,
         board=pin.board,
+        slot_at=pin.slot_at,
+        revision=pin.revision,
         **result,
     )
-    store.put_sandbox_test(test)
+    PostingLedger(workspace).finish_copy(claim, test)
     if test.status == "failed":
         _log.warning("pin %s wasn't made in the sandbox: %s", pin.id, test.error)
     return test
 
 
-def _made(
-    workspace: Workspace,
-    store: PinterestStore,
-    client: PinterestClient,
-    pin: Pin,
-    now: datetime,
-) -> dict[str, Any]:
-    if pin.pattern == "video":
-        return {"status": "skipped", "error": NO_VIDEO}
-    jpeg, title = _picture(workspace, pin), _etsy_title(workspace, pin)
-    board_id = _board_id(store, client, pin.board, now)
-    body = new_pin(pin, board_id=board_id, etsy_title=title, jpeg=jpeg)
-    made = client.create_pin(body)
-    sent = body.model_dump(exclude={"media_source"})
-    return {"status": "made", "sandbox_pin_id": made.id, "sent": sent}
+def settle_copies(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
+    """Finds out, from a new listing of the sandbox, what became of each create that had no
+    answer. One that made nothing is given up, so a shadow copy is tried again."""
+    ledger = PostingLedger(workspace)
+    with MAKING:
+        waiting = [c for c in ledger.claims(Environment.SANDBOX) if is_unanswered(c, clock())]
+        if not waiting:
+            return
+        client = connection.client(Environment.SANDBOX)
+        listed = read_sandbox(workspace, client, now=clock())
+        with client.committing():
+            for claim in waiting:
+                _settle(workspace, claim, listed, clock())
 
 
-def _board_id(store: PinterestStore, client: PinterestClient, name: str, now: datetime) -> str:
-    known = store.sandbox_board(name)
-    if known is not None:
-        return known
-    made = client.create_board(NewBoard(name=name))
-    store.put_sandbox_board(name, made.id, now=now)
-    return made.id
-
-
-def _picture(workspace: Workspace, pin: Pin) -> bytes:
-    try:
-        return workspace.resolve(pin.media.file or "", workspace.root).read_bytes()
-    except (OSError, ValueError) as exc:
-        raise MissingError("the pin's picture isn't on this PC") from exc
-
-
-def _etsy_title(workspace: Workspace, pin: Pin) -> str:
-    titles = (each.title for each in shop_listings(workspace) if each.name == pin.listing_name)
-    return next(titles, "") or pin.title
-
-
-def post_now(
-    workspace: Workspace, connection: PinterestConnection, pin_id: str, *, now: datetime
-) -> Pin:
-    """Posts an approved pin now: into the sandbox during Trial (leaving the pin approved),
-    or to production once Standard access is switched on (D6, ADR-0082)."""
+def _settle(workspace: Workspace, claim: Claim, listed: list[ApiPin], now: datetime) -> None:
     store = PinterestStore(workspace)
-    pin = existing_pin(store, pin_id)
-    live = pinterest_connection.STANDARD_ACCESS
-    _check_post_now(pin, connection, live=live)
-    env = Environment.PRODUCTION if live else Environment.SANDBOX
-    client = connection.client(env)
-    try:
-        if live:
-            return _post_live(workspace, store, client, pin, now)
-        make_pin(workspace, client, pin, "post_now", now=now)
-        return existing_pin(store, pin_id)
-    except PinterestAuthError as exc:
-        raise RefusedError(pinterest_connection.SIGN_IN_TEXT) from exc
-
-
-def _check_post_now(pin: Pin, connection: PinterestConnection, *, live: bool) -> None:
-    if pin.status != "approved":
-        raise RefusedError(f"pin {pin.id} isn't approved")
-    if pin.pattern == "video":
-        raise RefusedError(NO_VIDEO_LIVE if live else NO_VIDEO_POST_NOW)
-    env = Environment.PRODUCTION if live else Environment.SANDBOX
-    if not connection.can_read(env):
-        raise RefusedError(pinterest_connection.SIGN_IN_TEXT)
-
-
-def _post_live(
-    workspace: Workspace,
-    store: PinterestStore,
-    client: PinterestClient,
-    pin: Pin,
-    now: datetime,
-) -> Pin:
-    with _MAKING:
-        pin = existing_pin(store, pin.id)
-        if pin.status != "approved":
-            raise RefusedError(f"pin {pin.id} isn't approved")
-        try:
-            jpeg, title = _picture(workspace, pin), _etsy_title(workspace, pin)
-            board_id = _live_board_id(store, client, pin.board, now)
-            body = new_pin(pin, board_id=board_id, etsy_title=title, jpeg=jpeg)
-            made = client.create_pin(body)
-        except (PinterestError, MissingError) as exc:
-            raise RefusedError(str(exc)) from exc
-    with WEEK_LOCK:
-        posted = moved(existing_pin(store, pin.id), "posted").model_copy(
-            update={
-                "posted_early": True,
-                "pinterest_id": made.id,
-                "url": f"https://www.pinterest.com/pin/{made.id}/",
-                "new_board": False,
-                "error": None,
-                "checked_again_at": None,
-            }
-        )
-        store.put_pin(posted)
-        settle_new_boards(store)
-        _use_variant(store, posted, now)
-    return posted
-
-
-def _live_board_id(store: PinterestStore, client: PinterestClient, name: str, now: datetime) -> str:
-    known = next(
-        (b.id for b in store.boards() if same_words(b.name, name) and b.id is not None),
-        None,
-    )
-    if known is not None:
-        return known
-    listed = ProductionOnly.of(store).boards(client.boards())
-    found = next((b for b in listed if same_words(b.name, name)), None)
-    board = found if found is not None else client.create_board(NewBoard(name=name))
-    store.put_board(Board(name=board.name, id=board.id, seen_at=now))
-    return board.id
-
-
-def _use_variant(store: PinterestStore, pin: Pin, now: datetime) -> None:
-    variants = store.seo(pin.listing_name)
-    if not any(v.id == pin.variant_id and v.used_at is None for v in variants):
+    found = made_by(claim, listed, store.sandbox_copy_ids())
+    if found is not None:
+        at = found.created_at or now
+        _record(workspace, claim, at, {"status": "made", "sandbox_pin_id": found.id})
         return
-    marked = tuple(
-        v.model_copy(update={"used_at": now}) if v.id == pin.variant_id else v for v in variants
-    )
-    store.put_seo(pin.listing_name, marked)
+    # Only its board was sent, and the listing has put that on record.
+    board_made = claim.board_id is None and store.sandbox_board(claim.pin.board) is not None
+    if not (board_made or is_settled(claim, now)):
+        return
+    if claim.kind == "shadow":
+        PostingLedger(workspace).release(claim)
+    else:
+        _record(workspace, claim, now, {"status": "failed", "error": _NOT_MADE})
 
 
 def shown_test(tests: Iterable[SandboxTest], *, shadowing: bool) -> SandboxTest | None:

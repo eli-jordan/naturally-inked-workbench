@@ -23,8 +23,13 @@ from etsy_listings.server.api.simulator import SimulatorMode
 
 from tests.support.clients import FakeClients
 from tests.support.pinterest_api import Clock, Grant, pair
+from tests.support.pinterest_stats import sign_in
 
 T0 = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
+
+
+WORKING = {"state": "working", "reason": None, "paused_until": None}
+MISSING = {"state": "missing", "reason": None, "paused_until": None}
 
 
 def _write_tokens(root: Path, *environments: Environment) -> None:
@@ -45,11 +50,11 @@ def test_connection_status_reflects_unconnected_connected_and_needs_auth(
         assert before.status_code == 200, before.text
         assert before.json() == {
             "state": "unconnected",
-            "production": False,
-            "sandbox": False,
-            "needs_auth": None,
+            "production": MISSING,
+            "sandbox": MISSING,
             "access": "trial",
             "sandbox_shadow_until": None,
+            "shadow_clean_days": None,
             "stats_loading": False,
             "stats_read_at": None,
             "stats_pins": 0,
@@ -59,8 +64,8 @@ def test_connection_status_reflects_unconnected_connected_and_needs_auth(
         connected = client.get("/api/pinterest/connection")
         assert connected.status_code == 200
         assert connected.json()["state"] == "connected"
-        assert connected.json()["production"] is True
-        assert connected.json()["sandbox"] is True
+        assert connected.json()["production"] == WORKING
+        assert connected.json()["sandbox"] == WORKING
 
         prod.fail(PinterestAuthError(Environment.PRODUCTION, "Refresh token revoked"))
         with suppress(PinterestAuthError):
@@ -69,15 +74,18 @@ def test_connection_status_reflects_unconnected_connected_and_needs_auth(
         failing = client.get("/api/pinterest/connection")
         assert failing.status_code == 200
         assert failing.json()["state"] == "needs_auth"
-        assert failing.json()["needs_auth"]["environment"] == "production"
+        assert failing.json()["production"]["state"] == "refused"
+        assert "Refresh token revoked" in failing.json()["production"]["reason"]
+        assert failing.json()["sandbox"] == WORKING
 
+        sign_in(workspace)
         refreshed = client.post("/api/pinterest/connection/refresh")
         assert refreshed.status_code == 200
         assert refreshed.json()["state"] == "connected"
-        assert refreshed.json()["needs_auth"] is None
+        assert refreshed.json()["production"] == WORKING
 
 
-def test_forget_deletes_stats_cache_and_clears_needs_auth(workspace_root: Path) -> None:
+def test_forget_deletes_stats_cache(workspace_root: Path) -> None:
     workspace = Workspace.discover(root_override=workspace_root)
     stats_file = workspace.pinterest_stats_file()
     stats_file.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +100,6 @@ def test_forget_deletes_stats_cache_and_clears_needs_auth(workspace_root: Path) 
         answer = client.post("/api/pinterest/connection/forget")
         assert answer.status_code == 200, answer.text
         assert answer.json()["state"] == "unconnected"
-        assert answer.json()["needs_auth"] is None
         assert not stats_file.exists()
 
 
@@ -111,8 +118,7 @@ def test_simulator_starts_connected_with_fake_pinterest_and_toggles_auth_states(
         initial = client.get("/api/pinterest/connection")
         assert initial.status_code == 200, initial.text
         assert initial.json()["state"] == "connected"
-        assert initial.json()["production"] is True
-        assert initial.json()["sandbox"] is True
+        assert initial.json()["production"] == initial.json()["sandbox"] == WORKING
         assert isinstance(
             app.state.services.clients.pinterest(workspace, Environment.PRODUCTION), FakePinterest
         )

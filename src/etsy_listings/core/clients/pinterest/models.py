@@ -4,25 +4,47 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from datetime import date as date_
-from typing import Annotated, Literal
+from typing import Annotated, Literal, override
 
-from pydantic import AfterValidator, BaseModel, Field, field_serializer
+from httpx import codes
+from pydantic import AfterValidator, BaseModel, Field, ValidationError, field_serializer
 
 from etsy_listings.core.errors import UserFacingError
 
 
 class PinterestError(UserFacingError, RuntimeError):
     """A call to Pinterest that didn't work; the next run may, without the seller doing
-    anything. ``status`` and ``code`` are Pinterest's, when it answered."""
+    anything. ``status`` and ``code`` are Pinterest's, when it answered; ``sent`` is false when
+    the request never left."""
 
-    def __init__(self, message: str, *, status: int | None = None, code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status: int | None = None, code: int | None = None, sent: bool = True
+    ) -> None:
         self.status = status
         self.code = code
+        self.sent = sent
         super().__init__(message)
+
+    @property
+    def may_have_worked(self) -> bool:
+        """Pinterest may have done what was asked: no answer came, or none the app could read, or
+        a 5xx, which can follow the change it was asked for."""
+        return self.sent and (self.status is None or not codes.is_client_error(self.status))
 
 
 class PinterestRateLimitedError(PinterestError):
-    """Still refused with a 429 after every try."""
+    """A 429. ``retry_at`` is when Pinterest takes calls again, if it said."""
+
+    def __init__(
+        self, message: str, *, status: int | None = None, retry_at: datetime | None = None
+    ) -> None:
+        self.retry_at = retry_at
+        super().__init__(message, status=status)
+
+    @property
+    @override
+    def may_have_worked(self) -> bool:
+        return False
 
 
 class PinterestUnreachableError(PinterestError):
@@ -30,7 +52,36 @@ class PinterestUnreachableError(PinterestError):
 
 
 class PinterestBudgetSpentError(PinterestError):
-    """Today's calls are used up to the part kept for upload checks and posting."""
+    """Today's calls of this kind are used up."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, sent=False)
+
+
+class PinterestPausedError(PinterestError):
+    """Not sent: Pinterest limited the app's calls or couldn't answer, and the app is waiting."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, sent=False)
+
+
+class PinterestSignedOutError(PinterestError):
+    """The sign-in a call was made with was replaced or given up, so its answer doesn't count."""
+
+    def __init__(self, *, sent: bool = True) -> None:
+        super().__init__("Pinterest was disconnected or signed in again meanwhile", sent=sent)
+
+
+_SHOWN_FAULTS = 3
+
+
+def unreadable(exc: ValidationError) -> str:
+    """Which fields were wrong and how, without what Pinterest sent in them."""
+    faults = [
+        f"{'.'.join(str(part) for part in fault['loc']) or 'answer'}: {fault['type']}"
+        for fault in exc.errors(include_url=False, include_input=False, include_context=False)
+    ]
+    return f"Pinterest sent an answer the app couldn't read ({', '.join(faults[:_SHOWN_FAULTS])})"
 
 
 def _utc(at: datetime) -> datetime:
@@ -60,7 +111,7 @@ class ApiPin(BaseModel, frozen=True):
 
 
 class PinDay(BaseModel, frozen=True):
-    """One pin's numbers for one day."""
+    """One pin's numbers for one day, UTC."""
 
     date: date_
     data_status: str
@@ -70,9 +121,13 @@ class PinDay(BaseModel, frozen=True):
     outbound_clicks: int = 0
 
     @property
-    def is_final(self) -> bool:
-        """False for about the last three days, whose numbers still change."""
-        return self.data_status == "READY"
+    def is_pending(self) -> bool:
+        """Pinterest is still counting it: about the last three days."""
+        return self.data_status == "PROCESSING"
+
+    @property
+    def is_estimate(self) -> bool:
+        return self.data_status == "ESTIMATE"
 
 
 class _DayMetrics(BaseModel):
@@ -94,14 +149,21 @@ class _AllMetrics(BaseModel):
     daily_metrics: list[_DailyMetrics]
 
 
+_COUNTED = frozenset({"READY", "PROCESSING", "ESTIMATE"})
+"""Every other ``data_status`` says why there are no numbers: the pin or the account is younger
+than the day, or Pinterest no longer has it."""
+
+
 class PinAnalytics(BaseModel):
     all: _AllMetrics
 
     @property
     def days(self) -> list[PinDay]:
+        """The days Pinterest has numbers for."""
         return [
             PinDay(date=day.date, data_status=day.data_status, **day.metrics.model_dump())
             for day in self.all.daily_metrics
+            if day.data_status in _COUNTED
         ]
 
 

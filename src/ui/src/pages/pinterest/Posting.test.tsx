@@ -68,6 +68,21 @@ describe("Posting states on the desktop week", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
 
+  it("says why a pin on its way to Pinterest can't change", async () => {
+    const reason = "It's being uploaded to Pinterest";
+    const sent = { status: "approved", locked: true, locked_reason: reason, error: null } as const;
+    const pins = posting().map((p) => (p.id === "p4" ? { ...p, ...sent } : p));
+    serveWeek(pinWeek(pins, { status: "running" }));
+    renderWeek();
+
+    fireEvent.click(await card("Thursday Dec 31"));
+
+    const panel = within(screen.getByRole("complementary"));
+    expect(panel.getByText(`${reason}, so it can't change now.`)).toBeInTheDocument();
+    fireEvent.click(panel.getByRole("tab", { name: "Details" }));
+    expect(panel.queryByRole("button", { name: "Edit text" })).not.toBeInTheDocument();
+  });
+
   async function details(over: Partial<ReturnType<typeof posting>[number]>) {
     const pins = posting().map((p) => (p.id === "p1" ? { ...p, ...over } : p));
     serveWeek(pinWeek(pins, { status: "running" }));
@@ -167,8 +182,8 @@ describe("Looking for a pin on Pinterest", () => {
     );
   const panel = () => within(screen.getByRole("complementary"));
 
-  async function openTuesday(over = {}) {
-    const server = serveWeek(week(over));
+  async function openTuesday(over = {}, connection = {}) {
+    const server = serveWeek(week(over), 11, connection);
     renderWeek();
     fireEvent.click(await card("Tuesday Dec 29"));
     return server;
@@ -183,12 +198,8 @@ describe("Looking for a pin on Pinterest", () => {
   });
 
   it("says it waits for the sign-in while the app can't look", async () => {
-    const server = serveWeek(week());
-    const connection = { state: "needs_auth", production: true, sandbox: true, access: "trial" };
-    const refused = { environment: "production", reason: "expired", at: "2026-12-29T20:00:00Z" };
-    server.on("GET", "/api/pinterest/connection", () => ({ ...connection, needs_auth: refused }));
-    renderWeek();
-    fireEvent.click(await card("Tuesday Dec 29"));
+    const refused = { state: "refused", reason: "expired" };
+    await openTuesday({}, { state: "needs_auth", production: refused });
 
     expect(
       await panel().findByText("Waiting for you to sign in to Pinterest."),
@@ -274,6 +285,16 @@ describe("Looking for a pin on Pinterest", () => {
     ).toBeInTheDocument();
     expect(panel().getByText("Not on Pinterest 2 hours after its time.")).toBeInTheDocument();
     expect(panel().getByRole("button", { name: "Check again" })).toBeEnabled();
+  });
+
+  it("can't check again before Pinterest takes calls again", async () => {
+    const until = new Date(2099, 0, 5, 15, 12).toISOString();
+    await openTuesday(missing, { production: { state: "working", paused_until: until } });
+
+    expect(
+      await panel().findByText(/^Pinterest is busy\. Check again after .*3:12 pm\.$/),
+    ).toBeInTheDocument();
+    expect(panel().getByRole("button", { name: "Check again" })).toBeDisabled();
   });
 
   it("counts the pins that need the seller in the week's heading", async () => {

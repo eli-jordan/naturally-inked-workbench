@@ -12,14 +12,15 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import Field
 
 from etsy_listings.core.application.pinterest import config, suggest
+from etsy_listings.core.application.pinterest.auto_adjust import automatic
 from etsy_listings.core.application.pinterest.connection import (
     AccessLevel,
     ConnectionState,
     ConnectionStatus,
+    SignInStatus,
 )
 from etsy_listings.core.application.pinterest.live_stats import StatsStatus
 from etsy_listings.core.application.yaml_documents import DocumentView
-from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import (
     AgentSettings,
@@ -33,7 +34,7 @@ from etsy_listings.core.config.pinterest import (
     Shares,
 )
 from etsy_listings.core.config.pinterest import Rule as OccasionRule
-from etsy_listings.core.pinterest.adjust import AutoValues, mix_slots, read_auto
+from etsy_listings.core.pinterest.adjust import AutoValues, Reasons, mix_slots
 from etsy_listings.core.pinterest.occasions import ListingText, matches, next_occurrence
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.server.api import app_state
@@ -112,21 +113,25 @@ def _settings(request: Request, view: DocumentView[PinterestSettings]) -> Pinter
         posting=model.posting,
         logo=model.logo,
         scene_use=SceneUseView(month=use.month, used=use.used, left=use.left, renews=use.resets_on),
-        automatic=_automatic(read_auto(workspace), model.schedule.pins_per_week),
+        automatic=_automatic(
+            automatic(workspace, app_state.services(request).live_stats),
+            model.schedule.pins_per_week,
+        ),
     )
 
 
-def _automatic(auto: AutoValues | None, per_week: int) -> AutomaticView | None:
-    if auto is None:
+def _automatic(found: tuple[AutoValues, Reasons] | None, per_week: int) -> AutomaticView | None:
+    if found is None:
         return None
+    auto, reasons = found
     scenes, videos = mix_slots(auto.mix, per_week)
     return AutomaticView(
         at=auto.at,
         shares=auto.shares,
-        balance_reason=auto.balance_reason,
+        balance_reason=reasons.balance,
         scenes_per_week=scenes,
         videos_per_week=videos,
-        mix_reason=auto.mix_reason,
+        mix_reason=reasons.mix,
     )
 
 
@@ -344,45 +349,30 @@ def suggest_sections_and_keywords(
     return SuggestResponse(sections=list(found.sections), keywords=list(found.keywords))
 
 
-class AuthIssueView(ApiModel):
-    """Why Pinterest needs a fresh sign-in from the CLI."""
-
-    environment: Environment
-    reason: str
-    at: datetime
-
-
 class PinterestConnectionView(ApiModel):
-    """Whether Pinterest is connected, any refresh failure, access tier and stats freshness."""
+    """How each Pinterest sign-in is doing, access tier and stats freshness."""
 
     state: ConnectionState
-    production: bool
-    sandbox: bool
-    needs_auth: AuthIssueView | None = None
+    production: SignInStatus
+    sandbox: SignInStatus
     access: AccessLevel
     sandbox_shadow_until: date | None = None
+    shadow_clean_days: int | None = None
+    """How many posting days in a row, up to the latest, had every test copy made on time;
+    ``None`` before the first is due."""
     stats_loading: bool = False
     stats_read_at: datetime | None = None
     stats_pins: int = 0
 
 
 def connection_view(status: ConnectionStatus, stats: StatsStatus) -> PinterestConnectionView:
-    issue = (
-        None
-        if status.needs_auth is None
-        else AuthIssueView(
-            environment=status.needs_auth.environment,
-            reason=status.needs_auth.reason,
-            at=status.needs_auth.at,
-        )
-    )
     return PinterestConnectionView(
         state=status.state,
         production=status.production,
         sandbox=status.sandbox,
-        needs_auth=issue,
         access=status.access,
         sandbox_shadow_until=status.sandbox_shadow_until,
+        shadow_clean_days=status.shadow_clean_days,
         stats_loading=stats.loading,
         stats_read_at=stats.read_at,
         stats_pins=stats.pins,

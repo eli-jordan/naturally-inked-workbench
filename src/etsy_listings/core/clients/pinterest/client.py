@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from etsy_listings.core.clients.pinterest.budget import ANALYTICS_LIMIT
 from etsy_listings.core.clients.pinterest.models import (
     ApiAccount,
     ApiBoard,
@@ -19,6 +19,7 @@ from etsy_listings.core.clients.pinterest.models import (
     PinAnalytics,
     PinDay,
     PinterestError,
+    unreadable,
 )
 from etsy_listings.core.clients.pinterest.oauth import Environment
 from etsy_listings.core.clients.pinterest.transport import PinterestTransport
@@ -36,8 +37,17 @@ class PinterestClient:
     def environment(self) -> Environment:
         return self._transport.environment
 
+    def committing(self) -> AbstractContextManager[None]:
+        """Held while what this client answered is saved. A client that follows its sign-in
+        refuses once that has ended."""
+        return nullcontext()
+
+    def keep_signed_in(self) -> None:
+        """Renews a sign-in that nothing has used for so long that it would soon run out."""
+        self._transport.keep_signed_in()
+
     def user_account(self) -> ApiAccount:
-        return _decode(ApiAccount, self._transport.request("GET", "/user_account"))
+        return _decode(ApiAccount, self._transport.request("GET", "/user_account", kind="read"))
 
     def boards(self) -> list[ApiBoard]:
         return self._every_page(Page[ApiBoard], "/boards", BOARDS_PAGE)
@@ -63,17 +73,18 @@ class PinterestClient:
             "metric_types": METRICS,
         }
         answer = self._transport.request(
-            "GET", f"/pins/{pin_id}/analytics", params=params, daily_limit=ANALYTICS_LIMIT
+            "GET", f"/pins/{pin_id}/analytics", params=params, kind="analytics"
         )
         return _decode(PinAnalytics, answer).days
 
     def create_board(self, board: NewBoard) -> ApiBoard:
-        return _decode(
-            ApiBoard, self._transport.request("POST", "/boards", json=board.model_dump())
-        )
+        body = board.model_dump()
+        answer = self._transport.request("POST", "/boards", json=body, kind="write")
+        return _decode(ApiBoard, answer)
 
     def create_pin(self, pin: NewPin) -> ApiPin:
-        return _decode(ApiPin, self._transport.request("POST", "/pins", json=pin.model_dump()))
+        answer = self._transport.request("POST", "/pins", json=pin.model_dump(), kind="write")
+        return _decode(ApiPin, answer)
 
     def _every_page[T](
         self,
@@ -85,11 +96,18 @@ class PinterestClient:
     ) -> list[T]:
         items: list[T] = []
         params: dict[str, Any] = {"page_size": size}
+        followed: set[str] = set()
         while True:
-            answer = _decode(page, self._transport.request("GET", path, params=params))
+            sent = self._transport.request("GET", path, params=params, kind="read")
+            answer = _decode(page, sent)
             items += answer.items
             if not answer.bookmark or until(answer.items):
                 return items
+            if answer.bookmark in followed:
+                raise PinterestError(
+                    "Pinterest's list led back to a page the app had read, so it stopped there"
+                )
+            followed.add(answer.bookmark)
             params["bookmark"] = answer.bookmark
 
 
@@ -97,4 +115,4 @@ def _decode[M: BaseModel](model: type[M], answer: Any) -> M:
     try:
         return model.model_validate(answer)
     except ValidationError as exc:
-        raise PinterestError(f"Pinterest sent an answer the app couldn't read: {exc}") from exc
+        raise PinterestError(unreadable(exc)) from None

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
-import { serveYear, settings } from "../../test/pinterestYear";
+import { serveYear } from "../../test/pinterestYear";
 import { renderAt } from "../../test/router";
 import { PinterestPage } from "./PinterestPage";
 
@@ -30,6 +30,7 @@ function stats(over: Partial<Stats> = {}): Stats {
     granularity: "day",
     series: bars(30, "2026-12-01"),
     pending_days: [],
+    estimated_days: [],
     top: [
       {
         id: "2026-11-30-2",
@@ -133,13 +134,24 @@ describe("Pin stats", () => {
     await waitFor(() => expect(asked(server)).toContainEqual(["2026-10-02", "2026-12-30"]));
   });
 
-  it("counts days in the Pinterest account's time zone", async () => {
-    vi.setSystemTime(new Date("2026-12-30T15:30:00Z"));
-    const posting = { ...settings().posting, account_time_zone: "Asia/Tokyo" };
-    const server = serveStats().on("GET", "/api/pinterest/settings", () => settings({ posting }));
+  it("counts days in UTC, as Pinterest does", async () => {
+    // Still December 30 in New York.
+    vi.setSystemTime(new Date("2026-12-31T03:30:00Z"));
+    const server = serveStats();
     renderStats();
 
     await waitFor(() => expect(asked(server)).toEqual([["2026-12-02", "2026-12-31"]]));
+  });
+
+  it("says which days Pinterest only estimated, apart from those it is still counting", async () => {
+    serveStats(stats({ estimated_days: ["2026-12-20"], pending_days: [] }));
+    renderStats();
+
+    expect(
+      await screen.findByText("Includes 1 day Pinterest has only estimated."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/still counting/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Pending")).not.toBeInTheDocument();
   });
 
   it("draws a bar a day for 31 days and a bar a week for 32", async () => {

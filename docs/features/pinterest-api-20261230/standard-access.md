@@ -11,8 +11,8 @@ Before applying:
 
 - [ ] PR 8's check is recorded: `etsy-listings pinterest auth` connected both production and the
       sandbox on the live workspace.
-- [ ] Shadow posting has run 3 days in a row with every approved image pin made in the sandbox
-      at its time and no `failed` row (Pin details show "Sandbox test: Made …" on each).
+- [ ] Settings show "Every copy made on time for 3 posting days in a row" or more, under
+      Pinterest connection, **Sandbox tests**. A late copy starts the count again.
 - [ ] At least one pin with a new board went through: its board was made in the sandbox first.
 - [ ] **Post now** made a sandbox pin from the desktop week and from the phone.
 - [ ] Stats loaded after a restart ("Loading Pinterest stats…", then numbers), and the cache file
@@ -23,7 +23,8 @@ Before applying:
 - [ ] Every live pin of those days went Posted through the publish check, and no sandbox pin was
       taken for a live one.
 - [ ] Every sandbox pin carries `AI_MODIFIED`, and model shots also `SYNTHETIC_PERFORMER`.
-- [ ] The day's call count stayed under 200 (`KV_PINTEREST_CALLS`).
+- [ ] The day's call count stayed under 200 (`KV_PINTEREST_CALLS`), sign-ins and repeated requests
+      included. The app stops itself at 950.
 - [ ] The app page on developers.pinterest.com still lists the redirect URI
       `http://localhost:8518/pinterest/callback`, and the website and privacy policy links work.
 

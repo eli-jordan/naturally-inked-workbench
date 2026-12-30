@@ -1,6 +1,7 @@
 """Shadow posting (D5, ADR-0082; technical design, *Shadow posting*, *Making a pin*): for the days
-``pinterest.yaml`` gives, the ``pinterest_turns`` job makes each uploaded pin in Pinterest's
-sandbox too, at its slot time, and nothing the app shows or counts of the real pins moves
+``pinterest.yaml`` gives, the ``pinterest_shadow`` job makes each approved pin in Pinterest's
+sandbox too, at its slot time or as soon after as it can, and nothing the app shows or counts of
+the real pins moves
 (:class:`~tests.support.pinterest.PinWorld`)."""
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest import live_stats, sandbox
+from etsy_listings.core.application.pinterest import sandbox
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.clients.pinterest import (
@@ -20,12 +21,22 @@ from etsy_listings.core.clients.pinterest import (
     ApiPin,
     Environment,
     NewBoard,
+    NewPin,
     PinterestAuthError,
     PinterestError,
     PinterestRateLimitedError,
     PinterestUnreachableError,
 )
-from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, SandboxTest
+from etsy_listings.core.pinterest.clean_days import clean_days
+from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
+from etsy_listings.core.pinterest.model import (
+    Board,
+    Pin,
+    PinWeek,
+    Readback,
+    SandboxTest,
+    ShadowCopy,
+)
 
 from tests.support.builders import edit_listing
 from tests.support.pinterest import (
@@ -92,6 +103,14 @@ def _test(world: PinWorld, pin: Pin) -> SandboxTest:
     return test
 
 
+def _copies(world: PinWorld) -> list[ShadowCopy]:
+    return PostingLedger(world.workspace).copies()
+
+
+def _copy(world: PinWorld, pin: Pin) -> ShadowCopy:
+    return next(copy for copy in _copies(world) if copy.pin.id == pin.id)
+
+
 # When, and which pins
 
 
@@ -99,7 +118,7 @@ def test_a_pin_is_made_in_the_sandbox_once_at_its_time(world: PinWorld) -> None:
     pin = _pin(world)
 
     world.run(at=T0 - SECOND)
-    assert (_tests(world, pin), world.sandbox.calls) == ([], [])
+    assert (_tests(world, pin), world.sandbox.creates) == ([], [])
     for later in (timedelta(), MINUTE, 30 * MINUTE):
         world.run(at=T0 + later)
 
@@ -110,7 +129,7 @@ def test_a_pin_is_made_in_the_sandbox_once_at_its_time(world: PinWorld) -> None:
         "made",
         T0,
     )
-    assert world.sandbox.calls == ["create_board", "create_pin"]
+    assert world.sandbox.creates == ["create_board", "create_pin"]
     assert test.sandbox_pin_id is not None
     sent = world.sandbox.sent[test.sandbox_pin_id]
     assert (sent.title, sent.link) == (pin.title, LINK)
@@ -122,23 +141,13 @@ def test_a_pin_is_made_in_the_sandbox_once_at_its_time(world: PinWorld) -> None:
     assert not {"create_board", "create_pin"} & set(world.api.calls)
 
 
-@pytest.mark.parametrize("status", ["pending", "approved", "skipped", "dropped"])
-def test_a_pin_that_wasn_t_uploaded_isn_t_made(world: PinWorld, status: str) -> None:
-    _pin(world, status=status)
+@pytest.mark.parametrize("status", ["pending", "skipped", "dropped"])
+def test_a_pin_that_wasn_t_approved_isn_t_made(world: PinWorld, status: str) -> None:
+    _pin(world, status=status, slot_at=T0 + 3 * HOUR)
 
-    world.run(at=T0)
+    world.run(at=T0 + 3 * HOUR)
 
-    assert world.sandbox.calls == []
-
-
-def test_a_time_an_hour_gone_is_left(world: PinWorld) -> None:
-    pin = _pin(world)
-
-    world.run(at=T0 + HOUR)
-    assert _tests(world, pin) == []
-
-    world.run(at=T0 + HOUR - SECOND)
-    assert _test(world, pin).status == "made"
+    assert world.sandbox.creates == []
 
 
 @pytest.mark.parametrize(
@@ -174,7 +183,7 @@ def test_a_new_board_is_made_in_the_sandbox_once_and_used_again(world: PinWorld)
     world.run(at=T0 + 8 * HOUR)
 
     assert [_test(world, pin).status for pin in (*pins, later)] == ["made"] * 3
-    assert world.sandbox.calls.count("create_board") == 1
+    assert world.sandbox.creates.count("create_board") == 1
     [board] = world.sandbox.boards()
     assert (board.name, board.id) == ("Trail Shirts", world.store.sandbox_board("Trail Shirts"))
     assert {sent.board_id for sent in world.sandbox.sent.values()} == {board.id}
@@ -211,12 +220,13 @@ def test_a_slideshow_is_skipped(world: PinWorld) -> None:
 
     test = _test(world, pin)
     assert (test.status, test.error) == ("skipped", "Videos can't go in the sandbox")
-    assert world.sandbox.calls == []
+    assert world.sandbox.creates == []
 
 
 def test_a_refusal_is_kept_and_not_tried_again(world: PinWorld) -> None:
     refused, other = _pin(world, 1), _pin(world, 2)
-    world.sandbox.fail(PinterestError("Pinterest refused it: board name too long", status=400))
+    no = PinterestError("Pinterest refused it: board name too long", status=400)
+    world.sandbox.fail(no, on="create_board")
 
     world.run(at=T0)
     world.run(at=T0 + MINUTE)
@@ -236,80 +246,230 @@ def test_a_pin_whose_picture_is_gone_fails(world: PinWorld) -> None:
         "failed",
         "the pin's picture isn't on this PC",
     )
-    assert world.sandbox.calls == []
+    assert world.sandbox.creates == []
 
 
 def test_a_pin_waits_while_the_sandbox_needs_a_sign_in(world: PinWorld) -> None:
     pin = _pin(world)
-    world.sandbox.fail(PinterestAuthError(Environment.SANDBOX, "Expired"))
+    expired = PinterestAuthError(Environment.SANDBOX, "Expired")
+    world.sandbox.fail(expired, on="create_board")
 
     world.run(at=T0)  # refused, and recorded
-    world.run(at=T0 + MINUTE)
-    assert (_tests(world, pin), world.sandbox.calls) == ([], ["create_board"])
+    world.run(at=T0 + 26 * HOUR)
+    assert (_tests(world, pin), world.sandbox.creates) == ([], ["create_board"])
+    assert _copy(world, pin).missed == "The sandbox needed a sign-in"
 
-    world.post("connection/refresh")
-    world.run(at=T0 + 2 * MINUTE)
-    assert _test(world, pin).status == "made"
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.run(at=T0 + 27 * HOUR)
+    assert (_test(world, pin).status, _test(world, pin).created_at) == ("made", T0 + 27 * HOUR)
+    assert _copy(world, pin).missed == "The sandbox needed a sign-in"
 
 
-PASSING = [
+NOT_DONE = [
     PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
+    PinterestUnreachableError("The app couldn't reach Pinterest: refused", sent=False),
+]
+UNKNOWN = [
     PinterestError("Pinterest is down", status=503),
+    PinterestError("Pinterest sent an answer the app couldn't read"),
     PinterestUnreachableError("The app couldn't reach Pinterest: timed out"),
 ]
-"""What a later try may get past."""
+"""After these Pinterest may have done what was asked."""
 
 
-@pytest.mark.parametrize("error", PASSING, ids=["429", "5xx", "timeout"])
-def test_a_passing_failure_is_tried_again_within_the_hour(
+@pytest.mark.parametrize("error", NOT_DONE, ids=["429", "no connection"])
+def test_a_create_that_never_happened_is_tried_again_after_a_pause(
     world: PinWorld, error: PinterestError
 ) -> None:
-    pin = _pin(world, **TRAILS)
-    world.sandbox.fail(error, times=2)
+    pin = _pin(world)
+    world.sandbox.fail(error, on="create_board")
 
+    for minutes in (0, 1, 9):
+        world.run(at=T0 + minutes * MINUTE)
+    assert (_tests(world, pin), world.sandbox.creates) == ([], ["create_board"])
+    world.run(at=T0 + 10 * MINUTE)
+
+    assert _test(world, pin).status == "made"
+    copy = _copy(world, pin)
+    assert (copy.state, copy.missed, copy.is_clean) == ("made", str(error), False)
+
+
+@pytest.mark.parametrize("error", UNKNOWN, ids=["5xx", "unreadable", "timeout"])
+def test_a_copy_made_without_an_answer_is_found_not_made_again(
+    world: PinWorld, error: PinterestError
+) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(error, on="create_pin", after=True)
+
+    for minutes in (0, 1, 10, 11):
+        world.run(at=T0 + minutes * MINUTE)
+
+    [made] = world.sandbox.own_pins()
+    test = _test(world, pin)
+    assert (test.status, test.sandbox_pin_id, test.created_at) == ("made", made.id, T0)
+    assert world.sandbox.creates == ["create_board", "create_pin"]
+    assert PostingLedger(world.workspace).claims(Environment.SANDBOX) == []
+
+
+def test_a_copy_made_as_the_seller_disconnects_is_kept_out_by_its_id_alone(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = _pin(world)
+    make = world.sandbox.create_pin
+
+    def disconnected_meanwhile(sent: NewPin) -> ApiPin:
+        made = make(sent)
+        disconnect_workspace(world.workspace, now=T0)
+        return made
+
+    monkeypatch.setattr(world.sandbox, "create_pin", disconnected_meanwhile)
     world.run(at=T0)
-    world.run(at=T0 + MINUTE)
-    assert _tests(world, pin) == []
-    world.run(at=T0 + 59 * MINUTE)
 
-    assert (_test(world, pin).status, _test(world, pin).error) == ("made", None)
-    world.run(at=T0 + HOUR)
+    [made] = world.sandbox.own_pins()
+    assert made.id in world.store.sandbox_pin_ids()
+    assert _tests(world, pin) == []
+    # Found again, not made twice, once the sandbox is signed in to.
+    monkeypatch.setattr(world.sandbox, "create_pin", make)
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.run(at=T0 + 10 * MINUTE)
+    assert len(world.sandbox.own_pins()) == 1
+    assert _test(world, pin).sandbox_pin_id == made.id
+
+
+def test_a_long_wait_pinterest_asks_for_is_kept_through_a_restart(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.rate_limit(retry_at=T0 + 3 * HOUR)
+
+    for later in (timedelta(), 11 * MINUTE, 3 * HOUR - MINUTE):
+        world.run(at=T0 + later)
+    assert (_tests(world, pin), world.sandbox.creates) == ([], [])
+    world.run(at=T0 + 3 * HOUR)
+
     assert _test(world, pin).status == "made"
 
 
-@pytest.mark.parametrize("error", PASSING, ids=["429", "5xx", "timeout"])
-def test_a_pin_still_failing_when_its_hour_is_over_has_failed(
-    world: PinWorld, error: PinterestError
-) -> None:
+def test_a_board_made_without_an_answer_is_used_not_made_again(world: PinWorld) -> None:
     pin = _pin(world)
-    world.sandbox.fail(error, times=2)
+    world.sandbox.fail(UNKNOWN[2], on="create_board", after=True)
+
+    for minutes in (0, 10):
+        world.run(at=T0 + minutes * MINUTE)
+
+    [board] = world.sandbox.own_boards()
+    assert _test(world, pin).status == "made"
+    assert world.sandbox.creates == ["create_board", "create_pin"]
+    assert world.store.sandbox_board_ids() == {board.id}
+
+
+def test_a_copy_that_was_never_made_is_tried_again_once_that_is_known(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(UNKNOWN[2], on="create_pin")
+
     world.run(at=T0)
-    world.run(at=T0 + 59 * MINUTE)
+    assert world.sandbox.own_pins() == []
+    world.run(at=T0 + 10 * MINUTE)
+
+    assert _test(world, pin).status == "made"
+    assert len(world.sandbox.own_pins()) == 1
+
+
+def test_a_copy_the_app_stopped_in_the_middle_of_is_looked_for_first(world: PinWorld) -> None:
+    pin = _pin(world)
+    ledger = PostingLedger(world.workspace)
+    world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
+    claim = Claim(environment=Environment.SANDBOX, kind="shadow", pin=pin, claimed_at=T0)
+    assert ledger.claim(claim.model_copy(update={"sent_at": T0, "board_id": "sb-9"}))
+    world.sandbox.put_pin(published(pin, "901", "sb-9"))
+
+    world.run(at=T0 + MINUTE)
     assert _tests(world, pin) == []
+    world.run(at=T0 + 5 * MINUTE)
 
-    for later in (HOUR, HOUR + MINUTE):
-        world.run(at=T0 + later)
-
-    test = _test(world, pin)
-    assert (test.status, test.error, test.created_at) == ("failed", str(error), T0 + HOUR)
-    assert world.sandbox.calls == ["create_board"] * 2
+    assert _test(world, pin).sandbox_pin_id == "901"
+    assert world.sandbox.creates == []
 
 
-def test_an_answer_that_can_t_be_read_is_not_tried_again(world: PinWorld) -> None:
-    """Pinterest may have made the pin."""
+# Catching up
+
+
+def test_slots_missed_while_the_app_was_off_are_caught_up_on_oldest_first(world: PinWorld) -> None:
+    pins = [_pin(world, n, slot_at=T0 + n * HOUR, title=f"Shirt {n}") for n in range(1, 8)]
+    now = T0 + 7 * HOUR
+
+    world.run(at=now)
+    titles = [sent.title for sent in world.sandbox.sent.values()]
+    # The slot that has just come goes before the backlog.
+    assert titles == ["Shirt 7", "Shirt 1", "Shirt 2", "Shirt 3", "Shirt 4"]
+    world.run(at=now + MINUTE)
+
+    assert [_test(world, pin).status for pin in pins] == ["made"] * 7
+    assert [_copy(world, pin).is_clean for pin in pins] == [False] * 6 + [True]
+    assert _test(world, pins[0]).slot_at == T0 + HOUR
+    assert _test(world, pins[0]).created_at == now
+
+
+def test_a_pin_too_late_for_the_csv_is_still_made(world: PinWorld) -> None:
+    pin = _pin(world, status="approved", slot_at=T0 + HOUR)
+
+    world.run(at=T0)
+    assert world.pin(pin.id).status == "dropped"
+    world.run(at=T0 + HOUR)
+
+    assert _test(world, pin).status == "made"
+
+
+def test_the_window_s_end_doesn_t_cancel_what_it_still_owes(world: PinWorld) -> None:
     pin = _pin(world)
-    world.sandbox.fail(PinterestError("Pinterest sent an answer the app couldn't read"))
+    world.run(at=T0 - MINUTE)
+
+    world.run(at=T0 + timedelta(days=20))
+
+    assert _test(world, pin).status == "made"
+
+
+def test_an_approval_withdrawn_before_a_late_copy_cancels_it(world: PinWorld) -> None:
+    pin = _pin(world, status="approved", slot_at=T0 + 4 * HOUR)
+    world.run(at=T0)
+    assert _copy(world, pin).state == "waiting"
+
+    world.store.put_pin(pin.model_copy(update={"status": "pending"}))
+    world.run(at=T0 + 4 * HOUR)
+
+    assert (_copies(world), world.sandbox.creates) == ([], [])
+
+
+def test_a_copy_the_seller_already_made_isn_t_made_twice(world: PinWorld) -> None:
+    same, changed = _pin(world, 1), _pin(world, 2, title="Before")
+    for pin in (same, changed):
+        sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0 - HOUR)
+    world.store.put_pin(changed.model_copy(update={"title": "After"}))
 
     world.run(at=T0)
 
-    assert _test(world, pin).status == "failed"
+    assert [test.kind for test in _tests(world, same)] == ["post_now"]
+    assert [test.kind for test in _tests(world, changed)] == ["post_now", "shadow"]
+    assert (_copy(world, same).by_hand, _copy(world, changed).by_hand) == (True, False)
+
+
+def test_three_posting_days_in_a_row_on_time_are_counted(world: PinWorld) -> None:
+    for n in range(4):
+        _pin(world, n + 1, slot_at=T0 + timedelta(days=n))
+    assert world.get("connection")["shadow_clean_days"] is None
+
+    # Two minutes late is on time; the second day is caught up on.
+    for days, late in ((0, 2 * MINUTE), (1, 3 * HOUR), (2, timedelta()), (3, timedelta())):
+        world.run(at=T0 + timedelta(days=days) + late)
+    copies = PostingLedger(world.workspace).copies()
+
+    counted = [clean_days(copies, now=T0 + timedelta(days=n)) for n in range(4)]
+    assert counted == [1, 0, 1, 2]
 
 
 def test_production_is_never_asked_to_make_a_test_copy(world: PinWorld) -> None:
     pin = _pin(world)
 
     with pytest.raises(ValueError, match="sandbox only"):
-        sandbox.make_pin(world.workspace, world.api, pin, "post_now", now=T0)
+        sandbox.make_copy(world.workspace, world.api, pin, "post_now", clock=lambda: T0)
 
     assert (world.api.calls, _tests(world, pin)) == ([], [])
 
@@ -322,15 +482,14 @@ def test_a_new_sign_in_uses_the_sandbox_s_boards_again(world: PinWorld) -> None:
     after = _pin(world, 2, slot_at=T0 + 8 * HOUR, **TRAILS)
     world.run(at=T0)
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     for environment in Environment:
         sign_in(world.workspace, environment)
-    # Within the first pin's hour, whose copy is still at Pinterest.
     world.run(at=T0 + MINUTE)
-    assert world.sandbox.calls == ["create_board", "create_pin"]
+    assert world.sandbox.creates == ["create_board", "create_pin"]
     world.run(at=T0 + 8 * HOUR)
 
-    assert world.sandbox.calls == ["create_board", "create_pin", "create_pin"]
+    assert world.sandbox.creates == ["create_board", "create_pin", "create_pin"]
     assert (_tests(world, before), _test(world, after).status) == ([], "made")
 
 
@@ -342,10 +501,12 @@ def test_a_pin_shows_nothing_of_a_copy_from_before_a_disconnect(world: PinWorld)
         world.store.put_sandbox_test(made)
     assert _shown(world) is not None
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     assert _shown(world) is None
 
-    sandbox.make_pin(world.workspace, world.sandbox, pin, "post_now", now=T0)
+    world.run(at=T0)
+    assert world.sandbox.creates == []
+    sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0)
     assert _shown(world)["status"] == "made"
 
 
@@ -369,7 +530,7 @@ def test_nothing_of_the_real_pins_changes(world: PinWorld) -> None:
         return week, stats, [world.pin(pin.id), world.pin(posted.id)]
 
     before = shown()
-    world.sandbox.fail(PinterestError("Refused", status=400))
+    world.sandbox.fail(PinterestError("Refused", status=400), on="create_board")
     for slot in (T0, T0 + 8 * HOUR):
         world.run(at=slot)
 
@@ -378,7 +539,7 @@ def test_nothing_of_the_real_pins_changes(world: PinWorld) -> None:
 
 
 def test_a_shadow_pin_in_the_account_s_own_list_is_never_taken_for_the_real_one(
-    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+    world: PinWorld,
 ) -> None:
     """One account serving both lists, as Pinterest's does (D4, D5)."""
     found, lost = _pin(world, 1, **TRAILS), _pin(world, 2, slot_at=T0 + 8 * HOUR, **TRAILS)
@@ -405,7 +566,6 @@ def test_a_shadow_pin_in_the_account_s_own_list_is_never_taken_for_the_real_one(
     assert (world.pin(lost.id).status, world.pin(lost.id).pinterest_id) == ("scheduled", None)
     assert {board.id for board in world.store.boards()} == {HIKING, TRAIL}
 
-    monkeypatch.setattr(live_stats, "CALL_GAP_SECONDS", 0)
     services = world.client.app.state.services  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
     live = LiveStats(world.workspace, services.pinterest_connection, now=lambda: monday)
     live.read_if_due()
@@ -453,6 +613,11 @@ def test_a_pin_shows_its_latest_copy_while_the_window_is_open(world: PinWorld) -
     shown = _shown(world)
     assert (shown["status"], shown["error"]) == ("failed", "No")
     assert datetime.fromisoformat(shown["at"]) == at
+    assert shown["late_minutes"] is None
+
+    late = sandbox_test(3, pin=pin.id, created_at=T0 + 3 * HOUR, slot_at=T0)
+    world.store.put_sandbox_test(late)
+    assert _shown(world)["late_minutes"] == 180
 
 
 @pytest.mark.parametrize(("kind", "shown"), [("shadow", False), ("post_now", True)])

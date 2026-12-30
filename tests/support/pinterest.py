@@ -20,12 +20,19 @@ from typer.testing import CliRunner
 
 from etsy_listings.cli import pinterest as pinterest_cli
 from etsy_listings.cli.app import app as cli_app
-from etsy_listings.core.application.pinterest.jobs import TURNS_JOB, PinterestPushes, pin_week_jobs
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.jobs import (
+    SHADOW_JOB,
+    TURNS_JOB,
+    PinterestPushes,
+    pin_week_jobs,
+)
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
 from etsy_listings.core.clients.pinterest import ApiPin, Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
+from etsy_listings.core.clock import utc_now
 from etsy_listings.core.pinterest.model import (
     MockupSource,
     Pin,
@@ -172,15 +179,21 @@ class PinWorld:
         clients = FakeClients(cli_host=self.host, etsy_market=self.market).factories()
         pushes = PinterestPushes(DeviceStore(self.workspace), self.sender)
         services = self.client.app.state.services  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+        connection: PinterestConnection = services.pinterest_connection
         jobs = pin_week_jobs(
             self.workspace,
             clients,
             pushes,
-            services.pinterest_connection,
+            connection,
             self.live,
             clock=lambda: self.now,
         )
-        next(each.run for each in jobs if each.name == job)()
+        found = {each.name: each.run for each in jobs}
+        connection.clock = lambda: self.now
+        found[job]()
+        if job == TURNS_JOB:
+            found[SHADOW_JOB]()  # as often as the turns, beside them
+        connection.clock = utc_now  # the routes'
 
     def cli(self, *args: str) -> Any:
         return CliRunner().invoke(cli_app, ["pinterest", *args])
@@ -320,7 +333,9 @@ def pin_world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld
         pin_renders=SynchronousPinRenders(workspace),
     )
     monkeypatch.setattr(pinterest_cli, "connect", lambda _url: TestClient(server))
-    return PinWorld(workspace, host, market, sender, TestClient(server), api, sandbox)
+    world = PinWorld(workspace, host, market, sender, TestClient(server), api, sandbox)
+    api.clock = sandbox.clock = lambda: world.now
+    return world
 
 
 def pin_shop(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:

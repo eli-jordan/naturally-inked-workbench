@@ -10,13 +10,24 @@ export const connectionQuery = queryOptions({
   meta: { refresh: "page" },
 });
 
+/** What the seller runs on the PC to sign in, and for the sandbox alone. */
+export const AUTH_COMMAND = "etsy-listings pinterest auth";
+export const SANDBOX_AUTH_COMMAND = "etsy-listings pinterest auth --sandbox-only";
+
 type Connection = components["schemas"]["PinterestConnectionView"];
+type SignIn = components["schemas"]["SignInStatus"];
 
 /** The app can call Pinterest's `environment`: signed in, and not refused since. */
 export const signedIn = (
   connection: Connection,
   environment: components["schemas"]["Environment"],
-) => connection[environment] && connection.needs_auth?.environment !== environment;
+) => connection[environment].state === "working";
+
+/** Until when the app makes no call with this sign-in, or null when it may. */
+export function pausedUntil(signIn: SignIn | undefined, now: number): string | null {
+  const until = signIn?.paused_until;
+  return until && Date.parse(until) > now ? until : null;
+}
 
 export const optionsQuery = (pin: string) =>
   queryOptions({
@@ -110,6 +121,12 @@ function needYou({ didnt_post }: PinWeek): string {
 /** Uploaded, but not on Pinterest 2 hours after its time. */
 export const notFound = (pin: Pin) => pin.status === "scheduled" && pin.error != null;
 
+/** The app's reason without the status chip's words: "Not on Pinterest 2 hours after its time." */
+export function whyNotFound(pin: Pin): string {
+  const why = (pin.error ?? "").replace(/^Didn't post: /, "");
+  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`;
+}
+
 /** "Didn't post": not found, or an approved pin Pinterest refused from the upload. */
 export const didntPost = (pin: Pin) =>
   notFound(pin) || (pin.status === "approved" && pin.error != null);
@@ -132,11 +149,20 @@ export function lookedAt(at: string, now: number): string {
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** How the pin's latest copy in Pinterest's sandbox went. */
-export function sandboxResult({ status, at, error }: NonNullable<Pin["sandbox"]>): string {
+/** "12 min", "3 h", "2 days". */
+function span(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
+}
+
+/** How the pin's latest copy in Pinterest's sandbox went, and how late the app was with it. */
+export function sandboxResult(test: NonNullable<Pin["sandbox"]>): string {
+  const { status, at, error, late_minutes: late } = test;
   if (status === "skipped") return `Skipped: ${lowerFirst(error ?? "")}`;
   const when = readerDayTime(new Date(at));
-  return status === "made" ? `Made ${when}` : `Failed ${when}: ${error}`;
+  const made = late ? `${when}, ${span(late)} late` : when;
+  return status === "made" ? `Made ${made}` : `Failed ${made}: ${error}`;
 }
 
 const AI_LABELS: Record<Pin["ai_labels"][number], string> = {

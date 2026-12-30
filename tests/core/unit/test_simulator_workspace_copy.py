@@ -102,6 +102,27 @@ def test_copies_the_workspace_and_its_caches_without_what_could_reach_the_live_s
     assert record.copied_from == str(live.resolve())
 
 
+def test_pinterest_s_numbers_and_app_key_stay_in_the_live_workspace(live: Path) -> None:
+    numbers = ("pinterest-stats.json", ".pinterest-stats.json.k3j2a9.tmp")
+    for name in numbers:
+        (live / ".cache" / name).write_text("{}")
+    key = "PINTEREST_APP_ID=1\nexport PINTEREST_APP_SECRET=s\n"
+    env = live / ".env"
+    env.write_text(env.read_text() + key)
+    copy = default_copy(live)
+
+    prepare(live, copy, reset=False, now=NOW)
+
+    assert not [name for name in numbers if (copy / ".cache" / name).exists()]
+    clean = "PRINTIFY_API_TOKEN=t\nKIE_API_KEY=k\n"
+    assert (copy / ".env").read_text() == clean
+
+    # A copy made before the key was left out.
+    (copy / ".env").write_text(clean + key)
+    prepare(live, copy, reset=False, now=LATER)
+    assert (copy / ".env").read_text() == clean
+
+
 def test_reuses_the_copy_until_reset(live: Path) -> None:
     copy = default_copy(live)
     prepare(live, copy, reset=False, now=NOW)

@@ -1,0 +1,65 @@
+"""When the sandbox was last listed and what must be read (``KV_PINTEREST_INVENTORY``)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Final
+
+from pydantic import AwareDatetime, BaseModel
+
+from etsy_listings.core.workspace.sqlite import KV_PINTEREST_INVENTORY
+from etsy_listings.core.workspace.state_kv import KvStore
+from etsy_listings.core.workspace.workspace import Workspace
+
+EVERY: Final = timedelta(days=1)
+"""The sandbox is listed this often without a reason to: pins can be made in it by other means."""
+
+
+class InventoryState(BaseModel, extra="forbid", frozen=True):
+    read_at: AwareDatetime | None = None
+    writes: int = 0
+    """Creates sent to the sandbox so far."""
+    seen: int = 0
+    """The ``writes`` before the last listing began, so one sent meanwhile isn't taken as seen."""
+    linked: int | None = None
+    """The production sign-in, by its ``generation``, under which every pin's id and link was
+    last looked for."""
+    boards_due: bool = False
+    """A sandbox board was saved as the account's: its boards must be read again."""
+
+    def is_stale(self, now: datetime) -> bool:
+        return self.read_at is None or self.writes != self.seen or now >= self.read_at + EVERY
+
+
+_STATE = KvStore(KV_PINTEREST_INVENTORY, InventoryState, warn="listing Pinterest's sandbox again")
+
+
+def read(workspace: Workspace) -> InventoryState:
+    return _STATE.read(workspace, InventoryState())
+
+
+def sandbox_written(workspace: Workspace) -> None:
+    """Called before a create leaves for the sandbox."""
+    _update(workspace, lambda state: {"writes": state.writes + 1})
+
+
+def sandbox_read(workspace: Workspace, writes: int, *, now: datetime) -> None:
+    _update(workspace, lambda _state: {"read_at": now, "seen": writes})
+
+
+def set_boards_due(workspace: Workspace, *, due: bool) -> None:
+    _update(workspace, lambda _state: {"boards_due": due})
+
+
+def set_linked(workspace: Workspace, generation: int) -> None:
+    _update(workspace, lambda _state: {"linked": generation})
+
+
+def forget_reading(workspace: Workspace) -> None:
+    """The sandbox is listed again before the account's lists are next read."""
+    _update(workspace, lambda _state: {"read_at": None})
+
+
+def _update(workspace: Workspace, change: Callable[[InventoryState], dict[str, object]]) -> None:
+    _STATE.update(workspace, InventoryState, lambda s: s.model_copy(update=change(s)))

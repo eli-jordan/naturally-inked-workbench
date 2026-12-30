@@ -9,7 +9,7 @@ from __future__ import annotations
 import calendar
 import re
 from datetime import date, timedelta
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 import yaml
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
@@ -305,8 +305,14 @@ class PostingSettings(_Model):
     """The local clone the agent pushes media from. While it is unset, every post turn fails
     and tells the seller to set it here."""
     link_base: str = "https://naturallyinkedstudio.etsy.com/listing/"
-    account_time_zone: str = "America/New_York"
-    """The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _saved_with_a_time_zone(cls, record: Any) -> Any:
+        # Files saved before stats followed Pinterest's own days, which are UTC, have this key.
+        if not isinstance(record, dict):
+            return record
+        return {key: value for key, value in record.items() if key != "account_time_zone"}
 
 
 class ShadowSettings(_Model):

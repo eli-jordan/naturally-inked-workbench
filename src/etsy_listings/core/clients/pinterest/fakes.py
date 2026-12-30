@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from itertools import count
 from typing import override
@@ -23,6 +23,13 @@ from etsy_listings.core.clients.pinterest.models import (
 from etsy_listings.core.clients.pinterest.oauth import Environment
 
 FIRST_MADE_ID = 900_000_000_000_000_001
+
+
+@dataclass(frozen=True, eq=False)
+class _Failure:
+    error: Exception
+    on: str | None
+    after: bool
 
 
 class FakePinterest(PinterestClient):
@@ -44,9 +51,11 @@ class FakePinterest(PinterestClient):
         self._boards = {board.id: board for board in boards}
         self._pins = {pin.id: pin for pin in pins}
         self._days = {pin_id: list(of_pin) for pin_id, of_pin in (days or {}).items()}
-        self._failures: deque[Exception] = deque()
+        self._failures: list[_Failure] = []
         self._ids = count(FIRST_MADE_ID)
         self._guard = threading.Lock()
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        """What a pin made here is stamped with."""
         self.calls: list[str] = []
         self.sent: dict[str, NewPin] = {}
 
@@ -55,9 +64,17 @@ class FakePinterest(PinterestClient):
     def environment(self) -> Environment:
         return self._environment
 
-    def fail(self, error: Exception, *, times: int = 1) -> None:
-        """The next ``times`` calls raise ``error``, after any failures already waiting."""
-        self._failures.extend([error] * times)
+    def fail(
+        self, error: Exception, *, times: int = 1, on: str | None = None, after: bool = False
+    ) -> None:
+        """The next ``times`` calls, or those named ``on``, raise ``error``, after any failures
+        already waiting; with ``after``, once Pinterest has done what was asked."""
+        self._failures.extend([_Failure(error, on, after)] * times)
+
+    @property
+    def creates(self) -> list[str]:
+        """The creates among ``calls``."""
+        return [name for name in self.calls if name.startswith("create_")]
 
     def share_account(self, sandbox: FakePinterest) -> None:
         """This one lists ``sandbox``'s boards and pins too, as Pinterest's production does
@@ -77,11 +94,15 @@ class FakePinterest(PinterestClient):
     def put_board(self, board: ApiBoard) -> None:
         self._boards[board.id] = board
 
-    def rate_limit(self, *, times: int = 1) -> None:
-        self.fail(
-            PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
-            times=times,
+    def rate_limit(self, *, times: int = 1, retry_at: datetime | None = None) -> None:
+        limited = PinterestRateLimitedError(
+            "Pinterest is limiting the app's calls", status=429, retry_at=retry_at
         )
+        self.fail(limited, times=times)
+
+    @override
+    def keep_signed_in(self) -> None:
+        self._called("keep_signed_in")
 
     @override
     def user_account(self) -> ApiAccount:
@@ -112,14 +133,16 @@ class FakePinterest(PinterestClient):
 
     @override
     def create_board(self, board: NewBoard) -> ApiBoard:
-        self._called("create_board")
+        lost = self._called("create_board")
         made = ApiBoard(id=self._new_id(), name=board.name)
         self._boards[made.id] = made
+        if lost is not None:
+            raise lost
         return made
 
     @override
     def create_pin(self, pin: NewPin) -> ApiPin:
-        self._called("create_pin")
+        lost = self._called("create_pin")
         if pin.board_id not in self._boards:
             raise PinterestError("Board not found.", status=404)
         made = ApiPin(
@@ -127,19 +150,27 @@ class FakePinterest(PinterestClient):
             board_id=pin.board_id,
             title=pin.title,
             link=pin.link,
-            created_at=datetime.now(UTC),
+            created_at=self.clock(),
         )
         self._pins[made.id] = made
         self.sent[made.id] = pin
+        if lost is not None:
+            raise lost
         return made
 
     def _new_id(self) -> str:
         ids = (str(number) for number in self._ids)
         return next(new for new in ids if new not in self._boards and new not in self._pins)
 
-    def _called(self, name: str) -> None:
+    def _called(self, name: str) -> Exception | None:
+        """Raises the failure waiting for this call, or returns the one to raise once it's
+        done."""
         with self._guard:
             self.calls.append(name)
-            failure = self._failures.popleft() if self._failures else None
-        if failure is not None:
-            raise failure
+            failure = next((f for f in self._failures if f.on in (None, name)), None)
+            if failure is None:
+                return None
+            self._failures.remove(failure)
+        if failure.after:
+            return failure.error
+        raise failure.error

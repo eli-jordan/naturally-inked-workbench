@@ -65,7 +65,7 @@ Pins in any other status show no **Post now**.
 - **A video pin**: the button is disabled with the hint "Videos can't be tested in the sandbox."
 - **Not connected**: the button is disabled with the hint "Connect Pinterest first: run
   `etsy-listings pinterest auth`.", or, when only the sandbox sign-in is missing or refused, "Sign in
-  to Pinterest's sandbox first: run `etsy-listings pinterest auth`."
+  to Pinterest's sandbox first: run `etsy-listings pinterest auth --sandbox-only`."
 
 **After Standard access** (a later PR, drawn now so the component is built for it):
 
@@ -87,6 +87,7 @@ The only place they show is the **sandbox test line** in Pin details, as a fact 
 **Posts**, while the shadow window is open or after **Post now**:
 
 - **Sandbox test**: "Made Dec 30, 8:14 pm" for the latest copy, shadow or Post now;
+- "Made Dec 31, 9:02 am, 13 h late" for a shadow copy the app caught up on;
 - or "Failed Dec 30, 8:00 pm: <reason>";
 - or "Skipped: videos can't go in the sandbox".
 
@@ -103,14 +104,18 @@ before the first sign-in):
 ![Needs auth](mockups/desktop-05-needs-auth.png)
 
 - Text: "Pinterest needs you: run `etsy-listings pinterest auth` on the PC." and a second line:
-  "Until then the app can't check uploads, read Monday's links or load stats."
+  "Until then the app can't check that pins posted, read Monday's links or load stats." With the
+  sandbox missing too it ends "…, or make test copies."
+- When only the sandbox needs a sign-in, the command is `etsy-listings pinterest auth
+  --sandbox-only` and the second line "Until then the app can't make test copies in Pinterest's
+  sandbox. Posting, checks and stats still work."
 - The command is in `<code>` with a small copy button (an `IconButton` that writes it to the
   clipboard).
 - No button to sign in from the page: connecting is CLI only.
 - The banner goes on the next page load after a successful sign-in.
 
 The same text goes out once as a push ("Pinterest needs you", body "Run etsy-listings pinterest
-auth on the PC."), opening `/pinterest`.
+auth on the PC.", or with `--sandbox-only`), opening `/pinterest`.
 
 On the phone the banner sits under the tabs the same way, wrapped:
 
@@ -131,7 +136,19 @@ from 89 days ago to today. **Last month**, **Last 3 months** and **Last year** g
 
 **Pending days.** Pinterest still counts the last few days (it marks them processing). Their bars
 are drawn pale and hatched with a legend entry "Pending", and a `.hint` under the tiles says
-"Includes 3 days Pinterest is still counting."
+"Includes 3 days Pinterest is still counting." Days Pinterest answered with an estimate keep their
+usual bars and get a line of their own: "Includes 1 day Pinterest has only estimated." The dates
+offered and drawn are UTC days, as Pinterest's are.
+
+**Why auto-adjust moved** (Settings, *What to pin* and *Pin types*). The numbers behind it aren't
+saved, so the line depends on what the app holds when Settings opens:
+
+| When | The line says |
+|---|---|
+| The app has the numbers | "Seasonal pins earned 3× the clicks of best sellers in 8 weeks" |
+| It has none | "Set from the outbound clicks on the last 8 weeks' pins" |
+| Too few clicks to move | "Fewer than 20 outbound clicks in 8 weeks, which is too few to move anything" |
+| No clicks on pins that count for this one | "None of the clicks in 8 weeks were on pins that count here, so it stays" |
 
 **Clicks per pin**, the inset, stays, each pin led by its type's colour from the chart's legend.
 
@@ -173,6 +190,10 @@ The status chip and Pin details follow the publish check:
 | Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
+| Pinterest takes no calls for now | The same with **Check again** off and "Pinterest is busy. Check again after 3:12 pm." **Post now** does the same |
+| A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one |
+| The post turn is uploading it | Locked: the edit controls, Undo and Remove are off, with "It's being uploaded to Pinterest" |
+| The upload never answered | Locked with "It may be on Pinterest already" until **Try again** in the week's banner, or its time comes and the check finds it |
 
 This is today's "Failed" row from the weekly pins interactions with **Check again** instead of
 **Try again**: the pin was uploaded, so sending it again would risk a duplicate. A pin the
@@ -196,6 +217,9 @@ A fourth section at the top of Settings, read only:
 - **Account**: "Connected" or "Needs you" (with the command);
 - **Access**: "Trial: pins post by bulk CSV; sandbox tests until Jan 13" (the shadow window's
   last day), or after Standard "Standard";
+- **Sandbox tests**: "Every copy made on time for 3 posting days in a row", or "The last posting
+  day had a late or failed copy"; gone after Standard;
+- **Next call**, only while the app waits: "Waiting until 3:12 pm before it calls Pinterest again";
 - **Stats**: "Read today at 6:02 am · 87 pins" or "Loading…";
 - a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in, the
   stats and the pins' Pinterest links."

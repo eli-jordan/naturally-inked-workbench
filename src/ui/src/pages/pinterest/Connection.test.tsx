@@ -12,9 +12,8 @@ type Connection = components["schemas"]["PinterestConnectionView"];
 function connection(over: Partial<Connection> = {}): Connection {
   return {
     state: "connected",
-    production: true,
-    sandbox: true,
-    needs_auth: null,
+    production: { state: "working" },
+    sandbox: { state: "working" },
     access: "trial",
     sandbox_shadow_until: null,
     stats_loading: false,
@@ -38,6 +37,7 @@ function renderTab(path: string, state: Connection) {
           granularity: "day",
           series: [],
           pending_days: [],
+          estimated_days: [],
           top: [],
         }));
   server.on("GET", "/api/pinterest/connection", () => state);
@@ -70,7 +70,11 @@ describe("ConnectionAlert", () => {
     const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
     renderTab(
       "/pinterest",
-      connection({ state: "unconnected", production: false, sandbox: false }),
+      connection({
+        state: "unconnected",
+        production: { state: "missing" },
+        sandbox: { state: "missing" },
+      }),
     );
 
     await screen.findByRole("heading", { name: "Next week" });
@@ -79,7 +83,7 @@ describe("ConnectionAlert", () => {
     expect(banner).toHaveTextContent("Pinterest needs you:");
     expect(banner).toHaveTextContent("etsy-listings pinterest auth");
     expect(banner).toHaveTextContent(
-      "Until then the app can't check that pins posted, read Monday's links or load stats.",
+      "Until then the app can't check that pins posted, read Monday's links or load stats, or make test copies.",
     );
 
     fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
@@ -90,11 +94,7 @@ describe("ConnectionAlert", () => {
   it("shows a danger banner after a refresh failure on every Pinterest tab", async () => {
     const failed = connection({
       state: "needs_auth",
-      needs_auth: {
-        environment: "production",
-        reason: "Refresh refused",
-        at: "2026-12-30T09:00:00Z",
-      },
+      production: { state: "refused", reason: "Refresh refused" },
     });
     for (const path of [
       "/pinterest",
@@ -112,7 +112,35 @@ describe("ConnectionAlert", () => {
   });
 });
 
+describe("ConnectionAlert for the sandbox alone", () => {
+  it("names its own command and what still works", async () => {
+    const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
+    renderTab("/pinterest", connection({ state: "needs_auth", sandbox: { state: "refused" } }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("run etsy-listings pinterest auth --sandbox-only on the PC.");
+    expect(alert).toHaveTextContent(
+      "Until then the app can't make test copies in Pinterest's sandbox. Posting, checks and stats still work.",
+    );
+    fireEvent.click(within(alert).getByRole("button", { name: "Copy the command" }));
+    await waitFor(() =>
+      expect(copy).toHaveBeenCalledWith("etsy-listings pinterest auth --sandbox-only"),
+    );
+  });
+});
+
 describe("Settings: ConnectionSection", () => {
+  it("says until when the app waits before it calls Pinterest again", async () => {
+    const until = new Date(2026, 11, 30, 15, 12).toISOString();
+    renderTab(
+      "/pinterest/settings",
+      connection({ production: { state: "working", paused_until: until } }),
+    );
+
+    const section = await screen.findByRole("region", { name: "Pinterest connection" });
+    expect(section).toHaveTextContent("Waiting until 3:12 pm before it calls Pinterest again");
+  });
+
   it("shows Connected, Trial shadow window, read stats and the disconnect hint", async () => {
     const today = new Date(2026, 11, 30, 6, 2).toISOString();
     renderTab(
@@ -123,6 +151,7 @@ describe("Settings: ConnectionSection", () => {
         sandbox_shadow_until: "2027-01-13",
         stats_read_at: today,
         stats_pins: 87,
+        shadow_clean_days: 2,
       }),
     );
 
@@ -132,6 +161,7 @@ describe("Settings: ConnectionSection", () => {
       within(section).getByText("Trial: pins post by bulk CSV; sandbox tests until Jan 13"),
     ).toBeInTheDocument();
     expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
+    expect(section).toHaveTextContent("Every copy made on time for 2 posting days in a row");
     expect(section).toHaveTextContent(
       "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
     );
@@ -159,11 +189,7 @@ describe("Settings: ConnectionSection", () => {
         state: "needs_auth",
         access: "standard",
         stats_loading: true,
-        needs_auth: {
-          environment: "production",
-          reason: "Expired",
-          at: "2026-12-30T08:00:00Z",
-        },
+        production: { state: "refused", reason: "Expired" },
       }),
     );
 

@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import base64
+import traceback
+from datetime import timedelta
 
 import httpx
 import pytest
 
-from etsy_listings.core.clients.pinterest import Environment, OAuthError, PinterestError
+from etsy_listings.core.clients.pinterest import (
+    Environment,
+    OAuthError,
+    PinterestError,
+    PinterestRateLimitedError,
+)
+from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.pinterest_api import cassette, oauth_client
+from tests.support.pinterest_api import NOW, cassette, oauth_client
 
+MARKER = "pina_fake-secret-in-an-answer"
 BASIC = "Basic " + base64.b64encode(b"1662703:fake-app-secret").decode()
 
 HOSTS = [
@@ -20,8 +29,10 @@ HOSTS = [
 
 
 @pytest.mark.parametrize(("environment", "url"), HOSTS)
-def test_a_code_is_exchanged_at_its_own_environment(environment: Environment, url: str) -> None:
-    client, seen = oauth_client(environment, cassette("token-refreshed"))
+def test_a_code_is_exchanged_at_its_own_environment(
+    ws: Workspace, environment: Environment, url: str
+) -> None:
+    client, seen = oauth_client(ws, environment, cassette("token-refreshed"))
 
     parsed = client.exchange("c0de")
 
@@ -37,8 +48,10 @@ def test_a_code_is_exchanged_at_its_own_environment(environment: Environment, ur
 
 
 @pytest.mark.parametrize(("environment", "url"), HOSTS)
-def test_a_refresh_goes_to_its_own_environment(environment: Environment, url: str) -> None:
-    client, seen = oauth_client(environment, cassette("token-refreshed"))
+def test_a_refresh_goes_to_its_own_environment(
+    ws: Workspace, environment: Environment, url: str
+) -> None:
+    client, seen = oauth_client(ws, environment, cassette("token-refreshed"))
 
     parsed = client.refresh("pinr_fake-old")
 
@@ -53,25 +66,48 @@ def test_a_refresh_goes_to_its_own_environment(environment: Environment, url: st
     [
         (httpx.Response(400, json={"error": "invalid_grant"}), "invalid_grant", True),
         # Pinterest's own envelope names no OAuth error.
-        (httpx.Response(400, json={"code": 1, "message": "Bad token"}), "Bad token", True),
-        (cassette("token-rejected"), "Authentication failed", True),
-        (httpx.Response(503, text="<html>down</html>"), "http_503", False),
+        (httpx.Response(400, json={"code": 1, "message": MARKER}), "invalid_grant", True),
+        (cassette("token-rejected"), "the sign-in isn't valid", True),
+        (httpx.Response(503, text=f"<html>{MARKER}</html>"), "http_503", False),
+        (httpx.Response(500, json={"error": MARKER, "error_description": MARKER}), "500", False),
     ],
-    ids=["OAuth's envelope", "Pinterest's envelope", "401", "a proxy's HTML"],
+    ids=["OAuth's envelope", "Pinterest's envelope", "401", "a proxy's HTML", "another envelope"],
 )
 def test_a_refusal_says_whether_signing_in_again_can_fix_it(
-    answer: httpx.Response, error: str, *, needs_sign_in: bool
+    ws: Workspace, answer: httpx.Response, error: str, *, needs_sign_in: bool
 ) -> None:
-    client, _ = oauth_client(Environment.PRODUCTION, answer)
+    client, _ = oauth_client(ws, Environment.PRODUCTION, answer)
 
     with pytest.raises(OAuthError, match=error) as caught:
         client.refresh("pinr_fake-old")
 
     assert caught.value.is_grant_failure is needs_sign_in
+    assert MARKER not in str(caught.value)
 
 
-def test_a_dropped_connection_is_a_pinterest_error() -> None:
-    client, _ = oauth_client(Environment.PRODUCTION, httpx.ConnectError("no route"))
+def test_a_token_answer_the_app_can_t_read_quotes_none_of_it(ws: Workspace) -> None:
+    client, _ = oauth_client(
+        ws, Environment.PRODUCTION, httpx.Response(200, json={"scope": MARKER})
+    )
+
+    with pytest.raises(OAuthError, match="access_token: missing") as caught:
+        client.refresh("pinr_fake-old")
+
+    assert MARKER not in "".join(traceback.format_exception(caught.value))
+
+
+def test_a_busy_token_endpoint_is_tried_later_not_waited_for(ws: Workspace) -> None:
+    busy = httpx.Response(429, headers={"Retry-After": "90"}, json={})
+    client, seen = oauth_client(ws, Environment.PRODUCTION, busy)
+
+    with pytest.raises(PinterestRateLimitedError) as caught:
+        client.refresh("pinr_fake-old")
+
+    assert (seen.calls, caught.value.retry_at) == (1, NOW + timedelta(seconds=90))
+
+
+def test_a_dropped_connection_is_a_pinterest_error(ws: Workspace) -> None:
+    client, _ = oauth_client(ws, Environment.PRODUCTION, httpx.ConnectError("no route"))
 
     with pytest.raises(PinterestError, match="reach Pinterest"):
         client.refresh("pinr_fake-old")

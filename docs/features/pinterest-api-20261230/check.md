@@ -32,7 +32,8 @@ real account, then for the sandbox.
 
 Look at:
 
-- `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` written to the workspace's `.env`;
+- `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` written to the workspace's `.env`, and the secret
+  not shown in the terminal as it was typed;
 - `.auth/pinterest-tokens.json` and `.auth/pinterest-sandbox-tokens.json` created on disk;
 - the terminal printing `Connected to Pinterest as <username> (business account)` and
   `Connected to Pinterest sandbox (<n> board(s)).`;
@@ -87,8 +88,8 @@ Look at:
   as `Made <date>, <time>` and the **AI label** row as `AI-modified` (plus
   `synthetic performer` on model pins);
 - the pin's status, the week's counts and **Pin stats** are unchanged by the sandbox row;
-- the live server was running, with the sandbox signed in, during the hour after the slot. If
-  not, no copy is made and there is no row;
+- the live server was running, with the sandbox signed in, during the 5 minutes after the slot. If
+  not, the copy is made once it is running again and its row says how late it was;
 - if a video pin reaches its slot time, its **Sandbox test** row shows
   `Skipped: videos can't go in the sandbox`.
 

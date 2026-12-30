@@ -336,3 +336,59 @@ def test_a_blank_where_blank_was_offered_and_a_no_are_answers() -> None:
     """ "Preferred print provider (blank for none)" means it."""
     assert prompts.ask_text("Print provider:", allow_blank=True, host=_plain("")) == ""
     assert prompts.ask_confirm("Sure?", default=True, host=_plain("n")) is False
+
+
+# --- secrets -----------------------------------------------------------------
+
+
+def _cygwin_pty(tmp_path: Path, *, stty: int) -> tuple[PromptHost, ScriptedCliHost]:
+    (tmp_path / "sh.exe").touch()
+    commands = ScriptedCliHost(
+        installed={"cygpath": str(tmp_path / "cygpath.exe")},
+        runs={(): completed("", returncode=stty)},
+    )
+    return _machine(commands, typed=["hush"], windows=True), commands
+
+
+def test_a_secret_is_typed_with_a_cygwin_terminal_s_echo_off_then_on_again(tmp_path: Path) -> None:
+    host, commands = _cygwin_pty(tmp_path, stty=0)
+
+    assert prompts.ask_secret("App Secret:", host=host) == "hush"
+
+    assert [argv[-1] for argv in commands.ran] == ["stty -echo < /dev/tty", "stty echo < /dev/tty"]
+
+
+def test_a_terminal_that_can_t_hide_a_secret_isn_t_asked_for_one(tmp_path: Path) -> None:
+    host, _commands = _cygwin_pty(tmp_path, stty=1)
+
+    with pytest.raises(prompts.CannotHideError, match=r"\.env"):
+        prompts.ask_secret("App Secret:", host=host)
+
+
+@pytest.mark.parametrize(("typed", "cancelled"), [(" hush ", False), ("", True)])
+def test_elsewhere_a_secret_is_read_without_echo(typed: str, *, cancelled: bool) -> None:
+    host = PromptHost(
+        commands=ScriptedCliHost(),
+        windows=False,
+        prompt_toolkit=lambda: False,
+        read_line=_raising(AssertionError),
+        read_hidden=lambda _message: typed,
+    )
+
+    if cancelled:
+        with pytest.raises(prompts.Cancelled):
+            prompts.ask_secret("App Secret:", host=host)
+    else:
+        assert prompts.ask_secret("App Secret:", host=host) == "hush"
+
+
+def test_prompt_toolkit_masks_a_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    import questionary
+
+    class Asked:
+        def ask(self) -> str:
+            return "hush"
+
+    monkeypatch.setattr(questionary, "password", lambda _message: Asked())
+
+    assert prompts.ask_secret("App Secret:", host=_machine(toolkit=True)) == "hush"

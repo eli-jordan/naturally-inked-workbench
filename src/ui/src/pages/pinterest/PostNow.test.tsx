@@ -17,9 +17,8 @@ const TODAY = new Date(2026, 11, 30, 20, 14);
 function connection(over: Partial<Connection> = {}): Connection {
   return {
     state: "connected",
-    production: true,
-    sandbox: true,
-    needs_auth: null,
+    production: { state: "working" },
+    sandbox: { state: "working" },
     access: "trial",
     sandbox_shadow_until: null,
     stats_loading: false,
@@ -154,8 +153,8 @@ describe("Post now on desktop (Trial)", () => {
     const pin = reviewPin({ id: "p1", status: "approved" });
     const { panel } = await openDesktopPin(pin, {
       state: "unconnected",
-      production: false,
-      sandbox: false,
+      production: { state: "missing" },
+      sandbox: { state: "missing" },
     });
 
     const button = await panel().findByRole("button", { name: "Post now" });
@@ -166,14 +165,8 @@ describe("Post now on desktop (Trial)", () => {
   });
 
   it.each<[string, Partial<Connection>]>([
-    ["is missing", { sandbox: false }],
-    [
-      "is refused",
-      {
-        state: "needs_auth",
-        needs_auth: { environment: "sandbox", reason: "Expired", at: TODAY.toISOString() },
-      },
-    ],
+    ["is missing", { state: "unconnected", sandbox: { state: "missing" } }],
+    ["is refused", { state: "needs_auth", sandbox: { state: "refused", reason: "Expired" } }],
   ])("asks for the sandbox sign-in alone when only it %s", async (_how, conn) => {
     const pin = reviewPin({ id: "p1", status: "approved" });
     const { panel } = await openDesktopPin(pin, conn);
@@ -181,7 +174,7 @@ describe("Post now on desktop (Trial)", () => {
     const button = await panel().findByRole("button", { name: "Post now" });
     expect(button).toBeDisabled();
     expect(panel().getByText(/Sign in to Pinterest's sandbox first: run/)).toHaveTextContent(
-      "Sign in to Pinterest's sandbox first: run etsy-listings pinterest auth.",
+      "Sign in to Pinterest's sandbox first: run etsy-listings pinterest auth --sandbox-only.",
     );
   });
 });

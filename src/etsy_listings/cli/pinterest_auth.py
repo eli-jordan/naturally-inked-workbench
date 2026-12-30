@@ -18,12 +18,13 @@ from etsy_listings.cli.design import DEFAULT_SERVER
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.connection import (
     begin_pinterest_sign_in,
-    clear_auth_issue,
     complete_pinterest_sign_in,
     disconnect_workspace,
 )
+from etsy_listings.core.application.pinterest.inventory import read_sandbox
 from etsy_listings.core.clients.oauth_callback import Callback, wait_for_redirect
 from etsy_listings.core.clients.pinterest import (
+    DailyCalls,
     Environment,
     PinterestClient,
     PinterestOAuthClient,
@@ -37,6 +38,8 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
+from etsy_listings.core.pinterest import auth_state
+from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 _NOTIFY_TIMEOUT_SECONDS: Final = 10.0
@@ -56,9 +59,9 @@ def _pinterest_redirect() -> Callback:
 
 
 def _default_oauth_client(
-    app_key: PinterestAppKey, environment: Environment
+    workspace: Workspace, app_key: PinterestAppKey, environment: Environment
 ) -> PinterestOAuthClient:
-    return PinterestOAuthClient(lambda: app_key, environment)
+    return PinterestOAuthClient(lambda: app_key, environment, DailyCalls(workspace))
 
 
 def _default_server_client(server: str) -> httpx.Client:
@@ -67,7 +70,9 @@ def _default_server_client(server: str) -> httpx.Client:
 
 @dataclass(frozen=True)
 class Backends:
-    oauth_client: Callable[[PinterestAppKey, Environment], _OAuthEndpoint] = _default_oauth_client
+    oauth_client: Callable[[Workspace, PinterestAppKey, Environment], _OAuthEndpoint] = (
+        _default_oauth_client
+    )
     pinterest_client: Callable[[Workspace, Environment], PinterestClient] = (
         connections.pinterest_client
     )
@@ -99,7 +104,6 @@ def run_pinterest_auth(
         _sign_in_environment(workspace, app_key, environment, back)
 
     if not _notify_server(back.server_client, server, "/api/pinterest/connection/refresh"):
-        clear_auth_issue(workspace)
         typer.echo("The server isn't running; it will pick up the sign-in when it starts.")
 
 
@@ -110,7 +114,7 @@ def run_pinterest_disconnect(
     backends: Backends | None = None,
 ) -> None:
     back = backends or Backends()
-    disconnect_workspace(workspace)
+    disconnect_workspace(workspace, now=back.now())
     _notify_server(back.server_client, server, "/api/pinterest/connection/forget")
     typer.echo("Disconnected from Pinterest.")
 
@@ -152,12 +156,13 @@ def _sign_in_environment(
     back.open_browser(sign_in.url)
 
     typer.echo(f"Waiting for the redirect to {pinterest_oauth.REDIRECT_URI} ...")
-    oauth_client = back.oauth_client(app_key, environment)
+    oauth_client = back.oauth_client(workspace, app_key, environment)
     token_path = connections.pinterest_tokens_file(workspace.root, environment)
     store = PinterestTokenStore(token_path, oauth_client, now=back.now)
     complete_pinterest_sign_in(
         sign_in, back.wait_for_redirect(), oauth_client=oauth_client, tokens=store
     )
+    auth_state.signed_in(workspace, environment)
     _verify_environment(workspace, environment, back)
 
 
@@ -168,7 +173,8 @@ def _verify_environment(workspace: Workspace, environment: Environment, back: Ba
         kind = f"{account.account_type.lower()} account" if account.account_type else "account"
         typer.echo(f"Connected to Pinterest as {account.username} ({kind})")
         return
-    boards = client.boards()
+    read_sandbox(workspace, client, now=back.now())
+    boards = PinterestStore(workspace).sandbox_boards()
     typer.echo(f"Connected to Pinterest sandbox ({len(boards)} board(s)).")
 
 

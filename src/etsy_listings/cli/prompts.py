@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
+from getpass import getpass
 from pathlib import Path
 
 from etsy_listings.core.ai.host import LOCAL_CLI_HOST, CommandHost
+from etsy_listings.core.errors import UserFacingError
 
 PAGE_SIZE = 20
 """Rows the numbered selector prints at a time. Enough to fill a terminal
@@ -40,6 +43,9 @@ class PromptHost:
     windows: bool = os.name == "nt"
     prompt_toolkit: Callable[[], bool] = prompt_toolkit_works
     read_line: Callable[[str], str] = input
+    read_hidden: Callable[[str], str] = getpass
+    """Works on a real console and on POSIX; under a cygwin pty it would wait for keys on a
+    console that isn't there."""
 
 
 LOCAL_PROMPT_HOST = PromptHost()
@@ -50,7 +56,7 @@ def _local(host: PromptHost | None) -> PromptHost:
     return LOCAL_PROMPT_HOST if host is None else host
 
 
-FZF_PROBE_TIMEOUT_SECONDS = 5
+PROBE_TIMEOUT_SECONDS = 5
 
 
 class _FzfFailedError(Exception):
@@ -70,7 +76,7 @@ def _fzf_via_cygwin_shell(host: PromptHost) -> list[str] | None:
     if sh is None:
         return None
     try:
-        found = host.commands.run([sh, "-c", "command -v fzf"], timeout=FZF_PROBE_TIMEOUT_SECONDS)
+        found = host.commands.run([sh, "-c", "command -v fzf"], timeout=PROBE_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return None
     if found.returncode != 0 or not found.stdout.strip():
@@ -125,6 +131,54 @@ def text(message: str, *, default: str = "", host: PromptHost | None = None) -> 
     return typed or default
 
 
+class CannotHideError(UserFacingError):
+    """This terminal would show a secret as it is typed."""
+
+
+def secret(message: str, *, host: PromptHost | None = None) -> str | None:
+    """:func:`text` for a secret: what is typed is never shown, or it isn't asked for."""
+    machine = _local(host)
+    if machine.prompt_toolkit():
+        import questionary  # noqa: PLC0415 -- startup cost: questionary and prompt_toolkit load only when a prompt is shown
+
+        answer: str | None = questionary.password(message).ask()
+        return answer
+    try:
+        if not machine.windows:
+            return machine.read_hidden(f"{message} ").strip()
+        with _no_echo(machine):
+            return machine.read_line(f"{message} ").strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
+    finally:
+        print()
+
+
+@contextmanager
+def _no_echo(host: PromptHost) -> Iterator[None]:
+    """A cygwin pty's own echo turned off, through its ``stty``."""
+    sh = _cygwin_sh(host)
+    if sh is None or not _stty(host, sh, "-echo"):
+        raise CannotHideError(
+            "This terminal can't hide what you type. Run the command in PowerShell or Windows "
+            "Terminal, or put the secret in the workspace's .env file yourself."
+        )
+    try:
+        yield
+    finally:
+        _stty(host, sh, "echo")
+
+
+def _stty(host: PromptHost, sh: str, setting: str) -> bool:
+    try:
+        ran = host.commands.run(
+            [sh, "-c", f"stty {setting} < /dev/tty"], timeout=PROBE_TIMEOUT_SECONDS
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return ran.returncode == 0
+
+
 def confirm(message: str, *, default: bool = False, host: PromptHost | None = None) -> bool | None:
     machine = _local(host)
     if machine.prompt_toolkit():
@@ -175,6 +229,13 @@ def ask_text(
     answer) ends the wizard."""
     answer = text(message, default=default, host=host)
     if answer is None or (not answer and not allow_blank):
+        raise Cancelled
+    return answer
+
+
+def ask_secret(message: str, *, host: PromptHost | None = None) -> str:
+    answer = secret(message, host=host)
+    if not answer:
         raise Cancelled
     return answer
 

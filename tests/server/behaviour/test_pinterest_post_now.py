@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,16 +17,18 @@ import pytest
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest import connection as pinterest_connection
-from etsy_listings.core.application.pinterest.connection import (
-    PinterestAuthIssue,
-    write_auth_issue,
-)
+from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
+    ApiPin,
     Environment,
+    NewPin,
     PinterestAuthError,
     PinterestError,
+    PinterestUnreachableError,
 )
+from etsy_listings.core.pinterest import auth_state
+from etsy_listings.core.pinterest.auth_state import PinterestAuthIssue
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback
 
 from tests.support.builders import FIXTURE_LISTING, edit_listing
@@ -40,9 +43,10 @@ from tests.support.pinterest_stats import sign_in
 from tests.support.t3 import THREAD
 
 T0 = datetime.now(UTC).replace(microsecond=0)
-DAY, HOUR = timedelta(days=1), timedelta(hours=1)
+DAY, HOUR, MINUTE = timedelta(days=1), timedelta(hours=1), timedelta(minutes=1)
 LINK = "https://naturallyinkedstudio.etsy.com/listing/4630158848"
 HIKING = "b-1"
+LOST = PinterestUnreachableError("The app couldn't reach Pinterest: timed out")
 JPEG = b"\xff\xd8 a made-up picture"
 
 
@@ -83,6 +87,11 @@ def _pin(world: PinWorld, n: int = 1, **changes: Any) -> Pin:
     return pin
 
 
+@pytest.fixture
+def standard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pinterest_connection, "STANDARD_ACCESS", True)
+
+
 # Trial: sandbox copies
 
 
@@ -100,7 +109,7 @@ def test_post_now_makes_an_approved_pin_in_the_sandbox_and_leaves_it_approved(
     assert body["sandbox"]["status"] == "made"
     assert body["sandbox"]["error"] is None
     assert world.pin(pin.id).status == "approved"
-    assert world.sandbox.calls == ["create_board", "create_pin"]
+    assert world.sandbox.creates == ["create_board", "create_pin"]
     assert not {"create_board", "create_pin"} & set(world.api.calls)
 
     [test] = world.store.sandbox_tests(pin.id)
@@ -123,14 +132,14 @@ def test_pressing_post_now_again_reuses_the_sandbox_board_and_adds_a_row(world: 
         (f"{pin.id}-1", "post_now", "made"),
         (f"{pin.id}-2", "post_now", "made"),
     ]
-    assert world.sandbox.calls.count("create_board") == 1
+    assert world.sandbox.creates.count("create_board") == 1
 
 
 def test_a_sandbox_refusal_records_a_failed_post_now_row_and_keeps_the_pin_approved(
     world: PinWorld,
 ) -> None:
     pin = _pin(world)
-    world.sandbox.fail(PinterestError("board name too long", status=400))
+    world.sandbox.fail(PinterestError("board name too long", status=400), on="create_board")
 
     response = world.post(f"pins/{pin.id}/post-now")
 
@@ -143,6 +152,24 @@ def test_a_sandbox_refusal_records_a_failed_post_now_row_and_keeps_the_pin_appro
     assert (test.kind, test.status, test.error) == ("post_now", "failed", "board name too long")
 
 
+def test_a_copy_with_no_answer_is_found_by_the_next_press_not_made_again(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.fail(LOST, on="create_pin", after=True)
+
+    first = world.post(f"pins/{pin.id}/post-now")
+    at_once = world.post(f"pins/{pin.id}/post-now")
+    connection: PinterestConnection = world.client.app.state.services.pinterest_connection  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+    connection.clock = lambda: datetime.now(UTC) + 11 * MINUTE
+    second = world.post(f"pins/{pin.id}/post-now")
+
+    assert (first.status_code, at_once.status_code) == (422, 422)
+    assert "still finding out" in first.json()["detail"]
+    assert "waiting before it calls Pinterest again" in at_once.json()["detail"]
+    assert (second.status_code, second.json()["sandbox"]["status"]) == (200, "made")
+    assert world.sandbox.creates == ["create_board", "create_pin"]
+    assert len(world.store.sandbox_tests(pin.id)) == 1
+
+
 # Refusals
 
 
@@ -153,7 +180,7 @@ def test_post_now_refuses_every_status_other_than_approved(world: PinWorld, stat
     response = world.post(f"pins/{pin.id}/post-now")
 
     assert response.status_code == 422
-    assert world.sandbox.calls == []
+    assert world.sandbox.creates == []
     assert world.store.sandbox_tests(pin.id) == []
 
 
@@ -164,7 +191,7 @@ def test_post_now_refuses_a_video_pin_during_trial(world: PinWorld) -> None:
 
     assert response.status_code == 422
     assert "video" in response.json()["detail"].lower()
-    assert world.sandbox.calls == []
+    assert world.sandbox.creates == []
     assert world.store.sandbox_tests(pin.id) == []
 
 
@@ -176,21 +203,19 @@ def test_post_now_refuses_with_needs_you_without_a_sandbox_token(world: PinWorld
 
     assert response.status_code == 422
     assert "etsy-listings pinterest auth" in response.json()["detail"]
-    assert world.sandbox.calls == []
+    assert world.sandbox.creates == []
 
 
 def test_post_now_refuses_with_needs_you_when_sandbox_auth_failed(world: PinWorld) -> None:
     pin = _pin(world)
-    write_auth_issue(
-        world.workspace,
-        PinterestAuthIssue(environment=Environment.SANDBOX, reason="Expired", at=T0),
-    )
+    issue = PinterestAuthIssue(reason="Expired", at=T0)
+    auth_state.update(world.workspace, Environment.SANDBOX, lambda _held: {"issue": issue})
 
     response = world.post(f"pins/{pin.id}/post-now")
 
     assert response.status_code == 422
     assert "etsy-listings pinterest auth" in response.json()["detail"]
-    assert world.sandbox.calls == []
+    assert world.sandbox.creates == []
 
 
 def test_a_refused_sandbox_sign_in_during_post_now_records_no_sandbox_row(world: PinWorld) -> None:
@@ -222,8 +247,8 @@ def test_with_standard_access_post_now_publishes_to_production_and_skips_the_nex
     assert (body["status"], body["posted_early"], body["locked"]) == ("posted", True, True)
     assert body["pinterest_id"] is not None
     assert body["url"] == f"https://www.pinterest.com/pin/{body['pinterest_id']}/"
-    assert world.sandbox.calls == []
-    assert world.api.calls == ["create_pin"]
+    assert world.sandbox.creates == []
+    assert world.api.creates == ["create_pin"]
     assert world.store.sandbox_tests(early.id) == []
     [used] = world.store.seo(FIXTURE_LISTING)
     assert used.used_at is not None
@@ -243,7 +268,7 @@ def test_with_standard_access_post_now_creates_a_new_board_on_production(
 
     assert response.status_code == 200, response.text
     assert response.json()["new_board"] is False
-    assert world.api.calls == ["boards", "create_board", "create_pin"]
+    assert world.api.creates == ["create_board", "create_pin"]
     assert any(b.name == "Trail Shirts" and b.id is not None for b in world.store.boards())
 
 
@@ -266,7 +291,8 @@ def test_with_standard_access_a_production_refusal_leaves_the_pin_approved(
 ) -> None:
     monkeypatch.setattr(pinterest_connection, "STANDARD_ACCESS", True)
     pin = _pin(world)
-    world.api.fail(PinterestError("Pinterest refused it: link rejected", status=400))
+    refused = PinterestError("Pinterest refused it: link rejected", status=400)
+    world.api.fail(refused, on="create_pin")
 
     response = world.post(f"pins/{pin.id}/post-now")
 
@@ -274,6 +300,86 @@ def test_with_standard_access_a_production_refusal_leaves_the_pin_approved(
     assert "link rejected" in response.json()["detail"]
     assert world.pin(pin.id).status == "approved"
     assert world.pin(pin.id).posted_early is False
+
+
+def test_two_presses_at_once_post_one_pin(world: PinWorld, standard: None) -> None:
+    pin = _pin(world)
+    create = world.api.create_pin
+    answers: list[int] = []
+    second = threading.Thread(
+        target=lambda: answers.append(world.post(f"pins/{pin.id}/post-now").status_code)
+    )
+
+    def slowly(new: NewPin) -> ApiPin:
+        if not answers and not second.ident:
+            second.start()
+        return create(new)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(world.api, "create_pin", slowly)
+        first = world.post(f"pins/{pin.id}/post-now")
+        second.join(timeout=30)
+
+    # The second is refused while the first is still posting, or answered with the pin it posted.
+    assert first.status_code == 200
+    assert answers in ([200], [422])
+    assert world.api.creates == ["create_pin"]
+    assert world.pin(pin.id).status == "posted"
+
+
+def test_a_live_post_with_no_answer_is_locked_then_found(world: PinWorld, standard: None) -> None:
+    pin = _pin(world)
+    world.api.fail(LOST, on="create_pin", after=True)
+
+    assert world.post(f"pins/{pin.id}/post-now").status_code == 422
+    assert world.patch(pin.id, title="Another title").status_code == 422
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
+
+    posted = world.pin(pin.id)
+    assert posted.status == "posted"
+    assert [posted.pinterest_id] == [made.id for made in world.api.own_pins()]
+    assert world.api.creates == ["create_pin"]
+    assert world.week.uploads == ()
+
+
+def test_a_live_post_that_never_happened_is_given_up_with_the_reason(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _pin(world)
+    world.api.fail(LOST, on="create_pin")
+    assert world.post(f"pins/{pin.id}/post-now").status_code == 422
+
+    world.run()
+    assert world.pin(pin.id).error is None
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
+
+    assert (world.pin(pin.id).status, world.pin(pin.id).error) == (
+        "approved",
+        "Pinterest didn't answer when it was posted, and it isn't there",
+    )
+
+
+def test_a_pin_posted_now_counts_from_when_it_went_up(world: PinWorld, standard: None) -> None:
+    pin = _pin(world)
+
+    world.post(f"pins/{pin.id}/post-now")
+
+    posted = world.pin(pin.id)
+    assert posted.published_at is not None
+    assert abs(posted.published_at - datetime.now(UTC)) < HOUR
+    assert (posted.slot_at, posted.went_up_at) == (pin.slot_at, posted.published_at)
+
+
+def test_a_live_post_never_uses_a_sandbox_board(world: PinWorld, standard: None) -> None:
+    """Even when its id was saved as the account's own."""
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Hiking Shirts"))
+    world.store.put_board(Board(name="Hiking Shirts", id="sb-1"))
+    pin = _pin(world)
+
+    assert world.post(f"pins/{pin.id}/post-now").status_code == 200
+
+    [sent] = world.api.sent.values()
+    assert sent.board_id == HIKING
 
 
 def test_connection_reports_standard_when_the_flag_is_on(

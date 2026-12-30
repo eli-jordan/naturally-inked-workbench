@@ -72,7 +72,9 @@ class FakeOAuth:
         self._code_n += 1
         return Callback(code=f"code-{self._code_n}", state=self.consent()["state"])
 
-    def client(self, app_key: PinterestAppKey, environment: Environment) -> Any:
+    def client(
+        self, _workspace: Workspace, app_key: PinterestAppKey, environment: Environment
+    ) -> Any:
         outer = self
 
         class _Endpoint:
@@ -117,6 +119,7 @@ class PinterestAuthHarness:
             Environment.SANDBOX, boards=[ApiBoard(id="b1", name="Sandbox Board")]
         )
         self._monkeypatch = monkeypatch
+        self.script: scripted.Scripted
 
     def _client(self, _ws: Workspace, env: Environment) -> PinterestClient:
         return self.production if env is Environment.PRODUCTION else self.sandbox
@@ -138,7 +141,7 @@ class PinterestAuthHarness:
         production_only: bool = False,
         sandbox_only: bool = False,
     ) -> list[str]:
-        script = scripted.install(self._monkeypatch, {**ANSWERS, **(answers or {})})
+        self.script = script = scripted.install(self._monkeypatch, {**ANSWERS, **(answers or {})})
         run_pinterest_auth(
             self.workspace,
             production_only=production_only,
@@ -174,6 +177,7 @@ def test_auth_runs_production_then_sandbox_exchanges_at_each_url_writes_both_and
     asked = harness.auth()
 
     assert len(asked) == 2
+    assert harness.script.hidden == ["Pinterest App Secret:"]
     assert harness.env == {
         PINTEREST_APP_ID_VAR: "1662703",
         PINTEREST_APP_SECRET_VAR: "fake-app-secret",
@@ -194,7 +198,7 @@ def test_auth_runs_production_then_sandbox_exchanges_at_each_url_writes_both_and
     assert sbx["environment"] == "sandbox"
     assert sbx["access_token"] == "pina_fake-sandbox-code-2"
     assert harness.production.calls == ["user_account"]
-    assert harness.sandbox.calls == ["boards"]
+    assert harness.sandbox.calls == ["boards", "pins"]
     assert harness.server.posted == ["/api/pinterest/connection/refresh"]
     out = capsys.readouterr().out
     assert "Connected to Pinterest as naturallyinked (business account)" in out
@@ -267,14 +271,14 @@ def test_auth_succeeds_and_clears_needs_auth_when_server_is_offline(
     harness.production.fail(PinterestAuthError(Environment.PRODUCTION, "Expired"))
     with pytest.raises(PinterestAuthError):
         conn.client(Environment.PRODUCTION).boards()
-    assert conn.needs_auth() is not None
+    assert conn.needs_auth(Environment.PRODUCTION) is not None
     harness.server.offline = True
 
     harness.auth()
 
     assert harness.tokens(Environment.PRODUCTION) is not None
     assert harness.tokens(Environment.SANDBOX) is not None
-    assert conn.needs_auth() is None
+    assert conn.needs_auth(Environment.PRODUCTION) is None
 
 
 def test_disconnect_deletes_tokens_stats_and_pin_links_and_calls_forget(
@@ -304,6 +308,29 @@ def test_disconnect_deletes_tokens_stats_and_pin_links_and_calls_forget(
     assert harness.server.posted == ["/api/pinterest/connection/forget"]
     after = store.pin(posted.id)
     assert after == posted.model_copy(update={"pinterest_id": None, "url": None})
+
+
+def test_signing_in_to_one_environment_leaves_the_other_s_refusal(
+    harness: PinterestAuthHarness,
+) -> None:
+    harness.auth()
+    conn = PinterestConnection(
+        harness.workspace,
+        lambda _ws, env: harness.production if env is Environment.PRODUCTION else harness.sandbox,
+    )
+    for environment, fake in (
+        (Environment.PRODUCTION, harness.production),
+        (Environment.SANDBOX, harness.sandbox),
+    ):
+        fake.fail(PinterestAuthError(environment, "Expired"))
+        with pytest.raises(PinterestAuthError):
+            conn.client(environment).boards()
+
+    harness.auth(sandbox_only=True)
+    conn.refresh()
+
+    assert conn.needs_auth(Environment.SANDBOX) is None
+    assert conn.needs_auth(Environment.PRODUCTION) is not None
 
 
 def test_disconnect_works_with_no_server_running(harness: PinterestAuthHarness) -> None:

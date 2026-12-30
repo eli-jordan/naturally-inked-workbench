@@ -13,6 +13,7 @@ describe("When the weeks are read again", () => {
     ["at a scheduled pin's time", { status: "scheduled" }, 10 * MINUTE, 10 * MINUTE],
     ["at the time an unapproved pin is missed", { status: "pending" }, 10 * MINUTE, 10 * MINUTE],
     ["at the last time to upload", { status: "approved" }, 3 * HOUR + MINUTE, MINUTE],
+    ["at its time once on its way", { status: "approved", locked: true }, MINUTE, MINUTE],
     ["every 5 minutes for an upload", { status: "approved" }, 9 * HOUR, 5 * MINUTE],
     ["every 30 seconds while the app looks", { status: "scheduled" }, -MINUTE, 30_000],
     ["hourly before a distant time", { status: "scheduled" }, 48 * HOUR, HOUR],

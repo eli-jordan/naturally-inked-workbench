@@ -20,7 +20,7 @@ import { Spinner } from "../../components/ui/Spinner";
 import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
 import { useNow } from "../../hooks/useNow";
-import { useData } from "../../shell/query";
+import { queryClient, useData } from "../../shell/query";
 import {
   checking,
   CHECKING_POLL_MS,
@@ -42,6 +42,7 @@ import {
   optionsQuery,
   parsePrompt,
   type PinType,
+  pausedUntil,
   postsAt,
   type Reason,
   reasonOf,
@@ -49,6 +50,7 @@ import {
   signedIn,
   TYPE_OF,
   whyLine,
+  whyNotFound,
   weekday,
 } from "./weekPage";
 import { useWeek, type WeekActions } from "./weekActions";
@@ -167,25 +169,30 @@ export function PinChips({ pin }: { pin: Pin }) {
 function NotFound({ pin, now }: { pin: Pin; now: number }) {
   const { actions } = useWeek();
   const [looking, setLooking] = useState(false);
+  const until = pausedUntil(useData(connectionQuery).data?.production, now);
   const check = async () => {
     setLooking(true);
     await actions.checkPin(pin.id);
     setLooking(false);
+    void queryClient.invalidateQueries({ queryKey: connectionQuery.queryKey });
   };
   return (
     <div className="pp-posting">
       <div>
-        <p className="hint m-0 text-warning-ink">Not on Pinterest 2 hours after its time.</p>
+        <p className="hint m-0 text-warning-ink">{whyNotFound(pin)}</p>
         {pin.checked_again_at && (
           <p className="hint m-0">
             {`Still not on Pinterest at ${lookedAt(pin.checked_again_at, now)}.`}
           </p>
         )}
+        {until && (
+          <p className="hint m-0">{`Pinterest is busy. Check again after ${lookedAt(until, now)}.`}</p>
+        )}
       </div>
       <button
         type="button"
         className="btn btn-secondary btn-sm"
-        disabled={looking}
+        disabled={looking || until !== null}
         aria-busy={looking}
         onClick={() => void check()}
       >
@@ -211,6 +218,8 @@ function Checking() {
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
   const now = useNow();
+  if (pin.locked_reason)
+    return <p className="hint m-0">{pin.locked_reason}, so it can&apos;t change now.</p>;
   if (checking(pin, now)) return <Checking />;
   if (notFound(pin)) return <NotFound key={pin.id} pin={pin} now={now} />;
   if (didntPost(pin))
@@ -776,7 +785,11 @@ export function DayChips({ pin }: { pin: Pin }) {
                 .filter(Boolean)
                 .join(", ")}
               disabled={!here && locked}
-              title={locked && !here ? "Already gone to Pinterest" : undefined}
+              title={
+                locked && !here
+                  ? (slot.pin?.locked_reason ?? "Already gone to Pinterest")
+                  : undefined
+              }
               onClick={() => {
                 if (!here) void actions.move(pin.id, slot.slot);
               }}

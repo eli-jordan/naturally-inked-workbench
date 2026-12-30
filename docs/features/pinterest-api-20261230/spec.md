@@ -39,13 +39,15 @@ Redirect URI: `http://localhost:8518/pinterest/callback`. The account is a busin
 - The sign-ins renew themselves. A sign-in lasts 30 days and renews for up to 60 days after each
   use, so a running app never needs the command again unless Pinterest refuses a renewal.
 - When a renewal fails, or before the first sign-in, the Pinterest page shows **"Pinterest needs
-  you: run `etsy-listings pinterest auth`"**, and a push says the same once.
+  you: run `etsy-listings pinterest auth`"**, and a push says the same once. The two sign-ins are
+  separate: the banner says which one it is and what waits for it.
 - The sign-ins are stored in the workspace like the Etsy one, never in git, and **are not in
   backups**. After restoring a backup the seller runs `etsy-listings pinterest auth` again.
 - **`etsy-listings pinterest disconnect`** deletes both sign-ins, the stats the app holds, the
   Pinterest pin ids and **On Pinterest** links saved on pins, and the sandbox test records,
   keeping only the ids that tell its test pins apart. Pins keep their boards. After signing in
-  again, Monday's read-back fills the links back in.
+  again, the app looks for the last 90 days of pins and fills their links back in before it reads
+  their stats.
 
 ## Posting during Trial
 
@@ -76,7 +78,9 @@ account that made them, and never reach the public site or the real account's st
 
 - **Shadow posting.** For **14 days** from a start date set at deploy, every approved pin is also
   made in the sandbox at its posting time, by the same code that will post for real after
-  Standard. A pin with a new board gets that board made in the sandbox first.
+  Standard. A pin with a new board gets that board made in the sandbox first. A time missed
+  because the PC was off or the sandbox needed a sign-in is caught up on, oldest first, and shown
+  as late.
 - **Video pins are skipped** in the sandbox: it doesn't take video.
 - Sandbox pins are kept apart from the real ones. They never change a pin's status, the week's
   counts or the stats.
@@ -105,8 +109,15 @@ to the API.
   90 days, or custom dates inside those 90. The weekly snapshots Monday's Chrome read-back has
   saved since 2026-12-21 are deleted.
 - **Daily bars** return. The last few days, which Pinterest is still counting, show as
-  **pending**.
-- **Auto-adjust** keeps its 8-week window and reads the numbers in memory.
+  **pending**. A day Pinterest only estimates is said to be an estimate, and a day it has nothing
+  for, such as one before the pin existed, is left out.
+- **Days are UTC**, because Pinterest's are. An evening pin at 8 pm Eastern counts on the next
+  day. Posting times and the shadow window stay US Eastern.
+- **Auto-adjust** keeps its 8-week window and reads the numbers in memory. It waits until every pin
+  it counts has its numbers, and works a Monday's answer out again if more pins turn up later. Only
+  the resulting shares are saved. Settings says why in numbers while the app holds them, and in
+  words without any when it doesn't. Pins the seller chose have no reason, so their clicks move the
+  pin types and leave the balance alone.
 
 Why only a day: Pinterest's developer guidelines say an app may not store information it gets
 from the API, except campaign analytics, and should call the API each time it needs the
@@ -119,11 +130,15 @@ stats survive a restart without hammering the API, and nothing older than a day 
 The agent that builds each pin week runs on an outside AI service, and Pinterest's guidelines
 forbid sharing API data with third parties. So its brief gets **rankings only**: strong, average
 or weak for each listing and each pin type, plus the board names. Never a Pinterest number.
+A listing is ranked once 2 of its pins in the last 90 days have numbers, because a pinned listing
+rests for 4 weeks. A pin type needs 3 pins in the last 8 weeks.
 
 ## Standard access
 
-- The seller applies after **3 clean days** of shadow posting: every approved image pin made in
-  the sandbox at its time, no failures.
+- The seller applies after **3 clean days** of shadow posting: three posting days in a row, US
+  Eastern, with every approved image pin made in the sandbox within 5 minutes of its time, at the
+  first try. A late or failed copy starts the count again. Copies made with **Post now** don't
+  count. Settings show the count.
 - The request includes a demo video, scripted in [standard-access.md](standard-access.md):
   `etsy-listings pinterest auth` showing Pinterest's consent screen, the week page, approving a
   pin, **Post now**, the pin on the profile, and Pin stats.
@@ -134,9 +149,11 @@ or weak for each listing and each pin type, plus the board names. Never a Pinter
 
 ## Limits
 
-Trial allows 1,000 calls a day. The worst day is about 120: about 90 for stats, 12 for upload
-checks, 1 for boards, and about 15 a week for the sandbox. Pinterest also limits analytics to 60
-calls a minute, which is why the stats read takes 1–2 minutes.
+Trial allows 1,000 calls a day. A usual worst day is about 130: about 90 for stats, 30 for the
+publish checks, and a few for boards, links and the sandbox. Whatever goes wrong, the app stops
+before 1,000: stats at 700 calls, looking for pins and boards at 900, and posting and signing in at
+950. The count starts again at midnight UTC. Pinterest also limits analytics to 60 calls a minute,
+which is why the stats read takes 1–2 minutes.
 
 ## Out of scope
 
