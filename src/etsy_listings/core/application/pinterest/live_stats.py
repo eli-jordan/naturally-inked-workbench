@@ -11,7 +11,11 @@ from typing import Final
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
-from etsy_listings.core.application.pinterest.checks import links_due, recover_links
+from etsy_listings.core.application.pinterest.checks import (
+    can_look_for_links,
+    links_due,
+    recover_links,
+)
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.inventory import Production
 from etsy_listings.core.clients.pinterest import (
@@ -23,6 +27,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import INTERNAL_ERROR_MESSAGE, UserFacingError
+from etsy_listings.core.pinterest import auth_state
 from etsy_listings.core.pinterest.retention import delete_stats
 from etsy_listings.core.pinterest.stats import first_day, posted_on, stats_day
 from etsy_listings.core.pinterest.store import PinterestStore
@@ -39,8 +44,10 @@ NOT_FOUND: Final = 404
 
 class StatsRead(BaseModel, extra="forbid", frozen=True):
     """One complete read, as the cache file holds it. Every number in it was read within a day of
-    ``read_at``."""
+    ``read_at``, under the production sign-in whose ``generation`` is ``sign_in``: once that has
+    ended it counts for nothing, as numbers or as the start of another read."""
 
+    sign_in: int
     read_at: AwareDatetime
     start: date
     end: date
@@ -92,8 +99,6 @@ class LiveStats:
         self._failure: _Failure | None = None
         self._reading = False
         self._asked = False
-        self._forgotten = 0
-        """How many times :meth:`forget` ran: a read begun before the last one is dropped."""
 
     def start(self) -> None:
         """Takes a cache file less than a day old, and deletes any other."""
@@ -114,7 +119,7 @@ class LiveStats:
         return stats_day(self._now())
 
     def numbers(self) -> StatsRead | None:
-        """The last complete read, while it is less than a day old."""
+        """The last complete read, while it is less than a day old and its sign-in lasts."""
         with self._lock:
             return self._fresh_locked()
 
@@ -146,7 +151,8 @@ class LiveStats:
             self._drop_old_locked()
 
     def refresh(self) -> None:
-        """The seller signed in: the next :meth:`read_if_due` reads."""
+        """The seller signed in: the next :meth:`read_if_due` reads, and one under way for the
+        sign-in before is dropped."""
         with self._lock:
             self._failure = None
             self._partial = None
@@ -154,7 +160,6 @@ class LiveStats:
 
     def forget(self) -> None:
         with self._lock:
-            self._forgotten += 1
             self._held = None
             self._partial = None
             self._failure = None
@@ -169,20 +174,19 @@ class LiveStats:
             if self._is_waiting_locked():
                 return
             base = self._base_locked()
-            if base is self._held and self._has_every_pin(base):
+            if base is self._held and not self._finds_more(base):
                 return
             self._reading, self._asked = True, False
-            begun = self._forgotten
         client = self._connection.client(Environment.PRODUCTION)
         try:
-            read = self._read(client, base, begun)
+            read = self._read(client, base)
             with client.committing():
-                self._keep(read, begun)
+                self._keep(read)
         except (_CutShortError, PinterestSignedOutError):
             with self._lock:
                 self._delete_file_locked()
         except Exception as exc:
-            self._failed(exc)
+            self._failed(exc, base.sign_in)
             if not isinstance(exc, UserFacingError):
                 raise
         finally:
@@ -197,17 +201,28 @@ class LiveStats:
 
     def _base_locked(self) -> StatsRead:
         """What to add the missing pins to: the numbers held, a read cut short today, or nothing."""
-        now, today, held = self._now(), self.today(), self._held
+        now, today, sign_in = self._now(), self.today(), self._sign_in()
+        held, partial = self._fresh_locked(), self._partial
         if held is not None and not self._asked and now - held.read_at < READ_AGAIN:
             return held
-        if self._partial is not None and self._partial.end == today:
-            return self._partial
-        return StatsRead(read_at=now, start=first_day(today), end=today, pins={})
+        if partial is not None and partial.sign_in == sign_in and partial.end == today:
+            return partial
+        return StatsRead(sign_in=sign_in, read_at=now, start=first_day(today), end=today, pins={})
+
+    def _sign_in(self) -> int:
+        return auth_state.read(self._workspace, Environment.PRODUCTION).generation
 
     def _has_every_pin(self, read: StatsRead) -> bool:
-        return not links_due(self._workspace) and not self._unread(read)
+        return not links_due(self._workspace, now=self._now()) and not self._unread(read)
 
-    def _read(self, client: PinterestClient, base: StatsRead, begun: int) -> StatsRead:
+    def _finds_more(self, read: StatsRead) -> bool:
+        """Than ``read`` has. A pin that can't be told yet is no reason to read each minute."""
+        now = self._now()
+        return can_look_for_links(self._workspace, self._connection, now=now) or bool(
+            self._unread(read)
+        )
+
+    def _read(self, client: PinterestClient, base: StatsRead) -> StatsRead:
         now = self._now()
         # Pinterest refuses a day before the first, which the numbers held may start on.
         start = max(base.start, first_day(self.today()))
@@ -216,12 +231,12 @@ class LiveStats:
             recover_links(self._workspace, self._connection, now=now)
             Production(self._workspace, self._connection, now=now).refresh_exclusions()
             for pin_id in self._unread(base):
-                self._check_wanted(begun)
+                self._check_wanted(base.sign_in)
                 pins[pin_id] = _days(client, pin_id, start, base.end)
         finally:
             read = base.model_copy(update={"pins": pins})
             with self._lock:
-                if self._forgotten == begun:
+                if self._sign_in() == base.sign_in:
                     self._partial = read
         return read
 
@@ -239,15 +254,15 @@ class LiveStats:
             and read.start <= day <= read.end
         ]
 
-    def _check_wanted(self, begun: int) -> None:
+    def _check_wanted(self, sign_in: int) -> None:
         # A call without the token would tell the seller to sign in, just after they disconnected.
         signed_in = self._connection.has_token(Environment.PRODUCTION)
-        if self._stopping.is_set() or self._forgotten != begun or not signed_in:
+        if self._stopping.is_set() or self._sign_in() != sign_in or not signed_in:
             raise _CutShortError
 
-    def _keep(self, read: StatsRead, begun: int) -> None:
+    def _keep(self, read: StatsRead) -> None:
         with self._lock:
-            if self._forgotten != begun:
+            if self._sign_in() != read.sign_in:
                 return
             self._held = read
             self._partial = None
@@ -255,15 +270,18 @@ class LiveStats:
             path = self._workspace.pinterest_stats_file()
             write_bytes_atomic(path, read.model_dump_json().encode("utf-8"))
 
-    def _failed(self, exc: Exception) -> None:
+    def _failed(self, exc: Exception, sign_in: int) -> None:
         reason = str(exc) if isinstance(exc, UserFacingError) else INTERNAL_ERROR_MESSAGE
         with self._lock:
-            self._failure = _Failure(self._now(), reason)
+            if self._sign_in() == sign_in:  # or a new one would wait for the old one's failure
+                self._failure = _Failure(self._now(), reason)
             self._delete_file_locked()
 
     def _fresh_locked(self) -> StatsRead | None:
         held = self._held
-        return held if held is not None and self._now() - held.read_at < KEEP else None
+        if held is None or held.sign_in != self._sign_in():
+            return None
+        return held if self._now() - held.read_at < KEEP else None
 
     def _drop_old_locked(self) -> None:
         if self._partial is not None and self._now() - self._partial.read_at >= KEEP:

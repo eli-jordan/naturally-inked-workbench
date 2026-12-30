@@ -71,7 +71,8 @@ What changes is what happens after:
   missing, catches a late pin, and lists the boards. No agent turn.
 - The test pins the app makes in the sandbox also show up in the account's pin list. The app
   ignores them everywhere it reads that list, so they never pass for a real pin, add a board or
-  count in stats.
+  count in stats. A new board it can't tell from the sandbox's, because the sandbox needs a
+  sign-in, waits: nothing is posted on it or taken from it until the app can.
 
 ## Sandbox tests
 
@@ -89,7 +90,10 @@ account that made them, and never reach the public site or the real account's st
 - **Post now.** Every approved pin has a **Post now** button on desktop and phone. During Trial
   it makes that pin in the sandbox now and leaves the pin's status alone: the real pin still
   goes up from the CSV at its time.
-- Pin details show the latest sandbox test: when it was made, or why it failed.
+- Pin details show the latest sandbox test: when it was made, or why it failed. One that was late
+  or went wrong stays there after the 14 days.
+- When Pinterest doesn't answer, the app looks for the copy before it makes another. If several
+  pins could be it, the test shows as uncertain.
 
 ## AI labels
 
@@ -139,8 +143,9 @@ rests for 4 weeks. A pin type needs 3 pins in the last 8 weeks.
 
 - The seller applies after **3 clean days** of shadow posting: three posting days in a row, US
   Eastern, with every approved image pin made in the sandbox within 5 minutes of its time, at the
-  first try. A late or failed copy starts the count again. Copies made with **Post now** don't
-  count. Settings show the count.
+  first try. A day counts once all its posting times have passed. A late or failed copy starts the
+  count again. Copies made with **Post now** neither count nor start it again. Settings show the
+  count, and a history of every copy.
 - The request includes a demo video, scripted in [standard-access.md](standard-access.md):
   `etsy-listings pinterest auth` showing Pinterest's consent screen, the week page, approving a
   pin, **Post now**, the pin on the profile, and Pin stats.

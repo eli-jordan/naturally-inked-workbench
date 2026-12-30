@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 from typing import Final
 
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.inventory import (
+    Boards,
     Production,
+    boards_are_due,
     own_pins,
     refresh_sandbox,
     repair_locked,
@@ -32,7 +34,6 @@ from etsy_listings.core.application.pinterest.weeks import (
     pin_path,
 )
 from etsy_listings.core.clients.pinterest import (
-    ApiBoard,
     ApiPin,
     Environment,
     PinterestAuthError,
@@ -72,6 +73,11 @@ pin made after this is the seller's to look at, not the app's to take for this o
 _LIST_BACK: Final = timedelta(days=1)
 _NOT_THERE: Final = "not on Pinterest 2 hours after its time"
 NOT_POSTED: Final = f"{DIDNT_POST}: {_NOT_THERE}"
+UNSURE: Final = (
+    "The app can't tell whether it posted: Pinterest lists a pin like it that may be a test copy, "
+    "and the sandbox can't be read"
+)
+"""It is looked for again once the sandbox can be."""
 _SIGN_IN: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
 _UNREAD: Final = (PinterestError, PinterestAuthError)
 
@@ -80,7 +86,20 @@ _UNREAD: Final = (PinterestError, PinterestAuthError)
 class _Listing:
     pins: Sequence[ApiPin]
     boards: Mapping[str, str]
-    """Names by Pinterest's id."""
+    """The account's own: names by Pinterest's id."""
+    unsure: Mapping[str, str] = field(default_factory=dict)
+    """Those that may be the sandbox's."""
+
+    def may_be_a_copy(self, pin: Pin, found: ApiPin) -> bool:
+        """Like ``pin``, on a board the app can't tell from the sandbox's: neither taken for it nor
+        proof that it didn't post."""
+        if found.board_id is None or found.board_id in self.boards:
+            return False
+        board = self.unsure.get(found.board_id, pin.board)
+        return same_words(board, pin.board) and _same_words(pin, found) and _in_time(pin, found)
+
+    def is_unsure(self, pin: Pin) -> bool:
+        return any(self.may_be_a_copy(pin, found) for found in self.pins)
 
     def is_alike(self, pin: Pin, found: ApiPin) -> bool:
         """The same title, link and board."""
@@ -98,8 +117,11 @@ def check_published(
     """One look, at one listing, for every scheduled pin whose next check has come. A look that
     can't be made doesn't count, so a pin never fails for want of a sign-in."""
     store = PinterestStore(workspace)
-    due = [pin for pin in store.pins_with(("scheduled",)) if _is_due(pin, now)]
-    if not due or not connection.may_check(now=now):
+    if not connection.may_check(now=now):
+        return
+    sure = connection.may_check(Environment.SANDBOX, now=now)
+    due = [p for p in store.pins_with(("scheduled",)) if _is_due(p, now, sandbox_read=sure)]
+    if not due:
         return
     production = Production(workspace, connection, now=now)
     try:
@@ -111,20 +133,27 @@ def check_published(
         _log.warning("couldn't look for %d pins on Pinterest: %s", len(due), exc)
         return
     for pin in missed:
-        if pin.error is None:
-            continue
-        body = f"{pin.title}: {pin.error.removeprefix(DIDNT_POST).lstrip(': ')}"
-        pushes.send(workspace, DIDNT_POST, body, now=now, path=pin_path(pin.id))
+        _tell(workspace, pushes, pin, now)
 
 
-def _is_due(pin: Pin, now: datetime) -> bool:
+def _tell(workspace: Workspace, pushes: PinterestPushes, pin: Pin, now: datetime) -> None:
+    """Nothing of one the app is unsure of: the seller was told that the sandbox needs them."""
+    if pin.error is None or pin.error == UNSURE:
+        return
+    body = f"{pin.title}: {pin.error.removeprefix(DIDNT_POST).lstrip(': ')}"
+    pushes.send(workspace, DIDNT_POST, body, now=now, path=pin_path(pin.id))
+
+
+def _is_due(pin: Pin, now: datetime, *, sandbox_read: bool) -> bool:
+    if pin.error == UNSURE:
+        return sandbox_read
     if pin.slot_at is None or pin.checks >= len(PUBLISH_CHECKS):
         return False
     return now >= pin.slot_at + PUBLISH_CHECKS[pin.checks]
 
 
 def _missed(store: PinterestStore, pin: Pin, listing: _Listing) -> Pin:
-    checks = pin.checks + 1
+    checks = min(pin.checks + 1, len(PUBLISH_CHECKS))
     error = _why_missing(pin, listing) if checks == len(PUBLISH_CHECKS) else None
     missed = pin.model_copy(update={"checks": checks, "error": error})
     store.put_pin(missed)
@@ -133,6 +162,8 @@ def _missed(store: PinterestStore, pin: Pin, listing: _Listing) -> Pin:
 
 def _why_missing(pin: Pin, listing: _Listing) -> str:
     assert pin.slot_at is not None
+    if listing.is_unsure(pin):
+        return UNSURE
     recent = pin.slot_at + _LATEST
     late = [
         found.created_at
@@ -204,25 +235,49 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
         _log.warning("Monday's read of Pinterest waits: %s", exc)
 
 
-def links_due(workspace: Workspace) -> bool:
+def links_due(workspace: Workspace, *, now: datetime) -> bool:
+    """A pin's id may be missing though the pin is on Pinterest."""
+    return _is_new_sign_in(workspace) or bool(_deferred(workspace, now))
+
+
+def can_look_for_links(
+    workspace: Workspace, connection: PinterestConnection, *, now: datetime
+) -> bool:
+    """A look could find more than the last one did."""
+    if _is_new_sign_in(workspace):
+        return True
+    copying = _copying(workspace)
+    settled = any(pin.id not in copying for pin in _deferred(workspace, now))
+    return settled and connection.may_check(Environment.SANDBOX, now=now)
+
+
+def _is_new_sign_in(workspace: Workspace) -> bool:
     return inventory_state.read(workspace).linked != _sign_in(workspace)
+
+
+def _deferred(workspace: Workspace, now: datetime) -> list[Pin]:
+    ids = frozenset(inventory_state.read(workspace).deferred)
+    return [pin for pin in _unlinked(PinterestStore(workspace), now, LINK_BACK) if pin.id in ids]
 
 
 def recover_links(workspace: Workspace, connection: PinterestConnection, *, now: datetime) -> None:
     """Once for each sign-in: the ids and links of the last 90 days' pins that have none, which a
     disconnect clears. A pin without its id has no stats, so until this is done no read of them
-    is whole."""
+    is whole. A pin that couldn't be told is owed another look; one that isn't there is not."""
     sign_in = _sign_in(workspace)
-    if not links_due(workspace):
+    if not can_look_for_links(workspace, connection, now=now):
         return
     store = PinterestStore(workspace)
     production = Production(workspace, connection, now=now)
     wanted = _unlinked(store, now, LINK_BACK)
     listing = _listing(store, production, wanted) if wanted else None
     with WEEK_LOCK, production.committing():
+        deferred: set[str] = set()
         if listing is not None:
-            _post_found(workspace, listing, wanted, now)
-        inventory_state.set_linked(workspace, sign_in)
+            missing = _post_found(workspace, listing, wanted, now)
+            deferred = {pin.id for pin in missing if listing.is_unsure(pin)}
+            deferred |= _copying(workspace) & {pin.id for pin in wanted}
+        inventory_state.set_linked(workspace, sign_in, deferred=sorted(deferred))
 
 
 def _sign_in(workspace: Workspace) -> int:
@@ -239,8 +294,10 @@ def keep_to_own(workspace: Workspace, connection: PinterestConnection, *, now: d
             _log.warning("couldn't list the sandbox: %s", exc)
     with WEEK_LOCK:
         repair_locked(workspace)
-    if not inventory_state.read(workspace).boards_due or not connection.may_check(now=now):
+    if not boards_are_due(workspace):
         return
+    if not all(connection.may_check(environment, now=now) for environment in Environment):
+        return  # they couldn't be told from the sandbox's
     production = Production(workspace, connection, now=now)
     try:
         boards = production.boards()
@@ -272,20 +329,22 @@ def _listing(
     store: PinterestStore,
     production: Production,
     pins: Sequence[Pin],
-    boards: Sequence[ApiBoard] | None = None,
+    boards: Boards | None = None,
 ) -> _Listing:
-    """The pins made since a day before the oldest of ``pins``, and the boards by id: read only
-    when a pin that may be one of ``pins`` is on a board the app doesn't know."""
+    """The pins made since a day before the oldest of ``pins``, and the account's own boards by
+    id: read only when a pin that may be one of ``pins`` is on a board the app doesn't know."""
     since = min(pin.went_up_at for pin in pins if pin.went_up_at is not None) - _LIST_BACK
     listed = production.pins(since=since)
-    names = {board.id: board.name for board in store.boards() if board.id is not None}
+    names = store.own_boards()
     unknown = any(
         found.board_id not in names and _same_words(pin, found) for pin in pins for found in listed
     )
     if boards is None and unknown:
         boards = production.boards()
-    names |= {board.id: board.name for board in boards or ()}
-    return _Listing(listed, names)
+    unsure = () if boards is None else boards.unsure
+    return _Listing(
+        own_pins(store, listed), store.own_boards(), {board.id: board.name for board in unsure}
+    )
 
 
 def _same_words(pin: Pin, found: ApiPin) -> bool:
@@ -306,7 +365,7 @@ def _post_found(
     they are now. The listing was read without the lock, so a pin may have changed since, or one
     in the listing be known as the sandbox's by now. A pin whose own copy may be in the sandbox,
     unanswered, waits until that is known."""
-    copying = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.SANDBOX)}
+    copying = _copying(workspace)
     store = PinterestStore(workspace)
     listing = replace(listing, pins=own_pins(store, listing.pins))
     pins = [
@@ -322,6 +381,12 @@ def _post_found(
         _record_boards(store, listing, matches.values(), now)
         settle_new_boards(store)
     return [pin for pin in pins if pin.id not in matches]
+
+
+def _copying(workspace: Workspace) -> frozenset[str]:
+    """The pins whose copy may be in the sandbox, unanswered."""
+    claims = PostingLedger(workspace).claims(Environment.SANDBOX)
+    return frozenset(claim.pin.id for claim in claims)
 
 
 def _record_boards(

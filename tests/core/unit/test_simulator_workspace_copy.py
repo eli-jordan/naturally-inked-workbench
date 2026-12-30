@@ -117,9 +117,12 @@ def test_pinterest_s_numbers_and_app_key_stay_in_the_live_workspace(live: Path) 
     clean = "PRINTIFY_API_TOKEN=t\nKIE_API_KEY=k\n"
     assert (copy / ".env").read_text() == clean
 
-    # A copy made before the key was left out.
+    # A copy made before they were left out.
+    for name in numbers:
+        (copy / ".cache" / name).write_text("{}")
     (copy / ".env").write_text(clean + key)
     prepare(live, copy, reset=False, now=LATER)
+    assert not [name for name in numbers if (copy / ".cache" / name).exists()]
     assert (copy / ".env").read_text() == clean
 
 

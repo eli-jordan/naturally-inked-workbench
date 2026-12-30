@@ -3,6 +3,7 @@ ADR-0078): key columns for the queries, each record whole in ``payload_json``.""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime
@@ -25,6 +26,10 @@ from etsy_listings.core.workspace.workspace import Workspace
 PINNED: Final[tuple[PinStatus, ...]] = ("scheduled", "posted")
 """The statuses that keep a listing from another pin for 4 weeks (spec, *Which listings get
 pinned*)."""
+
+LOST_TRACK: Final = (
+    "Pinterest was disconnected before the app knew whether this was posted. Look on Pinterest"
+)
 
 _PINS_WHERE = "SELECT payload_json FROM pinterest_pins WHERE"
 _OF_SANDBOX = (
@@ -132,6 +137,24 @@ class PinterestStore:
     def sandbox_board_ids(self) -> frozenset[str]:
         return self._ids("SELECT id FROM pinterest_excluded WHERE kind = 'board'")
 
+    def own_boards(self) -> dict[str, str]:
+        """The names, by Pinterest's id, of the boards known to be the account's own: each was in
+        its list and then not in a later one of the sandbox."""
+        sql = (
+            "SELECT id, name FROM pinterest_own_boards WHERE id NOT IN "
+            "(SELECT id FROM pinterest_excluded WHERE kind = 'board')"
+        )
+        return dict(self._db.rows(sql))
+
+    def put_own_boards(self, boards: Mapping[str, str], *, now: datetime) -> None:
+        """``boards``: names by id."""
+        with self._db.write() as conn:
+            conn.executemany(
+                "INSERT INTO pinterest_own_boards (id, name, seen_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET name = excluded.name",
+                [(of, name, now.isoformat()) for of, name in boards.items()],
+            )
+
     def sandbox_board_names(self) -> frozenset[str]:
         return self._ids("SELECT name FROM pinterest_excluded WHERE kind = 'board'")
 
@@ -201,18 +224,30 @@ class PinterestStore:
 
     def forget_pinterest(self) -> None:
         """Drops what came from Pinterest: each pin's id and address, each board's id, and all of
-        a sandbox test but its pin's id. Pins keep their board, status and every other field.
+        a sandbox test but its pin's id. Pins keep their board, status and every other field. A
+        board never told apart from the sandbox's goes altogether, as only its id could do that.
 
         The sandbox's pin and board ids stay because its pins do too: the account's own list has
         them after the next sign-in, and only these ids tell them apart (ADR-0082). So do the
-        copies shadow posting still owes, without what Pinterest said of them."""
+        copies shadow posting still owes, without what Pinterest said of them, and the creates
+        whose outcome isn't known: of a copy only its id is kept once it is found, and a real pin
+        is the seller's to look for."""
         with self._db.write() as conn:
             conn.execute(
                 "UPDATE pinterest_pins SET payload_json = "
                 "json_remove(payload_json, '$.pinterest_id', '$.url')"
             )
             conn.execute(
+                "DELETE FROM pinterest_boards WHERE json_extract(payload_json, '$.id') "
+                "NOT IN (SELECT id FROM pinterest_own_boards)"
+            )
+            conn.execute(
                 "UPDATE pinterest_boards SET payload_json = json_remove(payload_json, '$.id')"
+            )
+            conn.execute("DELETE FROM pinterest_own_boards")
+            conn.execute(
+                "UPDATE pinterest_claims SET payload_json = "
+                "json_set(payload_json, '$.forgotten', json('true')) WHERE environment = 'sandbox'"
             )
             conn.execute(
                 "UPDATE pinterest_sandbox SET payload_json = json_object("
@@ -222,6 +257,14 @@ class PinterestStore:
                 "UPDATE pinterest_shadow SET payload_json = "
                 "json_set(payload_json, '$.missed', 'Pinterest was disconnected') "
                 "WHERE json_extract(payload_json, '$.missed') IS NOT NULL"
+            )
+            # The review text of a live post, whose board and look-alikes were known by id.
+            conn.execute(
+                "UPDATE pinterest_claims SET payload_json = json_remove("
+                "json_set(payload_json, '$.review', ?), '$.board_id', '$.before') "
+                "WHERE environment = 'production' AND "
+                "json_extract(payload_json, '$.kind') = 'post_now'",
+                (LOST_TRACK,),
             )
 
     def last_pinned(self) -> dict[str, datetime]:
@@ -278,14 +321,21 @@ class PinterestStore:
         return next((v for v in self.seo(listing_name) if v.id == variant_id), None)
 
 
-def write_sandbox_test(conn: sqlite3.Connection, test: SandboxTest) -> None:
-    """The copy on record and, in the same transaction, its id kept out of the account's lists."""
+def write_sandbox_test(
+    conn: sqlite3.Connection, test: SandboxTest, *, forgotten: bool = False
+) -> None:
+    """The copy on record and, in the same transaction, its id kept out of the account's lists.
+    One ``forgotten`` by a disconnect is kept as :meth:`PinterestStore.forget_pinterest` leaves
+    them."""
     if test.sandbox_pin_id is not None:
         _exclude(conn, [("pin", test.sandbox_pin_id, None)], test.created_at)
+    payload = json.dumps({"sandbox_pin_id": test.sandbox_pin_id})
+    if not forgotten:
+        payload = test.model_dump_json()
     conn.execute(
         "INSERT INTO pinterest_sandbox (id, pin_id, kind, created_at, payload_json) "
         "VALUES (?, ?, ?, ?, ?)",
-        (test.id, test.pin_id, test.kind, test.created_at.isoformat(), test.model_dump_json()),
+        (test.id, test.pin_id, test.kind, test.created_at.isoformat(), payload),
     )
 
 

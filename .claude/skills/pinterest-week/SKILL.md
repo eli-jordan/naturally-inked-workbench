@@ -83,7 +83,7 @@ Each scene costs one of the shop's monthly AI scenes and about 20 Kittl tokens, 
 
 Put the approved pins on Pinterest's schedule with a bulk CSV. The seller approved every pin in it; the app wrote the CSV and decided when each posts. Pinterest fetches each pin's image from the shop's public GitHub Pages site, so the images go there first.
 
-1. **Read the upload.** The brief names `upload-N.csv` and its media list `upload-N.json` in the run folder: `pins` (their ids), `csv`, `pages_repo`, `pages_url`, `pages_clone` (the local clone of the Pages repo) and `media` (each file's `from` on this PC, `to` in the clone, and the `url` Pinterest will fetch).
+1. **Read the upload.** The brief names the upload, `upload-N`: `upload-N.csv` and its media list `upload-N.json` are in the run folder. Every command that ends this turn takes that name as `--upload`, because the app may already be waiting on another upload of the same week. The media list has `upload` (the name), `pins` (their ids), `csv`, `pages_repo`, `pages_url`, `pages_clone` (the local clone of the Pages repo) and `media` (each file's `from` on this PC, `to` in the clone, and the `url` Pinterest will fetch).
 2. **Find the clone.** When `pages_clone` is null, end the turn with `turn failed` and the reason "Pinterest posting needs the Pages site's folder on this PC: set posting.pages_clone in pinterest.yaml". Otherwise bring it up to date with `git -C "CLONE" pull --ff-only`.
 3. **Publish the images.** Copy each `from` to `CLONE/to`, creating `media/WEEK/`. Delete each `media/<week>/` folder whose week (its folder name, a Monday) is more than 4 weeks before this turn's week: Pinterest keeps its own copy once a pin is made. Then commit and push with this shell's own git credentials:
 
@@ -99,7 +99,13 @@ Put the approved pins on Pinterest's schedule with a bulk CSV. The seller approv
 6. **Say what went up.** End the turn with `week uploaded`, listing the pins in the CSV you uploaded (all of `pins`, unless Pinterest refused some rows at upload: leave those out, and the app tells the seller and tries them again):
 
    ```sh
-   etsy-listings pinterest week uploaded --week 2026-12-28 --pins 2026-12-28-1,2026-12-28-2
+   etsy-listings pinterest week uploaded --week 2026-12-28 --upload upload-1 --pins 2026-12-28-1,2026-12-28-2
+   ```
+
+   A post turn that failed names its upload too:
+
+   ```sh
+   etsy-listings pinterest turn failed --week 2026-12-28 --upload upload-1 --reason "Chrome isn't signed in to Pinterest"
    ```
 
 Done when Pinterest accepted the CSV and `week uploaded` answered `ok: true`. A pin you name is taken as scheduled: the app looks for it on Pinterest itself once its time comes, and tells the seller if it isn't there.
@@ -114,7 +120,7 @@ The pin keeps its slot, gets the new image and words, and goes back to the selle
 
 ## Ending a turn
 
-End every turn with exactly one command: `week ready` for a build, `pin replace` for a remake, `week uploaded` for a post, or `turn failed` for any turn you can't finish (with `--pin` for a remake):
+End every turn with exactly one command: `week ready` for a build, `pin replace` for a remake, `week uploaded` for a post, or `turn failed` for any turn you can't finish (with `--pin` for a remake and `--upload` for a post):
 
 ```sh
 etsy-listings pinterest week ready --week 2026-12-28

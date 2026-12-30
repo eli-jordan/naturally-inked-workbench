@@ -21,6 +21,7 @@ import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
 import { useNow } from "../../hooks/useNow";
 import { queryClient, useData } from "../../shell/query";
+import { AskPosted } from "./AskPosted";
 import {
   checking,
   CHECKING_POLL_MS,
@@ -218,6 +219,7 @@ function Checking() {
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
   const now = useNow();
+  if (pin.ask_posted) return <AskPosted key={pin.id} pin={pin} />;
   if (pin.locked_reason)
     return <p className="hint m-0">{pin.locked_reason}, so it can&apos;t change now.</p>;
   if (checking(pin, now)) return <Checking />;

@@ -20,6 +20,8 @@ from etsy_listings.cli import design, prompts
 from etsy_listings.cli.design import DEFAULT_SERVER, SERVER_ENV_VAR
 from etsy_listings.cli.options import RootOption, open_workspace
 from etsy_listings.cli.pinterest_auth import run_pinterest_auth, run_pinterest_disconnect
+from etsy_listings.core.clients.oauth_callback import CallbackError
+from etsy_listings.core.clients.oauth_grant import OAuthError
 from etsy_listings.core.errors import UserFacingError
 
 _TIMEOUT_SECONDS: Final = 120.0
@@ -53,6 +55,10 @@ app.add_typer(week_app, name="week")
 app.add_typer(turn_app, name="turn")
 app.add_typer(seo_app, name="seo")
 
+Upload = Annotated[
+    str | None,
+    typer.Option("--upload", help="A post turn: its upload, as the brief names it, upload-<n>."),
+]
 Server = Annotated[
     str,
     typer.Option(
@@ -143,6 +149,9 @@ def auth(
     except prompts.Cancelled as exc:
         typer.echo("cancelled", err=True)
         raise typer.Exit(code=1) from exc
+    except (OAuthError, CallbackError) as exc:
+        typer.echo(f"The Pinterest sign-in didn't work: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
     except UserFacingError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
@@ -218,11 +227,12 @@ def uploaded(
     pins: Annotated[
         str, typer.Option("--pins", help="The pins you uploaded, comma-separated: <week>-<n>,…")
     ],
+    upload: Upload = None,
     server: Server = DEFAULT_SERVER,
 ) -> None:
     """End a post turn with the pins Pinterest accepted from the CSV."""
     ids = [pin.strip() for pin in pins.split(",") if pin.strip()]
-    _call(server, f"/api/pinterest/weeks/{week}/uploaded", {"pins": ids})
+    _call(server, f"/api/pinterest/weeks/{week}/uploaded", {"pins": ids, "upload": upload})
 
 
 @turn_app.command("failed")
@@ -233,10 +243,12 @@ def failed(
     pin: Annotated[
         str | None, typer.Option("--pin", help="A remake turn: the pin you couldn't remake.")
     ] = None,
+    upload: Upload = None,
     server: Server = DEFAULT_SERVER,
 ) -> None:
     """Say this turn can't be finished, and why."""
-    _call(server, f"/api/pinterest/weeks/{week}/turn-failed", {"reason": reason, "pin": pin})
+    body = {"reason": reason, "pin": pin, "upload": upload}
+    _call(server, f"/api/pinterest/weeks/{week}/turn-failed", body)
 
 
 @seo_app.command("show")

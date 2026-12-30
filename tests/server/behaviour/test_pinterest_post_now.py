@@ -17,7 +17,10 @@ import pytest
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest import connection as pinterest_connection
-from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.connection import (
+    PinterestConnection,
+    disconnect_workspace,
+)
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
@@ -37,6 +40,7 @@ from tests.support.pinterest import (
     PinWorld,
     make_pin,
     pin_world,
+    published,
     variant,
 )
 from tests.support.pinterest_stats import sign_in
@@ -62,6 +66,7 @@ def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
         sign_in(world.workspace, environment)
     world.api.put_board(ApiBoard(id=HIKING, name="Hiking Shirts"))
     world.store.put_board(Board(name="Hiking Shirts", id=HIKING))
+    world.store.put_own_boards({HIKING: "Hiking Shirts"}, now=T0)
     done = Readback(on=WEEK, sent_at=T0, done_at=T0)
     slots = (T0 + DAY, T0 + 2 * DAY)
     values = {"status": "ready", "thread_id": THREAD, "created_at": T0, "slots": slots}
@@ -342,21 +347,105 @@ def test_a_live_post_with_no_answer_is_locked_then_found(world: PinWorld, standa
     assert world.week.uploads == ()
 
 
-def test_a_live_post_that_never_happened_is_given_up_with_the_reason(
-    world: PinWorld, standard: None
-) -> None:
+def _shown(world: PinWorld) -> dict[str, Any]:
+    pin: dict[str, Any] = world.get(f"weeks/{WEEK}")["slots"][0]["pin"]
+    return pin
+
+
+def _lost(world: PinWorld) -> Pin:
+    """A live post that Pinterest neither answered nor lists."""
     pin = _pin(world)
     world.api.fail(LOST, on="create_pin")
     assert world.post(f"pins/{pin.id}/post-now").status_code == 422
+    # The app waits 10 minutes, then looks twice.
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
+    assert _shown(world)["ask_posted"] is None
+    world.run(at=datetime.now(UTC) + 12 * MINUTE)
+    return pin
 
-    world.run()
-    assert world.pin(pin.id).error is None
+
+def test_a_live_post_the_app_can_t_find_is_the_seller_s_to_look_at(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _lost(world)
+
+    shown = _shown(world)
+    assert (shown["status"], shown["locked"]) == ("approved", True)
+    assert "the app can't find it there" in shown["ask_posted"]
+    # Neither the seller nor the job posts it again until the seller has looked.
+    assert world.post(f"pins/{pin.id}/post-now").status_code == 422
+    world.run(at=datetime.now(UTC) + 3 * HOUR)
+    assert (world.api.creates, world.sent()) == (["create_pin"], [])
+
+
+@pytest.mark.parametrize(
+    ("posted", "status", "locked"), [(True, "posted", True), (False, "approved", False)]
+)
+def test_the_seller_says_whether_a_lost_post_is_on_pinterest(
+    world: PinWorld, standard: None, *, posted: bool, status: str, locked: bool
+) -> None:
+    pin = _lost(world)
+
+    answer = world.post(f"pins/{pin.id}/posted", {"posted": posted})
+
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["status"], body["locked"], body["ask_posted"]) == (status, locked, None)
+    assert world.api.creates == ["create_pin"]
+    assert world.post(f"pins/{pin.id}/posted", {"posted": posted}).status_code == 422
+
+
+def test_of_several_pins_that_could_be_the_live_post_none_is_taken(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _pin(world)
+    world.api.fail(LOST, on="create_pin", after=True)
+    assert world.post(f"pins/{pin.id}/post-now").status_code == 422
+    world.api.put_pin(published(pin, "101", HIKING, created_at=datetime.now(UTC)))
+
     world.run(at=datetime.now(UTC) + 11 * MINUTE)
 
-    assert (world.pin(pin.id).status, world.pin(pin.id).error) == (
-        "approved",
-        "Pinterest didn't answer when it was posted, and it isn't there",
-    )
+    assert world.pin(pin.id).status == "approved"
+    assert "more than one pin it could be" in _shown(world)["ask_posted"]
+
+
+def test_a_pin_like_it_from_before_isn_t_taken_for_the_live_post(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _pin(world)
+    before = datetime.now(UTC) - timedelta(seconds=2)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=before))
+
+    _lost(world)
+
+    assert world.pin(pin.id).pinterest_id is None
+    assert "the app can't find it there" in _shown(world)["ask_posted"]
+
+
+def test_a_disconnect_leaves_a_lost_post_to_the_seller(world: PinWorld, standard: None) -> None:
+    pin = _pin(world)
+    world.api.fail(LOST, on="create_pin", after=True)
+    assert world.post(f"pins/{pin.id}/post-now").status_code == 422
+
+    disconnect_workspace(world.workspace, now=T0)
+
+    assert _shown(world)["ask_posted"] is not None
+    assert world.post(f"pins/{pin.id}/posted", {"posted": True}).json()["status"] == "posted"
+
+
+def test_a_live_post_waits_when_its_board_may_be_the_sandbox_s(
+    world: PinWorld, standard: None
+) -> None:
+    pin = _pin(world, board="Trail Shirts", new_board=True)
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Trail Shirts"))
+    connections.pinterest_tokens_file(world.workspace.root, Environment.SANDBOX).unlink()
+
+    answer = world.post(f"pins/{pin.id}/post-now")
+
+    assert answer.status_code == 422
+    assert "Trail Shirts is yours or the sandbox's" in answer.json()["detail"]
+    assert world.api.creates == []
+    assert _shown(world)["locked"] is False
 
 
 def test_a_pin_posted_now_counts_from_when_it_went_up(world: PinWorld, standard: None) -> None:

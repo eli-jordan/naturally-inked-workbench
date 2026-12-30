@@ -600,3 +600,42 @@ def test_the_upgrade_drops_the_pinterest_numbers_kept_beyond_a_day(tmp_path: Pat
     assert values == {KV_PINTEREST_AUTO: kept, "schedule": {"clicks": 1}}
     [(payload,)] = new.rows("SELECT payload_json FROM pinterest_boards")
     assert json.loads(payload) == board
+
+
+def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "pinterest_claims" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    sent = "2026-12-28T09:00:00Z"
+    uploads = [
+        {"csv": "1.csv", "sent_at": sent, "pin_ids": ["done"], "uploaded_at": sent},
+        {"csv": "2.csv", "sent_at": sent, "pin_ids": ["open", "withdrawn"], "uploaded_at": None},
+    ]
+    weeks = (("2026-12-28", {"uploads": uploads}), ("2026-12-21", {}))
+    for week, payload in weeks:
+        old.execute(
+            "INSERT INTO pinterest_weeks VALUES (?, 'running', NULL, 'now', ?)",
+            (week, json.dumps(payload)),
+        )
+    for pin_id, status in (("done", "scheduled"), ("open", "approved"), ("withdrawn", "pending")):
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, '2026-12-28', NULL, 'tee', ?, ?)",
+            (pin_id, status, json.dumps({"id": pin_id, "slides": [1, 2]})),
+        )
+    for key in ("pinterest_shadow", "kept"):
+        old.execute("INSERT INTO kv_state VALUES (?, 'now', '{}')", (key,))
+    close_all_dbs()
+
+    db = state_db_at(path)
+
+    [(environment, pin_id, payload)] = db.rows("SELECT * FROM pinterest_claims")
+    assert (environment, pin_id) == ("production", "open")
+    assert json.loads(payload) == {
+        "environment": "production",
+        "kind": "csv",
+        "pin": {"id": "open", "slides": [1, 2]},
+        "claimed_at": sent,
+        "sent_at": sent,
+    }
+    # The old record of a failed copy, which had the pin's details in it.
+    assert db.rows("SELECT key FROM kv_state") == [("kept",)]

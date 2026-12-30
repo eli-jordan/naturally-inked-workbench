@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -25,8 +25,12 @@ class InventoryState(BaseModel, extra="forbid", frozen=True):
     linked: int | None = None
     """The production sign-in, by its ``generation``, under which every pin's id and link was
     last looked for."""
+    deferred: tuple[str, ...] = ()
+    """The pins, by this app's id, that one look couldn't tell: a copy of theirs was still under
+    way, or a pin like theirs may be the sandbox's. They are looked for again."""
     boards_due: bool = False
-    """A sandbox board was saved as the account's: its boards must be read again."""
+    """The account's boards must be read again: a sandbox board was saved as one of them, one
+    couldn't be told apart, or there is a new sign-in."""
 
     def is_stale(self, now: datetime) -> bool:
         return self.read_at is None or self.writes != self.seen or now >= self.read_at + EVERY
@@ -52,13 +56,13 @@ def set_boards_due(workspace: Workspace, *, due: bool) -> None:
     _update(workspace, lambda _state: {"boards_due": due})
 
 
-def set_linked(workspace: Workspace, generation: int) -> None:
-    _update(workspace, lambda _state: {"linked": generation})
+def set_linked(workspace: Workspace, generation: int, *, deferred: Iterable[str] = ()) -> None:
+    _update(workspace, lambda _state: {"linked": generation, "deferred": tuple(deferred)})
 
 
 def forget_reading(workspace: Workspace) -> None:
-    """The sandbox is listed again before the account's lists are next read."""
-    _update(workspace, lambda _state: {"read_at": None})
+    """A sign-in began or ended: the sandbox is listed again, and then the account's boards."""
+    _update(workspace, lambda _state: {"read_at": None, "boards_due": True})
 
 
 def _update(workspace: Workspace, change: Callable[[InventoryState], dict[str, object]]) -> None:

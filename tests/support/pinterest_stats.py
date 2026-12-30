@@ -51,6 +51,7 @@ def hold(
     linked(workspace)
     at = read_at or datetime.now(UTC)
     held = StatsRead(
+        sign_in=auth_state.read(workspace, Environment.PRODUCTION).generation,
         read_at=at,
         start=at.date() - timedelta(days=89),
         end=at.date(),

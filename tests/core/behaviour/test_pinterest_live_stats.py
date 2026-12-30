@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 from etsy_listings.core import connections
-from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.connection import (
+    PinterestConnection,
+    disconnect_workspace,
+)
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.clients.pinterest import (
     ApiPin,
@@ -260,11 +263,81 @@ def test_forget_empties_memory_and_ends_a_read_under_way(world: World) -> None:
     assert (world.file.exists(), world.live.numbers()) == (False, None)
 
     asked = len(world.api.asked)
-    world.api.during = world.live.forget
+
+    def disconnect() -> None:
+        disconnect_workspace(world.workspace, now=world.now)
+        world.live.forget()
+
+    world.api.during = disconnect
     world.live.read_if_due()
 
     assert len(world.api.asked) == asked + 1
     assert (world.file.exists(), world.live.numbers()) == (False, None)
+
+
+def _sign_in_again(world: World) -> None:
+    """In the CLI, whose word to the server may never come."""
+    sign_in(world.workspace, at=world.now)
+    linked(world.workspace)
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("answered", [1, 2])
+def test_a_new_sign_in_keeps_nothing_of_a_read_under_way(
+    world: World, *, told: bool, answered: int
+) -> None:
+    def signs_in() -> None:
+        if len(world.api.asked) == answered:
+            for n in (1, 2, 3):
+                world.pin(n, clicks=35)
+            _sign_in_again(world)
+            if told:
+                world.connection.refresh()
+                linked(world.workspace)
+
+    world.api.during = signs_in
+    world.live.read_if_due()
+    assert (world.live.numbers(), world.file.exists()) == (None, False)
+
+    world.live.read_if_due()
+
+    assert _asked(world)[answered:] == ["id-1", "id-2", "id-3"]
+    assert world.clicks() == {"id-1": 35, "id-2": 35, "id-3": 35}
+
+
+def test_a_new_sign_in_drops_a_read_cut_short_and_the_numbers_held(world: World) -> None:
+    world.live.read_if_due()
+    before = world.file.read_bytes()
+    _sign_in_again(world)
+    assert world.live.numbers() is None
+    # Nor does a server that starts then take the file.
+    world.file.write_bytes(before)
+    world.restart()
+    assert (world.live.numbers(), world.file.exists()) == (None, False)
+
+    _busy_after(world, 5)
+    world.live.read_if_due()
+    _sign_in_again(world)
+    world.api.during = lambda: None
+    world.now += timedelta(minutes=30)
+    world.live.read_if_due()
+
+    assert _asked(world)[-3:] == ["id-1", "id-2", "id-3"]
+    assert world.live.complete() is not None
+
+
+def test_a_failure_of_the_sign_in_before_doesn_t_hold_up_the_new_one(world: World) -> None:
+    def fails() -> None:
+        _sign_in_again(world)
+        raise PinterestError("Pinterest refused the request with 400", status=400)
+
+    world.api.during = fails
+    world.live.read_if_due()
+    world.api.during = lambda: None
+
+    assert world.live.status().error is None
+    world.live.read_if_due()
+    assert world.clicks() == {"id-1": 1, "id-2": 1, "id-3": 1}
 
 
 def test_a_stopping_server_ends_the_read_and_leaves_no_file(world: World) -> None:
