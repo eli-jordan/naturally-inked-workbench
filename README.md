@@ -69,6 +69,7 @@ uv run etsy-listings backup init|run|check         # set up, run or check the re
 uv run etsy-listings backup snapshots|status       # list snapshots; show the configuration
 uv run etsy-listings backup restore <snapshot> <folder>  # restore into a new folder
 uv run etsy-listings marigold setup|status|update  # install or check the template-preparation worker
+uv run etsy-listings pinterest auth|disconnect     # sign in to Pinterest, or delete the sign-ins and stats
 ```
 
 ### Editing the simulator UI
