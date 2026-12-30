@@ -147,6 +147,23 @@ describe("Two weeks on a desktop", () => {
     expect(server.sent("POST", "/api/pinterest/pins/p1/move")).toHaveLength(0);
   });
 
+  it("keeps a pin on show until it is found on Pinterest", async () => {
+    vi.setSystemTime(new Date("2026-12-26T21:00:00-05:00"));
+    const error = "Didn't post: not on Pinterest 2 hours after its time";
+    serveWeek([
+      runningWeek({ r5: { status: "scheduled", error } }, { didnt_post: 1 }),
+      pinWeek([]),
+    ]);
+    renderWeeks();
+
+    const now = await section("This week");
+    expect(
+      within(now).getByText("Dec 21 – Dec 27 · 2 still to post · 1 needs you"),
+    ).toBeInTheDocument();
+    expect(listed("This week")).toHaveLength(3);
+    expect(within(await card("Friday Dec 25")).getByText("Didn't post")).toBeInTheDocument();
+  });
+
   it("heads a week still waiting for its last check Last week once the next one runs", async () => {
     vi.setSystemTime(new Date("2026-12-28T10:00:00-05:00"));
     const checked = runningWeek({ r6: { status: "posted" }, r7: { status: "uploading" } });

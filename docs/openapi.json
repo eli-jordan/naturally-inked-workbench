@@ -8177,90 +8177,6 @@
         "title": "FontFamily",
         "type": "object"
       },
-      "FoundBoard": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "pin_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pin Count"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "FoundBoard",
-        "type": "object"
-      },
-      "FoundPin": {
-        "additionalProperties": false,
-        "description": "One pin as the agent found it on Pinterest.",
-        "properties": {
-          "board": {
-            "title": "Board",
-            "type": "string"
-          },
-          "date": {
-            "format": "date",
-            "title": "Date",
-            "type": "string"
-          },
-          "pinterest_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pinterest Id"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "title",
-          "board",
-          "date"
-        ],
-        "title": "FoundPin",
-        "type": "object"
-      },
       "Gap": {
         "properties": {
           "fixable": {
@@ -14324,6 +14240,23 @@
             "title": "Board",
             "type": "string"
           },
+          "checked_again_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Again At"
+          },
+          "checks": {
+            "default": 0,
+            "title": "Checks",
+            "type": "integer"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -14938,6 +14871,11 @@
       },
       "PinWeekView": {
         "properties": {
+          "didnt_post": {
+            "description": "Its pins that aren't on Pinterest and need the seller.",
+            "title": "Didnt Post",
+            "type": "integer"
+          },
           "empty": {
             "description": "Slots with no pin.",
             "title": "Empty",
@@ -14958,7 +14896,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the last post or verify turn failed, until one ends well or Try again.",
+            "description": "Why the last post turn failed, until one ends well or Try again.",
             "title": "Needs You"
           },
           "ready_at": {
@@ -15014,6 +14952,7 @@
           "ready_at",
           "timed_out",
           "needs_you",
+          "didnt_post",
           "slots",
           "empty"
         ],
@@ -15823,7 +15762,7 @@
         "properties": {
           "account_time_zone": {
             "default": "America/New_York",
-            "description": "The zone of the publish dates the agent compares with what Pinterest shows (verify and\nreadback). The CSV itself is always in UTC.",
+            "description": "The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC.",
             "title": "Account Time Zone",
             "type": "string"
           },
@@ -17074,76 +17013,6 @@
         "title": "PushOverview",
         "type": "object"
       },
-      "ReadBack": {
-        "additionalProperties": false,
-        "description": "What ``week readback --file`` sends.",
-        "properties": {
-          "boards": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/FoundBoard"
-            },
-            "title": "Boards",
-            "type": "array"
-          },
-          "pins": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/FoundPin"
-            },
-            "title": "Pins",
-            "type": "array"
-          }
-        },
-        "title": "ReadBack",
-        "type": "object"
-      },
-      "ReadbackAnswer": {
-        "additionalProperties": false,
-        "properties": {
-          "errors": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/FieldError"
-            },
-            "title": "Errors",
-            "type": "array"
-          },
-          "matched": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Matched",
-            "type": "array"
-          },
-          "not_found": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Not Found",
-            "type": "array"
-          },
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "unmatched": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Unmatched",
-            "type": "array"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "title": "ReadbackAnswer",
-        "type": "object"
-      },
       "ReadingBody": {
         "properties": {
           "reading": {
@@ -18116,6 +17985,23 @@
           "board": {
             "title": "Board",
             "type": "string"
+          },
+          "checked_again_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked Again At"
+          },
+          "checks": {
+            "default": 0,
+            "title": "Checks",
+            "type": "integer"
           },
           "cover_url": {
             "anyOf": [
@@ -19849,77 +19735,6 @@
           "days_until"
         ],
         "title": "SeasonalOccasion",
-        "type": "object"
-      },
-      "SeenBoard": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "SeenBoard",
-        "type": "object"
-      },
-      "SeenPin": {
-        "additionalProperties": false,
-        "properties": {
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "pinterest_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pinterest Id"
-          },
-          "status": {
-            "enum": [
-              "scheduled",
-              "missing",
-              "failed"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "status"
-        ],
-        "title": "SeenPin",
         "type": "object"
       },
       "SellerTag": {
@@ -22988,32 +22803,6 @@
           "size"
         ],
         "title": "Variant",
-        "type": "object"
-      },
-      "Verified": {
-        "additionalProperties": false,
-        "description": "What the verify turn found on the account's scheduled pins.",
-        "properties": {
-          "boards": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/SeenBoard"
-            },
-            "title": "Boards",
-            "type": "array"
-          },
-          "pins": {
-            "items": {
-              "$ref": "#/components/schemas/SeenPin"
-            },
-            "title": "Pins",
-            "type": "array"
-          }
-        },
-        "required": [
-          "pins"
-        ],
-        "title": "Verified",
         "type": "object"
       },
       "Version": {
@@ -32339,6 +32128,49 @@
         ]
       }
     },
+    "/api/pinterest/pins/{pin}/check": {
+      "post": {
+        "description": "Check again on a pin that wasn't on Pinterest: one more look, now.",
+        "operationId": "check_pin_api_pinterest_pins__pin__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "title": "Pin",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Pin",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
     "/api/pinterest/pins/{pin}/cover": {
       "get": {
         "description": "A slideshow's cover.",
@@ -32723,7 +32555,7 @@
     },
     "/api/pinterest/pins/{pin}/retry": {
       "post": {
-        "description": "Try again on a pin that didn't post: approved again, for the next post turn.",
+        "description": "Try again on a pin Pinterest refused: approved again, for the next post turn.",
         "operationId": "retry_pin_api_pinterest_pins__pin__retry_post",
         "parameters": [
           {
@@ -33219,60 +33051,6 @@
         ]
       }
     },
-    "/api/pinterest/weeks/{week}/readback": {
-      "post": {
-        "description": "``pinterest week readback``: ends Monday's read-back with what the agent found.",
-        "operationId": "week_readback_api_pinterest_weeks__week__readback_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "week",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "Week",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReadBack"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReadbackAnswer"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Week Readback",
-        "tags": [
-          "pinterest"
-        ]
-      }
-    },
     "/api/pinterest/weeks/{week}/ready": {
       "post": {
         "description": "``pinterest week ready``: ends the build and tells the seller.",
@@ -33471,7 +33249,7 @@
     },
     "/api/pinterest/weeks/{week}/uploaded": {
       "post": {
-        "description": "``pinterest week uploaded``: ends a post turn; the check follows in 3 hours.",
+        "description": "``pinterest week uploaded``: ends a post turn with the pins Pinterest accepted.",
         "operationId": "week_uploaded_api_pinterest_weeks__week__uploaded_post",
         "parameters": [
           {
@@ -33518,60 +33296,6 @@
           }
         },
         "summary": "Week Uploaded",
-        "tags": [
-          "pinterest"
-        ]
-      }
-    },
-    "/api/pinterest/weeks/{week}/verified": {
-      "post": {
-        "description": "``pinterest week verified``: ends a verify turn with what the agent found.",
-        "operationId": "week_verified_api_pinterest_weeks__week__verified_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "week",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "Week",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Verified"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentAnswer"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Week Verified",
         "tags": [
           "pinterest"
         ]

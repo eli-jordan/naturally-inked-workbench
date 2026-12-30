@@ -24,11 +24,14 @@ from etsy_listings.core.application.pinterest.jobs import TURNS_JOB, PinterestPu
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.renders import PinRenders
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
+from etsy_listings.core.clients.pinterest import ApiPin
+from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.pinterest.model import MockupSource, Pin, PinWeek, SeoVariant
 from etsy_listings.core.pinterest.slots import EASTERN
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.push.devices import DeviceStore, Subscription, SubscriptionKeys
 from etsy_listings.core.push.sender import Push, RecordingSender
+from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.simulator import SimulatorMode
@@ -87,6 +90,29 @@ def evening(day: date) -> datetime:
     return datetime.combine(day, time(20), EASTERN)
 
 
+def published(pin: Pin, pinterest_id: str, board_id: str, **changes: Any) -> ApiPin:
+    """``pin`` as Pinterest's API lists it from its slot time."""
+    listed = {"title": pin.title, "link": pin.link, "created_at": pin.slot_at}
+    return ApiPin(id=pinterest_id, board_id=board_id, **(listed | changes))
+
+
+def record_sandbox(
+    workspace: Workspace, *, pins: Sequence[str] = (), boards: Sequence[str] = ()
+) -> None:
+    """The pins and boards, by Pinterest's ids, that the app made in the sandbox."""
+    db, at = state_db(workspace), PREPARE.isoformat()
+    for found in pins:
+        payload = json.dumps({"status": "made", "sandbox_pin_id": found})
+        db.execute(
+            "INSERT INTO pinterest_sandbox VALUES (?, ?, 'shadow', ?, ?)",
+            (f"sandbox-{found}", pin_id(1), at, payload),
+        )
+    for found in boards:
+        db.execute(
+            "INSERT INTO pinterest_sandbox_boards VALUES (?, ?, ?)", (f"b{found}", found, at)
+        )
+
+
 def variant(name: str, title: str = "t", description: str = "d", **fields: Any) -> SeoVariant:
     values = {"id": name, "title": title, "description": description, "created_at": PREPARE}
     return SeoVariant.model_validate(values | fields)
@@ -122,13 +148,23 @@ class PinWorld:
     market: FakeEtsyMarketClient
     sender: RecordingSender
     client: TestClient
+    api: FakePinterest
+    """Pinterest's production account. Nothing reads it until ``sign_in``."""
     now: datetime = PREPARE
 
     def run(self, job: str = TURNS_JOB, *, at: datetime | None = None) -> None:
         self.now = at or self.now
         clients = FakeClients(cli_host=self.host, etsy_market=self.market).factories()
         pushes = PinterestPushes(DeviceStore(self.workspace), self.sender)
-        jobs = pin_week_jobs(self.workspace, clients, pushes, self.live, clock=lambda: self.now)
+        services = self.client.app.state.services  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+        jobs = pin_week_jobs(
+            self.workspace,
+            clients,
+            pushes,
+            services.pinterest_connection,
+            self.live,
+            clock=lambda: self.now,
+        )
         next(each.run for each in jobs if each.name == job)()
 
     def cli(self, *args: str) -> Any:
@@ -145,12 +181,6 @@ class PinWorld:
     def ends(self, *args: str, ok: bool = True) -> dict[str, Any]:
         """A command that ends the week's turn: ``week ready``, ``turn failed --reason …``."""
         return self.agent(*args, "--week", WEEK.isoformat(), ok=ok)
-
-    def reports(self, command: str, found: dict[str, Any], *, ok: bool = True) -> dict[str, Any]:
-        """``week verified`` or ``week readback`` with what the agent found, in its file."""
-        path = self.workspace.root / f"{command}.json"
-        path.write_bytes(json.dumps(found).encode("utf-8"))
-        return self.ends("week", command, "--file", str(path), ok=ok)
 
     def add(self, *, ok: bool = True, slot: int = 1, **options: str) -> dict[str, Any]:
         """The agent's ``pin add`` of a mockup on a new board; an option given as "" is left
@@ -248,6 +278,7 @@ def pin_world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld
         },
     )
     sender = RecordingSender()
+    api = FakePinterest()
     DeviceStore(workspace).add(
         Subscription(
             endpoint="https://web.push.apple.com/device",
@@ -259,12 +290,14 @@ def pin_world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld
     )
     server = create_app(
         workspace,
-        clients=FakeClients(cli_host=host, etsy_market=market).factories(),
+        clients=FakeClients(
+            cli_host=host, etsy_market=market, pinterest_production=api
+        ).factories(),
         push_sender=sender,
         pin_renders=SynchronousPinRenders(workspace),
     )
     monkeypatch.setattr(pinterest_cli, "connect", lambda _url: TestClient(server))
-    return PinWorld(workspace, host, market, sender, TestClient(server))
+    return PinWorld(workspace, host, market, sender, TestClient(server), api)
 
 
 def pin_shop(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:

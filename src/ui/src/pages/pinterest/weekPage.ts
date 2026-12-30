@@ -68,11 +68,31 @@ function weekDates(week: PinWeek): string {
 function weekMeta(week: PinWeek): string {
   const approved = week.slots.filter((s) => s.pin && DECIDED.includes(s.pin.status)).length;
   const when = `${postingDays(week.slots)}, ${usualTime(week.slots)} ET`;
-  return `${weekDates(week)} · ${when} · ${approved} of ${week.slots.length} approved`;
+  return `${weekDates(week)} · ${when} · ${approved} of ${week.slots.length} approved${needYou(week)}`;
 }
 
-/** An approved pin the check after its upload didn't find on Pinterest: "Didn't post". */
-export const didntPost = (pin: Pin) => pin.status === "approved" && pin.error != null;
+/** " · 1 needs you", for the pins that didn't post. */
+function needYou({ didnt_post }: PinWeek): string {
+  if (didnt_post === 0) return "";
+  return ` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`;
+}
+
+/** Uploaded, but not on Pinterest 2 hours after its time. */
+export const notFound = (pin: Pin) => pin.status === "scheduled" && pin.error != null;
+
+/** "Didn't post": not found, or an approved pin Pinterest refused from the upload. */
+export const didntPost = (pin: Pin) =>
+  notFound(pin) || (pin.status === "approved" && pin.error != null);
+
+/** "9:14 pm" today, else "Dec 30, 9:14 pm", on the reader's clock: when the app looked. */
+export function lookedAt(at: string, now: number): string {
+  const looked = new Date(at);
+  const time = looked
+    .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    .toLowerCase();
+  if (looked.toDateString() === new Date(now).toDateString()) return time;
+  return `${looked.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}
 
 /** The pin's image is the one to approve: rendered, and no new scene on its way. */
 export const canApprove = (pin: Pin) => pin.media.render === "done" && pin.remaking == null;
@@ -110,16 +130,17 @@ export interface WeekView {
   earlier: readonly WeekSlot[];
 }
 
-/** A running week with a later one also running still waits for its last check. */
+/** A running week with a later one also running still waits for a pin to turn up. */
 function weekName(week: PinWeek, next: PinWeek | undefined): string {
   if (week.status !== "running") return "Next week";
   return next?.status === "running" ? "Last week" : "This week";
 }
 
-/** Its time has passed, with nothing left to do: not a pin whose upload is still being
- * checked. */
+const UNSETTLED: readonly (PinStatus | undefined)[] = ["approved", "uploading", "scheduled"];
+
+/** Its time has passed, with nothing left to do: not a pin that isn't on Pinterest yet. */
 const settled = (slot: WeekSlot, now: number) =>
-  Date.parse(slot.at) <= now && slot.pin?.status !== "uploading" && slot.pin?.status !== "approved";
+  Date.parse(slot.at) <= now && !UNSETTLED.includes(slot.pin?.status);
 
 const TO_POST: readonly PinStatus[] = ["pending", "approved", "uploading", "scheduled"];
 
@@ -131,9 +152,9 @@ export function weekView(week: PinWeek, next: PinWeek | undefined, now: number):
   if (!next) return { name, meta: weekMeta(week), earlier: [] };
   const earlier = week.slots.filter((s) => settled(s, now));
   const left = week.slots.filter(
-    (s) => !earlier.includes(s) && s.pin && TO_POST.includes(s.pin.status),
+    (s) => !earlier.includes(s) && s.pin && TO_POST.includes(s.pin.status) && !notFound(s.pin),
   ).length;
-  return { name, meta: `${weekDates(week)} · ${left} still to post`, earlier };
+  return { name, meta: `${weekDates(week)} · ${left} still to post${needYou(week)}`, earlier };
 }
 
 export type Reason = "seasonal" | "best" | "new";

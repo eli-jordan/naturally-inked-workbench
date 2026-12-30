@@ -6,7 +6,7 @@ threads."""
 from __future__ import annotations
 
 import io
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ from PIL import Image
 
 from etsy_listings.core.application.follow_up_jobs import server_jobs
 from etsy_listings.core.application.pinterest import live_stats
+from etsy_listings.core.application.pinterest.auto_adjust import adjust_if_due
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.jobs import (
     BUILD_JOB,
@@ -25,7 +26,6 @@ from etsy_listings.core.application.pinterest.jobs import (
     pin_week_jobs,
 )
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
-from etsy_listings.core.application.pinterest.readback import adjust_if_due
 from etsy_listings.core.application.pinterest.weeks import build_week
 from etsy_listings.core.application.simulator.pin_week import RecordingT3
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimulatorState
@@ -73,8 +73,8 @@ def _simulator(workspace: Workspace, tmp_path: Path, **options: Any) -> TestClie
 
 
 def _seeded(client: TestClient) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The seeded week and its pins, a pin in every slot."""
-    week: dict[str, Any] = client.get("/api/pinterest/weeks").json()[0]
+    """Next week, seeded for review, and its pins, a pin in every slot."""
+    week: dict[str, Any] = client.get("/api/pinterest/weeks").json()[-1]
     pins = [slot["pin"] for slot in week["slots"]]
     assert None not in pins
     return week, pins
@@ -85,9 +85,10 @@ def _turns_at(workspace: Workspace, now: datetime) -> list[RecordedTurn]:
     state = SimulatorState(workspace.root)
     clients = FakeClients(cli_host=ScriptedCliHost(installed={})).factories()
     pushes = PinterestPushes(DeviceStore(workspace), RecordingSender())
-    live = LiveStats(workspace, PinterestConnection(workspace, clients.pinterest))
+    connection = PinterestConnection(workspace, clients.pinterest)
+    live = LiveStats(workspace, connection)
     t3 = RecordingT3(state)
-    jobs = pin_week_jobs(workspace, clients, pushes, live, clock=lambda: now, t3=t3)
+    jobs = pin_week_jobs(workspace, clients, pushes, connection, live, clock=lambda: now, t3=t3)
     next(job.run for job in jobs if job.name == TURNS_JOB)()
     return list(state.read().pinterest_turns)
 
@@ -145,7 +146,7 @@ def test_four_posted_weeks_before_it_have_numbers_and_auto_adjust_s_values(
     through and screenshotted (P2)."""
     monkeypatch.setattr(live_stats, "CALL_GAP_SECONDS", 0)
     with _simulator(workspace, tmp_path) as client:
-        week = date.fromisoformat(client.get("/api/pinterest/weeks").json()[0]["id"])
+        week = date.fromisoformat(client.get("/api/pinterest/weeks").json()[-1]["id"])
         live: LiveStats = client.app.state.services.live_stats  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
         live.read_if_due()
         adjust_if_due(workspace, live)
@@ -157,7 +158,7 @@ def test_four_posted_weeks_before_it_have_numbers_and_auto_adjust_s_values(
         settings = client.get("/api/pinterest/settings").json()
         last = client.get(f"/api/pinterest/weeks/{(week - timedelta(weeks=2)).isoformat()}").json()
 
-    assert stats["tiles"]["pins"] == 24
+    assert stats["tiles"]["pins"] == 25
     assert stats["tiles"]["outbound_clicks"] > 0
     assert len(stats["pending_days"]) == 3
     assert stats["top"][0]["image_url"] is not None
@@ -167,16 +168,26 @@ def test_four_posted_weeks_before_it_have_numbers_and_auto_adjust_s_values(
     assert all(pin["url"] and pin["stats"]["state"] == "ready" for pin in posted)
 
 
-def test_the_seeded_read_back_is_done_so_monday_sends_none(
+def test_this_week_shows_each_way_a_pin_s_time_can_pass(
     workspace: Workspace, tmp_path: Path
 ) -> None:
-    """The read-back of the Monday before the seeded week is recorded as done, so the turns job
-    doesn't send another."""
+    """Posted with its link, "Didn't post" with Check again, and "Checking Pinterest…" (P2)."""
     with _simulator(workspace, tmp_path) as client:
-        week = date.fromisoformat(_seeded(client)[0]["id"])
-    monday = datetime.combine(week - timedelta(weeks=1), time(10)).astimezone()
+        this_week = client.get("/api/pinterest/weeks").json()[0]
+        posted, missed, checking = [slot["pin"] for slot in this_week["slots"]]
+        again = client.post(f"/api/pinterest/pins/{missed['id']}/check").json()
+        _turns_at(workspace, datetime.now(UTC))
+        [now, _next] = client.get("/api/pinterest/weeks").json()
 
-    assert not [turn for turn in _turns_at(workspace, monday) if "readback" in turn.message]
+    assert (this_week["status"], this_week["didnt_post"]) == ("running", 1)
+    assert posted["status"] == "posted"
+    assert posted["url"].startswith("https://www.pinterest.com/pin/")
+    assert missed["error"].startswith("Didn't post")
+    assert (checking["status"], checking["error"]) == ("scheduled", None)
+    assert datetime.fromisoformat(checking["slot_at"]) < datetime.now(UTC)
+    assert (again["status"], again["checked_again_at"] is None) == ("scheduled", False)
+    # The minute job keeps them so.
+    assert [slot["pin"]["status"] for slot in now["slots"]] == ["posted", "scheduled", "scheduled"]
 
 
 def test_a_restart_keeps_the_seeded_week_as_it_is(workspace: Workspace, tmp_path: Path) -> None:

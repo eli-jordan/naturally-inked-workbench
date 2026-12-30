@@ -862,13 +862,12 @@ def _partly_ready(count: int, week: PinWeek) -> str:
     return f"{count} of {slots} pins ready, {empty} {noun}{'' if empty == 1 else 's'} to fill"
 
 
-POSTING_TURNS: Final[frozenset[TurnKind]] = frozenset({"post", "verify"})
+DIDNT_POST: Final = "Didn't post"
+"""The push about a pin that isn't on Pinterest."""
 FAILED_TITLES: Final[dict[TurnKind, str]] = {
     "build": "Next week's Pinterest pins need you",
     "remake": "A Pinterest remake needs you",
     "post": "Pinterest posting needs you",
-    "verify": "Pinterest posting needs you",
-    "readback": "Pinterest stats need you",
 }
 
 
@@ -882,7 +881,7 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
     pin_id: str | None = None,
 ) -> AgentAnswer:
     """The agent couldn't finish its turn (Chrome signed out, a Pages push refused): the seller
-    hears why. A failed post or verify turn shows on the week, and ``pinterest_turns`` tries it
+    hears why. A failed post turn shows on the week, and ``pinterest_turns`` tries it
     again; a build left unfinished still ends at its timeout. With ``pin_id`` it is that pin's
     remake that failed: the pin keeps its image and stops showing "Remaking…"."""
     store = PinterestStore(workspace)
@@ -893,25 +892,11 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
         return _remake_failed(workspace, pushes, week_id, pin_id, words, now=now)
     with WEEK_LOCK:
         week = existing_week(store, week_id)
-        kind = _ending(week)
-        if kind in POSTING_TURNS:
+        kind = "build" if week.turn is None else week.turn.kind
+        if kind == "post":
             store.put_week(failed_turn(week, words, now))
-        if kind == "readback" and week.readback is not None:
-            # Not tried again: next Monday's read-back covers the same pins.
-            failed = week.readback.model_copy(update={"error": words})
-            store.put_week(week.model_copy(update={"readback": failed}))
     pushes.send(workspace, FAILED_TITLES[kind], words, now=now)
     return _answer(store, week_id)
-
-
-def _ending(week: PinWeek) -> TurnKind:
-    """The turn a ``turn failed`` ends: the one in flight, else a waiting read-back, which
-    runs beside posting rather than as the week's turn, else the build."""
-    if week.turn is not None:
-        return week.turn.kind
-    if week.readback is not None and week.readback.waiting:
-        return "readback"
-    return "build"
 
 
 def _remake_failed(  # noqa: PLR0913 -- the week, the pin and the reason
@@ -946,11 +931,9 @@ def sending_upload(week: PinWeek) -> Upload | None:
 
 
 def failed_turn(week: PinWeek, reason: str, now: datetime) -> PinWeek:
-    """The week after a failed post or verify turn: no turn, the reason on the page, and a post
-    turn's upload forgotten, as it never reached Pinterest."""
-    uploads = week.uploads
-    if week.turn is not None and week.turn.kind == "post" and sending_upload(week) is not None:
-        uploads = uploads[:-1]
+    """The week after a failed post turn: no turn, the reason on the page, and its upload
+    forgotten, as it never reached Pinterest."""
+    uploads = week.uploads if sending_upload(week) is None else week.uploads[:-1]
     needs_you = NeedsYou(reason=reason, at=now)
     return week.model_copy(update={"turn": None, "uploads": uploads, "needs_you": needs_you})
 

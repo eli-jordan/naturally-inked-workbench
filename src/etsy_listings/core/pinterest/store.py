@@ -95,13 +95,35 @@ class PinterestStore:
         remaking = "json_extract(payload_json, '$.remaking') IS NOT NULL"
         return self._db.records(Pin, f"{_PINS_WHERE} {remaking} ORDER BY id")
 
-    def clear_pinterest_links(self) -> None:
-        """Clear Pinterest's pin id and URL on every pin record, keeping board, status and every
-        other field (D1, ADR-0082)."""
-        self._db.execute(
-            "UPDATE pinterest_pins SET payload_json = "
-            "json_remove(payload_json, '$.pinterest_id', '$.url')"
+    def pinterest_ids(self) -> frozenset[str]:
+        """Pinterest's own id of every pin that has one."""
+        return self._ids("SELECT json_extract(payload_json, '$.pinterest_id') FROM pinterest_pins")
+
+    def sandbox_pin_ids(self) -> frozenset[str]:
+        """Pinterest's ids of the pins the app made in the sandbox."""
+        return self._ids(
+            "SELECT json_extract(payload_json, '$.sandbox_pin_id') FROM pinterest_sandbox"
         )
+
+    def sandbox_board_ids(self) -> frozenset[str]:
+        return self._ids("SELECT board_id FROM pinterest_sandbox_boards")
+
+    def _ids(self, sql: str) -> frozenset[str]:
+        return frozenset(found for (found,) in self._db.rows(sql) if found is not None)
+
+    def forget_pinterest(self) -> None:
+        """Drops what came from Pinterest: each pin's id and address, each board's id, and the
+        sandbox's records. Pins keep their board, status and every other field (D1, ADR-0082)."""
+        with self._db.write() as conn:
+            conn.execute(
+                "UPDATE pinterest_pins SET payload_json = "
+                "json_remove(payload_json, '$.pinterest_id', '$.url')"
+            )
+            conn.execute(
+                "UPDATE pinterest_boards SET payload_json = json_remove(payload_json, '$.id')"
+            )
+            conn.execute("DELETE FROM pinterest_sandbox")
+            conn.execute("DELETE FROM pinterest_sandbox_boards")
 
     def last_pinned(self) -> dict[str, datetime]:
         """Each listing's latest scheduled or posted pin's slot."""

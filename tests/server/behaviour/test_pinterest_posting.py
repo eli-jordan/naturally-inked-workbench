@@ -1,7 +1,6 @@
 """Posting a pin week (plan, PR 9; technical design, *Posting*, *Notifications*, *Timed jobs*):
-the ``pinterest_turns`` job writes the bulk CSV and sends post and verify turns into the week's
-thread, and the agent answers with ``week uploaded`` and ``week verified``
-(:class:`~tests.support.pinterest.PinWorld`).
+the ``pinterest_turns`` job writes the bulk CSV and sends post turns into the week's thread, and
+the agent answers with ``week uploaded`` (:class:`~tests.support.pinterest.PinWorld`).
 
 The routes stamp the wall clock, so slots and the job's clock are set from it (``T0``)."""
 
@@ -16,7 +15,6 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest.posting import VERIFY_BACKOFF
 from etsy_listings.core.pinterest.model import (
     PinMedia,
     PinStatus,
@@ -94,17 +92,6 @@ def _uploaded(world: PinWorld, *numbers: int, ok: bool = True) -> dict[str, Any]
     return world.ends("week", "uploaded", "--pins", ",".join(map(pin_id, numbers)), ok=ok)
 
 
-def _posted(world: PinWorld, *numbers: int) -> None:
-    """A post turn sent and the agent's upload of ``numbers`` recorded."""
-    world.run()
-    assert len(world.sent()) == 1
-    _uploaded(world, *numbers)
-
-
-def _verified(world: PinWorld, n: int, status: str) -> None:
-    world.reports("verified", {"pins": [{"id": pin_id(n), "status": status}]})
-
-
 def _titles(world: PinWorld) -> Sequence[str]:
     return [push.title for push in world.pushes]
 
@@ -172,42 +159,67 @@ def test_a_pin_less_than_three_hours_from_its_slot_is_dropped_with_a_reason(
     assert world.sent() == []
 
 
-@pytest.mark.parametrize(("waiting", "then"), [("pending", "dropped"), ("scheduled", "posted")])
-def test_a_pin_s_slot_passing_drops_it_unreviewed_and_posts_it_scheduled(
-    world: PinWorld, waiting: PinStatus, then: str
-) -> None:
-    _week(world, T0 + HOUR, T0 + DAY)
-    _pin(world, 1, T0 + HOUR, waiting)
-    _pin(world, 2, T0 + DAY, waiting)
+def test_a_pin_s_slot_passing_drops_it_unreviewed_but_doesn_t_post_it(world: PinWorld) -> None:
+    _week(world, T0 + HOUR, T0 + 1.5 * HOUR)
+    _pin(world, 1, T0 + HOUR, "pending")
+    _pin(world, 2, T0 + 1.5 * HOUR, "scheduled")
 
     world.run(at=T0 + 59 * MINUTE)
-    assert _statuses(world) == [waiting, waiting]
-    world.run(at=T0 + HOUR)
+    assert _statuses(world) == ["pending", "scheduled"]
+    world.run(at=T0 + 2 * HOUR)
 
-    assert _statuses(world) == [then, waiting]
-
-
-# The upload and the verify turn
+    assert _statuses(world) == ["dropped", "scheduled"]
 
 
-def test_week_uploaded_moves_the_pins_and_sets_the_verify_time(world: PinWorld) -> None:
+# The upload
+
+
+def test_week_uploaded_schedules_the_pins_pinterest_took_and_pushes_the_rest(
+    world: PinWorld,
+) -> None:
     world.store.put_seo(FIXTURE_LISTING, (variant("v1"),))
     _approved(world)
     world.run()
 
     _uploaded(world, 1)
 
-    assert _statuses(world) == ["uploading", "approved"]
+    assert _statuses(world) == ["scheduled", "approved"]
     assert world.week.turn is None
     [upload] = world.week.uploads
     assert upload.pin_ids == (pin_id(1),)
-    assert upload.verify_due is not None
-    assert VERIFY_BACKOFF[0] <= upload.verify_due - T0 < VERIFY_BACKOFF[0] + MINUTE
+    assert upload.uploaded_at is not None
     [used] = world.store.seo(FIXTURE_LISTING)
     assert used.used_at is not None  # a pin's variant is used once it is uploaded
-    # The due check goes before the post turn of the pin left out.
-    world.run(at=T0 + 2 * MINUTE)
-    assert "Turn: verify" in world.sent()[-1]
+    assert world.pin(pin_id(2)).error == "Pinterest didn't take it from the upload"
+    [push] = world.pushes
+    assert (push.title, push.path) == ("Didn't post", f"/pinterest/pin/{pin_id(2)}")
+    assert world.get(f"weeks/{WEEK}")["didnt_post"] == 1
+
+
+def test_a_refused_pin_goes_up_again_after_a_wait_with_no_second_push(world: PinWorld) -> None:
+    _approved(world)
+    world.run()
+    _uploaded(world, 1)
+
+    world.run(at=T0 + 29 * MINUTE)
+    assert len(world.sent()) == 1
+    _pin(world, 3, T0 + 3 * DAY)
+    world.run(at=T0 + 32 * MINUTE)
+
+    assert ["Turn: post" in turn for turn in world.sent()] == [True, True]
+    assert world.run_file("upload-2.json")["pins"] == [pin_id(2), pin_id(3)]
+    _uploaded(world, 3)
+    assert _statuses(world) == ["scheduled", "approved", "scheduled"]
+    assert len(world.pushes) == 1
+
+
+def test_a_pin_left_uploading_by_an_older_version_is_scheduled(world: PinWorld) -> None:
+    _week(world, T0 + DAY)
+    _pin(world, 1, T0 + DAY, "uploading")
+
+    world.run()
+
+    assert _statuses(world) == ["scheduled"]
 
 
 def test_week_uploaded_refuses_a_pin_the_turn_didn_t_send(world: PinWorld) -> None:
@@ -223,115 +235,12 @@ def test_week_uploaded_refuses_a_pin_the_turn_didn_t_send(world: PinWorld) -> No
     assert "approved" in _uploaded(world, 1, ok=False)["errors"][0]["message"]
 
 
-def test_the_first_verify_turn_follows_the_upload_shortly(world: PinWorld) -> None:
-    _approved(world, 1)
-    _posted(world, 1)
-
-    world.run(at=T0 + timedelta(seconds=10))
-    assert len(world.sent()) == 1
-    world.run(at=T0 + 2 * MINUTE)
-    world.run(at=T0 + 3 * MINUTE)
-
-    [_post, verify] = world.sent()
-    # `missing`, not `failed`: a later check looks again.
-    assert not missing(verify, "Turn: verify", "verify-1.json", "is `missing`")
-    [expected] = world.run_file("verify-1.json")["pins"]
-    assert expected["id"] == pin_id(1)
-    assert (expected["title"], expected["board"]) == ("Hiking Shirt 1", "Hiking Shirts")
-    assert world.week.turn is not None
-    assert world.week.turn.kind == "verify"
-
-
-def test_verified_schedules_a_found_pin_and_records_its_new_board(world: PinWorld) -> None:
-    proposed = {"board": "Trail Shirts", "new_board": True}
-    # On the Sunday before the week, the pending pin would bring the reminder.
-    _week(world, T0 + DAY, T0 + 2 * DAY, reminded=T0)
-    _pin(world, 1, T0 + DAY, **proposed)
-    _pin(world, 2, T0 + 2 * DAY, "pending", **proposed)
-    _posted(world, 1)
-    world.run(at=T0 + 3 * HOUR)
-    url = "https://pinterest.com/x/trail-shirts/"
-
-    seen = {"id": pin_id(1), "status": "scheduled", "pinterest_id": "1093453"}
-    world.reports("verified", {"pins": [seen], "boards": [{"name": "Trail Shirts", "url": url}]})
-
-    pin = world.pin(pin_id(1))
-    assert (pin.status, pin.pinterest_id, pin.new_board) == ("scheduled", "1093453", False)
-    assert world.pin(pin_id(2)).new_board is False
-    [board] = world.store.boards()
-    assert (board.name, board.url) == ("Trail Shirts", url)
-    assert board.seen_at is not None
-    assert world.week.turn is None
-    assert world.week.uploads[0].verified_at is not None
-    assert world.pushes == []
-
-
-def test_verified_returns_a_failed_pin_to_approved_and_pushes(world: PinWorld) -> None:
-    _approved(world)
-    _posted(world, 1, 2)
-    world.run(at=T0 + 3 * HOUR)
-
-    unfetched = "Pinterest couldn't fetch the image"
-    failed = {"id": pin_id(1), "status": "failed", "error": unfetched}
-    world.reports("verified", {"pins": [failed, {"id": pin_id(2), "status": "scheduled"}]})
-
-    assert _statuses(world) == ["approved", "scheduled"]
-    assert world.pin(pin_id(1)).error == unfetched
-    [push] = world.pushes
-    assert push.title == "A Pinterest pin didn't post"
-    assert push.path == f"/pinterest/pin/{pin_id(1)}"
-    # The next post turn retries it while its slot is more than 3 hours away.
-    world.run(at=T0 + 3 * HOUR + MINUTE)
-    assert ["Turn: post" in turn for turn in world.sent()] == [True, False, True]
-    _uploaded(world, 1)
-    assert [upload.pin_ids for upload in world.week.uploads] == [
-        (pin_id(1), pin_id(2)),
-        (pin_id(1),),
-    ]
-
-
-def test_a_pin_not_on_pinterest_yet_waits_for_a_later_check(world: PinWorld) -> None:
-    _approved(world)
-    _posted(world, 1, 2)
-    world.run(at=T0 + 2 * MINUTE)
-
-    _verified(world, 1, "scheduled")
-
-    assert _statuses(world) == ["scheduled", "uploading"]
-    [upload] = world.week.uploads
-    assert (upload.checks, upload.verified_at) == (1, None)
-    assert upload.verify_due is not None
-    assert VERIFY_BACKOFF[1] <= upload.verify_due - T0 < VERIFY_BACKOFF[1] + MINUTE
-    assert world.pushes == []
-    # The next check goes out once it is due, and finds it.
-    world.run(at=T0 + 5 * MINUTE)
-    assert ["Turn: verify" in turn for turn in world.sent()] == [False, True, True]
-    _verified(world, 2, "scheduled")
-    assert _statuses(world) == ["scheduled", "scheduled"]
-    assert world.week.uploads[0].verified_at is not None
-
-
-def test_the_last_check_fails_a_pin_still_missing(world: PinWorld) -> None:
-    _approved(world, 1)
-    _posted(world, 1)
-
-    for n in range(len(VERIFY_BACKOFF)):
-        assert _statuses(world) == ["uploading"]
-        world.run(at=T0 + 4 * HOUR + n * MINUTE)
-        _verified(world, 1, "missing")
-
-    assert _statuses(world) == ["approved"]
-    assert world.pin(pin_id(1)).error is not None
-    assert len(world.sent()) == 1 + len(VERIFY_BACKOFF)
-    assert _titles(world) == ["A Pinterest pin didn't post"]
-
-
-def test_a_week_runs_from_its_monday_and_is_done_after_its_last_slot(world: PinWorld) -> None:
+def test_a_week_runs_from_its_monday(world: PinWorld) -> None:
     slot = MONDAY + 20 * HOUR
     _week(world, slot)
     _pin(world, 1, slot, "scheduled")
 
-    for at, status in ((MONDAY - MINUTE, "ready"), (MONDAY, "running"), (slot, "done")):
+    for at, status in ((MONDAY - MINUTE, "ready"), (MONDAY, "running")):
         world.run(at=at)
         assert world.week.status == status
 

@@ -22,6 +22,16 @@ const BUSY_POLL_MS = 1500;
  * for one is read less often. */
 const SLOW_POLL_MS = 5000;
 
+/** The app looks for a pin on Pinterest at most once a minute from its posting time. */
+const CHECKING_POLL_MS = 30_000;
+
+/** Its time has passed and the app is still looking for it on Pinterest. */
+export const checking = (pin: Pin, now: number) =>
+  pin.status === "scheduled" &&
+  pin.error == null &&
+  pin.slot_at !== null &&
+  Date.parse(pin.slot_at) <= now;
+
 const busy = (week: PinWeek) =>
   week.status === "building" || week.slots.some((s) => s.pin?.media.render === "pending");
 
@@ -36,7 +46,10 @@ export const weeksQuery = queryOptions({
   refetchInterval: (query) => {
     const weeks = query.state.data ?? [];
     if (weeks.some(busy)) return BUSY_POLL_MS;
-    return weeks.some(slow) ? SLOW_POLL_MS : false;
+    if (weeks.some(slow)) return SLOW_POLL_MS;
+    const now = Date.now();
+    const looking = weeks.some((w) => w.slots.some((s) => s.pin && checking(s.pin, now)));
+    return looking ? CHECKING_POLL_MS : false;
   },
   meta: { refresh: "page" },
 });

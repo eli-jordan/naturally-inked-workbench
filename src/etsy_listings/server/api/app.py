@@ -199,7 +199,12 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
             workspace,
             clients,
             timed_jobs,
-            (*notifying, *pin_week_jobs(workspace, clients, pushes, live_stats, t3=pin_t3)),
+            (
+                *notifying,
+                *pin_week_jobs(
+                    workspace, clients, pushes, pinterest_connection, live_stats, t3=pin_t3
+                ),
+            ),
         ),
         gate=job_gate,
     )

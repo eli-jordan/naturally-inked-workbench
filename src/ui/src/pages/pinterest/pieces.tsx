@@ -18,13 +18,23 @@ import { Pill, type PillTone } from "../../components/ui/Pill";
 import { Spinner } from "../../components/ui/Spinner";
 import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
+import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
-import { imageBusy, type Pattern, type Pin, type PinStatus, type ScenePrompt } from "./week";
+import {
+  checking,
+  imageBusy,
+  type Pattern,
+  type Pin,
+  type PinStatus,
+  type ScenePrompt,
+} from "./week";
 import {
   dayOfMonth,
   clockTime,
   didntPost,
+  lookedAt,
   monthDay,
+  notFound,
   optionsQuery,
   parsePrompt,
   postsAt,
@@ -127,7 +137,7 @@ const DIDNT_POST: [string, PillTone, ReactNode] = [
 ];
 
 /** The pin's status chip; with its slot, its day too: "To review · Mon Dec 28". An approved
- * pin that the check didn't find says "Didn't post" (interactions, *States and failures*). */
+ * pin Pinterest refused, or a scheduled one it doesn't have, says "Didn't post". */
 export function PinStatusTag({ pin, dated = false }: { pin: Pin; dated?: boolean }) {
   const [text, tone, icon] = didntPost(pin) ? DIDNT_POST : STATUS[pin.status];
   const at = dated ? pin.slot_at : null;
@@ -154,9 +164,46 @@ export function PinChips({ pin }: { pin: Pin }) {
   );
 }
 
-/** Why a pin didn't post, with Try again, or why it was missed. */
+/** A pin that went up but isn't on Pinterest, with Check again: sending it again could post it
+ * twice (Pinterest API interactions, *Scheduled, then Posted*). */
+function NotFound({ pin, now }: { pin: Pin; now: number }) {
+  const { actions } = useWeek();
+  const [looking, setLooking] = useState(false);
+  const check = async () => {
+    setLooking(true);
+    await actions.checkPin(pin.id);
+    setLooking(false);
+  };
+  return (
+    <div className="pp-posting">
+      <div>
+        <p className="hint m-0 text-warning-ink">Not on Pinterest 2 hours after its time.</p>
+        {pin.checked_again_at && (
+          <p className="hint m-0">
+            {`Still not on Pinterest at ${lookedAt(pin.checked_again_at, now)}.`}
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        disabled={looking}
+        aria-busy={looking}
+        onClick={() => void check()}
+      >
+        {looking ? "Checking…" : "Check again"}
+      </button>
+    </div>
+  );
+}
+
+/** Whether a pin whose time has passed is on Pinterest yet, why it didn't post, or why it was
+ * missed. */
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
+  const now = useNow();
+  if (checking(pin, now)) return <p className="hint m-0">Checking Pinterest…</p>;
+  if (notFound(pin)) return <NotFound key={pin.id} pin={pin} now={now} />;
   if (didntPost(pin))
     return (
       <div className="pp-posting">
@@ -276,7 +323,7 @@ export function PinFacts({ pin, boards }: { pin: Pin; boards: readonly string[] 
           <dd>{postsAt(pin.slot_at)}</dd>
         </div>
       )}
-      {pin.status === "posted" && <OnPinterest pin={pin} />}
+      {pin.status === "posted" && (pin.url || pin.stats) && <OnPinterest pin={pin} />}
     </dl>
   );
 }
@@ -294,8 +341,7 @@ function earned(stats: NonNullable<Pin["stats"]>): string {
     .join(" · ");
 }
 
-/** A posted pin's link and its last 90 days' numbers; the link waits for Monday's read-back
- * (interactions, *Pin details: stats*). */
+/** A posted pin's link and its last 90 days' numbers (interactions, *Pin details: stats*). */
 function OnPinterest({ pin }: { pin: Pin }) {
   return (
     <div>
@@ -304,12 +350,10 @@ function OnPinterest({ pin }: { pin: Pin }) {
         Pinterest
       </dt>
       <dd>
-        {pin.url ? (
+        {pin.url && (
           <a href={pin.url} target="_blank" rel="noreferrer">
             On Pinterest ↗
           </a>
-        ) : (
-          <span className="hint m-0">Link arrives with Monday's read-back</span>
         )}
         {pin.stats && <span className="hint m-0 block">{earned(pin.stats)}</span>}
       </dd>

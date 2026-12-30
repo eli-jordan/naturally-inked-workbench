@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -70,6 +70,18 @@ def test_pins_follow_the_bookmark_to_the_end(ws: Workspace) -> None:
         {"page_size": "100"},
         {"page_size": "100", "bookmark": "ZmFrZS1ib29rbWFyaw=="},
     ]
+
+
+def test_pins_since_a_time_stop_at_the_first_page_wholly_older(ws: Workspace) -> None:
+    published = datetime(2026, 12, 28, 1, 0, tzinfo=UTC)  # both of page 1's pins
+    second = timedelta(seconds=1)
+    older = Pinterest(ws, cassette("pins-page-1"))
+    reached = Pinterest(ws, cassette("pins-page-1"), cassette("pins-page-2"))
+
+    assert len(older.client.pins(since=published + second)) == 2
+    assert len(reached.client.pins(since=published)) == 3
+
+    assert (len(older.urls), len(reached.urls)) == (1, 2)
 
 
 def test_a_pins_days_carry_their_numbers_and_whether_they_are_final(ws: Workspace) -> None:

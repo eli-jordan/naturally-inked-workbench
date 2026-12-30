@@ -20,7 +20,8 @@ def app_options(workspace_root: Path, tmp_path: Path) -> dict[str, Any]:
 
 
 def _week(page, url: str) -> dict[str, Any]:
-    [week] = page.request.get(f"{url}/api/pinterest/weeks").json()
+    """Next week, the one to review."""
+    week: dict[str, Any] = page.request.get(f"{url}/api/pinterest/weeks").json()[-1]
     return week
 
 
@@ -38,7 +39,8 @@ def test_the_week_lists_its_slots_swaps_two_by_drag_and_shows_a_pin_s_details(
 ) -> None:
     page.goto(f"{calibrator_server}/pinterest")
 
-    expect(page.locator(".pad-row")).to_have_count(7)
+    next_week = page.get_by_role("list", name="Next week's pins")
+    expect(next_week.locator(".pad-row")).to_have_count(7)
     # The seeded week is always next week, so its dates move on with the calendar.
     start = date.fromisoformat(_week(page, calibrator_server)["id"])
     monday, tuesday, sunday = (_day(start + timedelta(days=n)) for n in (0, 1, 6))
@@ -47,14 +49,14 @@ def test_the_week_lists_its_slots_swaps_two_by_drag_and_shows_a_pin_s_details(
     ).to_be_visible()
     first, second, *rest = _slot_pins(page, calibrator_server)
 
-    monday_pin = page.get_by_role("button", name=f"Monday {monday}:")
+    monday_pin = next_week.get_by_role("button", name=f"Monday {monday}:")
     with page.expect_response(lambda r: r.url.endswith("/move")) as moved:
-        monday_pin.drag_to(page.get_by_role("button", name=f"Tuesday {tuesday}:"))
+        monday_pin.drag_to(next_week.get_by_role("button", name=f"Tuesday {tuesday}:"))
 
     assert moved.value.ok
     assert _slot_pins(page, calibrator_server) == [second, first, *rest]
 
-    page.get_by_role("button", name=f"Tuesday {tuesday}:").click()
+    next_week.get_by_role("button", name=f"Tuesday {tuesday}:").click()
     panel = page.get_by_role("complementary")
     expect(panel.get_by_text(f"To review · Tue {tuesday}")).to_be_visible()
     panel.get_by_role("tab", name="Details").click()

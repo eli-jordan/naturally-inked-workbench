@@ -8,11 +8,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Final, override
+from typing import Any, Final, override
 
 from PIL import ImageOps
 
 from etsy_listings.core.ai.host import LOCAL_CLI_HOST
+from etsy_listings.core.application.pinterest.checks import NOT_POSTED, PUBLISH_CHECKS
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.weeks import (
     Renders,
@@ -22,7 +23,7 @@ from etsy_listings.core.application.pinterest.weeks import (
 )
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimRecords, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
-from etsy_listings.core.clients.pinterest import ApiPin, PinDay
+from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, PinDay
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.t3 import Activity, T3Client, ThreadRun, ThreadStart, Wait
 from etsy_listings.core.clock import utc_now
@@ -77,7 +78,7 @@ _NEW_BOARD_SLOT: Final = 5
 _FAILED_SLOT: Final = 7
 _COLOURS: Final = ("#1f2a44", "#f3ead8")
 SEEDED_THREAD: Final = "simulator-pin-week-seeded"
-"""The seeded week's thread, so its post and verify turns are recorded like a built week's."""
+"""The seeded week's thread, so its post turns are recorded like a built week's."""
 
 
 class RecordingT3(T3Client):
@@ -159,11 +160,13 @@ def seed_pin_week(workspace: Workspace, renders: Renders, *, now: datetime) -> P
         store.put_pin(_worded(store, pin, entry, now))
         renders.submit(pin.id)
     _seed_posted_weeks(store, week)
+    _seed_this_week(store, week, now)
     return week
 
 
 _POSTED_WEEKS: Final = 4
 _STILL_COUNTING: Final = 3
+_CHECKING_FOR: Final = timedelta(minutes=10)
 _CLICKS: Final[dict[Pattern, int]] = {
     "mockup": 1,
     "artwork": 1,
@@ -179,10 +182,9 @@ def _seed_posted_weeks(store: PinterestStore, week: PinWeek) -> None:
     the last of them read back: Pin stats, a posted pin's details and, once :func:`seed_pin_days`'
     numbers are read, Settings' automatic values have something to show. Each repeats the seeded
     week's pins that render, with their images."""
-    renderable = [slot for n, slot in enumerate(week.slots, start=1) if n != _FAILED_SLOT]
-    pins = [p for p in store.pins(week.id) if p.slot_at in renderable]
+    pins = _renderable(store, week)
     for back in range(_POSTED_WEEKS, 0, -1):
-        # Before this week, which runs with no pins: the seeded one is next week.
+        # Before this week, which has its own: the seeded one is next week.
         shift = timedelta(weeks=back + 1)
         past = PinWeek(
             id=week.id - shift,
@@ -194,7 +196,38 @@ def _seed_posted_weeks(store: PinterestStore, week: PinWeek) -> None:
         )
         store.put_week(past)
         for n, pin in enumerate(pins, start=1):
-            store.put_pin(_posted(pin, past, n, shift, week))
+            assert pin.slot_at is not None
+            # The same hour in Eastern time, as `past.slots`, also across a clock change.
+            slot = pin.slot_at.astimezone(EASTERN) - shift
+            store.put_pin(_again(pin, past.id, n, slot, **_found(past.id, n)))
+
+
+def _renderable(store: PinterestStore, week: PinWeek) -> list[Pin]:
+    slots = [slot for n, slot in enumerate(week.slots, start=1) if n != _FAILED_SLOT]
+    return [pin for pin in store.pins(week.id) if pin.slot_at in slots]
+
+
+def _seed_this_week(store: PinterestStore, week: PinWeek, now: datetime) -> None:
+    """The week under way: a pin found on Pinterest, one that didn't post and one the app is
+    still looking for, whatever the day it starts on."""
+    this_week = week.id - timedelta(weeks=1)
+    if store.week(this_week) is not None:
+        return
+    looked = sum(after <= _CHECKING_FOR for after in PUBLISH_CHECKS)
+    states: list[tuple[timedelta, dict[str, Any]]] = [
+        (timedelta(hours=26), _found(this_week, 1)),
+        (
+            timedelta(hours=4),
+            {"status": "scheduled", "checks": len(PUBLISH_CHECKS), "error": NOT_POSTED},
+        ),
+        (_CHECKING_FOR, {"status": "scheduled", "checks": looked}),
+    ]
+    clock = now.astimezone(EASTERN).replace(second=0, microsecond=0)
+    slots = tuple(clock - ago for ago, _state in states)
+    store.put_week(PinWeek(id=this_week, status="running", created_at=now, slots=slots))
+    pins = _renderable(store, week)
+    for n, (slot, (_ago, state)) in enumerate(zip(slots, states, strict=True), start=1):
+        store.put_pin(_again(pins[(n - 1) % len(pins)], this_week, n, slot, **state))
 
 
 def _done_readback(week: PinWeek) -> Readback:
@@ -205,12 +238,15 @@ def _done_readback(week: PinWeek) -> Readback:
     return Readback(on=monday, sent_at=read, done_at=read + timedelta(minutes=5))
 
 
-def _posted(pin: Pin, past: PinWeek, n: int, shift: timedelta, week: PinWeek) -> Pin:
-    assert pin.slot_at is not None
-    # The same hour in Eastern time, as `past.slots`, also across a clock change.
-    slot = pin.slot_at.astimezone(EASTERN) - shift
-    # The seeded week's own image, once its render is done.
-    folder = f".state/pinterest/{week.id.isoformat()}/media/{pin.id}"
+def _found(week_id: date, n: int) -> dict[str, Any]:
+    pinterest_id = f"{week_id:%m%d}{n}"
+    url = f"https://www.pinterest.com/pin/{pinterest_id}/"
+    return {"status": "posted", "pinterest_id": pinterest_id, "url": url}
+
+
+def _again(pin: Pin, week_id: date, n: int, slot: datetime, **state: Any) -> Pin:
+    """The seeded week's ``pin`` as another week's, with its image once that is rendered."""
+    folder = f".state/pinterest/{pin.week_id.isoformat()}/media/{pin.id}"
     video = pin.pattern == "video"
     media = PinMedia(
         file=f"{folder}.mp4" if video else f"{folder}.jpg",
@@ -219,35 +255,37 @@ def _posted(pin: Pin, past: PinWeek, n: int, shift: timedelta, week: PinWeek) ->
     )
     return pin.model_copy(
         update={
-            "id": f"{past.id.isoformat()}-{n}",
-            "week_id": past.id,
+            "id": f"{week_id.isoformat()}-{n}",
+            "week_id": week_id,
             "slot_at": slot,
-            "status": "posted",
             "media": media,
-            "pinterest_id": f"{past.id:%m%d}{n}",
-            "url": f"https://www.pinterest.com/pin/{past.id:%m%d}{n}/",
             "new_board": False,
             "remaking": None,
+            **state,
         }
     )
 
 
 def seed_pin_days(workspace: Workspace, fake: FakePinterest, *, now: datetime) -> None:
-    """Gives ``fake`` every posted pin with 90 days of numbers, the last 3 still being counted.
-    The fake holds nothing across a restart, so this runs at every start."""
+    """Gives ``fake`` the known boards and every posted pin with 90 days of numbers, the last 3
+    still being counted. The fake holds nothing across a restart, so this runs at every start."""
     store = PinterestStore(workspace)
+    boards = {board.name: board.id for board in fake.boards()}
+    for n, board in enumerate(store.boards(), start=2):
+        if board.name not in boards:
+            boards[board.name] = f"sim-board-{n}"
+            fake.put_board(ApiBoard(id=boards[board.name], name=board.name))
     for n, pin in enumerate(store.pins_with(("posted",))):
-        pinterest_id = pin.pinterest_id or _id_in(pin.url)
-        if pinterest_id is None or pin.slot_at is None:
+        if pin.pinterest_id is None or pin.slot_at is None:
             continue
-        if pin.pinterest_id is None:
-            store.put_pin(pin.model_copy(update={"pinterest_id": pinterest_id}))
-        made = ApiPin(id=pinterest_id, title=pin.title, link=pin.link, created_at=pin.slot_at)
+        made = ApiPin(
+            id=pin.pinterest_id,
+            board_id=boards.get(pin.board),
+            title=pin.title,
+            link=pin.link,
+            created_at=pin.slot_at,
+        )
         fake.put_pin(made, _days(pin, n, today=now.astimezone(EASTERN).date()))
-
-
-def _id_in(url: str | None) -> str | None:
-    return None if url is None else url.rstrip("/").rpartition("/")[2] or None
 
 
 def _days(pin: Pin, n: int, *, today: date) -> list[PinDay]:

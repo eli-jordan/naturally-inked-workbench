@@ -1,13 +1,14 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { must } from "../../test/helpers";
 import { pinWeek, reviewPin, serveWeek, sevenPins, slotAt } from "../../test/pinterest";
 import { renderAt } from "../../test/router";
 import { onPhone } from "../../test/touch";
 import { PinterestPage } from "./PinterestPage";
 
-/** The posting states (interactions, *States and failures*): Uploading, Scheduled, Posted,
- * Didn't post with Try again, Missed, and the posting-needs-you banner. */
+/** The posting states (interactions, *States and failures*; Pinterest API interactions,
+ * *Scheduled, then Posted*): Uploading, Scheduled, Checking Pinterest…, Posted, Didn't post with
+ * Try again or Check again, Missed, and the posting-needs-you banner. */
 
 function renderWeek(path = "/pinterest") {
   return renderAt(path, {
@@ -105,18 +106,12 @@ describe("Posting states on the desktop week", () => {
     expect(panel.queryByText(/impressions/)).not.toBeInTheDocument();
   });
 
-  it("says a posted pin's link arrives with Monday's read-back", async () => {
-    serveWeek(pinWeek(posting(), { status: "running" }));
-    renderWeek();
+  it("promises no link for a posted pin the app has none for", async () => {
+    const panel = await details({ url: null, stats: null });
 
-    fireEvent.click(await card("Monday Dec 28"));
-    fireEvent.click(
-      within(screen.getByRole("complementary")).getByRole("tab", { name: "Details" }),
-    );
-
-    expect(
-      within(screen.getByRole("complementary")).getByText("Link arrives with Monday's read-back"),
-    ).toBeInTheDocument();
+    expect(panel.getByText("Mon Dec 28, 8:00 pm ET")).toBeInTheDocument();
+    expect(panel.queryByText("Pinterest")).not.toBeInTheDocument();
+    expect(panel.queryByText(/read-back/)).not.toBeInTheDocument();
   });
 
   it("says why a missed pin was missed", async () => {
@@ -155,6 +150,102 @@ describe("Posting states on the desktop week", () => {
     await waitFor(() =>
       expect(screen.queryByText("Chrome isn't signed in to Pinterest")).not.toBeInTheDocument(),
     );
+  });
+});
+
+describe("Looking for a pin on Pinterest", () => {
+  beforeEach(() =>
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T21:14:00-05:00") }),
+  );
+  afterEach(() => vi.useRealTimers());
+
+  const missing = { p2: { error: "Didn't post: not on Pinterest 2 hours after its time" } };
+  const week = (over: Record<string, Partial<ReturnType<typeof posting>[number]>> = {}) =>
+    pinWeek(
+      posting().map((p) => ({ ...p, ...over[p.id] })),
+      { status: "running" },
+    );
+  const panel = () => within(screen.getByRole("complementary"));
+
+  async function openTuesday(over = {}) {
+    const server = serveWeek(week(over));
+    renderWeek();
+    fireEvent.click(await card("Tuesday Dec 29"));
+    return server;
+  }
+
+  it("says it is checking once a scheduled pin's time has passed", async () => {
+    await openTuesday();
+
+    expect(panel().getByText("Scheduled · Tue Dec 29")).toBeInTheDocument();
+    expect(panel().getByText("Checking Pinterest…")).toBeInTheDocument();
+    expect(panel().queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+  });
+
+  it("doesn't before its time", async () => {
+    vi.setSystemTime(new Date("2026-12-29T19:59:00-05:00"));
+    await openTuesday();
+
+    expect(panel().getByText("Scheduled · Tue Dec 29")).toBeInTheDocument();
+    expect(panel().queryByText("Checking Pinterest…")).not.toBeInTheDocument();
+  });
+
+  it("checks again for a pin that didn't post, busy meanwhile, and shows it posted", async () => {
+    const server = await openTuesday(missing);
+    let answer = () => {};
+    const waiting = new Promise<void>((resolve) => (answer = resolve));
+    server.on("POST", "/api/pinterest/pins/{pin}/check", async () => {
+      await waiting;
+      const url = "https://www.pinterest.com/pin/102/";
+      return reviewPin({ id: "p2", slot_at: slotAt(2), status: "posted", locked: true, url });
+    });
+
+    expect(panel().getByText("Didn't post · Tue Dec 29")).toBeInTheDocument();
+    expect(panel().getByText("Not on Pinterest 2 hours after its time.")).toBeInTheDocument();
+    expect(panel().queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    fireEvent.click(panel().getByRole("button", { name: "Check again" }));
+
+    const busy = await panel().findByRole("button", { name: "Checking…" });
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toBeDisabled();
+    answer();
+    expect(await panel().findByText("Posted · Tue Dec 29")).toBeInTheDocument();
+    fireEvent.click(panel().getByRole("tab", { name: "Details" }));
+    expect(panel().getByRole("link", { name: "On Pinterest ↗" })).toHaveAttribute(
+      "href",
+      "https://www.pinterest.com/pin/102/",
+    );
+  });
+
+  it("says when it looked and still didn't find it", async () => {
+    const server = await openTuesday(missing);
+    const looked = new Date("2026-12-29T21:14:00-05:00");
+    server.on("POST", "/api/pinterest/pins/{pin}/check", () =>
+      reviewPin({
+        id: "p2",
+        slot_at: slotAt(2),
+        status: "scheduled",
+        locked: true,
+        ...missing.p2,
+        checked_again_at: looked.toISOString(),
+      }),
+    );
+
+    fireEvent.click(panel().getByRole("button", { name: "Check again" }));
+
+    const at = looked.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    expect(
+      await panel().findByText(`Still not on Pinterest at ${at.toLowerCase()}.`),
+    ).toBeInTheDocument();
+    expect(panel().getByText("Not on Pinterest 2 hours after its time.")).toBeInTheDocument();
+    expect(panel().getByRole("button", { name: "Check again" })).toBeEnabled();
+  });
+
+  it("counts the pins that need the seller in the week's heading", async () => {
+    serveWeek({ ...week(missing), didnt_post: 2 });
+    renderWeek();
+
+    expect(await screen.findByText(/ approved · 2 need you$/)).toBeInTheDocument();
   });
 });
 

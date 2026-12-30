@@ -62,6 +62,9 @@ class FakePinterest(PinterestClient):
         self._pins[pin.id] = pin
         self._days[pin.id] = list(days)
 
+    def put_board(self, board: ApiBoard) -> None:
+        self._boards[board.id] = board
+
     def rate_limit(self, *, times: int = 1) -> None:
         self.fail(
             PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
@@ -79,9 +82,10 @@ class FakePinterest(PinterestClient):
         return list(self._boards.values())
 
     @override
-    def pins(self) -> list[ApiPin]:
+    def pins(self, *, since: datetime | None = None) -> list[ApiPin]:
         self._called("pins")
-        return list(self._pins.values())
+        pins = self._pins.values()
+        return [pin for pin in pins if since is None or not pin.created_before(since)]
 
     @override
     def pin_analytics(self, pin_id: str, start: date, end: date) -> list[PinDay]:

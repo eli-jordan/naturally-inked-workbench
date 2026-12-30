@@ -305,8 +305,7 @@ class PostingSettings(_Model):
     and tells the seller to set it here."""
     link_base: str = "https://naturallyinkedstudio.etsy.com/listing/"
     account_time_zone: str = "America/New_York"
-    """The zone of the publish dates the agent compares with what Pinterest shows (verify and
-    readback). The CSV itself is always in UTC."""
+    """The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC."""
 
 
 DEFAULT_LOGO: Final = "common-media/pinterest-logo.png"

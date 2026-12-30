@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
+from etsy_listings.core.application.pinterest.checks import ProductionOnly
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.clients.pinterest import (
@@ -179,11 +180,7 @@ class LiveStats:
                 self._reading = False
 
     def _may_read(self) -> bool:
-        production = Environment.PRODUCTION
-        return (
-            self._connection.has_token(production)
-            and self._connection.needs_auth(production) is None
-        )
+        return self._connection.can_read(Environment.PRODUCTION)
 
     def _due_locked(self) -> bool:
         now = self._now()
@@ -206,11 +203,15 @@ class LiveStats:
         return StatsRead(read_at=read_at, start=start, end=today, pins=pins)
 
     def _pins_since(self, start: date, zone: ZoneInfo) -> list[str]:
-        posted = PinterestStore(self._workspace).pins_with(("posted",))
+        store = PinterestStore(self._workspace)
+        sandbox = ProductionOnly.of(store).sandbox_pins
         return [
             pin.pinterest_id
-            for pin in posted
-            if pin.pinterest_id and (day := posted_on(pin, zone)) and day >= start
+            for pin in store.pins_with(("posted",))
+            if pin.pinterest_id
+            and pin.pinterest_id not in sandbox
+            and (day := posted_on(pin, zone))
+            and day >= start
         ]
 
     def _check_wanted(self, begun: int) -> None:

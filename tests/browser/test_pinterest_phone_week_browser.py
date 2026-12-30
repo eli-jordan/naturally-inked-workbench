@@ -22,7 +22,7 @@ def app_options(workspace_root: Path, tmp_path: Path) -> dict[str, Any]:
 
 
 def _slot_pins(page, url: str) -> list[str | None]:
-    [week] = page.request.get(f"{url}/api/pinterest/weeks").json()
+    week = page.request.get(f"{url}/api/pinterest/weeks").json()[-1]
     return [None if slot["pin"] is None else slot["pin"]["id"] for slot in week["slots"]]
 
 
@@ -54,6 +54,8 @@ def test_the_phone_week_reorders_by_handle_and_pages_through_a_pin_s_page(
     expect(_rows(page).nth(0).get_by_text(re.compile(r"^Mon \w{3} \d+ · 8 pm$"))).to_be_visible()
     first, second, third, *rest = _slot_pins(page, calibrator_server)
 
+    # This week's list is above, so bring the three rows on screen together.
+    _rows(page).nth(1).evaluate("row => row.scrollIntoView({block: 'center'})")
     # Monday's handle dragged until its card's centre is past Wednesday's: it lands third.
     start = _centre(_rows(page).nth(0).get_by_title("Drag to another day"))
     target = _centre(_rows(page).nth(2).get_by_role("button", name=re.compile(r"^Open ")))

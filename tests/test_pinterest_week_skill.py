@@ -16,22 +16,18 @@ from typer.testing import CliRunner
 
 from etsy_listings.cli import pinterest
 from etsy_listings.cli.app import app
-from etsy_listings.core.application.pinterest.posting import Uploaded, Verified
-from etsy_listings.core.application.pinterest.readback import ReadBack
+from etsy_listings.core.application.pinterest.posting import Uploaded
 from etsy_listings.core.application.pinterest.weeks import NewPin, PinFields
 from etsy_listings.server.api.pinterest_weeks import TurnFailedRequest
 
 SKILL = Path(__file__).parents[1] / ".claude/skills/pinterest-week/SKILL.md"
 EXAMPLE = re.compile(r"^ *```sh\n(.*?)^ *```", re.MULTILINE | re.DOTALL)
-REPORT = re.compile(r"^ *```json\n(.*?)^ *```", re.MULTILINE | re.DOTALL)
 ROUTES: dict[str, type[BaseModel] | None] = {
     "/api/pinterest/weeks/2026-12-28/pins": NewPin,
     "/api/pinterest/pins/2026-12-28-1/replace": PinFields,
     "/api/pinterest/weeks/2026-12-28/ready": None,
     "/api/pinterest/weeks/2026-12-28/turn-failed": TurnFailedRequest,
     "/api/pinterest/weeks/2026-12-28/uploaded": Uploaded,
-    "/api/pinterest/weeks/2026-12-28/verified": Verified,
-    "/api/pinterest/weeks/2026-12-28/readback": ReadBack,
 }
 SCENE = ".state/pinterest/2026-12-28/scenes/scene.png"
 runner = CliRunner()
@@ -50,8 +46,6 @@ def test_the_skill_shows_each_command_the_agent_ends_or_fills_a_turn_with() -> N
         "etsy-listings pinterest pin replace",
         "etsy-listings pinterest week ready",
         "etsy-listings pinterest week uploaded",
-        "etsy-listings pinterest week verified",
-        "etsy-listings pinterest week readback",
         "etsy-listings pinterest turn failed",
     }
 
@@ -61,12 +55,7 @@ def test_each_example_is_a_request_its_route_accepts(
     example: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     sent: list[tuple[str, Any]] = []
-    # A file the example names holds the skill's own example of it: the verify report, then
-    # the read-back's.
     monkeypatch.chdir(tmp_path)
-    verified, found = REPORT.findall(SKILL.read_text(encoding="utf-8"))
-    (tmp_path / "verified-1.json").write_bytes(verified.encode("utf-8"))
-    (tmp_path / "readback-2026-12-28-found.json").write_bytes(found.encode("utf-8"))
     (tmp_path / "scene.png").write_bytes(b"a Kittl scene")
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -100,9 +89,9 @@ def test_ai_scenes_use_kittls_2k_nano_banana_not_the_1k_one() -> None:
     assert "with the Nano Banana 2.1 model" not in text
 
 
-def test_the_verify_turn_names_where_pinterest_lists_scheduled_pins() -> None:
-    # Seen on the real site on 2026-12-21: /_scheduled/ redirects home.
-    verify = SKILL.read_text(encoding="utf-8").split("## Turn: verify", 1)[1].split("\n## ", 1)[0]
+def test_the_app_looks_on_pinterest_itself() -> None:
+    # D4, ADR-0082: the publish check and Monday's read-back are the app's, through the API.
+    text = SKILL.read_text(encoding="utf-8")
 
-    assert "/_created/" in verify
-    assert "Scheduled Pins" in verify
+    assert re.findall(r"^## Turn: (\w+)$", text, re.MULTILINE) == ["build", "remake", "post"]
+    assert not re.search(r"verif|readback|read-back", text, re.IGNORECASE)
