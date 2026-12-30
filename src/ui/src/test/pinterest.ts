@@ -37,7 +37,7 @@ export function reviewPin(over: Partial<ReviewPin> & { id: string }): ReviewPin 
     link: "https://naturallyinkedstudio.etsy.com/listing/111",
     locked: false,
     history: [],
-    stats: [],
+    stats: null,
     ...over,
   };
 }
