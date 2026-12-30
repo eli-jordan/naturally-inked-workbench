@@ -86,6 +86,7 @@ The only place they show is the **sandbox test line** in Pin details, as a fact 
 **Posts**, while the shadow window is open or after **Post now**:
 
 - **Sandbox test**: "Made Dec 30, 8:14 pm" for the latest copy, shadow or Post now;
+- "Made Dec 31, 9:02 am, 13 h late" for a shadow copy the app caught up on;
 - or "Failed Dec 30, 8:00 pm: <reason>";
 - or "Skipped: videos can't go in the sandbox".
 
@@ -172,6 +173,9 @@ The status chip and Pin details follow the publish check:
 | Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
+| A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one |
+| The post turn is uploading it | Locked: the edit controls, Undo and Remove are off, with "It's being uploaded to Pinterest" |
+| The upload never answered | Locked with "It may be on Pinterest already" until **Try again** in the week's banner, or its time comes and the check finds it |
 
 This is today's "Failed" row from the weekly pins interactions with **Check again** instead of
 **Try again**: the pin was uploaded, so sending it again would risk a duplicate. A pin the
@@ -186,6 +190,8 @@ A fourth section at the top of Settings, read only:
 - **Account**: "Connected" or "Needs you" (with the command);
 - **Access**: "Trial: pins post by bulk CSV; sandbox tests until Jan 13" (the shadow window's
   last day), or after Standard "Standard";
+- **Sandbox tests**: "Every copy made on time for 3 posting days in a row", or "The last posting
+  day had a late or failed copy"; gone after Standard;
 - **Stats**: "Read today at 6:02 am · 87 pins" or "Loading…";
 - a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in, the
   stats and the pins' Pinterest links."

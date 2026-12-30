@@ -11,8 +11,8 @@ Before applying:
 
 - [ ] PR 8's check is recorded: `etsy-listings pinterest auth` connected both production and the
       sandbox on the live workspace.
-- [ ] Shadow posting has run 3 days in a row with every approved image pin made in the sandbox
-      at its time and no `failed` row (Pin details show "Sandbox test: Made …" on each).
+- [ ] Settings show "Every copy made on time for 3 posting days in a row" or more, under
+      Pinterest connection, **Sandbox tests**. A late copy starts the count again.
 - [ ] At least one pin with a new board went through: its board was made in the sandbox first.
 - [ ] **Post now** made a sandbox pin from the desktop week and from the phone.
 - [ ] Stats loaded after a restart ("Loading Pinterest stats…", then numbers), and the cache file

@@ -76,7 +76,9 @@ account that made them, and never reach the public site or the real account's st
 
 - **Shadow posting.** For **14 days** from a start date set at deploy, every approved pin is also
   made in the sandbox at its posting time, by the same code that will post for real after
-  Standard. A pin with a new board gets that board made in the sandbox first.
+  Standard. A pin with a new board gets that board made in the sandbox first. A time missed
+  because the PC was off or the sandbox needed a sign-in is caught up on, oldest first, and shown
+  as late.
 - **Video pins are skipped** in the sandbox: it doesn't take video.
 - Sandbox pins are kept apart from the real ones. They never change a pin's status, the week's
   counts or the stats.
@@ -122,8 +124,10 @@ or weak for each listing and each pin type, plus the board names. Never a Pinter
 
 ## Standard access
 
-- The seller applies after **3 clean days** of shadow posting: every approved image pin made in
-  the sandbox at its time, no failures.
+- The seller applies after **3 clean days** of shadow posting: three posting days in a row, US
+  Eastern, with every approved image pin made in the sandbox within 5 minutes of its time, at the
+  first try. A late or failed copy starts the count again. Copies made with **Post now** don't
+  count. Settings show the count.
 - The request includes a demo video, scripted in [standard-access.md](standard-access.md):
   `etsy-listings pinterest auth` showing Pinterest's consent screen, the week page, approving a
   pin, **Post now**, the pin on the profile, and Pin stats.
