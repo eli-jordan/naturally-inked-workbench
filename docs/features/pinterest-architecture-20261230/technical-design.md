@@ -309,9 +309,8 @@ class PostingLedger:
         this attempt has already ended."""
     def release(self, attempt: Attempt) -> bool: ...
     def finish_together(
-        self, upload: str | None, pin_ids: Iterable[str], write: InTransaction
-    ) -> None:
-        """``None`` is an upload sent before uploads had ids, until PR 3 gives those one."""
+        self, upload: str, pin_ids: Iterable[str], write: InTransaction
+    ) -> None: ...
 
     # Asking
     def open(self, environment: Environment, kind: AttemptKind | None = None) -> list[Attempt]: ...
@@ -495,7 +494,20 @@ class Ended:
     upload: Upload
     scheduled: tuple[Pin, ...] = ()
     left_out: tuple[Pin, ...] = ()
-    """The pins the agent said it couldn't upload."""
+    """The pins the agent said it couldn't upload, as they were before."""
+
+
+@dataclass(frozen=True)
+class UnansweredUpload:
+    upload: Upload
+    pins: tuple[Pin, ...]
+    """Those still waiting for an answer, as they were sent."""
+
+
+@dataclass(frozen=True)
+class UploadRefusal:
+    """An agent's callback is about no upload that waits for one."""
+    why: str
 
 
 class CsvUploads:
@@ -515,7 +527,8 @@ class CsvUploads:
         self, upload_id: str, pin_ids: Sequence[str], *, uploaded: bool, now: datetime
     ) -> Ended: ...
     def slots_passed_locked(self, week_id: date, *, now: datetime) -> tuple[Pin, ...]:
-        """The pins of unanswered uploads whose time has come: the publish check looks for them."""
+        """The pins whose time has come of every upload but the one under way, now scheduled: the
+        publish check looks for them."""
 
     # Asking
     def sending(self, week_id: date) -> Upload | None:
@@ -545,7 +558,10 @@ under that lock. Their names say so.
 | unanswered | `seller_says` | uploaded or deleted | Scheduled, or free |
 | unanswered | `slots_passed` | unanswered | Each pin whose slot has come is scheduled |
 
-A late `answered` after `slots_passed` is still accepted, as today.
+A late `answered` after `slots_passed` is still accepted, as today. `answered`, `failed` and
+`seller_says` raise `UploadOverError` in any other state, and change nothing. `timed_out` and
+`slots_passed` find nothing to do there. `slots_passed` also schedules a pin whose attempt names no
+upload on record, as an earlier version could leave one, so that no pin stays locked for good.
 
 ### What it owns
 
