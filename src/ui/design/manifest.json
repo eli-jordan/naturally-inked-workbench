@@ -816,6 +816,12 @@
       "note": "### Orders with follow-ups\n\nOne **Orders** page replaces *Custom orders* and *Follow-ups*.\n\n- **Regular orders** get the three follow-up messages: shipped, delivered check-in, review request.\n- **Custom orders** go through their proof steps, then get the same follow-ups once they ship ([Luis](goto:orders-follow-ups/custom-shipped)).\n- A due message puts the order under **Needs you**, and **Send** on its row opens Etsy with the message filled in, so you never have to open the order.\n- Thumbnails: the pet photo for a custom order, the shirt for a regular one. The *Custom* tag says which is which.\n- **Done** shows the latest few, with the rest folded away.\n- **Phone:** *Copy & open in Etsy* copies the message and opens the conversation in the Sell on Etsy app ([phone](goto:orders-follow-ups/phone-order)).\n- The message wording is a **Follow-up messages** tab on the Orders page ([tab](goto:orders-follow-ups/messages-tab)).\n\nDecided: Send works from the list and from the order page; the wording is a tab on Orders."
     },
     {
+      "name": "pinterest-api",
+      "frames": 9,
+      "brief": "design/scenes/pinterest-api/_brief.md",
+      "description": "Pinterest API mockup (Trial): Post now, sandbox tests, the needs-you banner, Pin stats limited to 90 days."
+    },
+    {
       "name": "proof-mockup",
       "frames": 4,
       "brief": "design/scenes/proof-mockup/_brief.md",
@@ -7961,6 +7967,87 @@
       "title": "Regular order · unhappy reply",
       "viewport": "laptop",
       "description": "A regular order whose buyer answered the check-in unhappily: the order closes with no review request; the seller can say they're happy after all."
+    },
+    {
+      "id": "pinterest-api/desktop-01-post-now",
+      "file": "design/scenes/pinterest-api/desktop-01-post-now.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Post now during Trial",
+      "viewport": "laptop",
+      "description": "An approved pin in the panel: Post now makes a private test copy in the sandbox and leaves the pin approved."
+    },
+    {
+      "id": "pinterest-api/desktop-02-post-now-confirm",
+      "file": "design/scenes/pinterest-api/desktop-02-post-now-confirm.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Post now after Standard (later PR)",
+      "viewport": "laptop",
+      "description": "After Standard access Post now publishes for real, so it asks first."
+    },
+    {
+      "id": "pinterest-api/desktop-03-stats-loading",
+      "file": "design/scenes/pinterest-api/desktop-03-stats-loading.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Pin stats loading",
+      "viewport": "laptop",
+      "description": "After a restart with no fresh cache the app reads Pinterest for 1–2 minutes."
+    },
+    {
+      "id": "pinterest-api/desktop-04-stats-90-days",
+      "file": "design/scenes/pinterest-api/desktop-04-stats-90-days.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Pin stats, last 90 days at most",
+      "viewport": "laptop",
+      "description": "The range menu stops at 90 days back; daily bars, the last three days pending."
+    },
+    {
+      "id": "pinterest-api/desktop-05-needs-auth",
+      "file": "design/scenes/pinterest-api/desktop-05-needs-auth.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Pinterest needs you",
+      "viewport": "laptop",
+      "description": "A token refresh failed: every tab shows the banner with the command."
+    },
+    {
+      "id": "pinterest-api/desktop-06-settings-connection",
+      "file": "design/scenes/pinterest-api/desktop-06-settings-connection.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Settings: Pinterest connection",
+      "viewport": "laptop",
+      "description": "A read-only section at the top of Settings: account, access, stats."
+    },
+    {
+      "id": "pinterest-api/phone-01-pin-page-post-now",
+      "file": "design/scenes/pinterest-api/phone-01-pin-page-post-now.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Post now on a phone",
+      "viewport": "mobile",
+      "description": "An approved pin's page: Post now under the status chip, the sandbox test in the details."
+    },
+    {
+      "id": "pinterest-api/phone-02-stats-90-days",
+      "file": "design/scenes/pinterest-api/phone-02-stats-90-days.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Pin stats on a phone",
+      "viewport": "mobile",
+      "description": "Last 30 days with daily bars and the pending days."
+    },
+    {
+      "id": "pinterest-api/phone-03-needs-auth",
+      "file": "design/scenes/pinterest-api/phone-03-needs-auth.tsx",
+      "kind": "tsx",
+      "scene": "pinterest-api",
+      "title": "Pinterest needs you on a phone",
+      "viewport": "mobile",
+      "description": "The banner under the tabs; stats wait for the sign-in."
     },
     {
       "id": "proof-mockup/a-dialog",
