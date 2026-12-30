@@ -21,10 +21,19 @@ data the guidelines say an app may not store.
   `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. The tokens rotate on refresh
   and are persisted before use (ADR-0027). They live in the workspace's `.auth/`, outside git,
   and **are excluded from backups**. A failed refresh shows "Pinterest needs you: run
-  `etsy-listings pinterest auth`" and pushes once. `disconnect` deletes both tokens and the stats.
+  `etsy-listings pinterest auth`" and pushes once. `disconnect` deletes both tokens, the stats
+  and the sandbox records, and clears the Pinterest pin ids and links on pin records; pins keep
+  their board names.
 - **During Trial the CSV stays the live posting path.** The agent keeps uploading it in Chrome.
-  The upload check and Monday's read-back move to app jobs over `GET /v5/pins` and
-  `GET /v5/boards`, with today's backoff; the verify and readback turns go.
+  Its upload turn's report of the pins Pinterest accepted confirms the upload. `GET /v5/pins`
+  doesn't list a CSV pin until it publishes, so the app then confirms **each pin when it
+  publishes**: from its slot time it looks for the pin at slot + 20 s, 1, 10, 30, 60 and 120
+  minutes, marks it posted with its id and link when found, and puts the pin in needs-you if it
+  isn't there 2 hours after its time. A pin is posted only once found. Monday's read-back moves
+  to an app job too; the verify and readback turns go.
+- **Sandbox pins are filtered out of production lists.** The production `GET /v5/pins` includes
+  the account's sandbox pins, so the publish check, the read-back, the board list and the stats
+  job skip any pin whose id is recorded as a sandbox pin and anything on a sandbox board.
 - **Shadow posting in the sandbox.** For 14 days from a configured start date, the posting code
   also creates every approved image pin in the sandbox at its slot time, its new board first.
   Sandbox pins are recorded apart from live pins and never affect a pin's status or the stats.
@@ -76,5 +85,8 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
 - Stats can't show anything older than 90 days, and auto-adjust waits for a complete read when
   memory is empty.
 - A restored workspace needs `etsy-listings pinterest auth` again.
-- The worst day uses about 120 of Trial's 1,000 calls.
+- The worst day uses about 130 of Trial's 1,000 calls.
+- A pin shows Scheduled past its time until the publish check finds it, usually within minutes.
+  A pin missing 2 hours after its time needs the seller, who can check again from Pin details.
+- After `disconnect` and a new `auth`, links come back with the next Monday read-back.
 - After Standard, the sandbox token, shadow posting and the CSV path are removed in one PR.

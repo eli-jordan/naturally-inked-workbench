@@ -22,10 +22,10 @@ The seller's decisions of 2026-12-30, not to be reopened:
 
 | Id | Decision |
 |---|---|
-| D1 | Connecting is CLI only. `etsy-listings pinterest auth` runs Pinterest's consent twice during Trial, production then sandbox (same authorize URL; the sandbox code is exchanged at the sandbox token URL). Tokens are stored outside git like the Etsy token, persisted before use (ADR-0027), refreshed automatically and **not backed up**. `disconnect` deletes both tokens and the stats cache file. A failed refresh shows "Pinterest needs you: run `etsy-listings pinterest auth`" and pushes. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. |
+| D1 | Connecting is CLI only. `etsy-listings pinterest auth` runs Pinterest's consent twice during Trial, production then sandbox (same authorize URL; the sandbox code is exchanged at the sandbox token URL). Tokens are stored outside git like the Etsy token, persisted before use (ADR-0027), refreshed automatically and **not backed up**. `disconnect` deletes both tokens, the stats cache file and the sandbox records, and clears `pinterest_id` and `url` on pin records (board names stay). A failed refresh shows "Pinterest needs you: run `etsy-listings pinterest auth`" and pushes. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. |
 | D2 | Stats: a daily job reads `GET /v5/pins/{pin_id}/analytics` for every pin published in the last 90 days (IMPRESSION, SAVE, PIN_CLICK, OUTBOUND_CLICK, today − 89 to today), held in memory and in one `.cache/` file replaced daily, deleted when a day old, on disconnect and on a failed or partial read, and excluded from backups. Startup loads a fresh file or re-reads with "Loading Pinterest stats…". No history: the Chrome read-back's snapshots are deleted. Stats views stop at 90 days back. PROCESSING days show as pending. Auto-adjust (8 weeks) uses memory. |
 | D3 | The weekly agent's brief gets rankings only (strong / average / weak per listing and per pin type, and board names), never Pinterest numbers. |
-| D4 | During Trial the bulk CSV stays the live path and the agent keeps uploading it in Chrome. The upload check and Monday's read-back become app jobs over `GET /v5/pins` and `GET /v5/boards`, with today's backoff (20 s, 1, 10, 30, 60, 120 min). |
+| D4 | During Trial the bulk CSV stays the live path and the agent keeps uploading it in Chrome. The agent's upload turn, reporting which pins Pinterest accepted, confirms the upload (pins go `scheduled`). The app then confirms **each pin when it publishes**: from its slot time it looks for the pin in `GET /v5/pins` at slot + 20 s, 1, 10, 30, 60 and 120 min; found → `posted` with its id and link; not found by slot + 2 h → the pin needs you ("Didn't post", push, **Check again**). This replaces the verify turns; Monday's read-back becomes an app job too. The production pin and board lists skip the account's sandbox pins and boards everywhere (seller's decision and live probe, 2026-12-30). |
 | D5 | Shadow posting: for 14 days from a start date in `pinterest.yaml`, every approved pin is also created in the sandbox at its slot time, its new board first. Videos are skipped. Sandbox pins are recorded apart and never affect stats or week status. |
 | D6 | **Post now** on every approved pin, desktop and phone. During Trial it creates the pin in the sandbox and doesn't change its status. After Standard it publishes with a confirm step, marks the pin posted and skips its slot (built for, switched on in a later PR). |
 | D7 | Every pin gets `ai_disclosures` `AI_MODIFIED`; pins showing a model also `SYNTHETIC_PERFORMER`. |
@@ -52,7 +52,7 @@ Delivery decisions:
 | 1 | The Pinterest client: OAuth, tokens, transport and the fake | hard |
 | 2 | Connecting: `auth`, `disconnect`, needs-you, backups and the connection section | standard |
 | 3 | Live stats: the daily read, memory, the cache file and Pin stats | hard |
-| 4 | Upload check and Monday's read-back as app jobs | hard |
+| 4 | Per-pin publish check, Monday's read-back and the sandbox filter | hard |
 | 5 | Rankings in the brief | standard |
 | 6 | Sandbox: making a pin, AI labels and shadow posting | hard |
 | 7 | Post now | standard |
@@ -121,7 +121,9 @@ Scope:
 
 - `core/application/pinterest/connection.py` (`PinterestConnection`).
 - `cli/pinterest.py`: `auth` (with `--production-only`, `--sandbox-only`) and `disconnect`,
-  running locally; the app key prompt through `cli/prompts.py`.
+  running locally; the app key prompt through `cli/prompts.py`. `disconnect` also clears
+  `pinterest_id` and `url` on pin records and keeps board names (the sandbox tables arrive in
+  PR 4, which adds them to `disconnect`).
 - `GET /api/pinterest/connection`, `POST /api/pinterest/connection/refresh`,
   `POST /api/pinterest/connection/forget`; export OpenAPI, regenerate the client.
 - The three `EXCLUDES` and their writer pins in `test_backup_excludes.py`.
@@ -134,7 +136,8 @@ Exit when:
   its own token URL, both files written, the state checked, the server told; `--sandbox-only`
   leaving the production file alone; `auth` asking for and storing the app key only when
   missing; `disconnect` deleting both token files and the stats file and calling `forget`, and
-  working with no server; a refresh failure writing `KV_PINTEREST_AUTH` and pushing once, a
+  working with no server; `disconnect` clearing `pinterest_id` and `url` on every pin record
+  while keeping its board, status and everything else; a refresh failure writing `KV_PINTEREST_AUTH` and pushing once, a
   second failure not pushing again, a success clearing it; the backup excludes matching the
   three files and nothing else under `.auth/` or `.cache/`;
 - Vitest covers the banner (info before the first sign-in, danger after a failure, the command's
@@ -180,33 +183,56 @@ Exit when:
 - screenshots beside `mockups/desktop-03`, `desktop-04` and `phone-02` in the PR body;
 - G1, G2 and G3 pass.
 
-### PR 4 — Upload check and Monday's read-back as app jobs
+### PR 4 — Per-pin publish check, Monday's read-back and the sandbox filter
 
-Technical design: *The upload check and Monday's read-back*, *Timed jobs*.
+Technical design: *The publish check and Monday's read-back* (all, including *Sandbox pins in
+production lists*), *Data model* (the sandbox tables, `Pin.checks`, `Upload`'s removed fields),
+*Timed jobs*. Interactions: *Scheduled, then Posted*.
 
-**Start with the probe:** with the seller, after one real CSV upload, check whether
-`GET /v5/pins` lists the pins Pinterest has scheduled but not yet published. Record the answer in
-the PR body. If it doesn't, stop and ask the seller before building: the check would only find a
-pin once it publishes, which changes the backoff.
+Two facts from the 2026-12-30 probe shape this PR: `GET /v5/pins` lists a CSV pin only once it
+publishes, and the production list includes the account's sandbox pins.
 
 Scope:
 
-- `core/application/pinterest/checks.py`: the upload check on `VERIFY_BACKOFF`, matching by link,
-  board and title; Monday's read-back (boards, missing ids and links, `run_adjust`).
+- The migration's sandbox tables (`pinterest_sandbox`, `pinterest_sandbox_boards`), empty until
+  PR 6 writes them; `disconnect` deletes their rows.
+- `core/application/pinterest/checks.py`: `production_only` (drops pins whose id is a recorded
+  `sandbox_pin_id`, pins on a sandbox board id, and sandbox boards); the publish check on
+  `PUBLISH_CHECKS` from each pin's slot time, matching by link, board and title; **Check again**
+  (`POST /api/pinterest/pins/{id}/check`); Monday's read-back (boards, missing ids and links, a
+  late pin to `posted`, `run_adjust`). The stats job's pin list also goes through the filter.
+- `week uploaded` moves accepted pins to `scheduled` (no checks scheduled); `Upload.verify_due`,
+  `checks` and `verified_at` removed with a before-validator for old weeks; `Pin.checks`; the
+  turns job no longer moves `scheduled → posted` when the slot passes.
 - Remove the verify and readback turns: their briefs, `week verified`, `week readback`, their
   routes and CLI commands, `FAILED_TITLES["verify"]` and `["readback"]`, and the `pinterest-week`
   skill's *Turn: verify* and *Turn: readback* sections (with the `writing-for-agents` skill).
-- UI: **On Pinterest ↗** from the check; "Link arrives with Monday's read-back" gone.
+- UI: "Checking Pinterest…" past the slot, Posted with **On Pinterest ↗** from the check, the
+  "Didn't post" state with **Check again**; "Link arrives with Monday's read-back" gone. Export
+  OpenAPI, regenerate the client.
 
 Exit when:
 
-- tests cover: a check due at 20 s and not before; a found pin moving `uploading → scheduled` with
-  its id and URL; two pins of the same listing told apart by title; a pin on another board not
-  matched; a missing pin staying `uploading` until the sixth check, then `approved` with the
-  reason and one push; boards recorded and a new board settled; a check skipped while
-  `KV_PINTEREST_AUTH` is set keeping its `verify_due` and check count; the read-back on Monday at
-  9 am once, replacing boards and filling links; no T3 turn sent for either (the fake T3 client
-  records none);
+- tests cover: `week uploaded` moving accepted pins to `scheduled` and the rest to `approved`
+  with a push; no check before the slot; checks due at slot + 20 s, 1, 10, 30, 60 and 120 min
+  and not between; one `pins` listing serving every pin due in the same minute, stopping paging
+  at pins created a day before the oldest due slot; a found pin moving `scheduled → posted` with
+  its id and URL; a scheduled pin past its slot and not found staying `scheduled`; two pins of
+  the same listing told apart by title; a pin on another board not matched; an API pin already
+  recorded on another pin not matched; a pin missing at the sixth check getting the error and one
+  push and counting in the week's needs-you; **Check again** finding it (posted, error cleared)
+  and not finding it (error kept, checked time shown); the read-back moving a late pin to
+  `posted`; boards recorded and a new board settled; a check skipped while `KV_PINTEREST_AUTH`
+  is set not counting; the read-back on Monday at 9 am once, replacing boards and filling links;
+  no T3 turn sent for any of these (the fake T3 client records none); an old week with
+  `verify_due` and `checks` on its uploads loading;
+- tests cover the sandbox filter with a production fake that lists a pin recorded in
+  `pinterest_sandbox` (same link, board name and title as a live pin) and a pin on a board in
+  `pinterest_sandbox_boards`: the publish check and the read-back match neither and record no id
+  or link from them; the board replacement leaves out the sandbox board; the stats job never
+  reads a sandbox pin id; `disconnect` empties both sandbox tables;
+- Vitest covers "Checking Pinterest…", Posted with the link, and "Didn't post" with **Check
+  again** and its busy state;
 - the skill no longer mentions verify or readback turns;
 - G1, G2 and G3 pass.
 
@@ -232,13 +258,13 @@ Exit when:
 ### PR 6 — Sandbox: making a pin, AI labels and shadow posting
 
 Technical design: *Sandbox posting* (*Shadow posting*, *Making a pin*, *AI disclosures*),
-*Data model* (the sandbox tables, `shows_model`, `api.sandbox_shadow`). Interactions: *Sandbox
+*Data model* (`shows_model`, `api.sandbox_shadow`). Interactions: *Sandbox
 tests: where they show*.
 
 Scope:
 
-- The migration's sandbox tables; `Pin.shows_model`; `pin add --shows-model`; the `api` section
-  of `pinterest.yaml`.
+- `Pin.shows_model`; `pin add --shows-model`; the `api` section of `pinterest.yaml` (the sandbox
+  tables came in PR 4).
 - `core/pinterest/pin_payload.py`; `core/application/pinterest/sandbox.py` with `make_pin` and
   shadow posting on the `pinterest_turns` tick.
 - UI: the sandbox test line and the AI label row in Pin details.
@@ -252,7 +278,10 @@ Exit when:
   reused; shadow posting at the slot time and not before, once per pin, only inside
   `[start, start + 14 days)`, none with `start: null`; a video recorded as skipped; a sandbox
   refusal recorded as failed and not retried; the pin's status, the week's counts and the stats
-  route unchanged by any sandbox row; the sandbox client used, never production;
+  route unchanged by any sandbox row; the sandbox client used, never production; end to end with
+  one fake account serving both lists, a shadow pin made at a slot then listed by production
+  `pins` is skipped by the publish check (the live pin found instead), the read-back and the
+  stats job, and its sandbox board never enters `pinterest_boards`;
 - Vitest covers the sandbox line's made, failed and skipped texts and its absence outside the
   window;
 - G1, G2 and G3 pass.
@@ -296,8 +325,9 @@ Scope:
   1. `etsy-listings pinterest auth` connects production and the sandbox;
   2. Pin stats show "Loading Pinterest stats…", then numbers; after a restart within the day they
      appear at once;
-  3. after the week's CSV upload, the app's check marks pins scheduled with their links, with no
-     verify turn in the thread;
+  3. after the week's CSV upload, the accepted pins show Scheduled; within minutes of each pin's
+     time the app marks it Posted with its link, with no verify turn in the thread, and the
+     sandbox copies never pass for live pins;
   4. at a pin's time, its sandbox copy is made; Pin details show it;
   5. **Post now** on an approved pin makes a sandbox copy and leaves the pin approved;
   6. Monday's read-back runs without a turn;
@@ -321,7 +351,7 @@ goes back to the PR that owns it.
 - **Going live after Standard** (D8), one PR once Pinterest approves: posting through the
   production API at each approved pin's slot time (video through `POST /v5/media`); **Post now**
   publishing with the confirm step, marking the pin posted and skipping its slot; removing the CSV
-  writer (`core/pinterest/bulk_csv.py`), the post turn, the upload check, the Pages push and the
+  writer (`core/pinterest/bulk_csv.py`), the post turn, the publish check, the Pages push and the
   agent's Chrome upload; dropping the sandbox token, shadow posting and the sandbox tables.
 - The seller applies for Standard after 3 clean days of shadow posting, using
   [standard-access.md](standard-access.md).
