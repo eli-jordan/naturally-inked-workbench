@@ -361,6 +361,9 @@ class PinterestConnectionView(ApiModel):
     needs_auth: AuthIssueView | None = None
     access: AccessLevel
     sandbox_shadow_until: date | None = None
+    shadow_clean_days: int | None = None
+    """How many posting days in a row, up to the latest, had every test copy made on time;
+    ``None`` before the first is due."""
     stats_loading: bool = False
     stats_read_at: datetime | None = None
     stats_pins: int = 0
@@ -383,6 +386,7 @@ def connection_view(status: ConnectionStatus, stats: StatsStatus) -> PinterestCo
         needs_auth=issue,
         access=status.access,
         sandbox_shadow_until=status.sandbox_shadow_until,
+        shadow_clean_days=status.shadow_clean_days,
         stats_loading=stats.loading,
         stats_read_at=stats.read_at,
         stats_pins=stats.pins,

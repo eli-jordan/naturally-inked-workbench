@@ -73,7 +73,7 @@ def test_a_week_saved_while_the_agent_checked_uploads_still_loads() -> None:
     week = _loaded(uploads=[upload | gone], turn={"kind": "verify", "sent_at": AT})
 
     [held] = week.uploads
-    assert held.model_dump(mode="json") == upload
+    assert held.model_dump(mode="json", exclude_none=True) == upload
     assert week.turn is None
 
 

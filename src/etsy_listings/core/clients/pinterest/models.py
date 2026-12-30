@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from datetime import date as date_
-from typing import Annotated, Literal
+from typing import Annotated, Literal, override
 
+from httpx import codes
 from pydantic import AfterValidator, BaseModel, Field, field_serializer
 
 from etsy_listings.core.errors import UserFacingError
@@ -13,16 +14,31 @@ from etsy_listings.core.errors import UserFacingError
 
 class PinterestError(UserFacingError, RuntimeError):
     """A call to Pinterest that didn't work; the next run may, without the seller doing
-    anything. ``status`` and ``code`` are Pinterest's, when it answered."""
+    anything. ``status`` and ``code`` are Pinterest's, when it answered; ``sent`` is false when
+    the request never left."""
 
-    def __init__(self, message: str, *, status: int | None = None, code: int | None = None) -> None:
+    def __init__(
+        self, message: str, *, status: int | None = None, code: int | None = None, sent: bool = True
+    ) -> None:
         self.status = status
         self.code = code
+        self.sent = sent
         super().__init__(message)
+
+    @property
+    def may_have_worked(self) -> bool:
+        """Pinterest may have done what was asked: no answer came, or none the app could read, or
+        a 5xx, which can follow the change it was asked for."""
+        return self.sent and (self.status is None or not codes.is_client_error(self.status))
 
 
 class PinterestRateLimitedError(PinterestError):
     """Still refused with a 429 after every try."""
+
+    @property
+    @override
+    def may_have_worked(self) -> bool:
+        return False
 
 
 class PinterestUnreachableError(PinterestError):
@@ -31,6 +47,9 @@ class PinterestUnreachableError(PinterestError):
 
 class PinterestBudgetSpentError(PinterestError):
     """Today's calls are used up to the part kept for upload checks and posting."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, sent=False)
 
 
 def _utc(at: datetime) -> datetime:

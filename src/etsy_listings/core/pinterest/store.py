@@ -3,7 +3,8 @@ ADR-0078): key columns for the queries, each record whole in ``payload_json``.""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime
 from typing import Final
 
@@ -16,6 +17,7 @@ from etsy_listings.core.pinterest.model import (
     PinWeek,
     SandboxTest,
     SeoVariant,
+    same_words,
 )
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -25,6 +27,12 @@ PINNED: Final[tuple[PinStatus, ...]] = ("scheduled", "posted")
 pinned*)."""
 
 _PINS_WHERE = "SELECT payload_json FROM pinterest_pins WHERE"
+_OF_SANDBOX = (
+    "COALESCE(json_extract(payload_json, '$.id'), '') IN "
+    "(SELECT id FROM pinterest_excluded WHERE kind = 'board')"
+)
+type _Found = tuple[str, str, str | None]
+"""A sandbox object: ``board`` or ``pin``, Pinterest's id and a board's name."""
 _VARIANTS = TypeAdapter(tuple[SeoVariant, ...])
 
 
@@ -106,27 +114,40 @@ class PinterestStore:
         """Pinterest's own id of every pin that has one."""
         return self._ids("SELECT json_extract(payload_json, '$.pinterest_id') FROM pinterest_pins")
 
+    def sandbox_posted(self) -> list[Pin]:
+        """The posted pins whose Pinterest id is a sandbox pin's."""
+        pinterest_id = "json_extract(payload_json, '$.pinterest_id')"
+        listed = "(SELECT id FROM pinterest_excluded WHERE kind = 'pin')"
+        return self._db.records(Pin, f"{_PINS_WHERE} {pinterest_id} IN {listed} ORDER BY id")
+
     def sandbox_pin_ids(self) -> frozenset[str]:
-        """Pinterest's ids of the pins the app made in the sandbox."""
-        return self._ids(
-            "SELECT json_extract(payload_json, '$.sandbox_pin_id') FROM pinterest_sandbox"
-        )
+        """Pinterest's ids of every pin the sandbox has listed, whoever made it."""
+        return self._ids("SELECT id FROM pinterest_excluded WHERE kind = 'pin'")
+
+    def sandbox_copy_ids(self) -> frozenset[str]:
+        """Those of the copies on record."""
+        copied = "json_extract(payload_json, '$.sandbox_pin_id')"
+        return self._ids(f"SELECT {copied} FROM pinterest_sandbox")
 
     def sandbox_board_ids(self) -> frozenset[str]:
-        return self._ids("SELECT board_id FROM pinterest_sandbox_boards")
+        return self._ids("SELECT id FROM pinterest_excluded WHERE kind = 'board'")
+
+    def sandbox_board_names(self) -> frozenset[str]:
+        return self._ids("SELECT name FROM pinterest_excluded WHERE kind = 'board'")
+
+    def exclude(
+        self, *, boards: Mapping[str, str] | None = None, pins: Iterable[str] = (), now: datetime
+    ) -> None:
+        """Sandbox ``boards`` (names by id) and ``pins``, which no reader of the account's own
+        lists may take for its own from now on."""
+        found: list[_Found] = [("board", of, name) for of, name in (boards or {}).items()]
+        found += [("pin", pin_id, None) for pin_id in pins]
+        with self._db.write() as conn:
+            _exclude(conn, found, now)
 
     def put_sandbox_test(self, test: SandboxTest) -> None:
-        self._db.execute(
-            "INSERT INTO pinterest_sandbox (id, pin_id, kind, created_at, payload_json) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (
-                test.id,
-                test.pin_id,
-                test.kind,
-                test.created_at.isoformat(),
-                test.model_dump_json(),
-            ),
-        )
+        with self._db.write() as conn:
+            write_sandbox_test(conn, test)
 
     def sandbox_tests(self, pin_id: str) -> list[SandboxTest]:
         """The pin's, the latest last, without those from before a disconnect."""
@@ -142,17 +163,38 @@ class PinterestStore:
         return [kind for (kind,) in self._db.rows(sql, (pin_id,))]
 
     def put_sandbox_board(self, name: str, board_id: str, *, now: datetime) -> None:
-        self._db.execute(
-            "INSERT INTO pinterest_sandbox_boards (name, board_id, created_at) VALUES (?, ?, ?)",
-            (name, board_id, now.isoformat()),
-        )
+        """The sandbox board that new copies on ``name`` go on."""
+        with self._db.write() as conn:
+            _exclude(conn, [("board", board_id, name)], now)
+            conn.execute(
+                "INSERT INTO pinterest_sandbox_boards (name, board_id, created_at) "
+                "VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET board_id = excluded.board_id",
+                (name, board_id, now.isoformat()),
+            )
+
+    def keep_sandbox_boards(self, listed: Mapping[str, str], *, now: datetime) -> None:
+        """After a full listing of the sandbox (names by id): of several boards with one name the
+        one copies already go on, else the first; and none that is gone."""
+        kept = {name: of for name, of in self.sandbox_boards().items() if of in listed}
+        for board_id, name in listed.items():
+            if not any(same_words(name, held) for held in kept):
+                kept[name] = board_id
+        with self._db.write() as conn:
+            conn.execute("DELETE FROM pinterest_sandbox_boards")
+            conn.executemany(
+                "INSERT INTO pinterest_sandbox_boards (name, board_id, created_at) "
+                "VALUES (?, ?, ?)",
+                [(name, board_id, now.isoformat()) for name, board_id in kept.items()],
+            )
 
     def sandbox_boards(self) -> dict[str, str]:
-        """Pinterest's id of each board the app made in the sandbox, by name."""
+        """Pinterest's id of the sandbox board that copies on each name go on."""
         return dict(self._db.rows("SELECT name, board_id FROM pinterest_sandbox_boards"))
 
     def sandbox_board(self, name: str) -> str | None:
-        return self.sandbox_boards().get(name)
+        boards = self.sandbox_boards()
+        alike = (of for held, of in boards.items() if same_words(held, name))
+        return boards.get(name) or next(alike, None)
 
     def _ids(self, sql: str) -> frozenset[str]:
         return frozenset(found for (found,) in self._db.rows(sql) if found is not None)
@@ -162,7 +204,8 @@ class PinterestStore:
         a sandbox test but its pin's id. Pins keep their board, status and every other field.
 
         The sandbox's pin and board ids stay because its pins do too: the account's own list has
-        them after the next sign-in, and only these ids tell them apart (ADR-0082)."""
+        them after the next sign-in, and only these ids tell them apart (ADR-0082). So do the
+        copies shadow posting still owes, without what Pinterest said of them."""
         with self._db.write() as conn:
             conn.execute(
                 "UPDATE pinterest_pins SET payload_json = "
@@ -175,16 +218,20 @@ class PinterestStore:
                 "UPDATE pinterest_sandbox SET payload_json = json_object("
                 "'sandbox_pin_id', json_extract(payload_json, '$.sandbox_pin_id'))"
             )
+            conn.execute(
+                "UPDATE pinterest_shadow SET payload_json = "
+                "json_set(payload_json, '$.missed', 'Pinterest was disconnected') "
+                "WHERE json_extract(payload_json, '$.missed') IS NOT NULL"
+            )
 
     def last_pinned(self) -> dict[str, datetime]:
-        """Each listing's latest scheduled or posted pin's slot."""
+        """When each listing's latest scheduled or posted pin went up, or will."""
         latest: dict[str, datetime] = {}
         for pin in self.pins_with(PINNED):
             # Compared as datetimes, not as the column's text: slots carry their UTC offset,
             # which changes with daylight saving.
-            if pin.slot_at is not None:
-                before = latest.get(pin.listing_name, pin.slot_at)
-                latest[pin.listing_name] = max(before, pin.slot_at)
+            if (at := pin.went_up_at) is not None:
+                latest[pin.listing_name] = max(latest.get(pin.listing_name, at), at)
         return latest
 
     def put_board(self, board: Board) -> None:
@@ -206,7 +253,13 @@ class PinterestStore:
             )
 
     def boards(self) -> list[Board]:
-        return self._db.records(Board, "SELECT payload_json FROM pinterest_boards ORDER BY name")
+        """The account's own. One saved under a sandbox board's id is left out."""
+        sql = f"SELECT payload_json FROM pinterest_boards WHERE NOT {_OF_SANDBOX} ORDER BY name"
+        return self._db.records(Board, sql)
+
+    def drop_sandbox_boards(self) -> int:
+        """Forgets the boards saved under a sandbox board's id; how many there were."""
+        return self._db.execute(f"DELETE FROM pinterest_boards WHERE {_OF_SANDBOX}")
 
     def put_seo(self, listing_name: str, variants: tuple[SeoVariant, ...]) -> None:
         self._db.execute(
@@ -223,6 +276,25 @@ class PinterestStore:
 
     def variant(self, listing_name: str, variant_id: str | None) -> SeoVariant | None:
         return next((v for v in self.seo(listing_name) if v.id == variant_id), None)
+
+
+def write_sandbox_test(conn: sqlite3.Connection, test: SandboxTest) -> None:
+    """The copy on record and, in the same transaction, its id kept out of the account's lists."""
+    if test.sandbox_pin_id is not None:
+        _exclude(conn, [("pin", test.sandbox_pin_id, None)], test.created_at)
+    conn.execute(
+        "INSERT INTO pinterest_sandbox (id, pin_id, kind, created_at, payload_json) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (test.id, test.pin_id, test.kind, test.created_at.isoformat(), test.model_dump_json()),
+    )
+
+
+def _exclude(conn: sqlite3.Connection, found: Iterable[_Found], now: datetime) -> None:
+    conn.executemany(
+        "INSERT INTO pinterest_excluded (kind, id, name, seen_at) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(kind, id) DO UPDATE SET name = COALESCE(excluded.name, name)",
+        [(kind, of, name, now.isoformat()) for kind, of, name in found],
+    )
 
 
 def _marks(values: Sequence[object]) -> str:

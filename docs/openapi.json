@@ -14355,6 +14355,18 @@
             "title": "Posted Early",
             "type": "boolean"
           },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
             "default": {
@@ -15019,6 +15031,18 @@
               }
             ],
             "title": "Sandbox Shadow Until"
+          },
+          "shadow_clean_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many posting days in a row, up to the latest, had every test copy made on time;\n``None`` before the first is due.",
+            "title": "Shadow Clean Days"
           },
           "state": {
             "enum": [
@@ -18108,6 +18132,17 @@
             "title": "Locked",
             "type": "boolean"
           },
+          "locked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Reason"
+          },
           "media": {
             "$ref": "#/components/schemas/PinMedia",
             "default": {
@@ -18167,6 +18202,18 @@
             "default": false,
             "title": "Posted Early",
             "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
@@ -19421,6 +19468,18 @@
               }
             ],
             "title": "Error"
+          },
+          "late_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long after the pin's time the app made it, when that was late.",
+            "title": "Late Minutes"
           },
           "status": {
             "enum": [

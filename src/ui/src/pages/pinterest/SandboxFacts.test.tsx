@@ -27,6 +27,9 @@ describe("Sandbox test", () => {
 
   it.each([
     [{ status: "made", at, error: null }, "Made Dec 30, 8:14 pm"],
+    [{ status: "made", at, error: null, late_minutes: 14 }, "Made Dec 30, 8:14 pm, 14 min late"],
+    [{ status: "made", at, error: null, late_minutes: 194 }, "Made Dec 30, 8:14 pm, 3 h late"],
+    [{ status: "made", at, error: null, late_minutes: 4320 }, "Made Dec 30, 8:14 pm, 3 days late"],
     [
       { status: "failed", at, error: "board name too long" },
       "Failed Dec 30, 8:14 pm: board name too long",

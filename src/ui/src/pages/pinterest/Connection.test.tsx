@@ -123,6 +123,7 @@ describe("Settings: ConnectionSection", () => {
         sandbox_shadow_until: "2027-01-13",
         stats_read_at: today,
         stats_pins: 87,
+        shadow_clean_days: 2,
       }),
     );
 
@@ -132,6 +133,7 @@ describe("Settings: ConnectionSection", () => {
       within(section).getByText("Trial: pins post by bulk CSV; sandbox tests until Jan 13"),
     ).toBeInTheDocument();
     expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
+    expect(section).toHaveTextContent("Every copy made on time for 2 posting days in a row");
     expect(section).toHaveTextContent(
       "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
     );

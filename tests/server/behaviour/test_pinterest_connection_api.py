@@ -50,6 +50,7 @@ def test_connection_status_reflects_unconnected_connected_and_needs_auth(
             "needs_auth": None,
             "access": "trial",
             "sandbox_shadow_until": None,
+            "shadow_clean_days": None,
             "stats_loading": False,
             "stats_read_at": None,
             "stats_pins": 0,

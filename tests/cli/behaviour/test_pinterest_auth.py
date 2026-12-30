@@ -194,7 +194,7 @@ def test_auth_runs_production_then_sandbox_exchanges_at_each_url_writes_both_and
     assert sbx["environment"] == "sandbox"
     assert sbx["access_token"] == "pina_fake-sandbox-code-2"
     assert harness.production.calls == ["user_account"]
-    assert harness.sandbox.calls == ["boards"]
+    assert harness.sandbox.calls == ["boards", "pins"]
     assert harness.server.posted == ["/api/pinterest/connection/refresh"]
     out = capsys.readouterr().out
     assert "Connected to Pinterest as naturallyinked (business account)" in out

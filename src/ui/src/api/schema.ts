@@ -11190,6 +11190,8 @@ export interface components {
        * @default false
        */
       posted_early: boolean;
+      /** Published At */
+      published_at?: string | null;
       /**
        * @default {
        *       "seasonal": [],
@@ -11468,6 +11470,12 @@ export interface components {
       sandbox: boolean;
       /** Sandbox Shadow Until */
       sandbox_shadow_until?: string | null;
+      /**
+       * Shadow Clean Days
+       * @description How many posting days in a row, up to the latest, had every test copy made on time;
+       *     ``None`` before the first is due.
+       */
+      shadow_clean_days?: number | null;
       /**
        * State
        * @enum {string}
@@ -12870,6 +12878,8 @@ export interface components {
       listing_title: string;
       /** Locked */
       locked: boolean;
+      /** Locked Reason */
+      locked_reason?: string | null;
       /**
        * @default {
        *       "render": "pending"
@@ -12897,6 +12907,8 @@ export interface components {
        * @default false
        */
       posted_early: boolean;
+      /** Published At */
+      published_at?: string | null;
       /**
        * @default {
        *       "seasonal": [],
@@ -13423,6 +13435,11 @@ export interface components {
       at: string;
       /** Error */
       error: string | null;
+      /**
+       * Late Minutes
+       * @description How long after the pin's time the app made it, when that was late.
+       */
+      late_minutes?: number | null;
       /**
        * Status
        * @enum {string}

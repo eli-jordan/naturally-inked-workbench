@@ -63,9 +63,9 @@ def first_day(today: date) -> date:
 
 
 def posted_on(pin: Pin, zone: ZoneInfo) -> date | None:
-    if pin.status != "posted" or pin.slot_at is None:
+    if pin.status != "posted" or pin.went_up_at is None:
         return None
-    return pin.slot_at.astimezone(zone).date()
+    return pin.went_up_at.astimezone(zone).date()
 
 
 def add_days(totals: Totals, days: Iterable[PinDay]) -> None:

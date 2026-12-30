@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final, Literal, Protocol, override
 
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import AwareDatetime, BaseModel
 
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.config import read_shadow
@@ -32,9 +32,12 @@ from etsy_listings.core.clients.pinterest import (
 from etsy_listings.core.clients.pinterest import oauth as pinterest_oauth
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.config.secrets import PinterestAppKey
+from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest.clean_days import clean_days
+from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
-from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH, KV_PINTEREST_SHADOW
+from etsy_listings.core.workspace.sqlite import KV_PINTEREST_AUTH
 from etsy_listings.core.workspace.state_kv import KvStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -67,22 +70,13 @@ class ConnectionStatus(BaseModel, extra="forbid", frozen=True):
     needs_auth: PinterestAuthIssue | None = None
     access: AccessLevel = "trial"
     sandbox_shadow_until: date | None = None
+    shadow_clean_days: int | None = None
+    """How many posting days in a row, up to the latest, had every test copy made on time;
+    ``None`` before the first is due."""
 
 
 _AUTH_STORE = KvStore(
     KV_PINTEREST_AUTH, PinterestAuthIssue, warn="ignoring the Pinterest needs-you record"
-)
-
-
-class ShadowFailures(BaseModel, extra="forbid", frozen=True):
-    """``KV_PINTEREST_SHADOW``: why each shadow copy still being tried has failed so far."""
-
-    failing: dict[str, str] = Field(default_factory=dict)
-    """By pin id."""
-
-
-SHADOW_FAILURES = KvStore(
-    KV_PINTEREST_SHADOW, ShadowFailures, warn="ignoring why the shadow copies failed so far"
 )
 
 
@@ -133,7 +127,7 @@ def disconnect_workspace(workspace: Workspace) -> None:
     workspace.pinterest_stats_file().unlink(missing_ok=True)
     if workspace.state_db_file().is_file():
         _AUTH_STORE.delete(workspace)
-        SHADOW_FAILURES.delete(workspace)
+        inventory_state.forget_reading(workspace)
         PinterestStore(workspace).forget_pinterest()
 
 
@@ -158,7 +152,7 @@ class PinterestConnection:
         self._on_refresh = on_refresh
         self._on_forget = on_forget
         self._lock = threading.Lock()
-        self._held_until: datetime | None = None
+        self._held_until: dict[Environment, datetime] = {}
 
     def has_token(self, environment: Environment) -> bool:
         """Reads the token file without refreshing it (ADR-0027)."""
@@ -177,14 +171,16 @@ class PinterestConnection:
         """Signed in, and Pinterest hasn't refused the sign-in."""
         return self.has_token(environment) and self.needs_auth(environment) is None
 
-    def hold(self, *, now: datetime) -> None:
-        """Pinterest failed a read: the timed checks wait :data:`HOLD` before the next."""
-        self._held_until = now + HOLD
+    def hold(self, environment: Environment = Environment.PRODUCTION, *, now: datetime) -> None:
+        """Pinterest failed a timed call: the timed jobs wait :data:`HOLD` before the next."""
+        self._held_until[environment] = now + HOLD
 
-    def may_check(self, *, now: datetime) -> bool:
-        """Whether a timed check of the account's pins may be made now."""
-        held = self._held_until is not None and now < self._held_until
-        return not held and self.can_read(Environment.PRODUCTION)
+    def may_check(
+        self, environment: Environment = Environment.PRODUCTION, *, now: datetime
+    ) -> bool:
+        """Whether a timed job may call Pinterest now."""
+        until = self._held_until.get(environment)
+        return (until is None or now >= until) and self.can_read(environment)
 
     def status(self) -> ConnectionStatus:
         production = self.has_token(Environment.PRODUCTION)
@@ -205,7 +201,13 @@ class PinterestConnection:
             needs_auth=issue,
             access="standard" if STANDARD_ACCESS else "trial",
             sandbox_shadow_until=None if over else until,
+            shadow_clean_days=self._clean_days(),
         )
+
+    def _clean_days(self) -> int | None:
+        now = self._now()
+        copies = [c for c in PostingLedger(self._workspace).copies() if c.slot_at <= now]
+        return clean_days(copies, now=now) if copies else None
 
     def record_auth_failure(self, environment: Environment, reason: str) -> PinterestAuthIssue:
         """Write ``KV_PINTEREST_AUTH`` and push once until a success or refresh clears it."""
@@ -232,6 +234,7 @@ class PinterestConnection:
     def refresh(self) -> ConnectionStatus:
         with self._lock:
             _AUTH_STORE.delete(self._workspace)
+            inventory_state.forget_reading(self._workspace)
         if self._on_refresh is not None:
             self._on_refresh()
         return self.status()

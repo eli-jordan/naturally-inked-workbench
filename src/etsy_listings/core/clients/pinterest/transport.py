@@ -145,7 +145,7 @@ class PinterestOAuthClient:
         try:
             response = with_retries(send, "POST", sleep=self._sleep)
         except httpx.TransportError as exc:
-            raise _unreachable(exc) from exc
+            raise _unreachable(exc, sent=False) from exc
         if response.is_error:
             raise OAuthError(_grant_error(response), _detail(response))
         return TokenResponse.parse(_json(response))
@@ -181,8 +181,14 @@ def _refusal(response: httpx.Response, call: str) -> PinterestError:
     return PinterestError(message, status=status, code=code if isinstance(code, int) else None)
 
 
-def _unreachable(exc: httpx.TransportError) -> PinterestUnreachableError:
-    return PinterestUnreachableError(f"The app couldn't reach Pinterest: {exc}")
+_NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
+
+
+def _unreachable(exc: httpx.TransportError, *, sent: bool = True) -> PinterestUnreachableError:
+    return PinterestUnreachableError(
+        f"The app couldn't reach Pinterest: {exc}",
+        sent=sent and not isinstance(exc, _NEVER_SENT),
+    )
 
 
 def _json(response: httpx.Response) -> Any:

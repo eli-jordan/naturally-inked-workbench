@@ -72,7 +72,7 @@ def remake(
     store = PinterestStore(workspace)
     settings = read_pinterest(workspace).model
     with WEEK_LOCK:
-        pin = _remakeable(existing_pin(store, pin_id))
+        pin = _remakeable(workspace, existing_pin(store, pin_id))
         week = existing_week(store, pin.week_id)
         if week.thread_id is None:
             raise PinRefusedError("the week's agent thread hasn't started: wait for the build")
@@ -92,8 +92,8 @@ def remake(
     return existing_pin(store, pin_id)
 
 
-def _remakeable(pin: Pin) -> Pin:
-    if editable(pin).remaking is not None:
+def _remakeable(workspace: Workspace, pin: Pin) -> Pin:
+    if editable(workspace, pin).remaking is not None:
         raise PinRefusedError(f"pin {pin.id} is already being remade")
     return pin
 

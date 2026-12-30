@@ -68,6 +68,21 @@ describe("Posting states on the desktop week", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
 
+  it("says why a pin on its way to Pinterest can't change", async () => {
+    const reason = "It's being uploaded to Pinterest";
+    const sent = { status: "approved", locked: true, locked_reason: reason, error: null } as const;
+    const pins = posting().map((p) => (p.id === "p4" ? { ...p, ...sent } : p));
+    serveWeek(pinWeek(pins, { status: "running" }));
+    renderWeek();
+
+    fireEvent.click(await card("Thursday Dec 31"));
+
+    const panel = within(screen.getByRole("complementary"));
+    expect(panel.getByText(`${reason}, so it can't change now.`)).toBeInTheDocument();
+    fireEvent.click(panel.getByRole("tab", { name: "Details" }));
+    expect(panel.queryByRole("button", { name: "Edit text" })).not.toBeInTheDocument();
+  });
+
   async function details(over: Partial<ReturnType<typeof posting>[number]>) {
     const pins = posting().map((p) => (p.id === "p1" ? { ...p, ...over } : p));
     serveWeek(pinWeek(pins, { status: "running" }));

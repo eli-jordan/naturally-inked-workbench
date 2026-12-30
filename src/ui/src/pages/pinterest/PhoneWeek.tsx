@@ -69,7 +69,7 @@ function RowGrip({ pin, handle }: { pin: Pin | null; handle: Handle }) {
     return (
       <span
         className="grid min-h-[64px] w-[40px] flex-none place-items-center text-ink-faint"
-        title="Gone to Pinterest: it keeps its day"
+        title={pin.locked_reason ?? "Gone to Pinterest: it keeps its day"}
       >
         <LockIcon size={16} aria-hidden="true" />
       </span>
@@ -188,8 +188,7 @@ function PhoneWeekList({ slots }: { slots: readonly WeekSlot[] }) {
  * stays pressed and pressing it again undoes, as the desktop row's Undo does. */
 function DecideBar({ pin, onDecided }: { pin: Pin; onDecided: () => void }) {
   const { actions } = useWeek();
-  if (pin.status !== "pending" && pin.status !== "approved" && pin.status !== "skipped")
-    return null;
+  if (pin.locked) return null;
   const decide = (status: "approved" | "skipped") => {
     if (pin.status === status) {
       void actions.edit(pin.id, { status: "pending" });

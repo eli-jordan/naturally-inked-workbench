@@ -101,9 +101,10 @@ export function PostNow({ pin, full = false }: { pin: Pin; full?: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
 
-  if (pin.status !== "approved") return null;
-
   const standard = conn?.access === "standard";
+  // A test copy is apart from the pin, so an upload under way doesn't stop one.
+  if (pin.status !== "approved" || (standard && pin.locked)) return null;
+
   const reason = blockReason(pin, conn, standard);
 
   async function send() {

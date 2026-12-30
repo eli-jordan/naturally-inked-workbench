@@ -102,8 +102,8 @@ def adjust(
         (pin, earned[pin.id])
         for pin in pins
         if pin.status == "posted"
-        and pin.slot_at
-        and now - pin.slot_at <= WINDOW
+        and pin.went_up_at
+        and now - pin.went_up_at <= WINDOW
         and pin.id in earned
     ]
     clicks = sum(c for _, c in counted)

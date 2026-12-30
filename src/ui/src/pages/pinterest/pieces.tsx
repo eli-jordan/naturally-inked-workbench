@@ -44,6 +44,7 @@ import {
   reasonOf,
   sandboxResult,
   whyLine,
+  whyNotFound,
   weekday,
 } from "./weekPage";
 import { useWeek, type WeekActions } from "./weekActions";
@@ -180,7 +181,7 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
   return (
     <div className="pp-posting">
       <div>
-        <p className="hint m-0 text-warning-ink">Not on Pinterest 2 hours after its time.</p>
+        <p className="hint m-0 text-warning-ink">{whyNotFound(pin)}</p>
         {pin.checked_again_at && (
           <p className="hint m-0">
             {`Still not on Pinterest at ${lookedAt(pin.checked_again_at, now)}.`}
@@ -205,6 +206,8 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
   const now = useNow();
+  if (pin.locked_reason)
+    return <p className="hint m-0">{pin.locked_reason}, so it can&apos;t change now.</p>;
   if (checking(pin, now)) return <p className="hint m-0">Checking Pinterest…</p>;
   if (notFound(pin)) return <NotFound key={pin.id} pin={pin} now={now} />;
   if (didntPost(pin))
@@ -770,7 +773,11 @@ export function DayChips({ pin }: { pin: Pin }) {
                 .filter(Boolean)
                 .join(", ")}
               disabled={!here && locked}
-              title={locked && !here ? "Already gone to Pinterest" : undefined}
+              title={
+                locked && !here
+                  ? (slot.pin?.locked_reason ?? "Already gone to Pinterest")
+                  : undefined
+              }
               onClick={() => {
                 if (!here) void actions.move(pin.id, slot.slot);
               }}

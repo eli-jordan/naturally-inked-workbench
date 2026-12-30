@@ -6,20 +6,22 @@ from __future__ import annotations
 import hashlib
 from contextlib import suppress
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Final, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
 from starlette.responses import Response
 
-from etsy_listings.core.application.pinterest import checks, posting, remakes, review, sandbox
+from etsy_listings.core.application.pinterest import checks, posting, remakes, review
 from etsy_listings.core.application.pinterest.config import (
     read_pinterest,
     read_shadow,
     shop_listings,
 )
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
+from etsy_listings.core.application.pinterest.locks import lock_reason
+from etsy_listings.core.application.pinterest.post_now import post_now
 from etsy_listings.core.application.pinterest.remakes import RemakeRequest
 from etsy_listings.core.application.pinterest.review import (
     EDITABLE,
@@ -31,12 +33,15 @@ from etsy_listings.core.application.pinterest.review import (
 )
 from etsy_listings.core.application.pinterest.sandbox import shown_test
 from etsy_listings.core.clients.pinterest import AiDisclosure
+from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest.model import (
+    SHADOW_TOLERANCE,
     Pattern,
     Pin,
     PinStatus,
     PinWeek,
+    SandboxTest,
     SeoVariant,
     WeekStatus,
 )
@@ -81,11 +86,16 @@ class SandboxTestView(ApiModel):
     status: Literal["made", "failed", "skipped"]
     at: datetime
     error: str | None
+    late_minutes: int | None = None
+    """How long after the pin's time the app made it, when that was late."""
 
 
 class ReviewPin(Pin):
     locked: bool
-    """Gone to Pinterest, missed or removed: it doesn't move and nothing on it changes."""
+    """On its way to Pinterest or there, missed or removed: it doesn't move and nothing on it
+    changes."""
+    locked_reason: str | None = None
+    """Why, while an approved pin is on its way."""
     media_url: str | None
     """The rendered image, or a slideshow's MP4, once there is one."""
     cover_url: str | None
@@ -180,7 +190,16 @@ def _sandbox_view(workspace: Workspace, pin: Pin, shown: _Shown) -> SandboxTestV
     test = shown_test(tests, shadowing=shown.shadowing)
     if test is None:
         return None
-    return SandboxTestView(status=test.status, at=test.created_at, error=test.error)
+    return SandboxTestView(
+        status=test.status, at=test.created_at, error=test.error, late_minutes=_late_by(test)
+    )
+
+
+def _late_by(test: SandboxTest) -> int | None:
+    if test.kind != "shadow" or test.slot_at is None:
+        return None
+    late = test.created_at - test.slot_at
+    return None if late <= SHADOW_TOLERANCE else late // timedelta(minutes=1)
 
 
 def _picture_version(workspace: Workspace, pin: Pin, file: str) -> str:
@@ -218,9 +237,11 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
         version = _picture_version(workspace, pin, file)
         return f"/api/pinterest/pins/{quote(pin.id)}/{part}?v={version}"
 
+    reason = lock_reason(workspace, pin.id)
     return ReviewPin(
         **pin.model_dump(),
-        locked=pin.status not in EDITABLE,
+        locked=pin.status not in EDITABLE or reason is not None,
+        locked_reason=reason,
         media_url=url("media", pin.media.file),
         cover_url=url("cover", pin.media.cover),
         picture_url=url("picture", review.picture_of(pin)),
@@ -407,9 +428,7 @@ def check_pin(request: Request, services: App, pin: str) -> ReviewPin:
 def post_pin_now(request: Request, services: App, pin: str) -> ReviewPin:
     """Post an approved pin now: into the sandbox during Trial, or to Pinterest once Standard
     access is on (D6, ADR-0082)."""
-    after = sandbox.post_now(
-        services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
-    )
+    after = post_now(services.workspace, services.pinterest_connection, pin, clock=utc_now)
     return _view_pin(services, after, _shown(request))
 
 

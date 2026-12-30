@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
+from etsy_listings.core.application.pinterest.locks import lock_reason
 from etsy_listings.core.application.pinterest.weeks import (
     DESCRIPTION_MAX,
     HEX,
@@ -253,10 +254,10 @@ def _eligible(workspace: Workspace, week_id: date, now: datetime) -> list[Candid
 def edit_pin(workspace: Workspace, pin_id: str, changes: PinChanges, *, now: datetime) -> Pin:
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = existing_pin(store, pin_id)
+        pin = unlocked(workspace, existing_pin(store, pin_id))
         wording = changes.model_dump(exclude_unset=True, exclude={"status"})
         if wording:
-            pin = _reworded(store, editable(pin), changes)
+            pin = _reworded(store, editable(workspace, pin), changes)
         if changes.status is not None:
             pin = _moved(pin, changes.status, now)
         store.put_pin(pin)
@@ -303,14 +304,14 @@ def move_pin(workspace: Workspace, pin_id: str, slot: int) -> PinWeek:
     """To an empty slot, or swapping with the slot's pin; neither may have gone to Pinterest."""
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = editable(existing_pin(store, pin_id))
+        pin = editable(workspace, existing_pin(store, pin_id))
         week = existing_week(store, pin.week_id)
         if not 1 <= slot <= len(week.slots):
             raise PinRefusedError(f"the week has slots 1 to {len(week.slots)}")
         target = week.slots[slot - 1]
         held = next((p for p in store.pins(week.id) if p.slot_at == target), None)
         if held is not None and held.id != pin.id:
-            store.put_pin(editable(held).model_copy(update={"slot_at": pin.slot_at}))
+            store.put_pin(editable(workspace, held).model_copy(update={"slot_at": pin.slot_at}))
         store.put_pin(pin.model_copy(update={"slot_at": target}))
     return week
 
@@ -320,7 +321,7 @@ def change_image(workspace: Workspace, renders: Renders, pin_id: str, change: Im
     so the seller approves what they see, as a remake does."""
     store = PinterestStore(workspace)
     with WEEK_LOCK:
-        pin = editable(existing_pin(store, pin_id))
+        pin = editable(workspace, existing_pin(store, pin_id))
         if pin.remaking is not None:
             raise PinRefusedError(f"pin {pin_id} is being remade: wait for its new scene")
         source = _app_made(workspace, pin.listing_name, change)
@@ -436,7 +437,13 @@ def approved(pin: Pin, now: datetime) -> Pin:
     return moved(pin, "approved").model_copy(update={"approved_at": now})
 
 
-def editable(pin: Pin) -> Pin:
+def editable(workspace: Workspace, pin: Pin) -> Pin:
     if pin.status not in EDITABLE:
         raise PinRefusedError(f"pin {pin.id} is {pin.status}: it can't change now")
+    return unlocked(workspace, pin)
+
+
+def unlocked(workspace: Workspace, pin: Pin) -> Pin:
+    if (reason := lock_reason(workspace, pin.id)) is not None:
+        raise PinRefusedError(f"{reason}: pin {pin.id} can't change now")
     return pin

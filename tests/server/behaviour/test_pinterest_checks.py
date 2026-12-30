@@ -12,11 +12,7 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest.connection import (
-    SHADOW_FAILURES,
-    ShadowFailures,
-    disconnect_workspace,
-)
+from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
@@ -164,9 +160,10 @@ def test_the_reading_goes_back_a_day_before_the_oldest_pin_due(
         {"title": "Hiking Shirt 2"},
         {"link": f"{LINK}0"},
         {"created_at": T0 - HOUR - MINUTE},
+        {"created_at": T0 + 24 * HOUR + MINUTE},
         {"created_at": None},
     ],
-    ids=["title", "link", "too early", "undated"],
+    ids=["title", "link", "too early", "too late", "undated"],
 )
 def test_another_pin_is_not_taken_for_it(world: PinWorld, other: dict[str, Any]) -> None:
     pin = _pin(world)
@@ -244,6 +241,17 @@ def test_a_pin_missing_at_the_last_check_needs_the_seller(world: PinWorld) -> No
     [week] = world.get("weeks")
     assert week["didnt_post"] == 1
     assert world.sent() == []
+
+
+def test_the_same_words_pinned_weeks_later_are_the_seller_s_to_look_at(world: PinWorld) -> None:
+    pin = _pin(world, checks=6, error=DIDNT_POST)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + timedelta(days=39)))
+
+    answer = world.post(f"pins/{pin.id}/check").json()
+
+    assert (answer["status"], answer["pinterest_id"]) == ("scheduled", None)
+    assert "a similar pin went up on Feb 5" in answer["error"]
+    assert world.get("weeks")[0]["didnt_post"] == 1
 
 
 def test_a_week_stays_on_show_while_a_pin_may_still_turn_up(world: PinWorld) -> None:
@@ -428,9 +436,8 @@ def test_the_read_back_s_boards_replace_the_known_ones(world: PinWorld) -> None:
 
 
 def test_two_boards_of_one_name_are_one_known_board(world: PinWorld) -> None:
-    """One may be a sandbox board whose answer never came, so it isn't on record."""
     _last_week(world)
-    world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Hiking Shirts"))
+    world.api.put_board(ApiBoard(id=TRAIL, name="Hiking Shirts"))
 
     world.run(at=MONDAY_9AM)
 
@@ -530,7 +537,6 @@ def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world:
     for test in (made, failed):
         world.store.put_sandbox_test(test)
     world.store.put_sandbox_board("Trail Shirts", SANDBOX_BOARD, now=T0)
-    SHADOW_FAILURES.write(world.workspace, ShadowFailures(failing={failed.pin_id: "Down"}))
 
     disconnect_workspace(world.workspace)
 
@@ -539,7 +545,6 @@ def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world:
         (made.id, {"sandbox_pin_id": "901"}),
         (failed.id, {"sandbox_pin_id": None}),
     ]
-    assert SHADOW_FAILURES.read_or_none(world.workspace) is None
     assert world.store.sandbox_boards() == {"Trail Shirts": SANDBOX_BOARD}
     assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", None)]
 
@@ -571,3 +576,77 @@ def test_after_a_new_sign_in_the_sandbox_s_pins_and_boards_are_still_left_out(
     world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 5 * MINUTE))
     world.run(at=T0 + 10 * MINUTE)
     assert _is_posted(world.pin(pin.id), "101")
+
+
+# Sandbox boards and pins the app has no record of
+
+
+def _unrecorded(world: PinWorld, pin: Pin) -> None:
+    """A sandbox board and pin made by other means, which no record of the app's names."""
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.sandbox.put_board(ApiBoard(id=SANDBOX_BOARD, name="Hiking Shirts"))
+    world.sandbox.put_board(ApiBoard(id="sb-2", name="Workbench API test"))
+    world.sandbox.put_pin(published(pin, "901", SANDBOX_BOARD))
+
+
+def test_an_unrecorded_sandbox_pin_never_becomes_the_real_one(world: PinWorld) -> None:
+    pin = _pin(world)
+    _unrecorded(world, pin)
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 5 * MINUTE))
+
+    world.run(at=T0 + 10 * MINUTE)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", HIKING)]
+
+
+def test_an_unrecorded_sandbox_board_is_never_offered(world: PinWorld) -> None:
+    _last_week(world)
+    _unrecorded(world, _old_pin(world, 1))
+
+    world.run(at=MONDAY_9AM)
+
+    assert [board.id for board in world.store.boards()] == [HIKING]
+
+
+def test_what_was_saved_from_the_sandbox_by_mistake_is_undone(world: PinWorld) -> None:
+    """The board's name has the account's id again, and the pin is looked for again."""
+    _week(world, WEEK, (T0,), status="done", readback=world.week.readback)
+    wrong = {"status": "posted", "pinterest_id": "901", "url": "https://p/901", "checks": 3}
+    pin = _pin(world, **wrong)
+    offered = {"status": "approved", "slot_at": T0 + 72 * HOUR, "board": "Workbench API test"}
+    astray = _pin(world, 2, **offered)
+    _unrecorded(world, pin)
+    for name, board_id in (("Hiking Shirts", SANDBOX_BOARD), ("Workbench API test", "sb-2")):
+        world.store.put_board(Board(name=name, id=board_id))
+    world.api.put_pin(published(pin, "101", HIKING))
+
+    for minutes in (10, 11, 12):
+        world.run(at=T0 + minutes * MINUTE)
+
+    assert _is_posted(world.pin(pin.id), "101")
+    assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", HIKING)]
+    assert (world.pin(astray.id).status, world.pin(astray.id).new_board) == ("pending", True)
+    assert world.sent() == []
+
+
+def test_a_sandbox_that_can_t_be_listed_holds_the_publish_check(world: PinWorld) -> None:
+    pin = _pin(world)
+    _unrecorded(world, pin)
+    world.sandbox.fail(PinterestError("Pinterest is down", status=503), times=2, on="pins")
+
+    world.run(at=T0 + MINUTE)
+
+    assert (world.pin(pin.id).status, world.pin(pin.id).checks) == ("scheduled", 0)
+    assert _reads(world) == 0
+
+
+def test_sandbox_boards_of_one_name_are_all_left_out_and_one_is_used(world: PinWorld) -> None:
+    sign_in(world.workspace, Environment.SANDBOX)
+    for board_id in ("sb-1", "sb-2"):
+        world.sandbox.put_board(ApiBoard(id=board_id, name="Trail Shirts"))
+
+    world.run()
+
+    assert world.store.sandbox_board_ids() == {"sb-1", "sb-2"}
+    assert world.store.sandbox_board("trail shirts") == "sb-1"
