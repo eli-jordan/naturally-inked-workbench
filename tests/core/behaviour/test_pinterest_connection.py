@@ -76,6 +76,11 @@ def _write_tokens(workspace: Workspace, *environments: Environment) -> None:
         auth_state.signed_in(workspace, env)
 
 
+def _store_app_key(workspace: Workspace) -> None:
+    with (workspace.root / layout.ENV_FILE).open("ab") as env_file:
+        env_file.write(b"\nPINTEREST_APP_ID=123\nPINTEREST_APP_SECRET=not-a-real-secret\n")
+
+
 def _connection(
     workspace: Workspace,
     *,
@@ -199,6 +204,10 @@ def test_a_sign_in_never_made_is_pushed_once_and_one_given_up_never(workspace_ro
     workspace = Workspace.discover(root_override=workspace_root)
     conn, _prod, _sbx, sender, clock = _connection(workspace)
 
+    conn.keep_signed_in()
+    assert _bodies(sender) == [], "Pinterest was never set up"
+
+    _store_app_key(workspace)
     for _day in range(3):
         conn.keep_signed_in()
         clock.advance(timedelta(days=1))
@@ -207,6 +216,18 @@ def test_a_sign_in_never_made_is_pushed_once_and_one_given_up_never(workspace_ro
     _write_tokens(workspace, Environment.PRODUCTION, Environment.SANDBOX)
     disconnect_workspace(workspace, now=clock())
     conn.keep_signed_in()
+    assert _bodies(sender) == [NEEDS_YOU_BODY]
+
+
+def test_a_sign_in_whose_tokens_are_gone_is_pushed_without_an_app_key(workspace_root: Path) -> None:
+    workspace = Workspace.discover(root_override=workspace_root)
+    _write_tokens(workspace, Environment.PRODUCTION, Environment.SANDBOX)
+    for environment in Environment:
+        connections.pinterest_tokens_file(workspace.root, environment).unlink()
+    conn, _prod, _sbx, sender, _clock = _connection(workspace)
+
+    conn.keep_signed_in()
+
     assert _bodies(sender) == [NEEDS_YOU_BODY]
 
 

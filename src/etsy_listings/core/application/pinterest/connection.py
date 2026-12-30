@@ -235,7 +235,9 @@ class PinterestConnection:
 
     def keep_signed_in(self) -> None:
         """Daily: renews each sign-in before it runs out unused, and tells the seller once of one
-        that was never made or is gone."""
+        that is missing, unless they never began to set Pinterest up."""
+        if not self._set_up():
+            return
         for environment in needed_environments():
             if not self.has_token(environment):
                 self._tell(environment)
@@ -244,6 +246,13 @@ class PinterestConnection:
                     self.client(environment).keep_signed_in()
                 except (PinterestError, PinterestAuthError) as exc:
                     _log.warning("couldn't renew the %s sign-in: %s", environment, exc)
+
+    def _set_up(self) -> bool:
+        """The app key is stored, or there was a sign-in."""
+        return connections.pinterest_app_key(self._workspace.root) is not None or any(
+            self.has_token(each) or auth_state.read(self._workspace, each).generation > 0
+            for each in Environment
+        )
 
     def refresh(self) -> ConnectionStatus:
         """The seller signed in, which the CLI has recorded."""
