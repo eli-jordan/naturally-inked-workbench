@@ -37,7 +37,7 @@ Delivery decisions:
 
 | Id | Decision |
 |---|---|
-| P0 | Every delegate runs on `claudeAgent` `claude-opus-5-5` at **medium** effort, whatever the PR's difficulty. Fall back down the implement-stack skill's table only when Claude has no headroom. |
+| P0 | Hard PRs run on `claudeAgent` `claude-opus-5-6` at **medium** effort; standard and mechanical PRs on `antigravity` `gemini-4-neon` at **high** thought level. Each falls back to the other when its provider hits a limit (the seller's choice, 2026-12-30). |
 | P1 | Nothing in CI reaches Pinterest. `FakePinterest` stands in for both environments; contract tests replay scrubbed cassettes. |
 | P2 | The simulator uses `FakePinterest` from PR 2 on, so every UI PR can be clicked through on the simulator port and screenshotted beside the mockups. |
 | P3 | No PR touches deploy, the editor or the Images tab, so the GitHub e2e workflow runs once, on the top of the stack (G4). If it fails, bisect down the stack. |
