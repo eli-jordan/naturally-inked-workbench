@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from datetime import date as date_
-from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import AfterValidator, BaseModel, Field, field_serializer
 
 from etsy_listings.core.errors import UserFacingError
 
@@ -29,6 +29,10 @@ class PinterestBudgetSpentError(PinterestError):
     """Today's calls are used up to the part kept for upload checks and posting."""
 
 
+def _utc(at: datetime) -> datetime:
+    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+
+
 class ApiAccount(BaseModel, frozen=True):
     username: str
     account_type: str = ""
@@ -44,8 +48,11 @@ class ApiPin(BaseModel, frozen=True):
     board_id: str | None = None
     title: str | None = None
     link: str | None = None
-    created_at: datetime | None = None
-    """Without a zone when Pinterest sends none; it means UTC."""
+    created_at: Annotated[datetime, AfterValidator(_utc)] | None = None
+    """Pinterest leaves out its zone, UTC."""
+
+    def created_before(self, at: datetime) -> bool:
+        return self.created_at is not None and self.created_at < at
 
 
 class PinDay(BaseModel, frozen=True):

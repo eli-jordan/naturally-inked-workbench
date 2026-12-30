@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from collections.abc import Callable, Sequence
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -41,8 +42,16 @@ class PinterestClient:
     def boards(self) -> list[ApiBoard]:
         return self._every_page(Page[ApiBoard], "/boards", BOARDS_PAGE)
 
-    def pins(self) -> list[ApiPin]:
-        return self._every_page(Page[ApiPin], "/pins", PINS_PAGE)
+    def pins(self, *, since: datetime | None = None) -> list[ApiPin]:
+        """The account's published pins, newest first; with ``since``, no page after the first
+        whose pins are all older. The production list has the sandbox's pins too (ADR-0082)."""
+
+        def reached(page: Sequence[ApiPin]) -> bool:
+            if since is None or not page:
+                return False
+            return all(pin.created_before(since) for pin in page)
+
+        return self._every_page(Page[ApiPin], "/pins", PINS_PAGE, until=reached)
 
     def pin_analytics(self, pin_id: str, start: date, end: date) -> list[PinDay]:
         """One pin's days from ``start`` to ``end``. Refused at the day's analytics limit."""
@@ -66,13 +75,20 @@ class PinterestClient:
     def create_pin(self, pin: NewPin) -> ApiPin:
         return _decode(ApiPin, self._transport.request("POST", "/pins", json=pin.model_dump()))
 
-    def _every_page[T](self, page: type[Page[T]], path: str, size: int) -> list[T]:
+    def _every_page[T](
+        self,
+        page: type[Page[T]],
+        path: str,
+        size: int,
+        *,
+        until: Callable[[Sequence[T]], bool] = lambda _page: False,
+    ) -> list[T]:
         items: list[T] = []
         params: dict[str, Any] = {"page_size": size}
         while True:
             answer = _decode(page, self._transport.request("GET", path, params=params))
             items += answer.items
-            if not answer.bookmark:
+            if not answer.bookmark or until(answer.items):
                 return items
             params["bookmark"] = answer.bookmark
 
