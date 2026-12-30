@@ -1,0 +1,80 @@
+# ADR-0082: Talk to Pinterest through the API: sandbox shadow posting on Trial, stats in memory with a one-day cache
+
+Status: accepted. First recorded 2026-12-30. Feature: [Pinterest API](../features/pinterest-api-20261230/spec.md).
+Amends [ADR-0079](0079-build-pinterest-pin-weeks-with-an-agent-and-post-by-bulk-csv.md).
+
+Pinterest approved the app ("Naturally Inked Workbench", App ID 1662703) for Trial access on
+2026-12-30. With Trial the app can read the account's boards, pins and per-pin analytics through
+the API, and create boards and pins in the sandbox. It can't post to the real account: that needs
+Standard access, which Pinterest grants after reviewing a demo of the app posting.
+
+ADR-0079 has an agent upload a bulk CSV in Chrome, check the upload in Chrome, and read links and
+stats in Chrome every Monday. Pinterest's developer guidelines forbid automated means of
+accessing Pinterest information, and the stats snapshots that read-back saves are a history of
+data the guidelines say an app may not store.
+
+**Decision.**
+
+- **Only the app calls Pinterest.** `etsy-listings pinterest auth` signs in on the PC, once for
+  production and once for the sandbox, with the loopback redirect
+  `http://localhost:8518/pinterest/callback` (ADR-0026's pattern). Scopes: `boards:read`,
+  `boards:write`, `pins:read`, `pins:write`, `user_accounts:read`. The tokens rotate on refresh
+  and are persisted before use (ADR-0027). They live in the workspace's `.auth/`, outside git,
+  and **are excluded from backups**. A failed refresh shows "Pinterest needs you: run
+  `etsy-listings pinterest auth`" and pushes once. `disconnect` deletes both tokens and the stats.
+- **During Trial the CSV stays the live posting path.** The agent keeps uploading it in Chrome.
+  The upload check and Monday's read-back move to app jobs over `GET /v5/pins` and
+  `GET /v5/boards`, with today's backoff; the verify and readback turns go.
+- **Shadow posting in the sandbox.** For 14 days from a configured start date, the posting code
+  also creates every approved image pin in the sandbox at its slot time, its new board first.
+  Sandbox pins are recorded apart from live pins and never affect a pin's status or the stats.
+  **Post now** on an approved pin creates it in the sandbox. This is the code that will post for
+  real after Standard, exercised against Pinterest for two weeks before the request.
+- **Stats are read daily, held in memory, and cached on disk for at most a day.** One call per
+  pin published in the last 90 days returns its daily impressions, saves, pin clicks and outbound
+  clicks for the whole 90 days, so everything shown is rebuilt from one read. The result is kept
+  in memory and in one file under `.cache/` (excluded from backups), replaced by each read and
+  deleted when a day old, on disconnect, and on a failed or partial read. No longer history: the
+  snapshots the Chrome read-back saved since 2026-12-21 are deleted, and stats views stop at 90
+  days back.
+- **Every pin carries an AI label.** `ai_disclosures` is `AI_MODIFIED` on every pin, plus
+  `SYNTHETIC_PERFORMER` on pins showing a model.
+- **The agent gets rankings, never Pinterest numbers.** Its brief carries strong, average or weak
+  per listing and per pin type, and board names.
+- **Going live after Standard is a code change**, in a later PR: posting moves to the production
+  API, Post now publishes with a confirm step, and the CSV writer and Chrome upload go.
+
+**Why the one-day cache.** Pinterest's Developer Guidelines say apps may not store information
+accessed through the API, except campaign analytics: "Instead, call the API each time you need
+to access information". They give no caching period. Reading live on every page view would mean
+about 90 analytics calls, at 60 a minute, for each look at Pin stats, and nothing to show after a
+restart for 1–2 minutes. A cache that lives at most a day is the seller's chosen trade-off: it
+survives a restart and keeps the call count far under Trial's 1,000 a day, and it is far lower
+risk than a history. If Pinterest objects, removing the file leaves memory only.
+
+**Alternatives considered.**
+
+- *Keep the Chrome read-back and snapshots until Standard.* Works today, but it is the automated
+  access and the stored history the guidelines rule out, and it is what a reviewer would see.
+- *Read stats live on every request, no cache.* Closest to the guideline's words, but a page view
+  costs 90 calls and 1–2 minutes, and a restart shows nothing.
+- *Keep a stats history in `state.db`.* Gives long ranges and This-year views, but it is stored
+  API data with no end date.
+- *Post through the sandbox only on demand (no shadow).* Less evidence for the Standard request,
+  and the real posting code would first meet Pinterest after approval.
+- *A connect button in the web app.* More code (a callback route on the server, state across
+  requests) for a one-time step; the CLI already does Etsy's sign-in this way.
+- *Back up the tokens like the Etsy token* (the 2026-12-23 plan). The published privacy page
+  promises keys are kept private and says nothing of backups; re-running `auth` after a restore
+  is cheap.
+
+**Consequences.**
+
+- What ADR-0079 says about verify and readback turns, weekly stats, and "the app never holds a
+  Pinterest credential" no longer holds. The CSV upload in Chrome stays only until Standard.
+- After a restart without a fresh cache, stats show "Loading Pinterest stats…" for 1–2 minutes.
+- Stats can't show anything older than 90 days, and auto-adjust waits for a complete read when
+  memory is empty.
+- A restored workspace needs `etsy-listings pinterest auth` again.
+- The worst day uses about 120 of Trial's 1,000 calls.
+- After Standard, the sandbox token, shadow posting and the CSV path are removed in one PR.

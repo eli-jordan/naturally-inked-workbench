@@ -415,8 +415,9 @@ its result is recorded. A failed step goes back to the PR that owns it.
 
 ## Follow-ups
 
-- Posting and read-back through the Pinterest API once Trial access is approved (spec, *Out of
-  scope*; technical design, *When the API arrives*).
+- Posting and read-back through the Pinterest API: planned in the
+  [Pinterest API plan](../pinterest-api-20261230/plan.md) since Trial access was approved on
+  2026-12-30.
 - A Kie fallback for AI scenes, if the Kittl budget proves too small.
 - **Remake batch…** (a note and must-include listings for rebuilding a week), removed from the
   prototype in round 6 and possibly wanted later.

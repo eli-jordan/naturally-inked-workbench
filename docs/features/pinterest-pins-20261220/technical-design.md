@@ -30,7 +30,8 @@ From [spikes.md](spikes.md):
 
 - **S1 (API):** developer app 1658836 is waiting for Trial access. The token generator gives
   read scopes only, and every production call with it returned 401 "consumer type is not
-  supported". The sandbox also needs Trial. Nothing in this design calls the API.
+  supported". The sandbox also needs Trial. Nothing in this design calls the API. (Since
+  2026-12-30 a new app, 1662703, has Trial access; see *When the API arrives*.)
 - **S2 (links and Rich Pins):** any `https://naturallyinkedstudio.etsy.com/...` URL counts for
   Share & Save. The Rich Pin check is due on or after 2026-12-22.
 - **S3 (CSV posting):** media pushed to the GitHub Pages repo `eli-jordan/naturallyinkedstudio-pins`
@@ -386,6 +387,10 @@ The OpenAPI schema is exported and the UI client regenerated as for every other 
 
 ## Posting
 
+During Trial the CSV upload below stays; the verify turns are replaced by an app job (the
+[Pinterest API technical design](../pinterest-api-20261230/technical-design.md), *The upload
+check*).
+
 The `pinterest_turns` job sends a **post** turn when a week has `approved` pins whose slot is
 more than 3 hours away, no post or verify turn is in flight, and the last approval was more than
 10 minutes ago (so a run of approvals goes in one upload). Pins less than 3 hours from their slot
@@ -428,6 +433,10 @@ the reason; the job retries the turn on its next eligible run (the spec's "tries
 next run").
 
 ## Read-back and stats
+
+Replaced by the [Pinterest API feature](../pinterest-api-20261230/technical-design.md): the read-back
+becomes an app job and stats come from a daily API read. This section records the Chrome
+read-back as first built.
 
 Every Monday at 9 am local the job sends a **readback** turn to the latest week's thread (the
 previous week's thread when the new week hasn't started one). The agent, in Chrome:
@@ -528,36 +537,25 @@ titles of up to 100 characters and descriptions of up to 500 that lead with the 
 
 ## When the API arrives
 
-Out of scope until Pinterest grants access. The posting and read-back code in this design gets
-rewritten rather than abstracted now (the seller's call, 2026-12-21). The rules below come from
-the Pinterest policy review of 2026-12-23 and the seller's answers to it.
+Pinterest approved the app ("Naturally Inked Workbench", App ID 1662703) for Trial access on
+2026-12-30. The [Pinterest API feature](../pinterest-api-20261230/spec.md), its
+[technical design](../pinterest-api-20261230/technical-design.md) and
+[ADR-0082](../../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)
+now own everything about the API. Where this document's *Posting*, *Read-back and stats* and
+*Security and privacy* disagree with them, they win. In short:
 
-- **Only the app calls Pinterest.** OAuth with the loopback redirect Etsy uses (ADR-0026). The
-  token is stored like the Etsy token, outside git, with a refresh job. Agents and the pin-media
-  repo never see it. Scopes: `boards:read`, `boards:write`, `pins:read`, `pins:write`, plus
-  `user_accounts:read` only if account-level stats are read.
-- **Posting.** Create Pin (`POST /v5/pins`) has no future-publish field (checked 2026-12-21 and
-  2026-12-23), so a job creates each `approved` pin at its slot time. A pin with `new_board` gets
-  its board created first (`POST /v5/boards`). The week page shows the new board before the
-  seller approves the pin, so the board is the seller's choice too. Video goes through
-  `POST /v5/media` first. Pins are approved one at a time: Pinterest's developer guidelines say
-  the user must choose each pin to be published, so there is no Approve all.
-- **AI scenes are declared.** The posting job fills Create Pin's `ai_disclosures` on `model` and
-  `flatlay` pins. The reference doesn't list its values yet; check them when building.
-- **Stats aren't stored.** The guidelines forbid storing information from the API except campaign
-  analytics, and don't mention organic pin stats. Until Pinterest confirms in writing that
-  keeping the account's own pin stats is allowed, the app reads them live from
-  `GET /v5/pins/{id}/analytics`, which looks back at most 90 days. The weekly plan needs about
-  4 weeks. Pin stats and This year show only what the 90-day window holds.
-- **The agent gets a ranking, not stats.** Data from the API may not be shared with third
-  parties, and the weekly agent runs on an outside AI service. The app scores each listing and
-  each pattern from clicks and saves into strong, average or weak, and the brief carries that
-  ranking and the board names, never raw Pinterest numbers.
-- **Deletion.** When the seller disconnects Pinterest, or access is removed, the app deletes the
-  token and any Pinterest data within 30 days (Developer and API terms §4.4). The token is
-  backed up like the other sign-in keys (the seller's call, 2026-12-23). The privacy policy says
-  keys are stored on an encrypted drive and kept private, and doesn't mention backups.
-- **Chrome steps go.** Posting, verifying and read-back move to the API. They are not kept as a
-  fallback.
-- **Volume.** Seven pins a week and one daily stats read sit far below Trial's 1,000 calls a day
-  and 300 writes a day.
+- **Only the app calls Pinterest.** `etsy-listings pinterest auth` signs in on the PC, for
+  production and for the sandbox. The tokens are stored outside git, persisted before use and
+  **not backed up**. Agents and the pin-media repo never see them.
+- **Posting during Trial** stays the CSV that the agent uploads in Chrome. The upload check and
+  Monday's read-back become app jobs over the API; the verify and readback turns go.
+- **Sandbox shadow posting** for 14 days, and **Post now** on approved pins, exercise the real
+  posting code in Pinterest's sandbox before the Standard request. Posting to the real account
+  through the API waits for Standard access and is a later code change.
+- **Every pin gets an AI label**: `AI_MODIFIED` on every pin, plus `SYNTHETIC_PERFORMER` on pins
+  showing a model.
+- **Stats are read daily for the last 90 days, held in memory and cached for at most a day.** The
+  stats snapshots on pins are deleted, and stats views stop at 90 days back.
+- **The agent gets a ranking, not stats**: strong, average or weak per listing and per pin type,
+  and board names.
+- **Deletion.** `etsy-listings pinterest disconnect` deletes both tokens and the stats cache.

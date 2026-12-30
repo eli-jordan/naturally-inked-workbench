@@ -239,6 +239,9 @@ weekday and date, a thumbnail, the title and the desktop row's chips.
 
 ![Pin stats](mockups/desktop-05-pin-stats.png)
 
+The [Pinterest API interactions](../pinterest-api-20261230/interactions.md#pin-stats) replace the
+ranges, the weekly-only note and the empty state below.
+
 - A range dropdown: **Last week**, **Last month**, **Last 3 months**, **Last year**, **Custom
   dates…**, labelled with the dates it covers.
 - Four tiles in this order: **Pins**, **Impressions**, **Outbound clicks**, **Saves**.
