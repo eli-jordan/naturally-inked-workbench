@@ -23,7 +23,8 @@ Before applying:
 - [ ] Every live pin of those days went Posted through the publish check, and no sandbox pin was
       taken for a live one.
 - [ ] Every sandbox pin carries `AI_MODIFIED`, and model shots also `SYNTHETIC_PERFORMER`.
-- [ ] The day's call count stayed under 200 (`KV_PINTEREST_CALLS`).
+- [ ] The day's call count stayed under 200 (`KV_PINTEREST_CALLS`), sign-ins and repeated requests
+      included. The app stops itself at 950.
 - [ ] The app page on developers.pinterest.com still lists the redirect URI
       `http://localhost:8518/pinterest/callback`, and the website and privacy policy links work.
 

@@ -62,8 +62,18 @@ data the guidelines say an app may not store.
   clicks for the whole 90 days, so everything shown is rebuilt from one read. The result is kept
   in memory and in one file under `.cache/` (excluded from backups), replaced by each read and
   deleted when a day old, on disconnect, and on a failed or partial read. No longer history: the
-  snapshots the Chrome read-back saved since 2026-12-21 are deleted, and stats views stop at 90
-  days back.
+  snapshots and files the Chrome read-back saved since 2026-12-21 are deleted, and stats views stop
+  at 90 days back. Days are UTC, as Pinterest's are; posting stays US Eastern.
+- **Nothing made from a number is saved either.** Auto-adjust keeps the shares it arrived at, never
+  the clicks or a sentence quoting them, since its record is backed up and outlives a disconnect.
+  Settings works out why from the numbers held then. The simulator's copy of a workspace gets
+  neither the numbers nor the app key.
+- **Stats count only when they are whole.** After a sign-in the app first looks for the last 90
+  days' pins again, whose ids `disconnect` cleared. Auto-adjust waits for every pin's numbers, and
+  works a Monday out again when more turn up.
+- **A hard stop under Trial's 1,000 calls a day.** Every request that leaves is counted first, in
+  one record the server and the CLI share. Stats stop at 700, looking for pins and boards at 900,
+  and creates and token calls at 950, so a fault in one leaves calls for what matters more.
 - **Every pin carries an AI label.** `ai_disclosures` is `AI_MODIFIED` on every pin, plus
   `SYNTHETIC_PERFORMER` on pins showing a model.
 - **The agent gets rankings, never Pinterest numbers.** Its brief carries strong, average or weak
@@ -95,6 +105,8 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
   promises keys are kept private and says nothing of backups; re-running `auth` after a restore
   is cheap.
 - *Retry a timed-out create on the next run.* Simpler, but Pinterest may have made the pin: the second one is a duplicate, and nothing records the first.
+- *Keep auto-adjust's reasons as text.* Settings could show them at any time, but a sentence with
+  clicks in it is stored API data, and it went into backups.
 - *Skip sandbox pins only by the ids the app recorded when it made them.* A lost answer, a restored
   database or a board made by hand leaves an object without a record, and the app then takes it for
   a real one.
@@ -107,9 +119,11 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
 - Stats can't show anything older than 90 days, and auto-adjust waits for a complete read when
   memory is empty.
 - A restored workspace needs `etsy-listings pinterest auth` again.
-- The worst day uses about 130 of Trial's 1,000 calls.
+- A usual worst day uses about 130 of Trial's 1,000 calls, and no fault can take the app past 950 in
+  a UTC day.
 - A pin shows Scheduled past its time until the publish check finds it, usually within minutes.
   A pin missing 2 hours after its time needs the seller, who can check again from Pin details.
-- After `disconnect` and a new `auth`, links come back with the next Monday read-back.
+- After `disconnect` and a new `auth`, stats stay on "Loading Pinterest stats…" until the links are
+  back, which adds a call or two.
 - While the sandbox is signed in but can't be listed, the checks of the real account wait too.
 - After Standard, the sandbox token, shadow posting and the CSV path are removed in one PR.
