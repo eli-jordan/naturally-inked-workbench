@@ -72,7 +72,8 @@ export function ConnectionAlert() {
           </IconButton>
         </span>
         <span className="text-ink-soft">
-          Until then the app can&apos;t check uploads, read Monday&apos;s links or load stats.
+          Until then the app can&apos;t check that pins posted, read Monday&apos;s links or load
+          stats.
         </span>
       </span>
     </Alert>
