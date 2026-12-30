@@ -489,6 +489,9 @@ KV_PINTEREST_AUTH = "pinterest_auth"
 """Why Pinterest needs the seller to sign in again, ``{environment, reason, at, pushed_at}``."""
 KV_PINTEREST_CALLS = "pinterest_calls"
 """Calls to Pinterest's API this UTC day, both environments together, ``{day, count}``."""
+KV_PINTEREST_SHADOW = "pinterest_shadow"
+"""Why each pin's shadow copy so far failed, while it is still tried, ``{failing: {pin id: why}}``
+(technical design, *Shadow posting*)."""
 
 
 def kv_get(conn: sqlite3.Connection, key: str) -> str | None:

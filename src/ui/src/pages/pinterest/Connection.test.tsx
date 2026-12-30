@@ -79,7 +79,7 @@ describe("ConnectionAlert", () => {
     expect(banner).toHaveTextContent("Pinterest needs you:");
     expect(banner).toHaveTextContent("etsy-listings pinterest auth");
     expect(banner).toHaveTextContent(
-      "Until then the app can't check uploads, read Monday's links or load stats.",
+      "Until then the app can't check that pins posted, read Monday's links or load stats.",
     );
 
     fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
@@ -133,7 +133,7 @@ describe("Settings: ConnectionSection", () => {
     ).toBeInTheDocument();
     expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
     expect(section).toHaveTextContent(
-      "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in and the stats.",
+      "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
     );
   });
 

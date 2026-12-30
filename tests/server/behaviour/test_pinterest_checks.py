@@ -5,19 +5,25 @@ app made in the sandbox for a real one (:class:`~tests.support.pinterest.PinWorl
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest.connection import disconnect_workspace
+from etsy_listings.core.application.pinterest.connection import (
+    SHADOW_FAILURES,
+    ShadowFailures,
+    disconnect_workspace,
+)
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     ApiPin,
     Environment,
     PinterestAuthError,
     PinterestError,
+    PinterestRateLimitedError,
 )
 from etsy_listings.core.pinterest.adjust import read_auto
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback, ShortlistReasons
@@ -31,6 +37,7 @@ from tests.support.pinterest import (
     pin_world,
     published,
     record_sandbox,
+    sandbox_test,
 )
 from tests.support.pinterest_stats import day, hold, sign_in
 from tests.support.t3 import THREAD
@@ -276,15 +283,42 @@ def test_a_check_skipped_while_pinterest_needs_the_seller_is_made_later(world: P
     assert _is_posted(world.pin(pin.id), "101")
 
 
-def test_a_check_pinterest_fails_to_answer_is_made_again(world: PinWorld) -> None:
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PinterestError("Pinterest is down", status=503),
+        PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
+    ],
+    ids=["down", "rate limit"],
+)
+def test_a_check_pinterest_fails_to_answer_waits_10_minutes(
+    world: PinWorld, failure: PinterestError
+) -> None:
     pin = _pin(world)
-    world.api.fail(PinterestError("Pinterest is down", status=503))
+    world.api.fail(failure)
 
     world.run(at=T0 + MINUTE)
-    assert world.pin(pin.id).checks == 0
-    world.run(at=T0 + 2 * MINUTE)
+    for minutes in (2, 10):
+        world.run(at=T0 + minutes * MINUTE)
+    assert (_reads(world), world.pin(pin.id).checks) == (1, 0)
+    world.run(at=T0 + 11 * MINUTE)
 
-    assert world.pin(pin.id).checks == 1
+    assert (_reads(world), world.pin(pin.id).checks) == (2, 1)
+
+
+def test_a_failed_check_again_holds_the_publish_checks(world: PinWorld) -> None:
+    now = datetime.now(UTC)
+    pin = _pin(world, slot_at=now - 5 * MINUTE)
+    world.api.fail(PinterestError("Pinterest is down", status=503))
+
+    assert world.post(f"pins/{pin.id}/check").status_code == 422
+    world.run(at=now + MINUTE)
+    assert (_reads(world), world.pin(pin.id).checks) == (1, 0)
+    # The seller may still ask.
+    assert world.post(f"pins/{pin.id}/check").status_code == 200
+    world.run(at=now + 11 * MINUTE)
+
+    assert (_reads(world), world.pin(pin.id).checks) == (3, 1)
 
 
 # Check again
@@ -394,7 +428,7 @@ def test_the_read_back_s_boards_replace_the_known_ones(world: PinWorld) -> None:
 
 
 def test_two_boards_of_one_name_are_one_known_board(world: PinWorld) -> None:
-    """One may be a sandbox board made before the seller disconnected, no longer on record."""
+    """One may be a sandbox board whose answer never came, so it isn't on record."""
     _last_week(world)
     world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Hiking Shirts"))
 
@@ -408,9 +442,11 @@ def test_a_read_back_pinterest_doesn_t_answer_is_made_later(world: PinWorld) -> 
     _last_week(world)
     world.api.fail(PinterestError("Pinterest is down", status=503))
 
-    world.run(at=MONDAY_9AM)
+    for minutes in (0, 1, 9):
+        world.run(at=MONDAY_9AM + minutes * MINUTE)
     assert world.week.readback is None
-    world.run(at=MONDAY_9AM + MINUTE)
+    assert len(world.api.calls) == 1
+    world.run(at=MONDAY_9AM + 10 * MINUTE)
 
     assert world.week.readback is not None
 
@@ -487,12 +523,51 @@ def test_the_read_back_leaves_out_the_sandbox_s_pins_and_boards(world: PinWorld)
     assert [board.id for board in world.store.boards()] == [HIKING]
 
 
-def test_disconnect_forgets_the_sandbox_and_the_boards_ids(world: PinWorld) -> None:
-    record_sandbox(world.workspace, pins=["901"], boards=[SANDBOX_BOARD])
+def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world: PinWorld) -> None:
+    sent = {"title": "Hiking Shirt 1"}
+    made = sandbox_test(1, sandbox_pin_id="901", sent=sent)
+    failed = sandbox_test(2, status="failed", error="Pinterest refused it")
+    for test in (made, failed):
+        world.store.put_sandbox_test(test)
+    world.store.put_sandbox_board("Trail Shirts", SANDBOX_BOARD, now=T0)
+    SHADOW_FAILURES.write(world.workspace, ShadowFailures(failing={failed.pin_id: "Down"}))
 
     disconnect_workspace(world.workspace)
 
-    db = state_db(world.workspace)
-    for table in ("pinterest_sandbox", "pinterest_sandbox_boards"):
-        assert db.rows(f"SELECT * FROM {table}") == []
+    kept = state_db(world.workspace).rows("SELECT id, payload_json FROM pinterest_sandbox")
+    assert [(row, json.loads(payload)) for row, payload in kept] == [
+        (made.id, {"sandbox_pin_id": "901"}),
+        (failed.id, {"sandbox_pin_id": None}),
+    ]
+    assert SHADOW_FAILURES.read_or_none(world.workspace) is None
+    assert world.store.sandbox_boards() == {"Trail Shirts": SANDBOX_BOARD}
     assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", None)]
+
+
+def test_after_a_new_sign_in_the_sandbox_s_pins_and_boards_are_still_left_out(
+    world: PinWorld,
+) -> None:
+    """Pinterest keeps the copies through a disconnect, in the account's own list too."""
+    _last_week(world)
+    old, pin = _old_pin(world, 1), _pin(world)
+    record_sandbox(world.workspace, pins=["901", "903"], boards=[SANDBOX_BOARD])
+    world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Trail Shirts"))
+    # Each pin's copies: one known by its own id, one only by its board's.
+    for of, by_id, by_board in ((pin, "901", "902"), (old, "903", "904")):
+        world.api.put_pin(published(of, by_id, HIKING))
+        world.api.put_pin(published(of, by_board, SANDBOX_BOARD))
+
+    disconnect_workspace(world.workspace)
+    sign_in(world.workspace)
+    world.run(at=MONDAY_9AM)
+    world.run(at=T0 + 20 * SECOND)
+    world.post(f"pins/{pin.id}/check")
+
+    assert world.week.readback is not None
+    assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", HIKING)]
+    assert [world.pin(each.id).pinterest_id for each in (old, pin)] == [None, None]
+    assert world.pin(pin.id).status == "scheduled"
+
+    world.api.put_pin(published(pin, "101", HIKING, created_at=T0 + 5 * MINUTE))
+    world.run(at=T0 + 10 * MINUTE)
+    assert _is_posted(world.pin(pin.id), "101")

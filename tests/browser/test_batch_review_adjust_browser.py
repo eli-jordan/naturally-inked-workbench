@@ -181,12 +181,12 @@ def test_a_finger_moves_a_print_on_a_phone(
     eventually(phone, lambda: _corner(workspace_root, row.name) is not None, "the print moved")
     expect(image).to_be_visible()
 
-    image.get_by_role("button", name="Done").tap()
+    image.get_by_role("button", name="Done").click()
     expect(_print(image)).to_have_count(0)
     eventually(phone, lambda: _picture(image) != before, "the picture of the print there")
     if not device.webkit:
         x, y = centre(image.get_by_role("img", name="Folded with hat, Ivory"))
         swipe(phone, (x + 60, y), (x - 60, y))
         expect(phone.get_by_role("dialog", name="Clip")).to_be_visible()
-    phone.get_by_role("button", name="Done").tap()
+    phone.get_by_role("button", name="Done").click()
     expect(phone.get_by_role("dialog")).to_have_count(0)

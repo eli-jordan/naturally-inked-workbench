@@ -18,6 +18,7 @@ from etsy_listings.core.clients.pinterest.models import (
     PinterestBudgetSpentError,
     PinterestError,
     PinterestRateLimitedError,
+    PinterestUnreachableError,
 )
 from etsy_listings.core.clients.pinterest.oauth import Environment, TokenResponse
 from etsy_listings.core.clients.pinterest.tokens import (
@@ -48,5 +49,6 @@ __all__ = [
     "PinterestTokenStore",
     "PinterestTokens",
     "PinterestTransport",
+    "PinterestUnreachableError",
     "TokenResponse",
 ]

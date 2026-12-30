@@ -99,11 +99,12 @@ def check_published(
     can't be made doesn't count, so a pin never fails for want of a sign-in."""
     store = PinterestStore(workspace)
     due = [pin for pin in store.pins_with(("scheduled",)) if _is_due(pin, now)]
-    if not due or not connection.can_read(Environment.PRODUCTION):
+    if not due or not connection.may_check(now=now):
         return
     try:
         listing = _listing(store, connection.client(Environment.PRODUCTION), due)
     except _UNREAD as exc:
+        _hold_after(connection, exc, now)
         _log.warning("couldn't look for %d pins on Pinterest: %s", len(due), exc)
         return
     with WEEK_LOCK:
@@ -112,6 +113,12 @@ def check_published(
     for pin in failed:
         body = f"{pin.title}: {_NOT_THERE}"
         pushes.send(workspace, DIDNT_POST, body, now=now, path=pin_path(pin.id))
+
+
+def _hold_after(connection: PinterestConnection, exc: Exception, now: datetime) -> None:
+    """A refused sign-in needs no hold: nothing is read until the seller signs in."""
+    if isinstance(exc, PinterestError):
+        connection.hold(now=now)
 
 
 def _is_due(pin: Pin, now: datetime) -> bool:
@@ -141,6 +148,7 @@ def check_again(
     try:
         listing = _listing(store, connection.client(Environment.PRODUCTION), [pin])
     except _UNREAD as exc:
+        _hold_after(connection, exc, now)
         raise RefusedError(str(exc)) from exc
     with WEEK_LOCK:
         for missing in _post_found(store, listing, [pin], now):
@@ -162,7 +170,7 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
     weeks = store.weeks()
     if not weeks or any(w.readback and w.readback.done_at and w.readback.on == on for w in weeks):
         return
-    if not connection.can_read(Environment.PRODUCTION):
+    if not connection.may_check(now=now):
         return
     client = connection.client(Environment.PRODUCTION)
     wanted = _unlinked(store, now)
@@ -170,7 +178,8 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
         boards = _production_boards(store, client)
         listing = _listing(store, client, wanted, boards) if wanted else None
     except _UNREAD as exc:
-        _log.warning("Monday's read of Pinterest waits for the next run: %s", exc)
+        _hold_after(connection, exc, now)
+        _log.warning("Monday's read of Pinterest waits: %s", exc)
         return
     with WEEK_LOCK:
         held = store.boards()

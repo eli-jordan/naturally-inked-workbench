@@ -17,8 +17,11 @@ Before applying:
 - [ ] **Post now** made a sandbox pin from the desktop week and from the phone.
 - [ ] Stats loaded after a restart ("Loading Pinterest stats…", then numbers), and the cache file
       was gone the next day before the new read.
-- [ ] `etsy-listings pinterest disconnect` deleted both tokens and the stats, and `auth` connected
-      again.
+- [ ] `etsy-listings pinterest disconnect` deleted both tokens and the stats, emptied the sandbox
+      records down to their ids, cleared the pins' Pinterest ids and links, and `auth` connected
+      again; afterwards no sandbox copy was taken for a live pin.
+- [ ] Every live pin of those days went Posted through the publish check, and no sandbox pin was
+      taken for a live one.
 - [ ] Every sandbox pin carries `AI_MODIFIED`, and model shots also `SYNTHETIC_PERFORMER`.
 - [ ] The day's call count stayed under 200 (`KV_PINTEREST_CALLS`).
 - [ ] The app page on developers.pinterest.com still lists the redirect URI
@@ -64,7 +67,7 @@ shown is the sandbox view while signed in; say so in a caption.
    the pending days, clicks per pin. (Caption: "Stats for the seller's own pins, read daily and
    kept for at most a day.")
 8. **Disconnect** (optional). Run `etsy-listings pinterest disconnect`; the Pinterest page shows
-   "Pinterest needs you". (Caption: "Disconnecting deletes the sign-in and the stats.")
+   "Pinterest needs you". (Caption: "Disconnecting deletes the sign-in, the stats and the saved pin links.")
 
 ## After approval
 
