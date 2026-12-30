@@ -14,6 +14,7 @@ import { useIsPhone } from "../../phone/usePhone";
 import { loadFailure, useData } from "../../shell/query";
 import { settingsQuery } from "./pinSettings";
 import { squarePin } from "./week";
+import { type PinType, TYPE_OF } from "./weekPage";
 
 type Stats = components["schemas"]["PinStatsView"];
 type TilesView = components["schemas"]["StatsTiles"];
@@ -27,6 +28,17 @@ const TYPES = [
   { key: "scenes", label: "AI scene", css: "scene", seg: "pp-chart__seg--scene" },
   { key: "videos", label: "Video", css: "video", seg: "pp-chart__seg--video" },
 ] as const;
+
+/** A pin type's swatch in the chart's colours, named where no words beside it do. */
+function TypeKey({ type, named = false }: { type: PinType; named?: boolean }) {
+  const label = TYPES.find((t) => t.css === type)?.label;
+  return (
+    <i
+      className={`pp-chart__key pp-chart__key--${type}`}
+      {...(named && { role: "img", "aria-label": label, title: label })}
+    />
+  );
+}
 
 const PENDING =
   "border border-[color:var(--color-divider)] [background:repeating-linear-gradient(135deg,var(--color-divider)_0_3px,transparent_3px_6px)]";
@@ -178,6 +190,7 @@ function TopInset({ top, label }: { top: readonly TopPin[]; label: string }) {
       <ul>
         {top.map((pin) => (
           <li key={pin.id}>
+            <TypeKey type={TYPE_OF[pin.pattern]} named />
             {pin.image_url && (
               <img
                 className={squarePin(pin.pattern) ? "pt-inset__square" : undefined}
@@ -240,7 +253,7 @@ function ClicksChart({ stats, label }: { stats: Stats; label: string }) {
       <div className="pp-chart__legend">
         {TYPES.map((t) => (
           <span key={t.key}>
-            <i className={`pp-chart__key pp-chart__key--${t.css}`} />
+            <TypeKey type={t.css} />
             {t.label}
           </span>
         ))}

@@ -40,6 +40,91 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("A notification's pin on a desktop", () => {
+  const panel = () => within(screen.getByRole("complementary"));
+  const scrolled = () => vi.mocked(Element.prototype.scrollIntoView).mock.contexts;
+  beforeEach(() => vi.mocked(Element.prototype.scrollIntoView).mockClear());
+
+  it("is selected and in view on load, and the next one's too without a remount", async () => {
+    serveWeek([runningWeek(), pinWeek(sevenPins())]);
+    const { router } = renderWeeks("/pinterest/pin/p4");
+
+    const thursday = await card("Thursday Dec 31");
+    expect(thursday).toHaveAttribute("aria-current", "true");
+    expect(panel().getByText("To review · Thu Dec 31")).toBeInTheDocument();
+    expect(scrolled()).toEqual([thursday]);
+    const list = screen.getByRole("list", { name: "Next week's pins" });
+
+    await act(() => router.navigate("/pinterest/pin/p6"));
+
+    expect(await card("Saturday Jan 2")).toHaveAttribute("aria-current", "true");
+    expect(thursday).not.toHaveAttribute("aria-current");
+    expect(scrolled()).toEqual([thursday, await card("Saturday Jan 2")]);
+    expect(screen.getByRole("list", { name: "Next week's pins" })).toBe(list);
+  });
+
+  it("unfolds the earlier days it is among, which fold away again", async () => {
+    serveWeek([runningWeek(), pinWeek(sevenPins())]);
+    const { router } = renderWeeks("/pinterest/pin/p4");
+    expect(await screen.findByRole("button", { name: "5 earlier pins" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+
+    await act(() => router.navigate("/pinterest/pin/r2"));
+
+    expect(await card("Tuesday Dec 22")).toHaveAttribute("aria-current", "true");
+    expect(scrolled().at(-1)).toBe(await card("Tuesday Dec 22"));
+    fireEvent.click(screen.getByRole("button", { name: "5 earlier pins" }));
+    expect(listed("This week")).toHaveLength(2);
+  });
+
+  it("gives way to a click, until its notification is opened again", async () => {
+    serveWeek([runningWeek(), pinWeek(sevenPins())]);
+    const { router } = renderWeeks("/pinterest/pin/p4");
+
+    fireEvent.click(await card("Tuesday Dec 29"));
+    expect(await card("Tuesday Dec 29")).toHaveAttribute("aria-current", "true");
+    expect(await card("Thursday Dec 31")).not.toHaveAttribute("aria-current");
+
+    await act(() => router.navigate("/pinterest/pin/p4"));
+    expect(await card("Thursday Dec 31")).toHaveAttribute("aria-current", "true");
+  });
+
+  it("is looked for again when it is newer than the weeks on show", async () => {
+    const server = serveWeek([runningWeek()]);
+    const { router } = renderWeeks();
+    await card("Saturday Dec 26");
+    server.on("GET", "/api/pinterest/weeks", () => [runningWeek(), pinWeek(sevenPins())]);
+
+    await act(() => router.navigate("/pinterest/pin/p3"));
+
+    await waitFor(async () =>
+      expect(await card("Wednesday Dec 30")).toHaveAttribute("aria-current", "true"),
+    );
+    expect(screen.queryByText(/That pin isn't here any more/)).not.toBeInTheDocument();
+  });
+
+  it("is said to be gone once its week is over, beside the usual selection", async () => {
+    serveWeek([runningWeek(), pinWeek(sevenPins())]);
+    renderWeeks("/pinterest/pin/2026-10-05-1");
+
+    expect(await screen.findByText(/That pin isn't here any more/)).toBeInTheDocument();
+    expect(await card("Monday Dec 28")).toHaveAttribute("aria-current", "true");
+    expect(panel().getByText("To review · Mon Dec 28")).toBeInTheDocument();
+    fireEvent.click(await card("Tuesday Dec 29"));
+    expect(screen.queryByText(/That pin isn't here any more/)).not.toBeInTheDocument();
+  });
+
+  it("is said to be gone when no week is under way", async () => {
+    serveWeek([]);
+    renderWeeks("/pinterest/pin/2026-10-05-1");
+
+    expect(await screen.findByText(/That pin isn't here any more/)).toBeInTheDocument();
+    expect(screen.getByText("No pin week yet")).toBeInTheDocument();
+  });
+});
+
 describe("Two weeks on a desktop", () => {
   it("shows this week's pins still to post over next week's to review", async () => {
     serveWeek([runningWeek(), pinWeek(sevenPins())]);

@@ -50,17 +50,30 @@ function WeekAlerts() {
   );
 }
 
+/** A pin just opened from its link. Each opening is an object of its own. */
+export interface Arrival {
+  pin: string;
+}
+
 export function WeekSection({
   shown,
+  arrival = null,
   children,
 }: {
   shown: ShownWeek;
+  /** Unfolds the earlier days when the pin is among them. */
+  arrival?: Arrival | null;
   /** The week's list, of the slots not folded away. */
   children: (slots: readonly WeekSlot[]) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const { week } = shown;
   const { name, meta, earlier } = shown.view;
+  const [met, setMet] = useState<Arrival | null>(null);
+  if (arrival !== met) {
+    setMet(arrival);
+    if (earlier.some((slot) => slot.pin && slot.pin.id === arrival?.pin)) setOpen(true);
+  }
   const pins = earlier.filter((slot) => slot.pin).length;
   return (
     <WeekContext.Provider value={shown}>

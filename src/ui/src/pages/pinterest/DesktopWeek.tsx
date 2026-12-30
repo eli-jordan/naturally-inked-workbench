@@ -4,19 +4,21 @@
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { DotsSixVerticalIcon } from "@phosphor-icons/react/dist/csr/DotsSixVertical";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
-import { type MouseEvent, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { Alert } from "../../components/ui/Alert";
 import { LoadingLine } from "../../components/ui/EmptyState";
 import { Tabs } from "../../components/ui/Tabs";
 import { SearchBox } from "../../components/ui/SearchBox";
-import { useData } from "../../shell/query";
+import { queryClient, useData } from "../../shell/query";
 import { PinDetails } from "./PinDetails";
 import { PinImage } from "./PinImage";
 import { PostNow } from "./PostNow";
 import { PatternLabel, PinChips, PinStatusTag, PostingNote } from "./pieces";
-import type { Pin, WeekSlot } from "./week";
+import { type Pin, type WeekSlot, weeksQuery } from "./week";
 import { canApprove, fillListingsQuery, longWeekday, monthDay, weekday } from "./weekPage";
 import { type ShownWeek, useWeek, WeekContext } from "./weekActions";
-import { WeekSection } from "./WeekSection";
+import { type Arrival, WeekSection } from "./WeekSection";
 
 const stop = (fn: () => void) => (event: MouseEvent) => {
   event.stopPropagation();
@@ -389,18 +391,20 @@ function firstSlot(shown: readonly ShownWeek[]): WeekSlot | undefined {
 /** One week's list. Its drag is its own: a pin moves within its week. */
 function DesktopWeek({
   shown,
+  arrival,
   selected,
   onSelect,
   onFill,
 }: {
   shown: ShownWeek;
+  arrival: Arrival | null;
   selected: WeekSlot;
   onSelect: (slot: WeekSlot) => void;
   onFill: (slot: WeekSlot) => void;
 }) {
   const drag = useDrag(shown.actions.move);
   return (
-    <WeekSection shown={shown}>
+    <WeekSection shown={shown} arrival={arrival}>
       {(slots) => (
         <ul className="pad-list" aria-label={`${shown.view.name}'s pins`}>
           {slots.map((slot) => (
@@ -419,21 +423,84 @@ function DesktopWeek({
   );
 }
 
-/** The weeks' lists one under the other, and the selected slot of any of them in the panel. */
-export function DesktopWeeks({ shown }: { shown: readonly ShownWeek[] }) {
+/** For a link to a pin no week on show has. */
+export function PinGone() {
+  return (
+    <Alert tone="info" className="mb-4">
+      That pin isn&apos;t here any more: its week is over, or it was removed.
+    </Alert>
+  );
+}
+
+/** Reads the weeks again for a linked pin none of them has, since the link may be newer than
+ * they are; true once they still don't have it. */
+function useStillMissing(link: Arrival | null): boolean {
+  const [looked, setLooked] = useState<Arrival | null>(null);
+  useEffect(() => {
+    if (link === null) return;
+    let current = true;
+    void queryClient.invalidateQueries({ queryKey: weeksQuery.queryKey }).then(() => {
+      if (current) setLooked(link);
+    });
+    return () => {
+      current = false;
+    };
+  }, [link]);
+  return link !== null && looked === link;
+}
+
+/** The selected slot: the first to review, then whatever is clicked or a pin's link opens. Every
+ * opening counts, the same pin's again too, so it goes by the address's history entry. */
+function useSelection(shown: readonly ShownWeek[], linked: string | undefined) {
+  const { key } = useLocation();
   // The selection follows its pin when the pin moves, and stays on its slot once it's gone. A
   // slot's time tells it from every other week's.
   const [sel, setSel] = useState(() => ({
     at: firstSlot(shown)?.at,
     pin: null as string | null,
   }));
-  const [filling, setFilling] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [link, setLink] = useState<Arrival | null>(null);
+  const [arrival, setArrival] = useState<Arrival | null>(null);
+  if (opened !== key) {
+    setOpened(key);
+    setLink(linked === undefined ? null : { pin: linked });
+  }
   const slots = shown.flatMap(({ week }) => week.slots);
+  const target = link && slots.find((s) => s.pin?.id === link.pin);
+  if (target) {
+    setSel({ at: target.at, pin: link.pin });
+    setArrival(link);
+    setLink(null);
+  }
+  const gone = useStillMissing(link);
   const selected =
     slots.find((s) => sel.pin !== null && s.pin?.id === sel.pin) ??
     slots.find((s) => s.at === sel.at) ??
     firstSlot(shown);
-  const select = (slot: WeekSlot) => setSel({ at: slot.at, pin: slot.pin?.id ?? null });
+  const select = (slot: WeekSlot) => {
+    setSel({ at: slot.at, pin: slot.pin?.id ?? null });
+    setLink(null);
+  };
+  return { selected, select, arrival, gone };
+}
+
+/** The weeks' lists one under the other, and the selected slot of any of them in the panel. */
+export function DesktopWeeks({
+  shown,
+  pin,
+}: {
+  shown: readonly ShownWeek[];
+  /** The pin the address names, as a notification's does. */
+  pin: string | undefined;
+}) {
+  const { selected, select, arrival, gone } = useSelection(shown, pin);
+  const [filling, setFilling] = useState<string | null>(null);
+  const lists = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (arrival)
+      lists.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "center" });
+  }, [arrival]);
   const held = shown.find(({ week }) => week.slots.some((s) => s === selected));
   if (!selected || !held) return null;
   let panel;
@@ -442,22 +509,26 @@ export function DesktopWeeks({ shown }: { shown: readonly ShownWeek[] }) {
     panel = <FillPanel key={selected.at} slot={selected} onDone={() => setFilling(null)} />;
   else panel = <EmptyPanel slot={selected} onFill={() => setFilling(selected.at)} />;
   return (
-    <div className="pp-split">
-      <div className="pp-weeks">
-        {shown.map((one) => (
-          <DesktopWeek
-            key={one.week.id}
-            shown={one}
-            selected={selected}
-            onSelect={select}
-            onFill={(slot) => {
-              select(slot);
-              setFilling(slot.at);
-            }}
-          />
-        ))}
+    <>
+      {gone && <PinGone />}
+      <div className="pp-split">
+        <div ref={lists} className="pp-weeks">
+          {shown.map((one) => (
+            <DesktopWeek
+              key={one.week.id}
+              shown={one}
+              arrival={arrival}
+              selected={selected}
+              onSelect={select}
+              onFill={(slot) => {
+                select(slot);
+                setFilling(slot.at);
+              }}
+            />
+          ))}
+        </div>
+        <WeekContext.Provider value={held}>{panel}</WeekContext.Provider>
       </div>
-      <WeekContext.Provider value={held}>{panel}</WeekContext.Provider>
-    </div>
+    </>
   );
 }

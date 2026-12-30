@@ -1,13 +1,22 @@
 // What only the Pinterest page reads of the pin week, and the words it builds from it.
 import { queryOptions } from "@tanstack/react-query";
 import { client, dataOf } from "../../api/client";
-import type { Pin, PinStatus, PinWeek, ScenePrompt, WeekSlot } from "./week";
+import type { components } from "../../api/schema";
+import type { Pattern, Pin, PinStatus, PinWeek, ScenePrompt, WeekSlot } from "./week";
 
 export const connectionQuery = queryOptions({
   queryKey: ["pinterest", "connection"],
   queryFn: () => dataOf(client.GET("/api/pinterest/connection")),
   meta: { refresh: "page" },
 });
+
+type Connection = components["schemas"]["PinterestConnectionView"];
+
+/** The app can call Pinterest's `environment`: signed in, and not refused since. */
+export const signedIn = (
+  connection: Connection,
+  environment: components["schemas"]["Environment"],
+) => connection[environment] && connection.needs_auth?.environment !== environment;
 
 export const optionsQuery = (pin: string) =>
   queryOptions({
@@ -26,6 +35,19 @@ export const fillListingsQuery = (week: string, q: string) =>
         }),
       ),
   });
+
+/* ——— Types ——— */
+
+export type PinType = "app" | "scene" | "video";
+
+/** How each pattern is made, which the row's chip and Pin stats' colours go by. */
+export const TYPE_OF: Record<Pattern, PinType> = {
+  mockup: "app",
+  artwork: "app",
+  model: "scene",
+  flatlay: "scene",
+  video: "video",
+};
 
 /* ——— Words ——— */
 

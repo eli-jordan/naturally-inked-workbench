@@ -132,7 +132,7 @@ from 89 days ago to today. **Last month**, **Last 3 months** and **Last year** g
 are drawn pale and hatched with a legend entry "Pending", and a `.hint` under the tiles says
 "Includes 3 days Pinterest is still counting."
 
-**Clicks per pin**, the inset, stays.
+**Clicks per pin**, the inset, stays, each pin led by its type's colour from the chart's legend.
 
 **Loading.** While the app reads Pinterest (after a restart with no fresh cache, about 1–2
 minutes), the range menu shows and the tiles, chart and inset are replaced by
@@ -168,7 +168,7 @@ The status chip and Pin details follow the publish check:
 | State | Shows |
 |---|---|
 | Accepted by the upload, before its time | "Scheduled · Thu Dec 31", as today |
-| Its time has passed, not found yet (up to 2 hours) | "Scheduled · Thu Dec 31", and in details a `.hint` under the status: "Checking Pinterest…" |
+| Its time has passed, not found yet (up to 2 hours) | "Scheduled · Thu Dec 31", and in details a `.hint` under the status: "Checking Pinterest…", or "Waiting for you to sign in to Pinterest." while production's sign-in is missing or refused |
 | Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
@@ -176,6 +176,15 @@ The status chip and Pin details follow the publish check:
 This is today's "Failed" row from the weekly pins interactions with **Check again** instead of
 **Try again**: the pin was uploaded, so sending it again would risk a duplicate. A pin the
 Monday read-back finds later moves to Posted and the reason goes.
+
+An open page follows by itself: it reads the weeks again at the next pin's time, then every 30
+seconds while the app looks, and at least hourly. The week's counts change with the pin a button
+answered with.
+
+**A notification's link**, `/pinterest/pin/<id>`, opens the pin's page on a phone. On a desktop it
+selects the pin's slot, unfolds the earlier pins when it is among them and scrolls it into view;
+opening another one, or the same one again, does it again. A pin no week on show has leaves the
+usual selection, under "That pin isn't here any more: its week is over, or it was removed."
 
 ## Settings: Pinterest connection
 

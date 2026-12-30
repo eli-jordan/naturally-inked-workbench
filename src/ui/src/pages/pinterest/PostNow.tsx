@@ -12,22 +12,18 @@ import { useNow } from "../../hooks/useNow";
 import { queryClient, useData } from "../../shell/query";
 import type { Pin } from "./week";
 import { useWeek } from "./weekActions";
-import { connectionQuery, lookedAt, postsAt, postsAtTime } from "./weekPage";
+import { connectionQuery, lookedAt, postsAt, postsAtTime, signedIn } from "./weekPage";
 
 type Connection = components["schemas"]["PinterestConnectionView"];
 type BlockReason = "video" | "unconnected" | "loading" | null;
 
 const CODE = "font-mono text-[0.92em] px-1.5 py-[1px] rounded-[6px] bg-ink-6";
 
-function isConnected(conn: Connection, standard: boolean): boolean {
-  if (standard) return conn.production && conn.needs_auth?.environment !== "production";
-  return conn.sandbox && conn.needs_auth?.environment !== "sandbox";
-}
-
 function blockReason(pin: Pin, conn: Connection | undefined, standard: boolean): BlockReason {
   if (pin.pattern === "video") return "video";
   if (!conn) return "loading";
-  return isConnected(conn, standard) ? null : "unconnected";
+  const environment = standard ? "production" : "sandbox";
+  return signedIn(conn, environment) ? null : "unconnected";
 }
 
 function sandboxError(reason: string): string {

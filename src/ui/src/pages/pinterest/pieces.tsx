@@ -23,6 +23,7 @@ import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
 import {
   checking,
+  CHECKING_POLL_MS,
   imageBusy,
   type Pattern,
   type Pin,
@@ -33,32 +34,26 @@ import {
   aiLabel,
   dayOfMonth,
   clockTime,
+  connectionQuery,
   didntPost,
   lookedAt,
   monthDay,
   notFound,
   optionsQuery,
   parsePrompt,
+  type PinType,
   postsAt,
   type Reason,
   reasonOf,
   sandboxResult,
+  signedIn,
+  TYPE_OF,
   whyLine,
   weekday,
 } from "./weekPage";
 import { useWeek, type WeekActions } from "./weekActions";
 
 /* ——— Labels ——— */
-
-type PinType = "app" | "scene" | "video";
-
-const TYPE_OF: Record<Pattern, PinType> = {
-  mockup: "app",
-  artwork: "app",
-  model: "scene",
-  flatlay: "scene",
-  video: "video",
-};
 
 const TYPE_ICON: Record<PinType, ReactNode> = {
   app: <PushPinIcon weight="fill" aria-hidden="true" />,
@@ -200,12 +195,23 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
   );
 }
 
+/** The app looks for the pin on Pinterest only while it is signed in there. */
+function Checking() {
+  const connection = useData({ ...connectionQuery, refetchInterval: CHECKING_POLL_MS }).data;
+  const waiting = connection !== undefined && !signedIn(connection, "production");
+  return (
+    <p className="hint m-0">
+      {waiting ? "Waiting for you to sign in to Pinterest." : "Checking Pinterest…"}
+    </p>
+  );
+}
+
 /** Whether a pin whose time has passed is on Pinterest yet, why it didn't post, or why it was
  * missed. */
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
   const now = useNow();
-  if (checking(pin, now)) return <p className="hint m-0">Checking Pinterest…</p>;
+  if (checking(pin, now)) return <Checking />;
   if (notFound(pin)) return <NotFound key={pin.id} pin={pin} now={now} />;
   if (didntPost(pin))
     return (

@@ -8,7 +8,7 @@ import { Tabs } from "../../components/ui/Tabs";
 import { useIsPhone } from "../../phone/usePhone";
 import { loadFailure, useData } from "../../shell/query";
 import { ConnectionAlert } from "./Connection";
-import { DesktopWeeks } from "./DesktopWeek";
+import { DesktopWeeks, PinGone } from "./DesktopWeek";
 import { PhoneWeeks } from "./PhoneWeek";
 import { PinStatsTab } from "./PinStats";
 import { SettingsTab } from "./Settings";
@@ -50,21 +50,25 @@ function Weeks({ weeks }: { weeks: PinWeek[] }) {
   const shown = useShownWeeks(weeks);
   const isPhone = useIsPhone();
   const { id, week, slot } = useParams();
-  if (!isPhone) return <DesktopWeeks shown={shown} />;
+  if (!isPhone) return <DesktopWeeks shown={shown} pin={id} />;
   const fill = week === undefined ? undefined : { week, slot: Number(slot) };
   return <PhoneWeeks shown={shown} pin={id} fill={fill} />;
 }
 
 function PinsTab() {
+  const { id } = useParams();
   const read = useData(weeksQuery);
   if (read.data && read.data.length > 0) return <Weeks weeks={read.data} />;
   if (read.isPending) return <LoadingLine>Loading the pin week…</LoadingLine>;
   const failed = loadFailure(read);
   if (failed) return <ErrorText>{failed}</ErrorText>;
   return (
-    <EmptyState title="No pin week yet">
-      The app prepares next week's pins on its schedule, and they show here to review.
-    </EmptyState>
+    <>
+      {id !== undefined && <PinGone />}
+      <EmptyState title="No pin week yet">
+        The app prepares next week's pins on its schedule, and they show here to review.
+      </EmptyState>
+    </>
   );
 }
 
@@ -73,7 +77,7 @@ const TAB_AT = Object.fromEntries(
 );
 
 /** The tab is the address: `/pinterest`, `/pinterest/year`, `/pinterest/stats`,
- * `/pinterest/settings`; on a phone the weeks also have `/pinterest/pin/<id>` and
+ * `/pinterest/settings`; a pin's link is `/pinterest/pin/<id>`, and a phone also has
  * `/pinterest/fill/<week>/<slot>` (interactions, *Where it sits*). */
 export function PinterestPage() {
   const tab = TAB_AT[useLocation().pathname.replace(/\/$/, "")] ?? "week";

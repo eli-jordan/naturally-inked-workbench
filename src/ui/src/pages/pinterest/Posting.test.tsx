@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { must } from "../../test/helpers";
 import { pinWeek, reviewPin, serveWeek, sevenPins, slotAt } from "../../test/pinterest";
@@ -163,7 +163,7 @@ describe("Looking for a pin on Pinterest", () => {
   const week = (over: Record<string, Partial<ReturnType<typeof posting>[number]>> = {}) =>
     pinWeek(
       posting().map((p) => ({ ...p, ...over[p.id] })),
-      { status: "running" },
+      { status: "running", didnt_post: over.p2?.error ? 2 : 1 },
     );
   const panel = () => within(screen.getByRole("complementary"));
 
@@ -180,6 +180,39 @@ describe("Looking for a pin on Pinterest", () => {
     expect(panel().getByText("Scheduled · Tue Dec 29")).toBeInTheDocument();
     expect(panel().getByText("Checking Pinterest…")).toBeInTheDocument();
     expect(panel().queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
+  });
+
+  it("says it waits for the sign-in while the app can't look", async () => {
+    const server = serveWeek(week());
+    const connection = { state: "needs_auth", production: true, sandbox: true, access: "trial" };
+    const refused = { environment: "production", reason: "expired", at: "2026-12-29T20:00:00Z" };
+    server.on("GET", "/api/pinterest/connection", () => ({ ...connection, needs_auth: refused }));
+    renderWeek();
+    fireEvent.click(await card("Tuesday Dec 29"));
+
+    expect(
+      await panel().findByText("Waiting for you to sign in to Pinterest."),
+    ).toBeInTheDocument();
+    expect(panel().queryByText("Checking Pinterest…")).not.toBeInTheDocument();
+  });
+
+  it("reads an idle page again at the pin's time, and shows it posted", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-29T19:50:00-05:00") });
+    const done = { p4: { status: "posted" as const, error: null } };
+    let shown = week(done);
+    const server = serveWeek(shown);
+    server.on("GET", "/api/pinterest/weeks", () => [shown]);
+    const reads = () => server.taken.filter((t) => t.path === "/api/pinterest/weeks").length;
+    renderWeek();
+    fireEvent.click(await card("Tuesday Dec 29"));
+    shown = week({ ...done, p2: { status: "posted" } });
+    await act(() => vi.advanceTimersByTimeAsync(9 * 60_000));
+    expect(reads()).toBe(1);
+
+    await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
+
+    expect(await panel().findByText("Posted · Tue Dec 29")).toBeInTheDocument();
   });
 
   it("doesn't before its time", async () => {
@@ -208,8 +241,10 @@ describe("Looking for a pin on Pinterest", () => {
     const busy = await panel().findByRole("button", { name: "Checking…" });
     expect(busy).toHaveAttribute("aria-busy", "true");
     expect(busy).toBeDisabled();
+    expect(screen.getByText(/ approved · 2 need you$/)).toBeInTheDocument();
     answer();
     expect(await panel().findByText("Posted · Tue Dec 29")).toBeInTheDocument();
+    expect(screen.getByText(/ approved · 1 needs you$/)).toBeInTheDocument();
     fireEvent.click(panel().getByRole("tab", { name: "Details" }));
     expect(panel().getByRole("link", { name: "On Pinterest ↗" })).toHaveAttribute(
       "href",
