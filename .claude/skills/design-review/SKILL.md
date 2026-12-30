@@ -146,6 +146,13 @@ When they're all back:
 
 Hand the Publish designs to the [etsy-listing-create](../etsy-listing-create/SKILL.md) skill, which upscales each print through Kittl before it creates the drafts.
 
+Every Publish design from this review goes into **one batch**, whichever round it was tagged in:
+
+- **`review.json` has no `"batch"`**: start a batch, named after the review's collection, and save the id `create` prints as `"batch"` in `review.json`.
+- **`review.json` has a `"batch"`**: pass it as `create --batch <id>`. If the app no longer has that batch, start one and save its id instead.
+
+`results` lists every Publish design each round, so hand over only those with no listing yet.
+
 ### Drop
 
 For each Drop design:

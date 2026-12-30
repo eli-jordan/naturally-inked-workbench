@@ -1,6 +1,6 @@
 ---
 name: etsy-listing-create
-description: Turn design PNGs into new draft Etsy listings, ready for the seller's review. Upscales them through Kittl, creates them as a batch, then sets colours, the gallery, mockup positions, title, tags and lead. Use when the user asks to create, set up, prepare or finish new listings from designs.
+description: Turn design PNGs into new draft Etsy listings, ready for the seller's review. Upscales them through Kittl, creates them as a batch or adds them to an existing one, then sets colours, the gallery, mockup positions, title, tags and lead. Use when the user asks to create, set up, prepare or finish new listings from designs.
 ---
 
 # Listing setup
@@ -44,14 +44,15 @@ Done when `generate_designs.py check` prints `ok` for every design and each one 
 ```bash
 setup.py health --root $ROOT
 setup.py create --template "<listing template>" --prefix <prefix> --label "<batch name>" --strip-variant <PNG files>
-setup.py briefs <batch id>
+setup.py create --batch <batch id> --prefix <prefix> --strip-variant <PNG files>
+setup.py briefs <batch id> [<names>]
 ```
 
-Use the naming convention the existing listings follow, for example `christmas-2026-`. `--strip-variant` drops a trailing `-a` or `-b` variant letter from file names. A staging problem leaves the batch unconfirmed and prints why. `briefs` waits for the app's AI to draft each brief, then prints them.
+A collection gets **one batch**, so the seller reviews all of it in one place. The first `create` starts a batch and prints its id. When the collection already has a batch, use the `--batch` form, which adds the designs under that batch's own template and label. `GET /api/batches` lists every batch with its id and label.
 
-`--label` is the batch's name in the app's Batches page, where the seller finds it again, so name the collection the designs belong to. Use the zip's or folder's name when it has one, such as `Artistic Designs` or `Christmas 2026 part 2`. Otherwise name the theme the designs share. Leave out the skill's name, ids and timestamps, because the app already shows the date.
+Use the naming convention the existing listings follow, for example `christmas-2026-`. `--strip-variant` drops a trailing `-a` or `-b` variant letter from file names. A staging problem creates nothing and prints why. `briefs` waits for the app's AI to draft each brief, then prints them, or only the ones you name.
 
-Every `create` makes a new batch, because confirming a staging session always creates its own: the app can't add listings to an existing batch. Designs added to a collection later land in a second entry, so give it a label that tells the two apart, such as `Black History Month 2027 part 2`, and tell the seller.
+`--label` is the batch's name in the app's Batches page, where the seller finds it again, so name the collection the designs belong to. Use the zip's or folder's name when it has one, such as `Artistic Designs`. Otherwise name the theme the designs share. Leave out the skill's name, ids and timestamps, because the app already shows the date.
 
 When the designs come from a zip or a folder named after a collection, rename the PNGs to short slugs before `create`, because the listing name is the prefix plus the file name. For example, rename `Artistic Designs - Boho Racoon.png` to `boho-raccoon.png`, and correct spelling while you're at it.
 
@@ -122,7 +123,7 @@ Done when the sheet has no buyer-visible fault, within two fix rounds. Note anyt
 
 ## 6. Write the title, tags and lead
 
-Once every listing has passed step 5, run the [etsy-listings-optimize-seo](../etsy-listings-optimize-seo/SKILL.md) skill's **new listings** branch on the whole batch together. Its eRank and autocomplete work runs in batches, so one run covers every design. Its scope is the batch's names, such as `christmas-2026-<slug>`.
+Once every listing has passed step 5, run the [etsy-listings-optimize-seo](../etsy-listings-optimize-seo/SKILL.md) skill's **new listings** branch on all the listings you just created together. Its eRank and autocomplete work runs in batches, so one run covers every design. Its scope is their names, such as `christmas-2026-<slug>`.
 
 The lead is one sentence. It names who the shirt is for and what the design shows, from the brief, and it ends with the garment. It opens with the title's two lead terms, which the SEO skill checks.
 
@@ -132,4 +133,4 @@ Done when `setup.py check <names>` shows every listing with 13 tags, a title, no
 
 Finish with one row per listing: colours, hero, any print moves, title, and the path to its `sheet.jpg`. Then list what the seller should look at first: brief fixes, tags kept without data, leftover mockup notes, and anything uncertain. Say that the listings are local drafts, and that `plan` and `apply` remain the seller's to run.
 
-End the report with the address of the batch's review, where the seller looks at each listing, approves it and sends the approved ones on. `create` printed it as `review`: `<url>/batches/<batch id>/review`, for example `http://127.0.0.1:8000/batches/3f2a…/review`. Give one for each batch you made.
+End the report with the address of the batch's review, where the seller looks at each listing, approves it and sends the approved ones on. `create` printed it as `review`: `<url>/batches/<batch id>/review`, for example `http://127.0.0.1:8000/batches/3f2a…/review`.
