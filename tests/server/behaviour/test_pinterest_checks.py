@@ -393,6 +393,17 @@ def test_the_read_back_s_boards_replace_the_known_ones(world: PinWorld) -> None:
     assert world.pin(proposed.id).new_board is False
 
 
+def test_two_boards_of_one_name_are_one_known_board(world: PinWorld) -> None:
+    """One may be a sandbox board made before the seller disconnected, no longer on record."""
+    _last_week(world)
+    world.api.put_board(ApiBoard(id=SANDBOX_BOARD, name="Hiking Shirts"))
+
+    world.run(at=MONDAY_9AM)
+
+    assert [(board.name, board.id) for board in world.store.boards()] == [("Hiking Shirts", HIKING)]
+    assert world.week.readback is not None
+
+
 def test_a_read_back_pinterest_doesn_t_answer_is_made_later(world: PinWorld) -> None:
     _last_week(world)
     world.api.fail(PinterestError("Pinterest is down", status=503))

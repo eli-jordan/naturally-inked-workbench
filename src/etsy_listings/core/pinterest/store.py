@@ -182,11 +182,13 @@ class PinterestStore:
         )
 
     def replace_boards(self, boards: Sequence[Board]) -> None:
-        """The account's boards as a read-back saw them, and no others."""
+        """The account's boards as a read-back saw them, and no others; of two with one name, the
+        first."""
         with self._db.write() as conn:
             conn.execute("DELETE FROM pinterest_boards")
             conn.executemany(
-                "INSERT INTO pinterest_boards (name, payload_json) VALUES (?, ?)",
+                "INSERT INTO pinterest_boards (name, payload_json) VALUES (?, ?) "
+                "ON CONFLICT(name) DO NOTHING",
                 [(board.name, board.model_dump_json()) for board in boards],
             )
 
