@@ -23,6 +23,7 @@ from etsy_listings.core.application.pinterest.creating import (
     pin_body,
 )
 from etsy_listings.core.application.pinterest.inventory import (
+    KEPT_NAME,
     NOT_TOLD_APART,
     Production,
     settle_new_boards,
@@ -37,6 +38,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestClient,
     PinterestError,
     PinterestPausedError,
+    is_sandbox_name,
 )
 from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
@@ -157,6 +159,8 @@ def _made(
     clock: Clock,
 ) -> ApiPin:
     pin = attempt.claim.pin
+    if is_sandbox_name(pin.board):
+        raise RefusedError(f"{KEPT_NAME.format(name=pin.board)}.")
     body = pin_body(workspace, pin)
     production, store = Production(workspace, connection, now=clock()), PinterestStore(workspace)
     boards = production.boards()

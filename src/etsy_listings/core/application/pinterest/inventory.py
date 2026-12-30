@@ -4,7 +4,8 @@ ADR-0082).
 Production's lists have the sandbox's boards and pins too, under the same names and with nothing
 that says so, while the sandbox lists only its own. So the app keeps the id of everything the
 sandbox has ever listed, and every reader of the account's lists goes through :class:`Production`,
-which leaves those out.
+which leaves those out. The sandbox boards the app makes have a prefix of their own
+(:data:`SANDBOX_PREFIX`), so a bulk CSV, which names its boards, can't mean one of them.
 
 A board the app hasn't met is the account's own only once the sandbox, listed after it was seen,
 doesn't have it; or, while the sandbox can't be listed, once production has it under a name that is
@@ -29,6 +30,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestAuthError,
     PinterestClient,
     PinterestError,
+    is_sandbox_name,
 )
 from etsy_listings.core.pinterest import inventory_state
 from etsy_listings.core.pinterest.ledger import PostingLedger
@@ -69,7 +71,7 @@ def refresh_sandbox(
 
 @dataclass(frozen=True)
 class Boards:
-    """The account's list of boards, without those known to be the sandbox's."""
+    """The account's list of boards, without those known to be the sandbox's or named as one."""
 
     own: Sequence[ApiBoard]
     unsure: Sequence[ApiBoard] = ()
@@ -102,7 +104,7 @@ class Production:
             _log.warning("couldn't list the sandbox before reading the numbers: %s", exc)
 
     def boards(self) -> Boards:
-        listed = self._client.boards()
+        listed = _without_sandbox_names(self._client.boards())
         known = self._store.own_boards().keys()
         met = known | self._store.sandbox_board_ids()
         # The sandbox is listed second, so that it has every board the first list got from it.
@@ -118,7 +120,7 @@ class Production:
     def _vouched(self, listed: Sequence[ApiBoard]) -> frozenset[str]:
         """The ids production has under a vouched name. A name listed twice, or that a sandbox
         board has too, doesn't tell which is the account's."""
-        sandbox = self._store.sandbox_board_names()
+        sandbox = self._store.sandbox_boards()
         found = set()
         for name in (board.name for board in self._store.boards() if board.vouched):
             alike = [board.id for board in listed if same_words(board.name, name)]
@@ -141,6 +143,10 @@ class Production:
         """Without those known to be the sandbox's. One on a board that isn't in
         :meth:`PinterestStore.own_boards` may still be."""
         return own_pins(self._store, self._client.pins(since=since))
+
+
+def _without_sandbox_names(listed: Iterable[ApiBoard]) -> list[ApiBoard]:
+    return [board for board in listed if not is_sandbox_name(board.name)]
 
 
 def own_pins(store: PinterestStore, listed: Iterable[ApiPin]) -> list[ApiPin]:
@@ -199,8 +205,12 @@ NOT_TOLD_APART: Final = (
     "Run etsy-listings pinterest auth --sandbox-only on the PC"
 )
 _TWO_OF_A_NAME: Final = (
-    "Pinterest's sandbox has a board named {name} too, so the app can't tell which one is yours. "
-    "Run etsy-listings pinterest auth --sandbox-only on the PC, or choose another board"
+    "Pinterest's sandbox has a board named {name} too, so the pin could go up on the wrong one. "
+    "Choose another board"
+)
+KEPT_NAME: Final = (
+    "{name} can't be used: names that start with Sandbox · are for the app's test boards. "
+    "Choose another board"
 )
 _NOT_READ: Final = (
     "The app must find the board {name} on Pinterest first. "
@@ -212,32 +222,40 @@ _READING_BOARDS: Final = "The app is checking the board {name} on Pinterest firs
 class BoardCheck:
     """Which pins may go up on their board: one that the account is known to have, or one the
     seller proposes as new. Any other may be a sandbox board saved as the account's, so its pins
-    are held until the app has read the account's boards and can tell."""
+    are held until the app has read the account's boards and can tell. So are those on a name that
+    a sandbox board has too, even once the ids tell the two apart: a CSV has only the name."""
 
     def __init__(self, workspace: Workspace, connection: PinterestConnection) -> None:
         self._connection = connection
         store = PinterestStore(workspace)
         self._own = frozenset(board.name for board in store.verified_boards())
         self._unresolved = frozenset(board.name for board in store.boards()) - self._own
-        self._sandbox = store.sandbox_board_names()
+        self._sandbox = store.sandbox_boards()
         self._read = inventory_state.read(workspace).boards_read_at is not None
 
     def holds(self, pin: Pin) -> bool:
+        if is_sandbox_name(pin.board) or self._in_sandbox(pin.board):
+            return True
         if pin.board in self._own:
             return False
         return not pin.new_board or pin.board in self._unresolved
 
     def why(self, name: str) -> str:
         """Why a pin on the board is held, and what the seller can do about it."""
-        if not self._connection.can_read(Environment.PRODUCTION):
+        if is_sandbox_name(name):
+            words = KEPT_NAME
+        elif self._in_sandbox(name):
+            words = _TWO_OF_A_NAME
+        elif not self._connection.can_read(Environment.PRODUCTION):
             words = _NOT_READ
         elif not self._read or self._connection.can_read(Environment.SANDBOX):
             words = _READING_BOARDS
-        elif any(same_words(name, other) for other in self._sandbox):
-            words = _TWO_OF_A_NAME
         else:
             words = NOT_TOLD_APART
         return words.format(name=name)
+
+    def _in_sandbox(self, name: str) -> bool:
+        return any(same_words(name, other) for other in self._sandbox)
 
 
 def boards_are_due(workspace: Workspace, *, sandbox_read: bool, now: datetime) -> bool:

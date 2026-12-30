@@ -28,6 +28,7 @@ from etsy_listings.core.clients.pinterest import (
     PinterestError,
     PinterestRateLimitedError,
     PinterestSignedOutError,
+    sandbox_board_name,
 )
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest import inventory_state
@@ -52,8 +53,8 @@ def make_copy(  # noqa: PLR0913 -- the copy, the clock and what may have changed
     clock: Clock,
     current: Callable[[], Pin | None] | None = None,
 ) -> SandboxTest | None:
-    """Makes ``pin``, its board first when the sandbox hasn't one of that name, and records how
-    it went. ``current`` gives the pin as it is once no other copy is being made: it may have
+    """Makes ``pin``, its board's sandbox twin first when there is none, and records how it
+    went. ``current`` gives the pin as it is once no other copy is being made: it may have
     changed, or been made, while this waited, and ``None`` makes nothing. A refused sign-in is
     raised with nothing recorded, and so are a shadow copy's failure that may pass and any before
     something was sent. When no answer came, the claim stays for :func:`settle_copies` and it is
@@ -111,10 +112,9 @@ def _made(
     if board_id is None:
         attempt.sending()
         inventory_state.sandbox_written(workspace)
-        board_id = client.create_board(NewBoard(name=pin.board)).id
-        PinterestStore(workspace).put_sandbox_board(
-            pin.board, board_id, now=attempt.claim.claimed_at
-        )
+        name = sandbox_board_name(pin.board)
+        board_id = client.create_board(NewBoard(name=name)).id
+        PinterestStore(workspace).put_sandbox_board(name, board_id, now=attempt.claim.claimed_at)
     sent = body(board_id)
     attempt.sending(board_id)
     inventory_state.sandbox_written(workspace)

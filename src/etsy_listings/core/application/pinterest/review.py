@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
+from etsy_listings.core.application.pinterest.inventory import KEPT_NAME
 from etsy_listings.core.application.pinterest.locks import lock_reason
 from etsy_listings.core.application.pinterest.weeks import (
     DESCRIPTION_MAX,
@@ -32,6 +33,7 @@ from etsy_listings.core.application.pinterest.weeks import (
     with_image,
     wording_refusals,
 )
+from etsy_listings.core.clients.pinterest import is_sandbox_name
 from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.errors import MissingError, RefusedError
@@ -277,8 +279,14 @@ def _reworded(store: PinterestStore, pin: Pin, changes: PinChanges) -> Pin:
         board = changes.board.strip()
         if not board:
             raise PinRefusedError("name the pin's board")
+        _check_own_name(board)
         update |= {"board": board, "new_board": board not in _names(store.verified_boards())}
     return pin.model_copy(update=update)
+
+
+def _check_own_name(board: str) -> None:
+    if is_sandbox_name(board):
+        raise PinRefusedError(KEPT_NAME.format(name=board))
 
 
 def _hand_wording(changes: PinChanges) -> dict[str, object]:
@@ -375,6 +383,7 @@ def fill(
         variant = _next_variant(store.seo(name), (p for p in pins if p.listing_name == name))
         title = found.listing.title
         board, new_board = _board_for(store.verified_boards(), found)
+        _check_own_name(board)
         entry = next((e for e in week.shortlist.entries if e.listing_name == name), None)
         pin = Pin(
             id=next_pin_id(week_id, pins),

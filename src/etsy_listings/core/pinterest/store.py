@@ -11,6 +11,7 @@ from typing import Final
 
 from pydantic import TypeAdapter
 
+from etsy_listings.core.clients.pinterest import SANDBOX_PREFIX, sandbox_board_name
 from etsy_listings.core.pinterest.model import (
     Board,
     Pin,
@@ -33,8 +34,9 @@ LOST_TRACK: Final = (
 
 _PINS_WHERE = "SELECT payload_json FROM pinterest_pins WHERE"
 _OF_SANDBOX = (
-    "COALESCE(json_extract(payload_json, '$.id'), '') IN "
-    "(SELECT id FROM pinterest_excluded WHERE kind = 'board')"
+    "(COALESCE(json_extract(payload_json, '$.id'), '') IN "
+    "(SELECT id FROM pinterest_excluded WHERE kind = 'board') "
+    f"OR name LIKE '{SANDBOX_PREFIX}%')"
 )
 type _Found = tuple[str, str, str | None]
 """A sandbox object: ``board`` or ``pin``, Pinterest's id and a board's name."""
@@ -156,6 +158,7 @@ class PinterestStore:
             )
 
     def sandbox_board_names(self) -> frozenset[str]:
+        """Of every board the sandbox has ever had."""
         return self._ids("SELECT name FROM pinterest_excluded WHERE kind = 'board'")
 
     def exclude(
@@ -186,7 +189,7 @@ class PinterestStore:
         return [kind for (kind,) in self._db.rows(sql, (pin_id,))]
 
     def put_sandbox_board(self, name: str, board_id: str, *, now: datetime) -> None:
-        """The sandbox board that new copies on ``name`` go on."""
+        """A board made in the sandbox, ``name`` its own there."""
         with self._db.write() as conn:
             _exclude(conn, [("board", board_id, name)], now)
             conn.execute(
@@ -196,11 +199,12 @@ class PinterestStore:
             )
 
     def keep_sandbox_boards(self, listed: Mapping[str, str], *, now: datetime) -> None:
-        """After a full listing of the sandbox (names by id): of several boards with one name the
-        one copies already go on, else the first; and none that is gone."""
-        kept = {name: of for name, of in self.sandbox_boards().items() if of in listed}
+        """The sandbox's boards, after a full listing of it (names by id): of several with one name
+        the one copies already go on, else the first; and none that is gone or renamed."""
+        held = self.sandbox_boards().items()
+        kept = {name: of for name, of in held if same_words(name, listed.get(of, ""))}
         for board_id, name in listed.items():
-            if not any(same_words(name, held) for held in kept):
+            if not any(same_words(name, other) for other in kept):
                 kept[name] = board_id
         with self._db.write() as conn:
             conn.execute("DELETE FROM pinterest_sandbox_boards")
@@ -211,13 +215,17 @@ class PinterestStore:
             )
 
     def sandbox_boards(self) -> dict[str, str]:
-        """Pinterest's id of the sandbox board that copies on each name go on."""
+        """The boards the sandbox has, by their names there, with Pinterest's ids. Copies go only on
+        those :meth:`sandbox_board` finds."""
         return dict(self._db.rows("SELECT name, board_id FROM pinterest_sandbox_boards"))
 
     def sandbox_board(self, name: str) -> str | None:
-        boards = self.sandbox_boards()
-        alike = (of for held, of in boards.items() if same_words(held, name))
-        return boards.get(name) or next(alike, None)
+        """The id of the sandbox board that copies of pins on the board ``name`` go on. One that
+        an earlier version made under the same name isn't used any more."""
+        twin = sandbox_board_name(name)
+        return next(
+            (of for held, of in self.sandbox_boards().items() if same_words(held, twin)), None
+        )
 
     def _ids(self, sql: str) -> frozenset[str]:
         return frozenset(found for (found,) in self._db.rows(sql) if found is not None)
@@ -305,12 +313,12 @@ class PinterestStore:
 
     def boards(self) -> list[Board]:
         """Every board on record, those not told from the sandbox's yet too. One saved under a
-        sandbox board's id is left out."""
+        sandbox board's id, or a name kept for the sandbox, is left out."""
         sql = f"SELECT payload_json FROM pinterest_boards WHERE NOT {_OF_SANDBOX} ORDER BY name"
         return self._db.records(Board, sql)
 
     def drop_sandbox_boards(self) -> int:
-        """Forgets the boards saved under a sandbox board's id; how many there were."""
+        """Forgets the boards saved under a sandbox board's id or name; how many there were."""
         return self._db.execute(f"DELETE FROM pinterest_boards WHERE {_OF_SANDBOX}")
 
     def put_seo(self, listing_name: str, variants: tuple[SeoVariant, ...]) -> None:
