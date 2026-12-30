@@ -17,6 +17,8 @@ from etsy_listings.core.config.secrets import (
     BACKUP_PASSWORD_VAR,
     ETSY_KEYSTRING_VAR,
     ETSY_SHARED_SECRET_VAR,
+    PINTEREST_APP_ID_VAR,
+    PINTEREST_APP_SECRET_VAR,
     PRINTIFY_TOKEN_VAR,
     MissingCredentialError,
     Secrets,
@@ -159,3 +161,31 @@ def test_the_backup_password_stays_out_of_the_secrets_repr(
     secrets = _env(tmp_path, f"{BACKUP_PASSWORD_VAR}=correct horse battery\n")
 
     assert "correct horse battery" not in repr(secrets)
+
+
+def test_both_halves_of_the_pinterest_app_key_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in (PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR):
+        monkeypatch.delenv(name, raising=False)
+    secrets = _env(tmp_path, "PINTEREST_APP_ID=1662703\nPINTEREST_APP_SECRET=fake-app-secret\n")
+
+    key = secrets.require_pinterest_app_key()
+
+    assert (key.app_id, key.app_secret) == ("1662703", "fake-app-secret")
+    assert "fake-app-secret" not in repr(secrets) + repr(key)
+
+
+@pytest.mark.parametrize("missing", [PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR])
+def test_a_missing_pinterest_half_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    both = {PINTEREST_APP_ID_VAR: "1662703", PINTEREST_APP_SECRET_VAR: "fake-app-secret"}
+    for name in both:
+        monkeypatch.delenv(name, raising=False)
+    secrets = _env(tmp_path, "".join(f"{k}={v}\n" for k, v in both.items() if k != missing))
+
+    with pytest.raises(MissingCredentialError, match="etsy-listings pinterest auth") as caught:
+        secrets.require_pinterest_app_key()
+
+    assert caught.value.variable == missing

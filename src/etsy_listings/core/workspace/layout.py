@@ -17,6 +17,11 @@ ETSY_TOKENS_FILE = "etsy-tokens.json"
 """Inside :data:`AUTH_DIR`. Separate from ``.env`` because its contents are
 written by this tool rather than pasted by the user, and rewritten on every
 refresh."""
+PINTEREST_TOKENS_FILE = "pinterest-tokens.json"
+"""Inside :data:`AUTH_DIR`, like :data:`ETSY_TOKENS_FILE` but left out of backups (ADR-0082):
+signing in again is cheap."""
+PINTEREST_SANDBOX_TOKENS_FILE = "pinterest-sandbox-tokens.json"
+"""Beside :data:`PINTEREST_TOKENS_FILE`: Pinterest's sandbox takes only its own tokens."""
 CACHE_DIR = ".cache"
 PROMPTS_DIR = "prompts"
 SEO_PROMPT_FILE = "seo.md"
@@ -239,6 +244,9 @@ document's ``./`` refs resolve (spec, *Frozen staging*)."""
 AI_IMAGES_DIR = "ai-images"
 """Designs flattened onto an opaque background for an AI provider to look at
 (``core/ai/viewable.py``), one directory per source content hash."""
+PINTEREST_STATS_FILE = "pinterest-stats.json"
+"""Inside :data:`CACHE_DIR`: the latest read of the pins' daily numbers, kept at most a day
+because Pinterest's guidelines rule out a stored history (ADR-0082)."""
 CACHE_DB_FILE = "cache.db"
 """Derived metadata and index SQLite database inside :data:`CACHE_DIR` (ADR-0078)."""
 

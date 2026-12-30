@@ -455,6 +455,10 @@ KV_PINTEREST_SCENES = "pinterest_scenes"
 """This month's Kittl AI scenes used, ``{month, used}`` (technical design, *The scene budget*)."""
 KV_PINTEREST_AUTO = "pinterest_auto"
 """Auto-adjust's balance and mix with their reasons (technical design, *Auto-adjust*)."""
+KV_PINTEREST_AUTH = "pinterest_auth"
+"""Why Pinterest needs the seller to sign in again, ``{environment, reason, at, pushed_at}``."""
+KV_PINTEREST_CALLS = "pinterest_calls"
+"""Calls to Pinterest's API this UTC day, both environments together, ``{day, count}``."""
 
 
 def kv_get(conn: sqlite3.Connection, key: str) -> str | None:

@@ -19,6 +19,8 @@ ETSY_SHARED_SECRET_VAR = "ETSY_SHARED_SECRET"
 request -- `x-api-key: <keystring>:<shared_secret>`. Two variables rather than
 one pre-joined string, because they are two values on two lines of Etsy's app
 page and a user pasting them should not have to assemble anything."""
+PINTEREST_APP_ID_VAR = "PINTEREST_APP_ID"
+PINTEREST_APP_SECRET_VAR = "PINTEREST_APP_SECRET"
 BACKUP_PASSWORD_VAR = "ETSY_LISTINGS_BACKUP_PASSWORD"
 """The restic repository's password (workspace-backup spec, *Configuration*).
 The workspace ``.env`` holds the only copy on this machine; the seller keeps
@@ -46,6 +48,8 @@ class _EnvValues(BaseSettings):
     etsy_keystring: str | None = None
     etsy_shared_secret: str | None = None
     kie_api_key: str | None = None
+    pinterest_app_id: str | None = None
+    pinterest_app_secret: str | None = None
 
 
 def _backup_password(env_file: Path) -> str | None:
@@ -68,6 +72,12 @@ class EtsyAppKey:
 
 
 @dataclass(frozen=True)
+class PinterestAppKey:
+    app_id: str
+    app_secret: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class Secrets:
     env_file: Path
     printify_api_token: str | None = None
@@ -78,6 +88,8 @@ class Secrets:
     kie_api_key: str | None = field(default=None, repr=False)
     """The design agent's Kie.ai key, which the custom-order-design skill uses; the app only
     checks that it is there."""
+    pinterest_app_id: str | None = None
+    pinterest_app_secret: str | None = field(default=None, repr=False)
 
     @classmethod
     def load(cls, env_file: Path) -> Secrets:
@@ -89,6 +101,8 @@ class Secrets:
             etsy_shared_secret=values.etsy_shared_secret or None,
             backup_password=_backup_password(env_file),
             kie_api_key=values.kie_api_key or None,
+            pinterest_app_id=values.pinterest_app_id or None,
+            pinterest_app_secret=values.pinterest_app_secret or None,
         )
 
     def require_printify_api_token(self) -> str:
@@ -118,6 +132,22 @@ class Secrets:
                 "visibility icon. `etsy-listings auth` captures and verifies them.",
             )
         return value
+
+    def require_pinterest_app_key(self) -> PinterestAppKey:
+        halves = {
+            PINTEREST_APP_ID_VAR: self.pinterest_app_id,
+            PINTEREST_APP_SECRET_VAR: self.pinterest_app_secret,
+        }
+        for variable, value in halves.items():
+            if not value:
+                raise MissingCredentialError(
+                    variable,
+                    self.env_file,
+                    "sign in to Pinterest and refresh its tokens",
+                    "Both are on your app's page at developers.pinterest.com/apps. "
+                    "`etsy-listings pinterest auth` asks for them and stores them.",
+                )
+        return PinterestAppKey(self.pinterest_app_id or "", self.pinterest_app_secret or "")
 
     def require_backup_password(self) -> str:
         if not self.backup_password:

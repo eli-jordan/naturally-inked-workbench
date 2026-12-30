@@ -47,7 +47,7 @@ def should_retry(method: str, response: httpx.Response) -> bool:
     return method.upper() in IDEMPOTENT_METHODS
 
 
-def _retry_after_seconds(response: httpx.Response | None) -> float | None:
+def retry_after_seconds(response: httpx.Response | None) -> float | None:
     """``Retry-After`` as seconds, or ``None`` for an HTTP-date or proxy junk."""
     if response is None:
         return None
@@ -68,7 +68,7 @@ def wait_for(
     random: Callable[[], float] = _random.random,
 ) -> float:
     """Seconds to wait before attempt ``attempt + 1``."""
-    asked = _retry_after_seconds(response)
+    asked = retry_after_seconds(response)
     if asked is not None:
         return min(asked, policy.max_delay)
 
