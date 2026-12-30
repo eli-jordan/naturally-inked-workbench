@@ -3,6 +3,12 @@ import { queryOptions } from "@tanstack/react-query";
 import { client, dataOf } from "../../api/client";
 import type { Pin, PinStatus, PinWeek, ScenePrompt, WeekSlot } from "./week";
 
+export const connectionQuery = queryOptions({
+  queryKey: ["pinterest", "connection"],
+  queryFn: () => dataOf(client.GET("/api/pinterest/connection")),
+  meta: { refresh: "page" },
+});
+
 export const optionsQuery = (pin: string) =>
   queryOptions({
     queryKey: ["pinterest", "options", pin],
@@ -41,6 +47,8 @@ const clock = (at: string) =>
 export const clockTime = (at: string) => clock(at).replace(":00", "");
 /** "Mon Dec 28, 8:00 pm ET". */
 export const postsAt = (at: string) => `${weekday(at)} ${monthDay(at)}, ${clock(at)} ET`;
+/** "Mon Dec 28 at 8:00 pm ET". */
+export const postsAtTime = (at: string) => `${weekday(at)} ${monthDay(at)} at ${clock(at)} ET`;
 
 /** The days part of the meta line: "Every day", or "Mon, Wed, Fri". */
 function postingDays(slots: readonly WeekSlot[]): string {

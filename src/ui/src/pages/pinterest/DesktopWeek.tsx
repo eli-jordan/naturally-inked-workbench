@@ -11,6 +11,7 @@ import { SearchBox } from "../../components/ui/SearchBox";
 import { useData } from "../../shell/query";
 import { PinDetails } from "./PinDetails";
 import { PinImage } from "./PinImage";
+import { PostNow } from "./PostNow";
 import { PatternLabel, PinChips, PinStatusTag, PostingNote } from "./pieces";
 import type { Pin, WeekSlot } from "./week";
 import { canApprove, fillListingsQuery, longWeekday, monthDay, weekday } from "./weekPage";
@@ -299,9 +300,11 @@ function EmptyPanel({ slot, onFill }: { slot: WeekSlot; onFill: () => void }) {
 
 type PanelTab = "pin" | "details";
 
-/** What the Pin tab offers under the picture: the decision while the pin waits. */
+/** What the Pin tab offers under the picture: the decision while the pin waits, or Post now
+ * once approved. */
 function PinPaneActions({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
+  if (pin.status === "approved") return <PostNow pin={pin} />;
   if (pin.status !== "pending") return null;
   return (
     <div className="pp-panel__decide">
