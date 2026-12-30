@@ -17,11 +17,19 @@ from typing import Any
 import httpx
 
 from etsy_listings.core.clients.pinterest import (
+    DailyCalls,
     Environment,
     OAuthError,
+    PinterestClient,
+    PinterestOAuthClient,
     PinterestTokenStore,
+    PinterestTransport,
     TokenResponse,
 )
+from etsy_listings.core.config.secrets import PinterestAppKey
+from etsy_listings.core.workspace.workspace import Workspace
+
+from tests.support.http import Recorder, Reply
 
 CASSETTES = Path(__file__).resolve().parents[1] / "fixtures" / "pinterest"
 
@@ -95,3 +103,52 @@ def signed_in(path: Path, grant: Grant, clock: Clock | None = None) -> Pinterest
     store = PinterestTokenStore(path, grant, now=clock or Clock())
     store.record(pair())
     return store
+
+
+APP_KEY = PinterestAppKey("1662703", "fake-app-secret")
+
+
+class Pinterest:
+    """The real client in ``environment``, signed in, its API answering ``replies`` in turn.
+    ``api`` keeps what was sent, ``slept`` the waits before each retry, and ``grant`` is the
+    token endpoint."""
+
+    def __init__(
+        self,
+        workspace: Workspace,
+        *replies: Reply,
+        environment: Environment = Environment.PRODUCTION,
+        clock: Clock | None = None,
+    ) -> None:
+        self.clock = clock or Clock()
+        self.api = Recorder(*replies)
+        self.grant = Grant(environment)
+        self.slept: list[float] = []
+        self.token_file = workspace.root / ".auth" / f"{environment}.json"
+        self.calls = DailyCalls(workspace, now=self.clock)
+        self.client = PinterestClient(
+            PinterestTransport(
+                signed_in(self.token_file, self.grant, self.clock),
+                self.calls,
+                client=httpx.Client(transport=httpx.MockTransport(self.api)),
+                sleep=self.slept.append,
+            )
+        )
+
+    @property
+    def urls(self) -> list[str]:
+        return [str(request.url) for request in self.api.requests]
+
+    @property
+    def bearers(self) -> list[str]:
+        return [request.headers["authorization"] for request in self.api.requests]
+
+
+def oauth_client(
+    environment: Environment, *replies: Reply
+) -> tuple[PinterestOAuthClient, Recorder]:
+    seen = Recorder(*replies)
+    client = httpx.Client(transport=httpx.MockTransport(seen))
+    return PinterestOAuthClient(
+        lambda: APP_KEY, environment, client=client, sleep=lambda _: None
+    ), seen

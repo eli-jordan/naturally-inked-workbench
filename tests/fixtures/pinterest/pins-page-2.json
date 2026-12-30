@@ -1,0 +1,41 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "items": [
+      {
+        "id": "300000000000000003",
+        "board_id": "200000000000000002",
+        "board_section_id": null,
+        "board_owner": {
+          "username": "examplestudio"
+        },
+        "title": null,
+        "description": null,
+        "link": null,
+        "alt_text": null,
+        "created_at": "2026-12-28T01:00:00",
+        "creative_type": "REGULAR",
+        "dominant_color": "#6E7874",
+        "has_been_promoted": false,
+        "is_owner": true,
+        "is_product": false,
+        "is_removable": false,
+        "is_standard": true,
+        "parent_pin_id": null,
+        "pin_metrics": null,
+        "media": {
+          "media_type": "image",
+          "images": {
+            "600x": {
+              "width": 600,
+              "height": 900,
+              "url": "https://i.pinimg.com/600x/00/00/00/example.jpg"
+            }
+          }
+        }
+      }
+    ],
+    "bookmark": null
+  }
+}

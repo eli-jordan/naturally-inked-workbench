@@ -370,6 +370,15 @@ ignore_imports = [
     "etsy_listings.cli.ui -> etsy_listings.server.hosting",
 ]
 
+[[tool.importlinter.contracts]]
+name = "Pinterest's client knows neither the operations that call it nor Etsy's client"
+type = "forbidden"
+source_modules = ["etsy_listings.core.clients.pinterest"]
+forbidden_modules = [
+    "etsy_listings.core.application",
+    "etsy_listings.core.clients.etsy",
+]
+
 # Protected implementation (ADR-0052; module-structure spec, "Application
 # callers cannot bypass protected implementation modules"). core.application
 # is imported module by module, with no core-wide facade; each package

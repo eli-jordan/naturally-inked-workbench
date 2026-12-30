@@ -124,7 +124,7 @@ package never drags in OpenCV, FastAPI or Typer to reach one name.
 | `core/workspace` | Root discovery, layout, reference resolution, file loading, atomic writes, in-place YAML edits (ADR-0055), video probes, Cygwin path translation and request facts; `locks.py`, the process-wide keyed locks for listings, mockup templates and listing templates; `listing_documents.py` is the one reader and writer of `listing.yaml` and takes each listing's lock; `sqlite.py` and `state_kv.py` own every SQLite connection to `.cache/cache.db` and `.state/state.db` (ADR-0078) | Owns workspace layout, containment and SQLite connections; callers may do I/O on paths it supplies, except `listing.yaml`, which every writer edits through `ListingDocuments`, and SQLite databases, which every store opens through `core/workspace/sqlite.py` |
 | `core/listing_artifacts.py` | Moving and removing everything keyed by a listing's name: its directory, render cache, previews, market snapshot and cached proposal | One list serves rename, wipe and a pending delete; every operation holds the listing's lock. Designs, garment profiles and pricing plans are reusable and stay. A delete pending its remote retraction (ADR-0035) drops only the snapshot and proposal, since the seller has finished researching the listing. Batch rows and AI runs stay with `core/application/listing_identity.py` |
 | `core/render` | Configuration and pure image passes | No workspace knowledge; callers supply images and geometry |
-| `core/clients` | Typed protocols, transports, Printify catalog/product and Etsy APIs, OAuth tokens and fakes | Shared transport per vendor; separate caller authority through protocols |
+| `core/clients` | Typed protocols, transports, Printify catalog/product, Etsy and Pinterest APIs, OAuth tokens and fakes | Shared transport per vendor; separate caller authority through protocols |
 | `core/config` | Validated documents, settings, money, slugs, secrets and local listing refusals | No knowledge of directory layout; path-based loaders and the design-resolution check currently perform file I/O |
 | `core/garment_shape` | A garment's shape for a custom listing: its Etsy facts as data (`facts.py`: category, the size and colour variation properties, attributes, SKU, stock, and which blanks have a shape), its listing cells from the Printify catalog (`cells.py`), and those cells as Etsy offerings written and read back from inventory and receipts (`offerings.py`) | Deploy stages, intake and fulfilment's order spec all ask it; `facts.py` is pure so `core/config`'s refusals can read it, and the package `__init__.py` imports nothing, so reading it pulls in no client. Offerings show Printify's colour names, which is what a receipt reads back and the catalog matches a variant by |
 | `core/ai` | Provider calls, prompts, saved-listing inputs, validation and cached proposals | Requests and comparison snapshots share one interpretation of saved facts; suggestions enter listing content only through acceptance |
@@ -1898,8 +1898,9 @@ entry's sample choice and saved preview signature separate.
 - **Secrets never enter the repo.** Tokens in `.auth/`, keys in `.env`, both
   gitignored, and both in the *workspace*, not the repo. `core/config/secrets.py`
   is the reader for environment/file API keys; `core/clients/etsy/tokens.py`
-  owns OAuth token-file reads, writes and persist-before-use refresh
-  (ADR-0027). A missing credential is reported by name and file, never as a
+  and `core/clients/pinterest/tokens.py` own OAuth token-file reads, writes and
+  persist-before-use refresh (ADR-0027). A Pinterest store takes its environment
+  from its token endpoint, so production and sandbox tokens never cross (ADR-0082). A missing credential is reported by name and file, never as a
   raw `401` traceback.
 - **A cancelled prompt raises; it is never a `None` a caller might miss.**
   `cli/prompts.py`'s `choose`/`text`/`confirm` answer `None` because that is

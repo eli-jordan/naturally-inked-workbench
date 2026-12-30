@@ -21,7 +21,7 @@ src/etsy_listings/
     engine/ Stage protocol, Change vocabulary, lockfile, plan/apply/run, lifecycle, stages/
     render/ pure render passes, frozen RenderConfig, pipeline
     preparation/ explicit native runtime and pinned worker; safe prediction files, no model imports on CPU paths
-    clients/ printify/ and etsy/ — transport, models, fakes
+    clients/ printify/, etsy/ and pinterest/ — transport, models, fakes; oauth_callback.py and oauth_grant.py shared by the last two
     garment_shape/ a custom listing's garment on Etsy: facts.py (pure data, which blanks have a shape), cells.py (listing cells), offerings.py (written and read back)
     ai/ SEO/brief tasks (run as T3 Code threads by application/ai/t3_provider.py), prompts, proposals
     layers/ an image's layers: images.py (LayeredImages) is the only way to check or draw a listing's layered

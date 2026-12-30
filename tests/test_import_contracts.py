@@ -34,6 +34,7 @@ LEAKS = [
     "etsy_listings.cli.to_runner -> etsy_listings.core.application.ai.runner",
     "etsy_listings.core.application.batch_workflow -> etsy_listings.core.application.ai.runner",
     "etsy_listings.core.application.ai -> etsy_listings.core.application.ai.runner",
+    "etsy_listings.core.clients.pinterest.budget -> etsy_listings.core.application.job_gate",
 ]
 """Chains of imports to add. The modules exist, or are written to hold the import. ``server.api``
 and ``cli.terminal`` import nothing themselves, so no other contract line can catch those leaks."""

@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "access_token": "pina_fake-refreshed",
+    "refresh_token": "pinr_fake-refreshed",
+    "response_type": "refresh_token",
+    "token_type": "bearer",
+    "expires_in": 2592000,
+    "refresh_token_expires_in": 5184000,
+    "refresh_token_expires_at": 1803729600,
+    "scope": "boards:read,boards:write,pins:read,pins:write,user_accounts:read"
+  }
+}

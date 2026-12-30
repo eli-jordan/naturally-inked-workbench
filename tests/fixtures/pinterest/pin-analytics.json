@@ -1,0 +1,55 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "all": {
+      "daily_metrics": [
+        {
+          "date": "2026-12-26",
+          "data_status": "READY",
+          "metrics": {
+            "IMPRESSION": 120,
+            "SAVE": 4,
+            "PIN_CLICK": 9,
+            "OUTBOUND_CLICK": 3
+          }
+        },
+        {
+          "date": "2026-12-27",
+          "data_status": "READY",
+          "metrics": {
+            "IMPRESSION": 80,
+            "SAVE": 1,
+            "PIN_CLICK": 5,
+            "OUTBOUND_CLICK": 2
+          }
+        },
+        {
+          "date": "2026-12-28",
+          "data_status": "PROCESSING",
+          "metrics": {
+            "IMPRESSION": 15,
+            "SAVE": 0,
+            "PIN_CLICK": 1,
+            "OUTBOUND_CLICK": 0
+          }
+        },
+        {
+          "date": "2026-12-29",
+          "data_status": "PROCESSING",
+          "metrics": {}
+        }
+      ],
+      "lifetime_metrics": {
+        "TOTAL_COMMENTS": 0,
+        "TOTAL_REACTIONS": 1
+      },
+      "summary_metrics": {
+        "IMPRESSION": 215,
+        "SAVE": 5,
+        "PIN_CLICK": 15,
+        "OUTBOUND_CLICK": 5
+      }
+    }
+  }
+}
