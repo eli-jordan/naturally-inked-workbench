@@ -5,6 +5,7 @@ import { ArrowsClockwiseIcon } from "@phosphor-icons/react/dist/csr/ArrowsClockw
 import { CalendarBlankIcon } from "@phosphor-icons/react/dist/csr/CalendarBlank";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
 import { ClockIcon } from "@phosphor-icons/react/dist/csr/Clock";
+import { FlaskIcon } from "@phosphor-icons/react/dist/csr/Flask";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
@@ -29,6 +30,7 @@ import {
   type ScenePrompt,
 } from "./week";
 import {
+  aiLabel,
   dayOfMonth,
   clockTime,
   didntPost,
@@ -40,6 +42,7 @@ import {
   postsAt,
   type Reason,
   reasonOf,
+  sandboxResult,
   whyLine,
   weekday,
 } from "./weekPage";
@@ -323,6 +326,22 @@ export function PinFacts({ pin, boards }: { pin: Pin; boards: readonly string[] 
           <dd>{postsAt(pin.slot_at)}</dd>
         </div>
       )}
+      {pin.sandbox && (
+        <div>
+          <dt>
+            <FlaskIcon aria-hidden="true" />
+            Sandbox test
+          </dt>
+          <dd>{sandboxResult(pin.sandbox)}</dd>
+        </div>
+      )}
+      <div>
+        <dt>
+          <SparkleIcon aria-hidden="true" />
+          AI label
+        </dt>
+        <dd>{aiLabel(pin)}</dd>
+      </div>
       {pin.status === "posted" && (pin.url || pin.stats) && <OnPinterest pin={pin} />}
     </dl>
   );
