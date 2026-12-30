@@ -61,7 +61,7 @@ describe("ConfirmDialog", () => {
 
   it("cancels on Cancel, on Escape and on the backdrop", () => {
     const onCancel = vi.fn();
-    const { container } = render(
+    render(
       <ConfirmDialog
         title="Retract it?"
         confirmLabel="Retract"
@@ -71,7 +71,7 @@ describe("ConfirmDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.click(container.querySelector(".modal-backdrop") as Element);
+    fireEvent.click(document.querySelector(".modal-backdrop") as Element);
     expect(onCancel).toHaveBeenCalledTimes(3);
   });
 });

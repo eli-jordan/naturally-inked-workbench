@@ -91,3 +91,27 @@ def test_post_now_makes_a_sandbox_copy_on_phone(phone_page, calibrator_server: s
     expect(pin_page.get_by_text(re.compile(r"^Approved · Mon "))).to_be_visible()
     expect(pin_page.get_by_text("Sandbox test", exact=True)).to_be_visible()
     expect(pin_page.get_by_text(re.compile(r"^Made "))).to_be_visible()
+
+
+def test_the_confirm_dims_the_sticky_page_head(page, calibrator_server: str, expect) -> None:
+    def standard_access(route) -> None:
+        connection = route.fetch().json()
+        route.fulfill(json={**connection, "access": "standard"})
+
+    page.route("**/api/pinterest/connection", standard_access)
+    pin_id = _first_pin_id(page, calibrator_server)
+    page.request.patch(
+        f"{calibrator_server}/api/pinterest/pins/{pin_id}", data={"status": "approved"}
+    )
+    page.goto(f"{calibrator_server}/pinterest/pin/{pin_id}")
+    page.get_by_role("complementary").get_by_role("button", name="Post now").click()
+    expect(page.get_by_role("dialog", name="Post this pin now?")).to_be_visible()
+
+    on_top = page.locator(".pp-sticky-head").evaluate(
+        """(head) => {
+            const box = head.getBoundingClientRect();
+            const middle = [box.left + box.width / 2, box.top + box.height / 2];
+            return document.elementFromPoint(...middle).className;
+        }"""
+    )
+    assert on_top == "modal-backdrop"
