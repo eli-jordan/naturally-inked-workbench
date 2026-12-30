@@ -23220,15 +23220,8 @@
             "type": "string"
           },
           "upload": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upload"
+            "title": "Upload",
+            "type": "string"
           }
         },
         "required": [
@@ -23313,15 +23306,8 @@
             "type": "array"
           },
           "upload": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upload"
+            "title": "Upload",
+            "type": "string"
           },
           "uploaded": {
             "title": "Uploaded",

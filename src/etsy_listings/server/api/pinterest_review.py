@@ -38,6 +38,7 @@ from etsy_listings.core.application.pinterest.trial import trial_copies
 from etsy_listings.core.clients.pinterest import AiDisclosure, Environment
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest.csv_upload import CsvUploads
 from etsy_listings.core.pinterest.identity import AccountIdentity, UploadCheck
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
@@ -193,7 +194,7 @@ class UnansweredUploadView(ApiModel):
     """An upload that may be on Pinterest: only the seller, who sees the pins scheduled there, can
     say before their time comes."""
 
-    upload: str | None
+    upload: str
     sent_at: datetime
     pins: list[AskedPin]
 
@@ -381,7 +382,7 @@ def _unanswered(workspace: Workspace, week: PinWeek) -> list[UnansweredUploadVie
             sent_at=found.upload.sent_at,
             pins=[AskedPin(id=pin.id, title=pin.title) for pin in found.pins],
         )
-        for found in posting.unanswered_uploads(workspace, week)
+        for found in CsvUploads(workspace).waiting(week.id)
     ]
 
 

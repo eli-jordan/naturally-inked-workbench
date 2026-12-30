@@ -15,6 +15,7 @@ SOURCE = Path(etsy_listings.__file__).parent
 MIGRATIONS = "core/workspace/sqlite.py"
 IDENTITY = "core/pinterest/identity.py"
 LEDGER = "core/pinterest/ledger.py"
+CSV_UPLOAD = "core/pinterest/csv_upload.py"
 SHADOW_COPIES = "core/pinterest/shadow_copies.py"
 OWNERS = {
     "pinterest_boards": IDENTITY,
@@ -23,6 +24,7 @@ OWNERS = {
     "pinterest_sandbox_boards": IDENTITY,
     "pinterest_unresolved_boards": IDENTITY,
     "pinterest_claims": LEDGER,
+    "pinterest_uploads": CSV_UPLOAD,
     "pinterest_shadow": SHADOW_COPIES,
 }
 SAME_WORD = {"pinterest_shadow": {"core/application/pinterest/jobs.py"}}

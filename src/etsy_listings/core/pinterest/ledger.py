@@ -66,9 +66,9 @@ class Attempt(PinModel):
     board_id: str | None = None
     """The pin's board, once there is one: a create sent without it was the board's."""
     unanswered: str | None = None
-    """Why nobody knows yet whether it was posted."""
+    """Why nobody knows yet whether it was posted. A CSV's attempts don't say: its upload does."""
     upload: str | None = None
-    """The :attr:`Upload.id` of the CSV it is in."""
+    """The CSV upload it is in, by its id."""
     before: tuple[str, ...] = ()
     """The pins like it that Pinterest listed just before the create, by Pinterest's id: none of
     them is what it made."""
@@ -238,15 +238,12 @@ class PostingLedger:
         """Gives the pin up, with nothing to save of it."""
         return self.finish(attempt, lambda _conn: None)
 
-    def finish_together(
-        self, upload: str | None, pin_ids: Iterable[str], write: InTransaction
-    ) -> None:
-        """``write``, and the end of what ``upload`` took of ``pin_ids``, in one transaction.
-        ``None`` is an upload sent before uploads had ids."""
+    def finish_together(self, upload: str, pin_ids: Iterable[str], write: InTransaction) -> None:
+        """``write``, and the end of what ``upload`` took of ``pin_ids``, in one transaction."""
         with self._db.write() as conn:
             conn.executemany(
                 "DELETE FROM pinterest_claims WHERE environment = ? AND pin_id = ? "
-                "AND json_extract(payload_json, '$.upload') IS ?",
+                "AND json_extract(payload_json, '$.upload') = ?",
                 [(Environment.PRODUCTION, pin_id, upload) for pin_id in pin_ids],
             )
             write(conn)

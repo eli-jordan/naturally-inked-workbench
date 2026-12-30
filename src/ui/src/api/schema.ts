@@ -15141,7 +15141,7 @@ export interface components {
        */
       sent_at: string;
       /** Upload */
-      upload: string | null;
+      upload: string;
     };
     /** Undo */
     Undo: {
@@ -15185,7 +15185,7 @@ export interface components {
       /** Pins */
       pins: string[];
       /** Upload */
-      upload: string | null;
+      upload: string;
       /** Uploaded */
       uploaded: boolean;
     };

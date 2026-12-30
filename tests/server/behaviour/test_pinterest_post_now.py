@@ -346,7 +346,7 @@ def test_a_live_post_with_no_answer_is_locked_then_found(world: PinWorld, standa
     assert posted.status == "posted"
     assert [posted.pinterest_id] == [made.id for made in world.api.own_pins()]
     assert world.api.creates == ["create_pin"]
-    assert world.week.uploads == ()
+    assert world.sent() == []
 
 
 def _shown(world: PinWorld) -> dict[str, Any]:
