@@ -1,14 +1,20 @@
 """Pinterest rankings for the weekly brief (D3, ADR-0082; technical design, *The brief: rankings,
-not numbers*): thirds by outbound clicks per pin over the last 8 weeks, saves per pin as the
-tie-break, and ``unknown`` under 3 pins with data."""
+not numbers*): thirds by outbound clicks per pin, saves per pin as the tie-break. A listing takes
+2 pins with data in 90 days and a pin type 3 in 8 weeks; under that both stay ``unknown``."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from collections import Counter
+from datetime import UTC, date, datetime, time, timedelta
 
 from etsy_listings.core.clients.pinterest import PinDay
+from etsy_listings.core.config.pinterest import PinterestSettings
 from etsy_listings.core.pinterest.model import Pattern, Pin
+from etsy_listings.core.pinterest.occasions import ListingText
 from etsy_listings.core.pinterest.ranking import rank_pins
+from etsy_listings.core.pinterest.shortlist import Candidate, build_shortlist
+from etsy_listings.core.pinterest.signals import ListingSignals
+from etsy_listings.core.pinterest.slots import week_slots
 
 from tests.support.pinterest import make_pin
 from tests.support.pinterest_stats import day
@@ -115,20 +121,17 @@ def test_identical_clicks_and_saves_share_average_rather_than_splitting_by_name(
     ]
 
 
-def test_under_three_posted_pins_with_data_in_8_weeks_stays_unknown() -> None:
+def test_a_listing_with_under_two_posted_pins_with_data_in_90_days_stays_unknown() -> None:
     specs = [
-        # Only 2 pins -> unknown.
-        *(_posted("two-pins", clicks=20) for _ in range(2)),
-        # 3 pins, but one is older than 8 weeks -> only 2 in window -> unknown.
-        *(_posted("old-pin", clicks=20) for _ in range(2)),
-        _posted("old-pin", clicks=20, age=timedelta(weeks=8, days=1)),
-        # 3 pins, but one is scheduled rather than posted -> unknown.
-        *(_posted("not-posted", clicks=20) for _ in range(2)),
+        _posted("one-pin", clicks=20),
+        _posted("old-pin", clicks=20),
+        _posted("old-pin", clicks=20, age=timedelta(days=91)),
+        _posted("not-posted", clicks=20),
         _posted("not-posted", clicks=20, status="scheduled"),
-        # 3 pins, but one has no data (deleted on Pinterest) -> unknown.
-        *(_posted("deleted-pin", clicks=20) for _ in range(2)),
-        # 1 eligible listing with 3 pins -> average (not strong/weak against itself).
-        *(_posted("only-eligible", clicks=4) for _ in range(3)),
+        _posted("deleted-pin", clicks=20),
+        # The only eligible listing is average, not strong or weak against itself.
+        _posted("only-eligible", clicks=4),
+        _posted("only-eligible", clicks=4, age=timedelta(days=89)),
     ]
     pins, read = _build(specs)
     gone_pin = make_pin(
@@ -143,12 +146,46 @@ def test_under_three_posted_pins_with_data_in_8_weeks_stays_unknown() -> None:
 
     ranked = rank_pins(pins, read, now=NOW)
 
-    assert ranked.for_listing("two-pins") == "unknown"
+    assert ranked.for_listing("one-pin") == "unknown"
     assert ranked.for_listing("old-pin") == "unknown"
     assert ranked.for_listing("not-posted") == "unknown"
     assert ranked.for_listing("deleted-pin") == "unknown"
     assert ranked.for_listing("never-pinned") == "unknown"
     assert ranked.for_listing("only-eligible") == "average"
+
+
+def test_weekly_shortlists_pin_a_listing_often_enough_to_rank_it() -> None:
+    """Twelve weeks, each pinning a week's slots from its own shortlist, which rests a pinned
+    listing for 4 weeks."""
+    settings = PinterestSettings(occasions=())
+    created = datetime(2025, 1, 1, tzinfo=UTC)
+    shop = [
+        Candidate(
+            ListingText(name=f"tee-{n:02}", title="Tee", tags=(), section=None),
+            ListingSignals(etsy_id=n, active=True, created_at=created, units_sold=100 - n),
+        )
+        for n in range(1, 41)
+    ]
+    first = date(2026, 9, 28)
+    pins: list[Pin] = []
+    read: dict[str, list[PinDay]] = {}
+    last_pinned: dict[str, datetime] = {}
+    for week in (first + timedelta(weeks=n) for n in range(12)):
+        entries = build_shortlist(week, settings, shop, last_pinned).entries
+        slots = week_slots(week, settings.schedule)
+        for slot, entry in zip(slots, entries, strict=False):
+            clicks = int(entry.listing_name[-2:])
+            pin, (pinterest_id, days) = _posted(entry.listing_name, clicks, age=NOW - slot)
+            pins.append(pin)
+            read[pinterest_id] = days
+            last_pinned[entry.listing_name] = slot
+
+    ranked = rank_pins(pins, read, now=datetime.combine(first, time(9), UTC) + timedelta(weeks=12))
+
+    pinned = {pin.listing_name for pin in pins}
+    tiers = Counter(ranked.for_listing(name) for name in pinned)
+    assert tiers["unknown"] < len(pinned) / 3
+    assert min(tiers[tier] for tier in ("strong", "average", "weak")) >= 5
 
 
 def test_pattern_types_rank_across_app_made_scenes_and_videos() -> None:

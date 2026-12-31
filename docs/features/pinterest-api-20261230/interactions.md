@@ -144,7 +144,19 @@ from 89 days ago to today. **Last month**, **Last 3 months** and **Last year** g
 
 **Pending days.** Pinterest still counts the last few days (it marks them processing). Their bars
 are drawn pale and hatched with a legend entry "Pending", and a `.hint` under the tiles says
-"Includes 3 days Pinterest is still counting."
+"Includes 3 days Pinterest is still counting." Days Pinterest answered with an estimate keep their
+usual bars and get a line of their own: "Includes 1 day Pinterest has only estimated." The dates
+offered and drawn are UTC days, as Pinterest's are.
+
+**Why auto-adjust moved** (Settings, *What to pin* and *Pin types*). The numbers behind it aren't
+saved, so the line depends on what the app holds when Settings opens:
+
+| When | The line says |
+|---|---|
+| The app has the numbers | "Seasonal pins earned 3× the clicks of best sellers in 8 weeks" |
+| It has none | "Set from the outbound clicks on the last 8 weeks' pins" |
+| Too few clicks to move | "Fewer than 20 outbound clicks in 8 weeks, which is too few to move anything" |
+| No clicks on pins that count for this one | "None of the clicks in 8 weeks were on pins that count here, so it stays" |
 
 **Clicks per pin**, the inset, stays.
 

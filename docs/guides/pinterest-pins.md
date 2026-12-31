@@ -39,7 +39,6 @@ occasions. Set these keys in the file by hand:
 | `posting.pages_repo` | `eli-jordan/naturallyinkedstudio-pins` | Leave it, unless the repo moves. |
 | `posting.pages_url` | `https://eli-jordan.github.io/naturallyinkedstudio-pins/` | The address the repo's Pages site serves. Pinterest fetches each pin's image from here. |
 | `posting.link_base` | `https://naturallyinkedstudio.etsy.com/listing/` | Leave it: links on the shop's subdomain count for Share & Save. |
-| `posting.account_time_zone` | `America/New_York` | The zone whose days Pinterest counts pin stats in. The CSV's publish dates are always UTC, the zone Pinterest reads them in. |
 | `agent.t3_project` | the custom designs project | The T3 project the week's thread starts in. Empty means the workspace folder. |
 | `agent.provider`, `agent.model`, `agent.options` | copied from custom designs | The agent that runs the week. |
 | `agent.timeout_minutes` | `60` | How long a turn may run before the app stops waiting. |
@@ -235,17 +234,22 @@ sandbox is signed out.
 Once a day the app reads the impressions, saves, pin clicks and outbound clicks of every pin
 posted in the last 90 days. **Pin stats** shows the last 7, 30 or 90 days, or custom dates inside
 those 90. There is no older history. Up to 31 days you get a bar a day, and past that a bar a
-week. Striped **Pending** bars are days Pinterest is still counting.
+week. Striped **Pending** bars are days Pinterest is still counting. The days are UTC, as
+Pinterest's are, so an 8 pm Eastern pin counts on the next day.
 
 The app keeps one day's read, in memory and in `.cache/pinterest-stats.json`, and deletes it once
 it is a day old
 ([ADR-0082](../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)).
 After a restart, a file less than a day old loads at once. Without one the app reads Pinterest
 again. That takes 1 to 2 minutes, and the page says "Loading Pinterest stats…". A read that fails
-deletes the file, and the app tries again after 30 minutes.
+deletes the file, and the app goes on with it after 30 minutes.
+
+The app makes at most 950 of the 1,000 calls a day that Trial allows. If something uses up the
+part meant for stats, Pin stats says so, and the count starts again at midnight UTC.
 
 The weekly agent never sees these numbers. Its brief gets board names and a ranking for each
-listing and pin type: strong, average, weak or unknown.
+listing and pin type: strong, average, weak or unknown. A listing stays unknown until 2 of its pins
+in the last 90 days have numbers.
 
 ## Disconnecting
 
@@ -265,9 +269,9 @@ That is why the app keeps the sandbox ids: after you sign in again, they still t
 from a real pin. Pins in the app keep their status, board name, image and wording. The app key
 stays in `.env`.
 
-To reconnect, run `etsy-listings pinterest auth`. The next Monday read-back fills in the ids and
-links of the last 4 weeks' pins. Older pins don't get theirs back, so their numbers are missing
-from Pin stats from then on. Pin stats also has no numbers for the others until that read-back.
+To reconnect, run `etsy-listings pinterest auth`. The app then looks for the last
+90 days of pins, fills in their ids and links, and reads their stats. Until that is done, a minute
+or two, Pin stats says "Loading Pinterest stats…".
 
 ## After restoring a backup
 
@@ -275,6 +279,9 @@ Backups leave out both sign-ins and the stats file. They include `.env`, so the 
 back. After you switch to a [restored workspace](restore-a-backup.md), run
 `etsy-listings pinterest auth` again, both halves. The app then reads the last 90 days of stats
 from Pinterest.
+
+Backups made before the app read stats from Pinterest's API still hold the click numbers of those
+weeks. The app doesn't edit old backups, so delete them if you want the numbers gone.
 
 ## What each push means
 

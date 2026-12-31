@@ -42,6 +42,7 @@ export function reviewPin(over: Partial<ReviewPin> & { id: string }): ReviewPin 
     sandbox: null,
     locked: false,
     candidates: [],
+    id_verified: false,
     history: [],
     stats: null,
     ...over,

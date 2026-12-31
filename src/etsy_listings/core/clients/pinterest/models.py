@@ -52,7 +52,7 @@ class PinterestUnreachableError(PinterestError):
 
 
 class PinterestBudgetSpentError(PinterestError):
-    """Today's calls are used up to the part kept for upload checks and posting."""
+    """Today's calls of this kind are used up."""
 
     def __init__(self, message: str) -> None:
         super().__init__(message, sent=False)
@@ -111,7 +111,7 @@ class ApiPin(BaseModel, frozen=True):
 
 
 class PinDay(BaseModel, frozen=True):
-    """One pin's numbers for one day."""
+    """One pin's numbers for one day, UTC."""
 
     date: date_
     data_status: str
@@ -121,9 +121,13 @@ class PinDay(BaseModel, frozen=True):
     outbound_clicks: int = 0
 
     @property
-    def is_final(self) -> bool:
-        """False for about the last three days, whose numbers still change."""
-        return self.data_status == "READY"
+    def is_pending(self) -> bool:
+        """Pinterest is still counting it: about the last three days."""
+        return self.data_status == "PROCESSING"
+
+    @property
+    def is_estimate(self) -> bool:
+        return self.data_status == "ESTIMATE"
 
 
 class _DayMetrics(BaseModel):
@@ -145,14 +149,21 @@ class _AllMetrics(BaseModel):
     daily_metrics: list[_DailyMetrics]
 
 
+_COUNTED = frozenset({"READY", "PROCESSING", "ESTIMATE"})
+"""Every other ``data_status`` says why there are no numbers: the pin or the account is younger
+than the day, or Pinterest no longer has it."""
+
+
 class PinAnalytics(BaseModel):
     all: _AllMetrics
 
     @property
     def days(self) -> list[PinDay]:
+        """The days Pinterest has numbers for."""
         return [
             PinDay(date=day.date, data_status=day.data_status, **day.metrics.model_dump())
             for day in self.all.daily_metrics
+            if day.data_status in _COUNTED
         ]
 
 

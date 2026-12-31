@@ -27,6 +27,7 @@ from etsy_listings.core.clients.pinterest import (
     TokenResponse,
 )
 from etsy_listings.core.config.secrets import PinterestAppKey
+from etsy_listings.core.workspace.sqlite import KV_PINTEREST_CALLS, kv_set, state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.http import Recorder, Reply
@@ -123,7 +124,9 @@ class Pinterest:
         self.api = Recorder(*replies)
         self.grant = Grant(environment)
         self.token_file = workspace.root / ".auth" / f"{environment}.json"
-        self.calls = DailyCalls(workspace, now=self.clock)
+        self.waits: list[float] = []
+        """How long each request that had to waited for its turn."""
+        self.calls = DailyCalls(workspace, now=self.clock, pause=self.waits.append)
         self.client = PinterestClient(
             PinterestTransport(
                 signed_in(self.token_file, self.grant, self.clock),
@@ -143,8 +146,16 @@ class Pinterest:
 
 
 def oauth_client(
-    environment: Environment, *replies: Reply
+    workspace: Workspace, environment: Environment, *replies: Reply
 ) -> tuple[PinterestOAuthClient, Recorder]:
-    seen = Recorder(*replies)
+    seen, clock = Recorder(*replies), Clock()
     client = httpx.Client(transport=httpx.MockTransport(seen))
-    return PinterestOAuthClient(lambda: APP_KEY, environment, client=client, now=Clock()), seen
+    calls = DailyCalls(workspace, now=clock, pause=lambda _seconds: None)
+    return PinterestOAuthClient(lambda: APP_KEY, environment, calls, client=client, now=clock), seen
+
+
+def calls_made(workspace: Workspace, count: int, *, on: datetime = NOW) -> None:
+    """``count`` of the day's calls are used up."""
+    spent = json.dumps({"day": on.date().isoformat(), "count": count})
+    with state_db(workspace).write() as conn:
+        kv_set(conn, KV_PINTEREST_CALLS, spent)

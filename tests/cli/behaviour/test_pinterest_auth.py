@@ -80,7 +80,9 @@ class FakeOAuth:
         self._code_n += 1
         return Callback(code=f"code-{self._code_n}", state=self.consent()["state"])
 
-    def client(self, app_key: PinterestAppKey, environment: Environment) -> Any:
+    def client(
+        self, _workspace: Workspace, app_key: PinterestAppKey, environment: Environment
+    ) -> Any:
         outer = self
 
         class _Endpoint:
@@ -315,7 +317,9 @@ def test_disconnect_deletes_tokens_stats_and_pin_links_and_calls_forget(
     assert not stats.exists()
     assert harness.server.posted == ["/api/pinterest/connection/forget"]
     after = store.pin(posted.id)
-    assert after == posted.model_copy(update={"pinterest_id": None, "url": None})
+    assert after == posted.model_copy(
+        update={"pinterest_id": None, "id_verified": False, "url": None}
+    )
 
 
 def test_signing_in_to_one_environment_leaves_the_other_s_refusal(
@@ -415,7 +419,8 @@ def test_a_limit_on_the_code_exchange_pauses_the_app(
     def limited(*_args: object) -> TokenResponse:
         raise PinterestRateLimitedError("Too many calls", status=429, retry_at=until)
 
-    endpoint = harness.oauth.client(PinterestAppKey("1", "s"), Environment.PRODUCTION)
+    key = PinterestAppKey("1", "s")
+    endpoint = harness.oauth.client(harness.workspace, key, Environment.PRODUCTION)
     monkeypatch.setattr(type(endpoint), "exchange", limited)
     monkeypatch.setattr(harness.oauth, "client", lambda *_: endpoint)
 
@@ -432,7 +437,11 @@ def _exchange_answered(
     answer: httpx.Response | httpx.TransportError,
 ) -> None:
     """The real token client, over ``answer``."""
-    monkeypatch.setattr(harness.oauth, "client", lambda _key, env: oauth_client(env, answer)[0])
+    monkeypatch.setattr(
+        harness.oauth,
+        "client",
+        lambda _ws, _key, env: oauth_client(harness.workspace, env, answer)[0],
+    )
 
 
 @pytest.mark.parametrize(

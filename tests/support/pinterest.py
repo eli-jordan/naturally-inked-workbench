@@ -82,7 +82,8 @@ def pin_id(n: int) -> str:
 
 
 def make_pin(n: int = 1, *, week: date = WEEK, **changes: Any) -> Pin:
-    """Pin ``n`` of the week, a mockup to review, in its ``n``-th evening's slot."""
+    """Pin ``n`` of the week, a mockup to review, in its ``n``-th evening's slot. A Pinterest id
+    given is one the app verified."""
     values = {
         "id": f"{week}-{n}",
         "week_id": week,
@@ -94,6 +95,7 @@ def make_pin(n: int = 1, *, week: date = WEEK, **changes: Any) -> Pin:
         "title": f"Hiking Shirt {n}",
         "description": "A retro hiking shirt.",
         "board": "Hiking Shirts",
+        "id_verified": changes.get("pinterest_id") is not None,
     }
     return Pin.model_validate(values | changes)
 

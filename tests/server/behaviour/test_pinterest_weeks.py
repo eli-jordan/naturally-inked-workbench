@@ -128,11 +128,10 @@ def _seed_ranked_history(world: PinWorld) -> tuple[str, ...]:
             name="Hiking Shirts",
             id="b-77123",
             url="https://www.pinterest.com/shop/hiking-shirts/",
-            pin_count=88421,
             seen_at=PREPARE - timedelta(days=2),
         )
     )
-    world.store.put_board(Board(name="Camping Shirts", id="b-77124", pin_count=55192))
+    world.store.put_board(Board(name="Camping Shirts", id="b-77124"))
     own = {"b-77123": "Hiking Shirts", "b-77124": "Camping Shirts"}
     world.store.put_own_boards(own, now=PREPARE)
     earlier = date(2026, 11, 16)
@@ -174,8 +173,6 @@ def _seed_ranked_history(world: PinWorld) -> tuple[str, ...]:
     hold(world.workspace, world.live, stats_days)
     return (
         *(str(n) for _, _, nums in groups for n in nums),
-        "88421",
-        "55192",
         "b-77123",
         "https://www.pinterest.com/shop/hiking-shirts/",
         "pin_count",
@@ -231,11 +228,8 @@ def test_the_build_takes_auto_adjust_s_mix_while_auto_is_on(
         world.workspace,
         AutoValues(
             at=PREPARE - timedelta(days=5),
-            clicks=40,
             shares=Shares(seasonal=10, new=20, best=70),
-            balance_reason="Best sellers earned 4× the clicks of seasonal pins in 8 weeks",
             mix=MixShares(app_made=30, scenes=10, videos=60),
-            mix_reason="Videos earned 3× the clicks of app-made pins in 8 weeks",
         ),
     )
     with (world.workspace.root / "pinterest.yaml").open("ab") as file:

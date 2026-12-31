@@ -3,8 +3,7 @@ a day or a week, the top pins and the days Pinterest is still counting."""
 
 from __future__ import annotations
 
-from datetime import date, timedelta
-from zoneinfo import ZoneInfo
+from datetime import UTC, date, datetime, time, timedelta
 
 from etsy_listings.core.clients.pinterest import PinDay
 from etsy_listings.core.pinterest.model import Pattern, Pin
@@ -13,15 +12,13 @@ from etsy_listings.core.pinterest.stats import Stats, pin_stats
 from tests.support.pinterest import evening, make_pin
 from tests.support.pinterest_stats import day
 
-ZONE = ZoneInfo("America/New_York")
 MONDAY = date(2026, 12, 7)
 SUNDAY = date(2026, 12, 27)
 
 
 def _pin(n: int, pattern: Pattern = "mockup", slot: date = MONDAY) -> Pin:
-    return make_pin(
-        n, status="posted", pattern=pattern, pinterest_id=f"pin-{n}", slot_at=evening(slot)
-    )
+    at = datetime.combine(slot, time(12), UTC)
+    return make_pin(n, status="posted", pattern=pattern, pinterest_id=f"pin-{n}", slot_at=at)
 
 
 PINS = [
@@ -41,7 +38,7 @@ DAYS = {
 
 
 def _stats(start: date = MONDAY, end: date = SUNDAY, days: dict[str, list[PinDay]] = DAYS) -> Stats:
-    return pin_stats(PINS, days, start, end, zone=ZONE)
+    return pin_stats(PINS, days, start, end)
 
 
 def test_a_range_totals_only_its_own_days() -> None:
@@ -82,7 +79,7 @@ def test_the_top_5_pins_are_ranked_by_outbound_clicks() -> None:
     pins = [_pin(n) for n in range(1, 8)]
     days = {f"pin-{n}": [day(MONDAY, clicks)] for n, clicks in enumerate([3, 9, 0, 5, 5, 1, 2], 1)}
 
-    found = pin_stats(pins, days, MONDAY, SUNDAY, zone=ZONE)
+    found = pin_stats(pins, days, MONDAY, SUNDAY)
 
     assert [(pin.pinterest_id, clicks) for pin, clicks in found.top] == [
         ("pin-2", 9),
@@ -91,3 +88,20 @@ def test_the_top_5_pins_are_ranked_by_outbound_clicks() -> None:
         ("pin-1", 3),
         ("pin-7", 2),
     ]
+
+
+def test_a_pin_counts_as_posted_on_its_utc_day() -> None:
+    sunday_evening = make_pin(9, status="posted", pinterest_id="p", slot_at=evening(SUNDAY))
+    monday = SUNDAY + timedelta(days=1)
+
+    assert pin_stats([sunday_evening], {}, SUNDAY, SUNDAY).pins == 0
+    assert pin_stats([sunday_evening], {}, monday, monday).pins == 1
+
+
+def test_an_estimated_day_is_told_apart_from_one_still_counted() -> None:
+    estimate = PinDay(date=SUNDAY, data_status="ESTIMATE", outbound_clicks=2)
+
+    found = pin_stats([_pin(1)], {"pin-1": [estimate]}, MONDAY, SUNDAY)
+
+    assert (found.outbound_clicks, found.estimated_days, found.pending_days) == (2, [SUNDAY], [])
+    assert not any(bar.pending for bar in found.series)

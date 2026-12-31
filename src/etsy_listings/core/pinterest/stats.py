@@ -1,13 +1,13 @@
 """Pin stats over a range of days, from each pin's daily numbers as Pinterest's API answers them
-(D2, ADR-0082). Pinterest keeps 90 days, and so do these."""
+(D2, ADR-0082). Pinterest keeps 90 days, and so do these. Its days are UTC, whatever zone the
+account is in."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal
-from zoneinfo import ZoneInfo
 
 from etsy_listings.core.clients.pinterest import PinDay
 from etsy_listings.core.pinterest.adjust import TYPE_OF
@@ -49,6 +49,8 @@ class Stats(Totals):
     granularity: Granularity = "day"
     series: list[Bar] = field(default_factory=list)
     pending_days: list[date] = field(default_factory=list)
+    estimated_days: list[date] = field(default_factory=list)
+    """Days Pinterest answered with an estimate."""
     top: list[tuple[Pin, int]] = field(default_factory=list)
     """The pins with the most outbound clicks in the range, most first."""
 
@@ -57,15 +59,19 @@ def monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def stats_day(at: datetime) -> date:
+    return at.astimezone(UTC).date()
+
+
 def first_day(today: date) -> date:
     """The oldest day stats go back to."""
     return today - timedelta(days=DAYS - 1)
 
 
-def posted_on(pin: Pin, zone: ZoneInfo) -> date | None:
+def posted_on(pin: Pin) -> date | None:
     if pin.status != "posted" or pin.went_up_at is None:
         return None
-    return pin.went_up_at.astimezone(zone).date()
+    return stats_day(pin.went_up_at)
 
 
 def add_days(totals: Totals, days: Iterable[PinDay]) -> None:
@@ -79,30 +85,30 @@ def add_days(totals: Totals, days: Iterable[PinDay]) -> None:
 def clicks_since(pins: Sequence[Pin], read: DaysByPin, since: date) -> dict[str, int]:
     """Each read pin's outbound clicks from ``since`` on, by this app's pin id."""
     return {
-        pin.id: _clicks(day for day in read[pin.pinterest_id] if day.date >= since)
+        pin.id: _clicks(day for day in read[pin.verified_id] if day.date >= since)
         for pin in pins
-        if pin.pinterest_id is not None and pin.pinterest_id in read
+        if pin.verified_id is not None and pin.verified_id in read
     }
 
 
-def pin_stats(
-    pins: Sequence[Pin], read: DaysByPin, start: date, end: date, *, zone: ZoneInfo
-) -> Stats:
-    """``pins`` over the days ``start`` to ``end``; ``zone`` is the account's, whose days
-    Pinterest counts in."""
+def pin_stats(pins: Sequence[Pin], read: DaysByPin, start: date, end: date) -> Stats:
+    """``pins`` over the days ``start`` to ``end``."""
     found = Stats(granularity=_granularity(start, end))
     bars = _empty_bars(start, end, found.granularity)
     earned: list[tuple[Pin, int]] = []
     pending: set[date] = set()
+    estimated: set[date] = set()
     for pin in pins:
-        days = _within(read.get(pin.pinterest_id or "", ()), start, end)
+        days = _within(read.get(pin.verified_id or "", ()), start, end)
         add_days(found, days)
         _add_clicks(bars, pin, days, found.granularity)
-        pending.update(day.date for day in days if not day.is_final)
+        pending.update(day.date for day in days if day.is_pending)
+        estimated.update(day.date for day in days if day.is_estimate)
         earned.append((pin, _clicks(days)))
-    found.pins = sum(_posted_within(pin, start, end, zone) for pin in pins)
+    found.pins = sum(_posted_within(pin, start, end) for pin in pins)
     found.series = list(bars.values())
     found.pending_days = sorted(pending)
+    found.estimated_days = sorted(estimated)
     found.top = _top(earned)
     return found
 
@@ -115,8 +121,8 @@ def _within(days: Iterable[PinDay], start: date, end: date) -> list[PinDay]:
     return [day for day in days if start <= day.date <= end]
 
 
-def _posted_within(pin: Pin, start: date, end: date, zone: ZoneInfo) -> bool:
-    posted = posted_on(pin, zone)
+def _posted_within(pin: Pin, start: date, end: date) -> bool:
+    posted = posted_on(pin)
     return posted is not None and start <= posted <= end
 
 
@@ -144,4 +150,4 @@ def _add_clicks(
     for day in days:
         bar = bars[_bar_of(day.date, granularity)]
         bar.clicks[TYPE_OF[pin.pattern]] += day.outbound_clicks
-        bar.pending = bar.pending or not day.is_final
+        bar.pending = bar.pending or day.is_pending

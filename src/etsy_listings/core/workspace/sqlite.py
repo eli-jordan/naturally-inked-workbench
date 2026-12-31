@@ -507,6 +507,14 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     """,
     # It held one refusal for both environments; the next call finds any again.
     "DELETE FROM kv_state WHERE key = 'pinterest_auth';",
+    # Pinterest's numbers live a day at most (ADR-0082): the clicks auto-adjust kept with its
+    # answer and in its wording, and each board's count of pins.
+    """
+    UPDATE kv_state
+    SET payload_json = json_remove(payload_json, '$.clicks', '$.balance_reason', '$.mix_reason')
+    WHERE key = 'pinterest_auto';
+    UPDATE pinterest_boards SET payload_json = json_remove(payload_json, '$.pin_count');
+    """,
 )
 
 
@@ -541,12 +549,14 @@ KV_EXTENSION_SEEN = "extension_seen"
 KV_PINTEREST_SCENES = "pinterest_scenes"
 """This month's Kittl AI scenes used, ``{month, used}`` (technical design, *The scene budget*)."""
 KV_PINTEREST_AUTO = "pinterest_auto"
-"""Auto-adjust's balance and mix with their reasons (technical design, *Auto-adjust*)."""
+"""Auto-adjust's balance and mix, without the numbers they came from (technical design,
+*Auto-adjust*)."""
 KV_PINTEREST_AUTH = "pinterest_auth"
 """Each Pinterest sign-in beside its tokens: which one it is, a refusal, a pause (technical design,
 *Credentials*)."""
 KV_PINTEREST_CALLS = "pinterest_calls"
-"""Calls to Pinterest's API this UTC day, both environments together, ``{day, count}``."""
+"""Calls to Pinterest's API this UTC day, both environments together, and when the next of each kind
+may leave: ``{day, count, next_at}``."""
 KV_PINTEREST_INVENTORY = "pinterest_inventory"
 """When the sandbox was last listed, and what must be listed again before the account's own list
 is trusted (technical design, *Sandbox pins in production lists*)."""

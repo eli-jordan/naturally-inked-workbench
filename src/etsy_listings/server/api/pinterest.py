@@ -12,6 +12,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import Field
 
 from etsy_listings.core.application.pinterest import config, suggest
+from etsy_listings.core.application.pinterest.auto_adjust import automatic
 from etsy_listings.core.application.pinterest.connection import (
     AccessLevel,
     ConnectionState,
@@ -33,7 +34,7 @@ from etsy_listings.core.config.pinterest import (
     Shares,
 )
 from etsy_listings.core.config.pinterest import Rule as OccasionRule
-from etsy_listings.core.pinterest.adjust import AutoValues, mix_slots, read_auto
+from etsy_listings.core.pinterest.adjust import AutoValues, Reasons, mix_slots
 from etsy_listings.core.pinterest.clean_days import DayOutcome
 from etsy_listings.core.pinterest.occasions import ListingText, matches, next_occurrence
 from etsy_listings.core.pinterest.scenes import scene_budget
@@ -113,21 +114,25 @@ def _settings(request: Request, view: DocumentView[PinterestSettings]) -> Pinter
         posting=model.posting,
         logo=model.logo,
         scene_use=SceneUseView(month=use.month, used=use.used, left=use.left, renews=use.resets_on),
-        automatic=_automatic(read_auto(workspace), model.schedule.pins_per_week),
+        automatic=_automatic(
+            automatic(workspace, app_state.services(request).live_stats),
+            model.schedule.pins_per_week,
+        ),
     )
 
 
-def _automatic(auto: AutoValues | None, per_week: int) -> AutomaticView | None:
-    if auto is None:
+def _automatic(found: tuple[AutoValues, Reasons] | None, per_week: int) -> AutomaticView | None:
+    if found is None:
         return None
+    auto, reasons = found
     scenes, videos = mix_slots(auto.mix, per_week)
     return AutomaticView(
         at=auto.at,
         shares=auto.shares,
-        balance_reason=auto.balance_reason,
+        balance_reason=reasons.balance,
         scenes_per_week=scenes,
         videos_per_week=videos,
-        mix_reason=auto.mix_reason,
+        mix_reason=reasons.mix,
     )
 
 

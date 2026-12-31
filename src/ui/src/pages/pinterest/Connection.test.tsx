@@ -38,6 +38,7 @@ function renderTab(path: string, state: Connection) {
           granularity: "day",
           series: [],
           pending_days: [],
+          estimated_days: [],
           top: [],
         }));
   server.on("GET", "/api/pinterest/connection", () => state);

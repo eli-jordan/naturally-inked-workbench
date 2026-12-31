@@ -26,7 +26,6 @@ from etsy_listings.core.clients.pinterest import (
     PinterestTokenStore,
     PinterestTransport,
 )
-from etsy_listings.core.clients.pinterest.tokens import Grants as PinterestGrants
 from etsy_listings.core.clients.printify import (
     CachedCatalogClient,
     CatalogClient,
@@ -173,21 +172,20 @@ def _pinterest_app_key_source(root: Path) -> Callable[[], PinterestAppKey]:
 
 
 def pinterest_oauth_client(
-    root: Path, environment: Environment, *, http: httpx.Client | None = None
+    workspace: Workspace, environment: Environment, *, now: Clock = utcnow
 ) -> PinterestOAuthClient:
-    return PinterestOAuthClient(_pinterest_app_key_source(root), environment, client=http)
+    calls = DailyCalls(workspace, now=now)
+    return PinterestOAuthClient(
+        _pinterest_app_key_source(workspace.root), environment, calls, now=now
+    )
 
 
 def pinterest_token_store(
-    root: Path,
-    environment: Environment,
-    *,
-    grants: PinterestGrants | None = None,
-    now: Clock = utcnow,
+    workspace: Workspace, environment: Environment, *, now: Clock = utcnow
 ) -> PinterestTokenStore:
     return PinterestTokenStore(
-        pinterest_tokens_file(root, environment),
-        grants or pinterest_oauth_client(root, environment),
+        pinterest_tokens_file(workspace.root, environment),
+        pinterest_oauth_client(workspace, environment, now=now),
         now=now,
     )
 
@@ -199,7 +197,7 @@ def pinterest_client(
     http: httpx.Client | None = None,
     now: Clock = utcnow,
 ) -> PinterestClient:
-    store = pinterest_token_store(workspace.root, environment, now=now)
+    store = pinterest_token_store(workspace, environment, now=now)
     transport = PinterestTransport(store, DailyCalls(workspace, now=now), client=http, now=now)
     return PinterestClient(transport)
 

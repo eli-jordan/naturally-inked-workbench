@@ -188,6 +188,7 @@ def _finish_locked(workspace: Workspace, claim: Claim, made: ApiPin, clock: Cloc
             "posted_early": True,
             "published_at": claim.sent_at,
             "pinterest_id": made.id,
+            "id_verified": True,
             "url": f"https://www.pinterest.com/pin/{made.id}/",
             "new_board": False,
             "error": None,
@@ -313,4 +314,6 @@ def _addressed(store: PinterestStore, pin: Pin, address: str) -> Pin:
     if made in {*before, *store.pinterest_ids(), *store.sandbox_pin_ids()}:
         raise RefusedError(_OTHER_PIN)
     link = f"https://www.pinterest.com/pin/{made}/"
-    return pin.model_copy(update={"pinterest_id": made, "url": link, "dispatch": None})
+    return pin.model_copy(
+        update={"pinterest_id": made, "id_verified": False, "url": link, "dispatch": None}
+    )

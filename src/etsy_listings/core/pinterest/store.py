@@ -244,8 +244,8 @@ class PinterestStore:
         with self._db.write() as conn:
             conn.execute(
                 "UPDATE pinterest_pins SET payload_json = "
-                "json_remove(payload_json, '$.pinterest_id', '$.url', '$.dispatch.board_id', "
-                "'$.dispatch.before', '$.dispatch.candidates')"
+                "json_remove(payload_json, '$.pinterest_id', '$.id_verified', '$.url', "
+                "'$.dispatch.board_id', '$.dispatch.before', '$.dispatch.candidates')"
             )
             _replace_boards(conn, lasting)
             conn.execute("DELETE FROM pinterest_own_boards")

@@ -3600,7 +3600,7 @@ export interface paths {
     };
     /**
      * Read Stats
-     * @description Pin stats for a range of days inside the last 90, in the Pinterest account's time zone.
+     * @description Pin stats for a range of days inside the last 90, as Pinterest counts them, UTC.
      */
     get: operations["read_stats_api_pinterest_stats_get"];
     put?: never;
@@ -11267,6 +11267,11 @@ export interface components {
       )[];
       /** Id */
       id: string;
+      /**
+       * Id Verified
+       * @default false
+       */
+      id_verified: boolean;
       /** Link */
       link?: string | null;
       /** Listing Name */
@@ -11488,6 +11493,11 @@ export interface components {
        * @description Why the last read failed; the next is within 30 minutes.
        */
       error: string | null;
+      /**
+       * Estimated Days
+       * @description The range's days Pinterest gave an estimate for; the totals include them.
+       */
+      estimated_days: string[];
       /**
        * Granularity
        * @description A bar a day up to 31 days, else a bar a week.
@@ -11933,12 +11943,6 @@ export interface components {
     };
     /** PostingSettings */
     PostingSettings: {
-      /**
-       * Account Time Zone
-       * @description The zone whose days Pinterest counts pin stats in. The CSV itself is always in UTC.
-       * @default America/New_York
-       */
-      account_time_zone: string;
       /**
        * Link Base
        * @default https://naturallyinkedstudio.etsy.com/listing/
@@ -13022,6 +13026,11 @@ export interface components {
       )[];
       /** Id */
       id: string;
+      /**
+       * Id Verified
+       * @default false
+       */
+      id_verified: boolean;
       /** Link */
       link?: string | null;
       /** Listing Name */

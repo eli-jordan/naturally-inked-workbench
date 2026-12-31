@@ -2,13 +2,15 @@
 after each read-back the What to pin balance leans toward the reasons, and the mix toward the pin
 types, whose pins posted in the last 8 weeks earned more outbound clicks a pin.
 
-:func:`adjust` is pure over the pins and their clicks; its answer is kept in
-``kv_state`` (``KV_PINTEREST_AUTO``) with the reasons Settings shows, and ``pinterest.yaml``
-keeps only the hand-set values."""
+:func:`adjust` is pure over the pins and their clicks. ``kv_state`` keeps the shares it answers
+(``KV_PINTEREST_AUTO``) and never a number of Pinterest's, which may not outlive a day
+(ADR-0082): :func:`explain` works out why from the numbers held now. ``pinterest.yaml`` keeps only
+the hand-set values."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -63,16 +65,36 @@ class MixShares(BaseModel, extra="forbid", frozen=True):
         return self
 
 
-class AutoValues(BaseModel, extra="forbid", frozen=True):
+class Standing(BaseModel, extra="forbid", frozen=True):
+    """A balance and a mix."""
+
+    shares: Shares
+    mix: MixShares
+
+
+class AutoValues(Standing):
     """``KV_PINTEREST_AUTO``: the latest read-back's automatic balance and mix."""
 
     at: datetime
-    clicks: int
-    """Outbound clicks on pins posted in the 8 weeks before ``at``."""
-    shares: Shares
-    balance_reason: str
-    mix: MixShares
-    mix_reason: str
+    enough: bool = True
+    """There were clicks enough to move anything."""
+    before: Standing | None = None
+    """What they were moved from."""
+    pins: tuple[str, ...] = ()
+    """This app's ids of the pins that counted: when more of them can be read later, the same
+    read-back is worked out again from ``before``."""
+
+
+type Measured = Sequence[tuple[Pin, int]]
+"""Pins that count, each with its outbound clicks."""
+
+
+@dataclass(frozen=True)
+class Reasons:
+    """Why the automatic values are what they are, as Settings says it."""
+
+    balance: str
+    mix: str
 
 
 _STORE = KvStore(KV_PINTEREST_AUTO, AutoValues, warn="using the hand-set values")
@@ -86,49 +108,66 @@ def write_auto(workspace: Workspace, values: AutoValues) -> None:
     _STORE.write(workspace, values, updated_at=values.at)
 
 
-def adjust(
-    pins: Sequence[Pin],
-    earned: Mapping[str, int],
-    shares: Shares,
-    mix: MixShares,
-    *,
-    now: datetime,
-) -> AutoValues:
-    """``earned`` is each pin's outbound clicks by its id; a pin without any there wasn't read.
-
-    The balance and mix after a read-back at ``now``, from ``shares`` and ``mix`` as they
-    stand (the last automatic values, else the hand-set ones)."""
-    counted = [
+def measured(pins: Sequence[Pin], earned: Mapping[str, int], *, at: datetime) -> Measured:
+    """The pins posted in the 8 weeks before the read-back at ``at``. ``earned`` is each pin's
+    outbound clicks by its id; a pin without any there wasn't read."""
+    return [
         (pin, earned[pin.id])
         for pin in pins
         if pin.status == "posted"
         and pin.went_up_at
-        and now - pin.went_up_at <= WINDOW
+        and at - WINDOW <= pin.went_up_at <= at
         and pin.id in earned
     ]
-    clicks = sum(c for _, c in counted)
-    if clicks < MIN_CLICKS:
-        wait = f"{clicks} outbound clicks in 8 weeks: nothing moves until there are {MIN_CLICKS}"
-        return AutoValues(
-            at=now, clicks=clicks, shares=shares, balance_reason=wait, mix=mix, mix_reason=wait
-        )
-    by_reason = _per_pin(counted, lambda pin: pin.reasons.kinds)
-    by_type = _per_pin(counted, lambda pin: (TYPE_OF[pin.pattern],))
-    moved_shares = _moved(shares.model_dump(), by_reason)
-    moved_mix = _moved(mix.model_dump(), by_type)
+
+
+def adjust(counted: Measured, start: Standing, *, now: datetime) -> AutoValues:
+    """The balance and mix after a read-back at ``now``, from where they stand (the last
+    automatic values, else the hand-set ones). Each moves only on evidence of its own: a pin the
+    seller chose has no reason, so it counts for the mix alone."""
+    enough = sum(clicks for _, clicks in counted) >= MIN_CLICKS
+    shares, mix = start.shares, start.mix
+    if enough:
+        shares = Shares.model_validate(_moved(shares.model_dump(), _by_reason(counted)))
+        mix = MixShares.model_validate(_moved(mix.model_dump(), _by_type(counted)))
     return AutoValues(
         at=now,
-        clicks=clicks,
-        shares=Shares.model_validate(moved_shares),
-        balance_reason=_reason(by_reason, REASON_ORDER),
-        mix=MixShares.model_validate(moved_mix),
-        mix_reason=_reason(by_type, _TYPES),
+        enough=enough,
+        shares=shares,
+        mix=mix,
+        before=Standing(shares=start.shares, mix=start.mix),
+        pins=tuple(sorted(pin.id for pin, _ in counted)),
     )
 
 
-def _per_pin(
-    counted: Sequence[tuple[Pin, int]], keys: Callable[[Pin], Sequence[str]]
-) -> dict[str, float]:
+_TOO_FEW: Final = (
+    f"Fewer than {MIN_CLICKS} outbound clicks in 8 weeks, which is too few to move anything"
+)
+_FROM_CLICKS: Final = "Set from the outbound clicks on the last 8 weeks' pins"
+_NO_EVIDENCE: Final = "None of the clicks in 8 weeks were on pins that count here, so it stays"
+
+
+def explain(auto: AutoValues, counted: Measured | None) -> Reasons:
+    """``counted`` as :func:`measured` answers it for ``auto.at`` from the numbers held now, or
+    ``None`` while none are."""
+    if not auto.enough:
+        return Reasons(_TOO_FEW, _TOO_FEW)
+    if counted is None:
+        return Reasons(_FROM_CLICKS, _FROM_CLICKS)
+    return Reasons(
+        balance=_reason(_by_reason(counted), REASON_ORDER), mix=_reason(_by_type(counted), _TYPES)
+    )
+
+
+def _by_reason(counted: Measured) -> dict[str, float]:
+    return _per_pin(counted, lambda pin: pin.reasons.kinds)
+
+
+def _by_type(counted: Measured) -> dict[str, float]:
+    return _per_pin(counted, lambda pin: (TYPE_OF[pin.pattern],))
+
+
+def _per_pin(counted: Measured, keys: Callable[[Pin], Sequence[str]]) -> dict[str, float]:
     """Clicks per pin for each key; a pin under two keys counts half to each, as half a pin."""
     clicks: dict[str, float] = {}
     pins: dict[str, float] = {}
@@ -185,6 +224,8 @@ def _settled(want: Mapping[str, float], bounds: Mapping[str, tuple[int, int]]) -
 def _reason(per_pin: Mapping[str, float], order: Sequence[str]) -> str:
     """ "Seasonal pins earned 3× the clicks of best sellers in 8 weeks"."""
     ranked = sorted((k for k in order if k in per_pin), key=lambda k: -per_pin[k])
+    if not ranked or per_pin[ranked[0]] == 0:
+        return _NO_EVIDENCE
     top = ranked[0]
     head = _NAMES[top][0].upper() + _NAMES[top][1:]
     if len(ranked) == 1:

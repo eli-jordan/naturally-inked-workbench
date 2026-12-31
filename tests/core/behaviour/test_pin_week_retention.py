@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
-from etsy_listings.core.pinterest.retention import clear_old_pin_weeks
+from etsy_listings.core.pinterest.retention import clear_old_pin_weeks, clear_read_back_files
 from etsy_listings.core.workspace.workspace import Workspace
 
 TODAY = date(2027, 3, 3)
@@ -39,3 +39,18 @@ def test_with_no_pin_weeks_there_is_nothing_to_clear(workspace_root: Path) -> No
     clear_old_pin_weeks(workspace, today=TODAY + timedelta(days=1))
 
     assert not workspace.pinterest_dir().exists()
+
+
+def test_what_the_agent_once_read_in_chrome_is_deleted_whatever_its_week(
+    workspace_root: Path,
+) -> None:
+    workspace = Workspace.discover(root_override=workspace_root)
+    run = _week_folder(workspace, date(2027, 3, 1)) / "run"
+    run.mkdir()
+    names = ("readback-2027-03-01.json", "readback-2027-03-01-found.json", "shortlist.json")
+    for name in names:
+        (run / name).write_text("{}")
+
+    clear_read_back_files(workspace)
+
+    assert [found.name for found in run.iterdir()] == ["shortlist.json"]

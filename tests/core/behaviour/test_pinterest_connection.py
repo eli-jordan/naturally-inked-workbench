@@ -451,7 +451,9 @@ def test_disconnect_workspace_clears_pinterest_id_and_url_while_keeping_other_pi
         assert after is not None
         assert after.pinterest_id is None
         assert after.url is None
-        assert after == original.model_copy(update={"pinterest_id": None, "url": None})
+        assert after == original.model_copy(
+            update={"pinterest_id": None, "id_verified": False, "url": None}
+        )
 
 
 class _FakeExchange:

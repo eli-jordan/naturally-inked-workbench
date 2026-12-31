@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import threading
 import traceback
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -11,6 +13,7 @@ import httpx
 import pytest
 
 from etsy_listings.core.clients.pinterest import (
+    DailyCalls,
     Environment,
     ImageBase64,
     NewBoard,
@@ -18,6 +21,7 @@ from etsy_listings.core.clients.pinterest import (
     PinDay,
     PinterestAuthError,
     PinterestBudgetSpentError,
+    PinterestClient,
     PinterestError,
     PinterestRateLimitedError,
     PinterestUnreachableError,
@@ -25,7 +29,14 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.workspace.workspace import Workspace
 
-from tests.support.pinterest_api import ACCESS_LIFETIME, Pinterest, cassette
+from tests.support.pinterest_api import (
+    ACCESS_LIFETIME,
+    Clock,
+    Pinterest,
+    calls_made,
+    cassette,
+    oauth_client,
+)
 
 START, END = date(2026, 10, 2), date(2026, 12, 30)
 PIN = "300000000000000001"
@@ -86,7 +97,7 @@ def test_pins_since_a_time_stop_at_the_first_page_wholly_older(ws: Workspace) ->
     assert (len(older.urls), len(reached.urls)) == (1, 2)
 
 
-def test_a_pins_days_carry_their_numbers_and_whether_they_are_final(ws: Workspace) -> None:
+def test_a_pins_days_carry_their_numbers_and_whether_they_are_still_counted(ws: Workspace) -> None:
     pinterest = Pinterest(ws, cassette("pin-analytics"))
 
     days = pinterest.client.pin_analytics(PIN, START, END)
@@ -99,7 +110,7 @@ def test_a_pins_days_carry_their_numbers_and_whether_they_are_final(ws: Workspac
         pin_clicks=9,
         outbound_clicks=3,
     )
-    assert [day.is_final for day in days] == [True, True, False, False]
+    assert [day.is_pending for day in days] == [False, False, True, True]
     assert days[3].impressions == 0
     assert pinterest.api.path == f"/v5/pins/{PIN}/analytics"
     assert dict(pinterest.api.params) == {
@@ -282,17 +293,113 @@ def test_every_request_counts_in_both_environments_and_the_utc_day_starts_again(
     assert production.calls.today() == 1
 
 
-def test_analytics_stop_at_900_calls_and_the_rest_keep_the_last_100(ws: Workspace) -> None:
-    pinterest = Pinterest(ws, cassette("pin-analytics"))
-    pinterest.client.pin_analytics(PIN, START, END)
-    pinterest.calls.spend(898)
-    pinterest.client.pin_analytics(PIN, START, END)
-    assert pinterest.calls.today() == 900
+CALLS: dict[str, tuple[str, Callable[[PinterestClient], object]]] = {
+    "stats": ("pin-analytics", lambda client: client.pin_analytics(PIN, START, END)),
+    "a list": ("boards", lambda client: client.boards()),
+    "a create": ("sandbox-pin-created", lambda client: client.create_pin(NEW_PIN)),
+}
 
-    with pytest.raises(PinterestBudgetSpentError, match="900"):
-        pinterest.client.pin_analytics(PIN, START, END)
-    assert (pinterest.api.calls, pinterest.calls.today()) == (2, 900)
 
-    pinterest.api.replies = (cassette("boards"),)
-    assert len(pinterest.client.boards()) == 2
-    assert pinterest.calls.today() == 901
+@pytest.mark.parametrize(("call", "limit"), [("stats", 700), ("a list", 900), ("a create", 950)])
+def test_each_kind_of_call_stops_at_its_own_part_of_the_day_s(
+    ws: Workspace, call: str, limit: int
+) -> None:
+    answer, make = CALLS[call]
+    pinterest = Pinterest(ws, cassette(answer))
+    calls_made(ws, limit - 1)
+
+    make(pinterest.client)
+    with pytest.raises(PinterestBudgetSpentError, match=str(limit)) as refused:
+        make(pinterest.client)
+
+    assert (pinterest.api.calls, pinterest.calls.today()) == (1, limit)
+    assert (refused.value.sent, refused.value.may_have_worked) == (False, False)
+
+
+def test_a_request_sent_again_with_a_new_token_is_counted_again(ws: Workspace) -> None:
+    pinterest = Pinterest(ws, cassette("token-rejected"), cassette("boards"))
+    calls_made(ws, 899)
+
+    with pytest.raises(PinterestBudgetSpentError):
+        pinterest.client.boards()
+
+    assert (pinterest.api.calls, pinterest.calls.today()) == (1, 900)
+
+
+def test_buying_a_token_counts_as_a_call(ws: Workspace) -> None:
+    client, seen = oauth_client(ws, Environment.SANDBOX, cassette("token-refreshed"))
+    calls_made(ws, 949)
+
+    client.refresh("pinr_fake-old")
+    with pytest.raises(PinterestBudgetSpentError, match="950"):
+        client.refresh("pinr_fake-old")
+
+    assert seen.calls == 1
+
+
+def test_two_callers_at_once_share_the_day_s_last_call(ws: Workspace) -> None:
+    calls_made(ws, 949)
+    together, refused = threading.Barrier(8), []
+
+    def take() -> None:
+        calls = DailyCalls(ws, now=Clock(), pause=lambda _seconds: None)
+        together.wait()
+        try:
+            calls.take("write")
+        except PinterestBudgetSpentError as exc:
+            refused.append(exc)
+
+    callers = [threading.Thread(target=take) for _ in range(8)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join()
+
+    assert len(refused) == 7
+    assert DailyCalls(ws, now=Clock()).today() == 950
+
+
+def test_calls_of_one_kind_are_spaced_to_stay_under_its_limit_a_minute(ws: Workspace) -> None:
+    production = Pinterest(ws, cassette("pin-analytics"))
+    sandbox = Pinterest(
+        ws, cassette("sandbox-pin-created"), environment=Environment.SANDBOX, clock=production.clock
+    )
+
+    for _ in range(3):
+        production.client.pin_analytics(PIN, START, END)
+        sandbox.client.create_pin(NEW_PIN)
+    assert production.waits == pytest.approx([1.1, 2.2])
+    assert sandbox.waits == pytest.approx([0.7, 1.4])
+
+    production.clock.advance(timedelta(seconds=4))
+    # A turn from before the PC's clock was put back is no reason to wait.
+    production.client.pin_analytics(PIN, START, END)
+    production.clock.advance(-timedelta(hours=1))
+    production.client.pin_analytics(PIN, START, END)
+    assert len(production.waits) == 2
+
+
+def test_a_list_that_leads_back_to_a_page_already_read_is_given_up(ws: Workspace) -> None:
+    pinterest = Pinterest(ws, cassette("pins-page-1"))  # each answer names the same next page
+
+    with pytest.raises(PinterestError, match="a page the app had read"):
+        pinterest.client.pins()
+
+    assert pinterest.api.calls == 2
+
+
+def test_a_day_without_numbers_is_left_out_and_an_estimate_is_no_pending_day(ws: Workspace) -> None:
+    said = ["BEFORE_PIN_CREATED", "BEFORE_PIN_DATA_RETENTION_PERIOD", "ESTIMATE", "PROCESSING"]
+    metrics = {"IMPRESSION": 5}
+    days = [
+        {"date": f"2026-12-{n}", "data_status": status, "metrics": metrics}
+        for n, status in enumerate(said, start=26)
+    ]
+    pinterest = Pinterest(ws, httpx.Response(200, json={"all": {"daily_metrics": days}}))
+
+    found = pinterest.client.pin_analytics(PIN, START, END)
+
+    assert [(day.date.day, day.is_estimate, day.is_pending) for day in found] == [
+        (28, True, False),
+        (29, False, True),
+    ]

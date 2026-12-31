@@ -25,6 +25,7 @@ from etsy_listings.core.application.pinterest.connection import (
 from etsy_listings.core.application.pinterest.inventory import read_sandbox
 from etsy_listings.core.clients.oauth_callback import Callback, wait_for_redirect
 from etsy_listings.core.clients.pinterest import (
+    DailyCalls,
     Environment,
     PinterestClient,
     PinterestError,
@@ -60,9 +61,9 @@ def _pinterest_redirect() -> Callback:
 
 
 def _default_oauth_client(
-    app_key: PinterestAppKey, environment: Environment
+    workspace: Workspace, app_key: PinterestAppKey, environment: Environment
 ) -> PinterestOAuthClient:
-    return PinterestOAuthClient(lambda: app_key, environment)
+    return PinterestOAuthClient(lambda: app_key, environment, DailyCalls(workspace))
 
 
 def _default_server_client(server: str) -> httpx.Client:
@@ -71,7 +72,9 @@ def _default_server_client(server: str) -> httpx.Client:
 
 @dataclass(frozen=True)
 class Backends:
-    oauth_client: Callable[[PinterestAppKey, Environment], _OAuthEndpoint] = _default_oauth_client
+    oauth_client: Callable[[Workspace, PinterestAppKey, Environment], _OAuthEndpoint] = (
+        _default_oauth_client
+    )
     pinterest_client: Callable[[Workspace, Environment], PinterestClient] = (
         connections.pinterest_client
     )
@@ -170,7 +173,7 @@ def _sign_in_environment(
     back.open_browser(sign_in.url)
 
     typer.echo(f"Waiting for the redirect to {pinterest_oauth.REDIRECT_URI} ...")
-    oauth_client = back.oauth_client(app_key, environment)
+    oauth_client = back.oauth_client(workspace, app_key, environment)
     token_path = connections.pinterest_tokens_file(workspace.root, environment)
     store = PinterestTokenStore(token_path, oauth_client, now=back.now)
     redirect = back.wait_for_redirect()

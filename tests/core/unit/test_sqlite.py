@@ -22,6 +22,7 @@ from etsy_listings.core.workspace import Workspace, layout, sqlite
 from etsy_listings.core.workspace.derived import Derived
 from etsy_listings.core.workspace.sqlite import (
     CACHE_MIGRATIONS,
+    KV_PINTEREST_AUTO,
     KV_SCHEDULE,
     STATE_MIGRATIONS,
     WorkspaceDb,
@@ -94,7 +95,7 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            9,
+            10,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
@@ -573,6 +574,32 @@ def test_the_upgrade_takes_a_pin_s_missing_id_from_its_pinterest_address(tmp_pat
         pin_id: expected for pin_id, (_, expected) in pins.items()
     }
     assert found["slash"]["url"] == f"{www}/102/"
+
+
+def test_the_upgrade_drops_the_pinterest_numbers_kept_beyond_a_day(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "$.balance_reason" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    kept = {"at": "2026-12-28T14:00:00Z", "shares": {"seasonal": 55, "new": 25, "best": 20}}
+    numbers = {"clicks": 11, "balance_reason": "11 outbound clicks", "mix_reason": "2x"}
+    with old.write() as conn:
+        kv_set(conn, KV_PINTEREST_AUTO, json.dumps(kept | numbers))
+        kv_set(conn, "schedule", json.dumps({"clicks": 1}))
+    board = {"name": "Hiking Shirts", "id": "b-1"}
+    old.execute(
+        "INSERT INTO pinterest_boards VALUES ('Hiking Shirts', ?)",
+        (json.dumps({**board, "pin_count": 4}),),
+    )
+    close_all_dbs()
+
+    new = state_db_at(path)
+
+    values = {
+        row[0]: json.loads(row[1]) for row in new.rows("SELECT key, payload_json FROM kv_state")
+    }
+    assert values == {KV_PINTEREST_AUTO: kept, "schedule": {"clicks": 1}}
+    [(payload,)] = new.rows("SELECT payload_json FROM pinterest_boards")
+    assert json.loads(payload) == board
 
 
 def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_path: Path) -> None:

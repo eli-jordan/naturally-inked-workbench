@@ -1,23 +1,28 @@
 """Listing and pin-type rankings for the weekly brief (D3, ADR-0082; technical design, *The brief:
-rankings, not numbers*): thirds over the last 8 weeks of posted pins, never Pinterest numbers."""
+rankings, not numbers*): thirds by what each posted pin earned, never Pinterest numbers."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from fractions import Fraction
 from typing import Final, Literal
 
 from etsy_listings.core.clients.pinterest import PinDay
 from etsy_listings.core.pinterest.adjust import TYPE_OF, WINDOW
 from etsy_listings.core.pinterest.model import Pin
-from etsy_listings.core.pinterest.stats import DaysByPin
+from etsy_listings.core.pinterest.stats import DAYS, DaysByPin
 
 Rank = Literal["strong", "average", "weak", "unknown"]
-MIN_PINS: Final = 3
-"""Fewer than this many pins with data in the window stays ``unknown``."""
+LISTING_PINS: Final = 2
+LISTING_WINDOW: Final = timedelta(days=DAYS)
+"""A pinned listing rests 4 weeks, so it is pinned every fifth week at most: 8 weeks never hold
+more than two of its pins, and only the whole 90 days hold two often enough to rank."""
+TYPE_PINS: Final = 3
+"""Fewer pins with data than these, in :data:`LISTING_WINDOW` or :data:`WINDOW`, stay
+``unknown``."""
 PIN_TYPES: Final = ("app_made", "scenes", "videos")
 
 type _Score = tuple[Fraction, Fraction]
@@ -35,28 +40,34 @@ class Rankings:
 
 
 def rank_pins(pins: Sequence[Pin], read: DaysByPin, *, now: datetime) -> Rankings:
-    """Scores posted pins of the last 8 weeks that have data in ``read``, by outbound clicks
-    per pin with saves per pin as the tie-break."""
-    counted = [
-        (pin, days)
-        for pin in pins
-        if pin.status == "posted"
-        and pin.went_up_at is not None
-        and now - pin.went_up_at <= WINDOW
-        and pin.pinterest_id is not None
-        and (days := read.get(pin.pinterest_id))
-    ]
-    by_listing = _thirds(_scores(counted, lambda pin: pin.listing_name))
-    by_type = _thirds(_scores(counted, lambda pin: TYPE_OF[pin.pattern]))
+    """Scores posted pins that have data in ``read`` by outbound clicks per pin, with saves per
+    pin as the tie-break: listings over 90 days, pin types over 8 weeks."""
+    listed = _measured(pins, read, now - LISTING_WINDOW)
+    typed = _measured(pins, read, now - WINDOW)
+    by_listing = _thirds(_scores(listed, lambda pin: pin.listing_name, LISTING_PINS))
+    by_type = _thirds(_scores(typed, lambda pin: TYPE_OF[pin.pattern], TYPE_PINS))
     return Rankings(
         listings=by_listing,
         types={kind: by_type.get(kind, "unknown") for kind in PIN_TYPES},
     )
 
 
+def _measured(
+    pins: Sequence[Pin], read: DaysByPin, since: datetime
+) -> list[tuple[Pin, Sequence[PinDay]]]:
+    return [
+        (pin, days)
+        for pin in pins
+        if pin.status == "posted"
+        and pin.went_up_at is not None
+        and pin.went_up_at >= since
+        and pin.verified_id is not None
+        and (days := read.get(pin.verified_id))
+    ]
+
+
 def _scores(
-    counted: Sequence[tuple[Pin, Sequence[PinDay]]],
-    key_of: Callable[[Pin], str],
+    counted: Sequence[tuple[Pin, Sequence[PinDay]]], key_of: Callable[[Pin], str], fewest: int
 ) -> dict[str, _Score]:
     clicks: dict[str, int] = defaultdict(int)
     saves: dict[str, int] = defaultdict(int)
@@ -69,7 +80,7 @@ def _scores(
     return {
         key: (Fraction(clicks[key], count), Fraction(saves[key], count))
         for key, count in counts.items()
-        if count >= MIN_PINS
+        if count >= fewest
     }
 
 

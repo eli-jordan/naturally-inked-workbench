@@ -225,6 +225,10 @@ class Pin(PinModel):
     """Until the board appears in ``pinterest_boards``."""
     link: str | None = None
     pinterest_id: str | None = None
+    id_verified: bool = False
+    """``pinterest_id`` is the real pin's: Pinterest gave it when the pin was made, or the account
+    lists it on one of its own boards. One saved before the app told them apart, or that the
+    seller pasted, may be a sandbox copy's."""
     url: str | None = None
     error: str | None = None
     """Why it didn't post, or why it was missed: only once the app knows that it isn't there."""
@@ -243,6 +247,11 @@ class Pin(PinModel):
     history: tuple[PinSource, ...] = ()
     """Replaced sources, so remakes count against the scene budget."""
     remaking: Remaking | None = None
+
+    @property
+    def verified_id(self) -> str | None:
+        """The only id to ask Pinterest's numbers for, or to count them by."""
+        return self.pinterest_id if self.id_verified else None
 
     @property
     def went_up_at(self) -> datetime | None:
@@ -415,7 +424,7 @@ class ShadowCopy(PinModel):
     @field_validator("pin")
     @classmethod
     def _seller_s_own(cls, pin: Pin) -> Pin:
-        return pin.model_copy(update={"pinterest_id": None, "url": None})
+        return pin.model_copy(update={"pinterest_id": None, "id_verified": False, "url": None})
 
     @property
     def is_due_by(self) -> datetime:
@@ -442,7 +451,6 @@ class Board(PinModel):
     """The account's own, known by name only: the agent saw it there before the app read the API,
     or the app had told it from the sandbox's before a disconnect."""
     url: str | None = None
-    pin_count: int | None = None
     seen_at: datetime | None = None
 
 

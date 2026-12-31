@@ -131,7 +131,6 @@ posting:
   pages_url: https://eli-jordan.github.io/naturallyinkedstudio-pins/
   pages_clone: null            # local clone the agent pushes from; asked once by the skill
   link_base: https://naturallyinkedstudio.etsy.com/listing/
-  account_time_zone: America/New_York   # zone of the dates verify and readback compare
 logo: common-media/pinterest-logo.png
 occasions:
   - id: valentines

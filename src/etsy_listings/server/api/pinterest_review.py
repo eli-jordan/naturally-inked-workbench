@@ -307,11 +307,11 @@ def _numbers(live: LiveStats, pin: Pin) -> PinNumbers | None:
     if pin.status != "posted":
         return None
     read = live.numbers()
-    if read is not None and pin.pinterest_id in read.pins:
+    if read is not None and pin.verified_id in read.pins:
         totals = Totals()
-        add_days(totals, read.pins[pin.pinterest_id])
+        add_days(totals, read.pins[pin.verified_id])
         return PinNumbers(state="ready", **asdict(totals))
-    posted = posted_on(pin, live.zone())
+    posted = posted_on(pin)
     if posted is not None and posted < first_day(live.today()):
         return PinNumbers(state="too_old")
     if pin.pinterest_id is not None and live.status().loading:
@@ -661,6 +661,8 @@ class PinStatsView(ApiModel):
     series: list[ClicksBar]
     pending_days: list[date]
     """The range's days Pinterest is still counting; the totals include them."""
+    estimated_days: list[date]
+    """The range's days Pinterest gave an estimate for; the totals include them."""
     top: list[TopPin]
 
 
@@ -670,21 +672,21 @@ def read_stats(
     start: Annotated[date, Query(alias="from")],
     end: Annotated[date, Query(alias="to")],
 ) -> PinStatsView:
-    """Pin stats for a range of days inside the last 90, in the Pinterest account's time zone."""
+    """Pin stats for a range of days inside the last 90, as Pinterest counts them, UTC."""
     live = services.live_stats
     oldest = first_day(live.today())
     if min(start, end) < oldest:
         raise RefusedError(f"Pin stats go back {DAYS} days, to {oldest}.")
     pins = PinterestStore(services.workspace).pins_with(("posted",))
-    read, status, zone = live.numbers(), live.status(), live.zone()
+    read, status = live.numbers(), live.status()
     days = {} if read is None else read.pins
-    found = pin_stats(pins, days, min(start, end), max(start, end), zone=zone)
+    found = pin_stats(pins, days, min(start, end), max(start, end))
     return PinStatsView(
         connected=status.connected,
         loading=read is None and status.loading,
         error=status.error,
         read_at=None if read is None else read.read_at,
-        posted=any(day >= oldest for pin in pins if (day := posted_on(pin, zone))),
+        posted=any(day >= oldest for pin in pins if (day := posted_on(pin))),
         tiles=None
         if read is None
         else StatsTiles(
@@ -698,6 +700,7 @@ def read_stats(
         if read is None
         else [ClicksBar(start=b.start, pending=b.pending, **b.clicks) for b in found.series],
         pending_days=found.pending_days,
+        estimated_days=found.estimated_days,
         top=[_top_pin(services, pin, clicks) for pin, clicks in found.top],
     )
 

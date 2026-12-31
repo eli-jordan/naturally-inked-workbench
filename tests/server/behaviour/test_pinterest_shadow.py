@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest import live_stats, sandbox, shadow
+from etsy_listings.core.application.pinterest import sandbox, shadow
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.trial import trial_clean_days
@@ -830,7 +830,7 @@ def test_nothing_of_the_real_pins_changes(world: PinWorld) -> None:
 
 
 def test_a_shadow_pin_in_the_account_s_own_list_is_never_taken_for_the_real_one(
-    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+    world: PinWorld,
 ) -> None:
     """One account serving both lists, as Pinterest's does (D4, D5)."""
     found, lost = _pin(world, 1, **TRAILS), _pin(world, 2, slot_at=T0 + 8 * HOUR, **TRAILS)
@@ -857,7 +857,6 @@ def test_a_shadow_pin_in_the_account_s_own_list_is_never_taken_for_the_real_one(
     assert (world.pin(lost.id).status, world.pin(lost.id).pinterest_id) == ("scheduled", None)
     assert {board.id for board in world.store.boards()} == {HIKING, TRAIL}
 
-    monkeypatch.setattr(live_stats, "CALL_GAP_SECONDS", 0)
     services = world.client.app.state.services  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
     live = LiveStats(world.workspace, services.pinterest_connection, now=lambda: monday)
     live.read_if_due()

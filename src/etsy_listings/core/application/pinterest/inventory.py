@@ -96,11 +96,12 @@ class Production:
         return self._client.committing()
 
     def refresh_exclusions(self) -> None:
-        """Before anything of the account's is read."""
+        """Before the numbers are read. They are asked for verified ids alone, so a sandbox that
+        can't be listed is no reason to go without."""
         try:
             refresh_sandbox(self._workspace, self._connection, now=self._now)
-        except PinterestAuthError as exc:
-            _log.warning("the sandbox can't be listed until the seller signs in: %s", exc)
+        except (PinterestError, PinterestAuthError) as exc:
+            _log.warning("couldn't list the sandbox before reading the numbers: %s", exc)
 
     def boards(self) -> Boards:
         listed = _without_sandbox_names(self._client.boards())
@@ -163,7 +164,13 @@ def repair_locked(workspace: Workspace) -> None:
         inventory_state.set_boards_due(workspace)
     for pin in store.sandbox_posted():
         _log.warning("pin %s was linked to a copy in Pinterest's sandbox", pin.id)
-        unlinked = {"status": "scheduled", "pinterest_id": None, "url": None, "checks": 0}
+        unlinked = {
+            "status": "scheduled",
+            "pinterest_id": None,
+            "id_verified": False,
+            "url": None,
+            "checks": 0,
+        }
         store.put_pin(pin.model_copy(update=unlinked))
         week = store.week(pin.week_id)
         if week is not None and week.status == "done":

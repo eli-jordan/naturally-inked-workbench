@@ -54,7 +54,7 @@ from etsy_listings.core.pinterest.model import (
 from etsy_listings.core.pinterest.render import PORTRAIT_SIZE, plain_mockup
 from etsy_listings.core.pinterest.signals import has_signals, refresh_signals
 from etsy_listings.core.pinterest.slots import EASTERN, week_slots
-from etsy_listings.core.pinterest.stats import DAYS
+from etsy_listings.core.pinterest.stats import DAYS, stats_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.pinterest.video import MIN_SLIDES, pick_slides
 from etsy_listings.core.workspace.workspace import Workspace
@@ -296,7 +296,7 @@ def _done_readback(week: PinWeek) -> Readback:
 def _found(week_id: date, n: int) -> dict[str, Any]:
     pinterest_id = f"{week_id:%m%d}{n}"
     url = f"https://www.pinterest.com/pin/{pinterest_id}/"
-    return {"status": "posted", "pinterest_id": pinterest_id, "url": url}
+    return {"status": "posted", "pinterest_id": pinterest_id, "id_verified": True, "url": url}
 
 
 def _again(pin: Pin, week_id: date, n: int, slot: datetime, **state: Any) -> Pin:
@@ -336,7 +336,7 @@ def _seed_boards(store: PinterestStore, fake: FakePinterest, now: datetime) -> d
 
 
 def seed_pin_days(workspace: Workspace, fake: FakePinterest, *, now: datetime) -> None:
-    """Gives ``fake`` the known boards and every posted pin with 90 days of numbers, the last 3
+    """Gives ``fake`` the known boards and every posted pin with its numbers since, the last 3 days
     still being counted. The fake holds nothing across a restart, so this runs at every start."""
     store = PinterestStore(workspace)
     boards = _seed_boards(store, fake, now)
@@ -350,23 +350,22 @@ def seed_pin_days(workspace: Workspace, fake: FakePinterest, *, now: datetime) -
             link=pin.link,
             created_at=pin.slot_at,
         )
-        fake.put_pin(made, _days(pin, n, today=now.astimezone(EASTERN).date()))
+        fake.put_pin(made, _days(pin, n, today=stats_day(now)))
 
 
 def _days(pin: Pin, n: int, *, today: date) -> list[PinDay]:
     assert pin.slot_at is not None
-    posted = pin.slot_at.date()
+    posted = stats_day(pin.slot_at)
     days = []
-    for back in range(DAYS - 1, -1, -1):
+    for back in range(min(DAYS - 1, (today - posted).days), -1, -1):
         on = today - timedelta(days=back)
-        live = on >= posted
         # A busy day in three, on another day for each pin, so the bars differ.
-        clicks = _CLICKS[pin.pattern] if live and (on.toordinal() + n) % 3 == 0 else 0
+        clicks = _CLICKS[pin.pattern] if (on.toordinal() + n) % 3 == 0 else 0
         days.append(
             PinDay(
                 date=on,
                 data_status="PROCESSING" if back < _STILL_COUNTING else "READY",
-                impressions=(20 + 5 * (n % 4) + 30 * clicks) if live else 0,
+                impressions=20 + 5 * (n % 4) + 30 * clicks,
                 saves=clicks // 2,
                 pin_clicks=clicks * 2,
                 outbound_clicks=clicks,
