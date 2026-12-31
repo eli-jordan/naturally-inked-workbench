@@ -2,7 +2,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { client, dataOf } from "../../api/client";
 import type { components } from "../../api/schema";
-import type { Pin, PinStatus, PinWeek, ScenePrompt, WeekSlot } from "./week";
+import type { Pattern, Pin, PinStatus, PinWeek, ScenePrompt, WeekSlot } from "./week";
 
 export const connectionQuery = queryOptions({
   queryKey: ["pinterest", "connection"],
@@ -10,7 +10,18 @@ export const connectionQuery = queryOptions({
   meta: { refresh: "page" },
 });
 
+/** What the seller runs on the PC to sign in, and for the sandbox alone. */
+export const AUTH_COMMAND = "etsy-listings pinterest auth";
+export const SANDBOX_AUTH_COMMAND = "etsy-listings pinterest auth --sandbox-only";
+
+type Connection = components["schemas"]["PinterestConnectionView"];
 type SignIn = components["schemas"]["SignInStatus"];
+
+/** The app can call Pinterest's `environment`: signed in, and not refused since. */
+export const signedIn = (
+  connection: Connection,
+  environment: components["schemas"]["Environment"],
+) => connection[environment].state === "working";
 
 /** Until when the app makes no call with this sign-in, or null when it may. */
 export function pausedUntil(signIn: SignIn | undefined, now: number): string | null {
@@ -35,6 +46,19 @@ export const fillListingsQuery = (week: string, q: string) =>
         }),
       ),
   });
+
+/* ——— Types ——— */
+
+export type PinType = "app" | "scene" | "video";
+
+/** How each pattern is made, which the row's chip and Pin stats' colours go by. */
+export const TYPE_OF: Record<Pattern, PinType> = {
+  mockup: "app",
+  artwork: "app",
+  model: "scene",
+  flatlay: "scene",
+  video: "video",
+};
 
 /* ——— Words ——— */
 
@@ -89,7 +113,9 @@ function weekMeta(week: PinWeek): string {
 }
 
 /** " · 1 needs you · 1 not sure": the pins that didn't post, then those the app can't tell. */
-function needYou({ didnt_post, uncertain }: PinWeek): string {
+function needYou({ didnt_post, slots }: PinWeek): string {
+  // Counted here, so that it follows the pin a button answered with.
+  const uncertain = slots.filter((s) => s.pin?.posting?.state === "uncertain").length;
   const parts = [];
   if (didnt_post > 0) parts.push(` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`);
   if (uncertain > 0) parts.push(` · ${uncertain} not sure`);

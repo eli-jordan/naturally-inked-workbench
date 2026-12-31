@@ -198,10 +198,11 @@ describe("Post now on desktop (Trial)", () => {
     expect(panel().getByText("Videos can't be tested in the sandbox.")).toBeInTheDocument();
   });
 
-  it("disables Post now when the sandbox isn't connected", async () => {
+  it("disables Post now before the first sign-in", async () => {
     const pin = reviewPin({ id: "p1", status: "approved" });
     const { panel } = await openDesktopPin(pin, {
       state: "unconnected",
+      production: { state: "missing" },
       sandbox: { state: "missing" },
     });
 
@@ -212,17 +213,17 @@ describe("Post now on desktop (Trial)", () => {
     );
   });
 
-  it("disables Post now when the sandbox sign-in needs auth", async () => {
+  it.each<[string, Partial<Connection>]>([
+    ["is missing", { state: "unconnected", sandbox: { state: "missing" } }],
+    ["is refused", { state: "needs_auth", sandbox: { state: "refused", reason: "Expired" } }],
+  ])("asks for the sandbox sign-in alone when only it %s", async (_how, conn) => {
     const pin = reviewPin({ id: "p1", status: "approved" });
-    const { panel } = await openDesktopPin(pin, {
-      state: "needs_auth",
-      sandbox: { state: "refused", reason: "Expired" },
-    });
+    const { panel } = await openDesktopPin(pin, conn);
 
     const button = await panel().findByRole("button", { name: "Post now" });
     expect(button).toBeDisabled();
-    expect(panel().getByText(/Connect Pinterest first: run/)).toHaveTextContent(
-      "Connect Pinterest first: run etsy-listings pinterest auth.",
+    expect(panel().getByText(/Sign in to Pinterest's sandbox first: run/)).toHaveTextContent(
+      "Sign in to Pinterest's sandbox first: run etsy-listings pinterest auth --sandbox-only.",
     );
   });
 });
@@ -253,6 +254,7 @@ describe("Post now with Standard access", () => {
     // Pressing Post now opens the confirm dialog without calling the server yet.
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "Post this pin now?" });
+    expect(dialog.parentElement).toBe(document.body);
     expect(dialog).toHaveTextContent(
       "It goes on Pinterest at once, on the board Programmer Shirts, and won't post again Mon Dec 28 at 8:00 pm ET.",
     );

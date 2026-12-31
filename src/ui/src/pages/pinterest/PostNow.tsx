@@ -12,15 +12,23 @@ import { useNow } from "../../hooks/useNow";
 import { queryClient, useData } from "../../shell/query";
 import type { Pin } from "./week";
 import { useWeek } from "./weekActions";
-import { connectionQuery, lookedAt, pausedUntil, postsAt, postsAtTime } from "./weekPage";
+import {
+  AUTH_COMMAND,
+  connectionQuery,
+  lookedAt,
+  pausedUntil,
+  postsAt,
+  postsAtTime,
+  SANDBOX_AUTH_COMMAND,
+  signedIn,
+} from "./weekPage";
 
 type Connection = components["schemas"]["PinterestConnectionView"];
-type BlockReason = "video" | "unconnected" | "loading" | "paused" | null;
+type BlockReason = "video" | "unconnected" | "sandbox" | "loading" | "paused" | null;
 
 const CODE = "font-mono text-[0.92em] px-1.5 py-[1px] rounded-[6px] bg-ink-6";
 
-const signInFor = (conn: Connection, standard: boolean) =>
-  standard ? conn.production : conn.sandbox;
+const environmentFor = (standard: boolean) => (standard ? "production" : "sandbox");
 
 function blockReason(
   pin: Pin,
@@ -30,9 +38,9 @@ function blockReason(
 ): BlockReason {
   if (pin.pattern === "video") return "video";
   if (!conn) return "loading";
-  const signIn = signInFor(conn, standard);
-  if (signIn.state !== "working") return "unconnected";
-  return pausedUntil(signIn, now) ? "paused" : null;
+  const environment = environmentFor(standard);
+  if (signedIn(conn, environment)) return pausedUntil(conn[environment], now) ? "paused" : null;
+  return !standard && signedIn(conn, "production") ? "sandbox" : "unconnected";
 }
 
 function sandboxError(reason: string): string {
@@ -55,10 +63,14 @@ function PostNowHint({
   if (reason === "video") {
     return <p className="hint m-0">Videos can&apos;t be tested in the sandbox.</p>;
   }
-  if (reason === "unconnected") {
+  if (reason === "unconnected" || reason === "sandbox") {
+    const [first, command] =
+      reason === "sandbox"
+        ? ["Sign in to Pinterest's sandbox first", SANDBOX_AUTH_COMMAND]
+        : ["Connect Pinterest first", AUTH_COMMAND];
     return (
       <p className="hint m-0">
-        Connect Pinterest first: run <code className={CODE}>etsy-listings pinterest auth</code>.
+        {first}: run <code className={CODE}>{command}</code>.
       </p>
     );
   }
@@ -120,7 +132,7 @@ export function PostNow({ pin, full = false }: { pin: Pin; full?: boolean }) {
   if (pin.status !== "approved" || (standard && pin.locked)) return null;
 
   const reason = blockReason(pin, conn, standard, now);
-  const until = conn ? pausedUntil(signInFor(conn, standard), now) : null;
+  const until = conn ? pausedUntil(conn[environmentFor(standard)], now) : null;
 
   async function send() {
     setConfirming(false);

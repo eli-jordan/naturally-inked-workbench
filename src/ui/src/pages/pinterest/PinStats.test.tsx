@@ -197,10 +197,22 @@ describe("Pin stats", () => {
       "Starry New Year slideshow14",
       "The Midnight Kiss: Klimt NYE Shirt11",
     ]);
-    expect(within(rows[0] as HTMLElement).getByRole("img")).toHaveAttribute(
-      "src",
-      "/api/pinterest/pins/2026-11-30-2/picture?v=1",
-    );
+    expect(
+      within(rows[0] as HTMLElement).getByAltText("Starry New Year slideshow"),
+    ).toHaveAttribute("src", "/api/pinterest/pins/2026-11-30-2/picture?v=1");
+  });
+
+  it("marks each top pin with its type's colour in the chart", async () => {
+    serveStats();
+    renderStats();
+
+    const inset = within(await screen.findByRole("complementary", { name: "Clicks per pin" }));
+    const keys = inset
+      .getAllByRole("listitem")
+      .map((row) => within(row).getByRole("img", { name: /^(Video|App-made|AI scene)$/ }));
+    expect(keys.map((key) => key.getAttribute("aria-label"))).toEqual(["Video", "App-made"]);
+    expect(keys[0]).toHaveClass("pp-chart__key--video");
+    expect(keys[1]).toHaveClass("pp-chart__key--app");
   });
 
   it("says it is loading under the range menu, and fills in when the read ends", async () => {

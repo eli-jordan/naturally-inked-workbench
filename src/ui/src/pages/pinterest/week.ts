@@ -22,8 +22,15 @@ const BUSY_POLL_MS = 1500;
  * for one is read less often. */
 const SLOW_POLL_MS = 5000;
 
-/** The app looks for a pin on Pinterest at most once a minute from its posting time. */
-const CHECKING_POLL_MS = 30_000;
+/** The app looks at a pin whose time has come at most once a minute. */
+export const CHECKING_POLL_MS = 30_000;
+/** An approved pin goes in an upload when the week's agent takes it, at no set time. */
+const APPROVED_POLL_MS = 5 * 60_000;
+/** The longest a week goes unread, whose next build starts at no time the page knows. */
+const IDLE_POLL_MS = 60 * 60_000;
+/** Pinterest takes hours over a bulk CSV, so an approved pin not uploaded this long before its
+ * slot is missed unless it is on its way, which locks it (`LEAD` in the server's `posting.py`). */
+const UPLOAD_LEAD_MS = 3 * 60 * 60_000;
 
 /** Its time has passed and the app is still looking for it on Pinterest. */
 export const checking = (pin: Pin, now: number) =>
@@ -38,6 +45,27 @@ const busy = (week: PinWeek) =>
 const slow = (week: PinWeek) =>
   week.slots.some((s) => s.pin?.remaking != null || s.pin?.stats?.state === "loading");
 
+/** When the app next changes the pin by itself, or `null` for one it is done with. */
+function pinDue(pin: Pin): number | null {
+  if (pin.slot_at === null) return null;
+  const slot = Date.parse(pin.slot_at);
+  if (pin.status === "approved") return pin.locked ? slot : slot - UPLOAD_LEAD_MS;
+  if (pin.status === "scheduled") return pin.error == null ? slot : null;
+  return pin.status === "pending" || pin.status === "uploading" ? slot : null;
+}
+
+/** How long until a week with no work under way may show something new: the next pin's time,
+ * and from then on every look the app takes. */
+export function untilDue(weeks: readonly PinWeek[], now: number): number {
+  const pins = weeks.flatMap((week) => week.slots.flatMap((s) => (s.pin ? [s.pin] : [])));
+  const waits = pins
+    .map(pinDue)
+    .filter((due) => due !== null)
+    .map((due) => (due <= now ? CHECKING_POLL_MS : due - now));
+  const approved = pins.some((pin) => pin.status === "approved");
+  return Math.min(approved ? APPROVED_POLL_MS : IDLE_POLL_MS, ...waits);
+}
+
 /** The weeks building, ready for review or posting, the earliest first; two from next week's
  * build until this week's last pin posts, none before the first build. */
 export const weeksQuery = queryOptions({
@@ -47,9 +75,7 @@ export const weeksQuery = queryOptions({
     const weeks = query.state.data ?? [];
     if (weeks.some(busy)) return BUSY_POLL_MS;
     if (weeks.some(slow)) return SLOW_POLL_MS;
-    const now = Date.now();
-    const looking = weeks.some((w) => w.slots.some((s) => s.pin && checking(s.pin, now)));
-    return looking ? CHECKING_POLL_MS : false;
+    return untilDue(weeks, Date.now());
   },
   meta: { refresh: "page" },
 });

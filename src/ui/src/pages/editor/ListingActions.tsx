@@ -8,7 +8,6 @@ import { PlayCircleIcon } from "@phosphor-icons/react/dist/csr/PlayCircle";
 import { StackPlusIcon } from "@phosphor-icons/react/dist/csr/StackPlus";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { type ReactNode, useState } from "react";
-import { createPortal } from "react-dom";
 import { rowPath, type ListingBatch } from "../../api/batches";
 import { client, dataOf } from "../../api/client";
 import { deleteListing } from "../../api/listings";
@@ -149,16 +148,14 @@ export function ListingActions({
       )}
       {error && <HeadAlert>{error}</HeadAlert>}
       {confirming && (
-        <OnBodyOnPhone phone={phone}>
-          <ConfirmDialog
-            title={deleteTitle(detail)}
-            confirmLabel={deleteLabel(detail)}
-            danger
-            details={deleteDetails(detail)}
-            onConfirm={() => void confirmDelete()}
-            onCancel={() => setConfirming(false)}
-          />
-        </OnBodyOnPhone>
+        <ConfirmDialog
+          title={deleteTitle(detail)}
+          confirmLabel={deleteLabel(detail)}
+          danger
+          details={deleteDetails(detail)}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setConfirming(false)}
+        />
       )}
     </>
   );
@@ -228,10 +225,6 @@ export function ReviewButton({
       {error && <HeadAlert>{error}</HeadAlert>}
     </>
   );
-}
-
-function OnBodyOnPhone({ phone, children }: { phone: boolean; children: ReactNode }) {
-  return phone ? createPortal(children, document.body) : children;
 }
 
 function OpenInLinks({

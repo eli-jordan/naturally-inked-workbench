@@ -63,8 +63,9 @@ Pins in any other status show no **Post now**.
 - When the sandbox refuses: `<ErrorText>` under the button with Pinterest's reason ("The sandbox
   refused it: board name too long"). The button comes back.
 - **A video pin**: the button is disabled with the hint "Videos can't be tested in the sandbox."
-- **Not connected** (no sandbox token): the button is disabled with the hint "Connect Pinterest
-  first: run `etsy-listings pinterest auth`."
+- **Not connected**: the button is disabled with the hint "Connect Pinterest first: run
+  `etsy-listings pinterest auth`.", or, when only the sandbox sign-in is missing or refused, "Sign in
+  to Pinterest's sandbox first: run `etsy-listings pinterest auth --sandbox-only`."
 
 **After Standard access** (a later PR, drawn now so the component is built for it):
 
@@ -158,7 +159,7 @@ saved, so the line depends on what the app holds when Settings opens:
 | Too few clicks to move | "Fewer than 20 outbound clicks in 8 weeks, which is too few to move anything" |
 | No clicks on pins that count for this one | "None of the clicks in 8 weeks were on pins that count here, so it stays" |
 
-**Clicks per pin**, the inset, stays.
+**Clicks per pin**, the inset, stays, each pin led by its type's colour from the chart's legend.
 
 **Loading.** While the app reads Pinterest (after a restart with no fresh cache, about 1–2
 minutes), the range menu shows and the tiles, chart and inset are replaced by
@@ -194,7 +195,7 @@ The status chip and Pin details follow the publish check:
 | State | Shows |
 |---|---|
 | Accepted by the upload, before its time | "Scheduled · Thu Dec 31", as today |
-| Its time has passed, not found yet (up to 2 hours) | "Scheduled · Thu Dec 31", and in details a `.hint` under the status: "Checking Pinterest…" |
+| Its time has passed, not found yet (up to 2 hours) | "Scheduled · Thu Dec 31", and in details a `.hint` under the status: "Checking Pinterest…", or "Waiting for you to sign in to Pinterest." while production's sign-in is missing or refused |
 | Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
@@ -208,6 +209,15 @@ The status chip and Pin details follow the publish check:
 This is today's "Failed" row from the weekly pins interactions with **Check again** instead of
 **Try again**: the pin was uploaded, so sending it again would risk a duplicate. A pin the
 Monday read-back finds later moves to Posted and the reason goes.
+
+An open page follows by itself: it reads the weeks again at the next pin's time, then every 30
+seconds while the app looks, and at least hourly. The week's counts change with the pin a button
+answered with.
+
+**A notification's link**, `/pinterest/pin/<id>`, opens the pin's page on a phone. On a desktop it
+selects the pin's slot, unfolds the earlier pins when it is among them and scrolls it into view;
+opening another one, or the same one again, does it again. A pin no week on show has leaves the
+usual selection, under "That pin isn't here any more: its week is over, or it was removed."
 
 ### Uploads nobody answered for
 

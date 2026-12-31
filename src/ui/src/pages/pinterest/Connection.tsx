@@ -11,12 +11,16 @@ import { Pill } from "../../components/ui/Pill";
 import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
 import { CleanDays, ShadowHistory } from "./ShadowTests";
-import { connectionQuery, lookedAt, pausedUntil } from "./weekPage";
+import {
+  AUTH_COMMAND,
+  connectionQuery,
+  lookedAt,
+  pausedUntil,
+  SANDBOX_AUTH_COMMAND,
+} from "./weekPage";
 
 type PinterestConnection = components["schemas"]["PinterestConnectionView"];
 
-const AUTH_COMMAND = "etsy-listings pinterest auth";
-const SANDBOX_AUTH_COMMAND = "etsy-listings pinterest auth --sandbox-only";
 const DISCONNECT_COMMAND = "etsy-listings pinterest disconnect";
 const CODE = "font-mono text-[0.92em] px-1.5 py-[1px] rounded-[6px] bg-ink-6";
 const SHORT_MONTHS = [
