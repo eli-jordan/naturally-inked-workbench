@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
@@ -89,6 +90,11 @@ class Production:
         self._store = PinterestStore(workspace)
         self._client = connection.client(Environment.PRODUCTION)
 
+    def committing(self) -> AbstractContextManager[None]:
+        """Held while what was read is saved: refused once the sign-in it was read with has
+        ended."""
+        return self._client.committing()
+
     def refresh_exclusions(self) -> None:
         """Before anything of the account's is read."""
         try:
@@ -106,7 +112,8 @@ class Production:
         rest = [board for board in listed if board.id not in sandbox]
         vouched = frozenset() if told_apart else self._vouched(rest)
         own = [b for b in rest if told_apart or b.id in known or b.id in vouched]
-        self._store.put_own_boards({board.id: board.name for board in own}, now=self._now)
+        with self.committing():
+            self._store.put_own_boards({board.id: board.name for board in own}, now=self._now)
         return Boards(own, [board for board in rest if board not in own])
 
     def _vouched(self, listed: Sequence[ApiBoard]) -> frozenset[str]:
@@ -127,8 +134,6 @@ class Production:
             client = self._connection.client(Environment.SANDBOX)
             read_sandbox(self._workspace, client, now=self._now)
         except (PinterestError, PinterestAuthError) as exc:
-            if isinstance(exc, PinterestError):
-                self._connection.hold(Environment.SANDBOX, now=self._now)
             _log.warning("couldn't tell the sandbox's boards from the account's: %s", exc)
             return False
         return True

@@ -587,7 +587,7 @@ def test_no_pin_goes_up_on_a_sandbox_board_after_a_new_sign_in(world: PinWorld) 
         sign_in(world.workspace, environment)
     _with_sandbox_board(world)
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     assert _boards(world) == ["Hiking Shirts"]
     for environment in Environment:
         sign_in(world.workspace, environment)

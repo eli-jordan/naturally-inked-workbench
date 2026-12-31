@@ -64,7 +64,9 @@ class Attempt:
         self._ledger.release(self.claim)
 
     def _update(self, **changes: object) -> None:
-        self.claim = self.claim.model_copy(update=changes)
+        # A disconnect meanwhile may have changed what becomes of it.
+        held = self._ledger.claim_on(self.claim.environment, self.claim.pin.id) or self.claim
+        self.claim = held.model_copy(update=changes)
         self._ledger.update(self.claim)
 
 

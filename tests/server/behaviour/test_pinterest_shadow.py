@@ -24,6 +24,7 @@ from etsy_listings.core.clients.pinterest import (
     ApiPin,
     Environment,
     NewBoard,
+    NewPin,
     PinterestAuthError,
     PinterestError,
     PinterestRateLimitedError,
@@ -296,7 +297,7 @@ def test_a_pin_waits_while_the_sandbox_needs_a_sign_in(world: PinWorld) -> None:
     assert (_tests(world, pin), world.sandbox.creates) == ([], ["create_board"])
     assert _copy(world, pin).missed == "The sandbox needed a sign-in"
 
-    world.post("connection/refresh")
+    sign_in(world.workspace, Environment.SANDBOX)
     world.run(at=T0 + 27 * HOUR)
     assert (_test(world, pin).status, _test(world, pin).created_at) == ("made", T0 + 27 * HOUR)
     assert _copy(world, pin).missed == "The sandbox needed a sign-in"
@@ -346,6 +347,43 @@ def test_a_copy_made_without_an_answer_is_found_not_made_again(
     assert (test.status, test.sandbox_pin_id, test.created_at) == ("made", made.id, T0)
     assert world.sandbox.creates == ["create_board", "create_pin"]
     assert PostingLedger(world.workspace).claims(Environment.SANDBOX) == []
+
+
+def test_a_copy_made_as_the_seller_disconnects_is_kept_out_by_its_id_alone(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin = _pin(world)
+    make = world.sandbox.create_pin
+
+    def disconnected_meanwhile(sent: NewPin) -> ApiPin:
+        made = make(sent)
+        disconnect_workspace(world.workspace, now=T0)
+        return made
+
+    monkeypatch.setattr(world.sandbox, "create_pin", disconnected_meanwhile)
+    world.run(at=T0)
+
+    [made] = world.sandbox.own_pins()
+    assert made.id in world.store.sandbox_pin_ids()
+    assert _tests(world, pin) == []
+    # Found again, not made twice, once the sandbox is signed in to.
+    monkeypatch.setattr(world.sandbox, "create_pin", make)
+    sign_in(world.workspace, Environment.SANDBOX)
+    world.run(at=T0 + 10 * MINUTE)
+    assert len(world.sandbox.own_pins()) == 1
+    assert (_tests(world, pin), world.store.sandbox_copy_ids()) == ([], {made.id})
+
+
+def test_a_long_wait_pinterest_asks_for_is_kept_through_a_restart(world: PinWorld) -> None:
+    pin = _pin(world)
+    world.sandbox.rate_limit(retry_at=T0 + 3 * HOUR)
+
+    for later in (timedelta(), 11 * MINUTE, 3 * HOUR - MINUTE):
+        world.run(at=T0 + later)
+    assert (_tests(world, pin), world.sandbox.creates) == ([], [])
+    world.run(at=T0 + 3 * HOUR)
+
+    assert _test(world, pin).status == "made"
 
 
 def test_a_board_made_without_an_answer_is_used_not_made_again(world: PinWorld) -> None:
@@ -657,7 +695,7 @@ def test_a_day_whose_first_try_was_refused_isn_t_clean(world: PinWorld) -> None:
     pin = _pin(world)
     world.sandbox.fail(PinterestAuthError(Environment.SANDBOX, "Expired"), on="create_pin")
     world.run(at=T0)
-    world.post("connection/refresh")
+    sign_in(world.workspace, Environment.SANDBOX)
     world.run(at=T0 + 2 * MINUTE)
 
     assert (_test(world, pin).status, _copy(world, pin).is_clean) == ("made", False)
@@ -706,7 +744,7 @@ def test_a_new_sign_in_uses_the_sandbox_s_boards_again(world: PinWorld) -> None:
     after = _pin(world, 2, slot_at=T0 + 8 * HOUR, **TRAILS)
     world.run(at=T0)
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     for environment in Environment:
         sign_in(world.workspace, environment)
     world.run(at=T0 + MINUTE)
@@ -725,7 +763,7 @@ def test_a_pin_shows_nothing_of_a_copy_from_before_a_disconnect(world: PinWorld)
         world.store.put_sandbox_test(made)
     assert _shown(world) is not None
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     assert _shown(world) is None
 
     world.run(at=T0)
@@ -739,7 +777,7 @@ def test_a_disconnect_leaves_nothing_of_pinterest_s_on_the_trial_s_record(world:
     world.run(at=T0)
     assert _copy(world, pin).pin.pinterest_id is None
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
 
     rows = state_db(world.workspace).rows("SELECT payload_json FROM pinterest_shadow")
     assert rows
@@ -750,7 +788,7 @@ def test_a_copy_nobody_answered_for_keeps_only_its_id_after_a_disconnect(world: 
     pin = _pin(world)
     world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
     world.run(at=T0)
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     for environment in Environment:
         sign_in(world.workspace, environment)
 
@@ -891,7 +929,7 @@ def test_after_the_window_a_late_copy_is_shown_with_the_reason(world: PinWorld) 
     world.sandbox.fail(PinterestAuthError(Environment.SANDBOX, "Expired"), on="create_pin")
     world.run(at=T0)
     assert _shown(world)["status"] == "waiting"
-    world.post("connection/refresh")
+    sign_in(world.workspace, Environment.SANDBOX)
     world.run(at=T0 + timedelta(days=17))
 
     assert _test(world, pin).late_by == timedelta(days=17)

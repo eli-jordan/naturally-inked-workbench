@@ -4,7 +4,7 @@ prompts (D1, ADR-0082)."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
@@ -12,7 +12,10 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 import pytest
 import typer
+from typer.testing import CliRunner
 
+from etsy_listings.cli import pinterest as pinterest_cli
+from etsy_listings.cli import pinterest_auth
 from etsy_listings.cli.pinterest_auth import (
     Backends,
     run_pinterest_auth,
@@ -20,13 +23,17 @@ from etsy_listings.cli.pinterest_auth import (
 )
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
-from etsy_listings.core.clients.oauth_callback import Callback
+from etsy_listings.core.clients.oauth_callback import Callback, CallbackError
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
     Environment,
     OAuthError,
     PinterestAuthError,
     PinterestClient,
+    PinterestError,
+    PinterestPausedError,
+    PinterestRateLimitedError,
+    PinterestUnreachableError,
     TokenResponse,
 )
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
@@ -35,7 +42,7 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
-from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.pinterest.model import PinWeek
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace import layout
@@ -43,7 +50,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support import scripted
 from tests.support.pinterest import WEEK, make_pin
-from tests.support.pinterest_api import pair
+from tests.support.pinterest_api import oauth_client, pair
 
 T0 = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 
@@ -118,6 +125,7 @@ class PinterestAuthHarness:
             Environment.SANDBOX, boards=[ApiBoard(id="b1", name="Sandbox Board")]
         )
         self._monkeypatch = monkeypatch
+        self.script: scripted.Scripted
 
     def _client(self, _ws: Workspace, env: Environment) -> PinterestClient:
         return self.production if env is Environment.PRODUCTION else self.sandbox
@@ -139,7 +147,7 @@ class PinterestAuthHarness:
         production_only: bool = False,
         sandbox_only: bool = False,
     ) -> list[str]:
-        script = scripted.install(self._monkeypatch, {**ANSWERS, **(answers or {})})
+        self.script = script = scripted.install(self._monkeypatch, {**ANSWERS, **(answers or {})})
         run_pinterest_auth(
             self.workspace,
             production_only=production_only,
@@ -175,6 +183,7 @@ def test_auth_runs_production_then_sandbox_exchanges_at_each_url_writes_both_and
     asked = harness.auth()
 
     assert len(asked) == 2
+    assert harness.script.hidden == ["Pinterest App Secret:"]
     assert harness.env == {
         PINTEREST_APP_ID_VAR: "1662703",
         PINTEREST_APP_SECRET_VAR: "fake-app-secret",
@@ -268,14 +277,14 @@ def test_auth_succeeds_and_clears_needs_auth_when_server_is_offline(
     harness.production.fail(PinterestAuthError(Environment.PRODUCTION, "Expired"))
     with pytest.raises(PinterestAuthError):
         conn.client(Environment.PRODUCTION).boards()
-    assert conn.needs_auth() is not None
+    assert conn.needs_auth(Environment.PRODUCTION) is not None
     harness.server.offline = True
 
     harness.auth()
 
     assert harness.tokens(Environment.PRODUCTION) is not None
     assert harness.tokens(Environment.SANDBOX) is not None
-    assert conn.needs_auth() is None
+    assert conn.needs_auth(Environment.PRODUCTION) is None
     # The account's boards are read again before anything goes up on one.
     assert inventory_state.read(harness.workspace).boards_due
 
@@ -307,6 +316,174 @@ def test_disconnect_deletes_tokens_stats_and_pin_links_and_calls_forget(
     assert harness.server.posted == ["/api/pinterest/connection/forget"]
     after = store.pin(posted.id)
     assert after == posted.model_copy(update={"pinterest_id": None, "url": None})
+
+
+def test_signing_in_to_one_environment_leaves_the_other_s_refusal(
+    harness: PinterestAuthHarness,
+) -> None:
+    harness.auth()
+    conn = PinterestConnection(
+        harness.workspace,
+        lambda _ws, env: harness.production if env is Environment.PRODUCTION else harness.sandbox,
+    )
+    for environment, fake in (
+        (Environment.PRODUCTION, harness.production),
+        (Environment.SANDBOX, harness.sandbox),
+    ):
+        fake.fail(PinterestAuthError(environment, "Expired"))
+        with pytest.raises(PinterestAuthError):
+            conn.client(environment).boards()
+
+    harness.auth(sandbox_only=True)
+    conn.refresh()
+
+    assert conn.needs_auth(Environment.SANDBOX) is None
+    assert conn.needs_auth(Environment.PRODUCTION) is not None
+
+
+def _expect_exit(harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch) -> str:
+    """What the command itself prints when it fails."""
+    scripted.install(monkeypatch, ANSWERS)
+    monkeypatch.setattr(pinterest_auth, "Backends", harness.backends)
+    result = CliRunner().invoke(
+        pinterest_cli.app, ["auth", "--root", str(harness.workspace.root), "--production-only"]
+    )
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    return result.output
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OAuthError("access_denied", "the consent page was refused"),
+        CallbackError("no redirect arrived"),
+        PinterestUnreachableError("Pinterest couldn't be reached"),
+    ],
+)
+def test_a_failed_sign_in_is_a_message_not_a_traceback(
+    harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    def fail() -> Callback:
+        raise failure
+
+    monkeypatch.setattr(harness.oauth, "redirect", fail)
+
+    said = _expect_exit(harness, monkeypatch)
+
+    assert str(failure) in said
+    assert harness.tokens(Environment.PRODUCTION) is None
+
+
+def test_auth_waits_out_a_pause_before_it_opens_the_browser(
+    harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    PinterestConnection(harness.workspace, harness._client, now=lambda: T0).pause(
+        Environment.PRODUCTION, T0 + timedelta(hours=1)
+    )
+
+    said = _expect_exit(harness, monkeypatch)
+
+    assert "waiting before it calls Pinterest again" in said
+    assert harness.oauth.browsed == []
+    assert harness.production.calls == []
+
+
+def test_a_pause_set_while_the_consent_page_is_open_stops_the_exchange(
+    harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = PinterestConnection(harness.workspace, harness._client, now=lambda: T0)
+    accept = harness.oauth.redirect
+
+    def slow() -> Callback:
+        connection.pause(Environment.PRODUCTION, None)
+        return accept()
+
+    monkeypatch.setattr(harness.oauth, "redirect", slow)
+
+    with pytest.raises(PinterestPausedError):
+        harness.auth(production_only=True)
+
+    assert harness.oauth.exchanged == []
+
+
+def test_a_limit_on_the_code_exchange_pauses_the_app(
+    harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    until = T0 + timedelta(minutes=30)
+
+    def limited(*_args: object) -> TokenResponse:
+        raise PinterestRateLimitedError("Too many calls", status=429, retry_at=until)
+
+    endpoint = harness.oauth.client(PinterestAppKey("1", "s"), Environment.PRODUCTION)
+    monkeypatch.setattr(type(endpoint), "exchange", limited)
+    monkeypatch.setattr(harness.oauth, "client", lambda *_: endpoint)
+
+    with pytest.raises(PinterestRateLimitedError):
+        harness.auth(production_only=True)
+
+    assert auth_state.read(harness.workspace, Environment.PRODUCTION).paused_until == until
+    assert harness.server.posted == []
+
+
+def _exchange_answered(
+    harness: PinterestAuthHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: httpx.Response | httpx.TransportError,
+) -> None:
+    """The real token client, over ``answer``."""
+    monkeypatch.setattr(harness.oauth, "client", lambda _key, env: oauth_client(env, answer)[0])
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [httpx.ReadTimeout("slow"), httpx.Response(503, text="<html></html>")],
+    ids=["a timeout", "a 503"],
+)
+@pytest.mark.parametrize("environment", list(Environment))
+def test_an_exchange_that_pinterest_couldn_t_answer_pauses_the_app(
+    harness: PinterestAuthHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: httpx.Response | httpx.TransportError,
+    environment: Environment,
+) -> None:
+    own = environment is Environment.PRODUCTION
+    _exchange_answered(harness, monkeypatch, answer)
+
+    with pytest.raises(PinterestError):
+        harness.auth(production_only=own, sandbox_only=not own)
+
+    paused = auth_state.read(harness.workspace, environment).paused_until
+    assert paused == T0 + timedelta(minutes=10)
+    assert harness.server.posted == []
+    said = _expect_exit(harness, monkeypatch) if own else ""
+    assert not own or "waiting before it calls Pinterest again" in said
+
+
+def test_a_refused_code_doesn_t_pause_the_app(
+    harness: PinterestAuthHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _exchange_answered(harness, monkeypatch, httpx.Response(400, json={"error": "invalid_grant"}))
+
+    with pytest.raises(OAuthError):
+        harness.auth(production_only=True)
+
+    assert auth_state.read(harness.workspace, Environment.PRODUCTION).paused_until is None
+
+
+def test_a_limit_on_the_check_pauses_the_app_and_keeps_the_sign_in(
+    harness: PinterestAuthHarness,
+) -> None:
+    until = T0 + timedelta(minutes=30)
+    harness.production.fail(PinterestRateLimitedError("Too many", status=429, retry_at=until))
+
+    with pytest.raises(PinterestRateLimitedError):
+        harness.auth()
+
+    assert auth_state.read(harness.workspace, Environment.PRODUCTION).paused_until == until
+    assert harness.tokens(Environment.PRODUCTION) is not None
+    assert harness.tokens(Environment.SANDBOX) is None
+    assert harness.server.posted == ["/api/pinterest/connection/refresh"]
 
 
 def test_disconnect_works_with_no_server_running(harness: PinterestAuthHarness) -> None:

@@ -94,7 +94,7 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            8,
+            9,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
@@ -595,7 +595,7 @@ def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_pat
             "INSERT INTO pinterest_pins VALUES (?, '2026-12-28', NULL, 'tee', ?, ?)",
             (pin_id, status, json.dumps({"id": pin_id, "slides": [1, 2]})),
         )
-    for key in ("pinterest_shadow", "pinterest_auth"):
+    for key in ("pinterest_shadow", "kept"):
         old.execute("INSERT INTO kv_state VALUES (?, 'now', '{}')", (key,))
     close_all_dbs()
 
@@ -611,7 +611,7 @@ def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_pat
         "sent_at": sent,
     }
     # The old record of a failed copy, which had the pin's details in it.
-    assert db.rows("SELECT key FROM kv_state") == [("pinterest_auth",)]
+    assert db.rows("SELECT key FROM kv_state") == [("kept",)]
 
 
 @pytest.mark.parametrize("used_the_api", [False, True])

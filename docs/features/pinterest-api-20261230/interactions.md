@@ -110,14 +110,20 @@ before the first sign-in):
 
 - Text: "Pinterest needs you: run `etsy-listings pinterest auth` on the PC." and a second line:
   "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check
-  that pins posted, read Monday's links or load stats."
+  that pins posted, read Monday's links or load stats." With the sandbox missing too it ends "…, or
+  make test copies."
+- When only the sandbox needs a sign-in, the command is `etsy-listings pinterest auth
+  --sandbox-only` and the second line "Until then the app can't make test copies in Pinterest's
+  sandbox, and an approved pin waits if the app hasn't confirmed its board. Checks and stats still
+  work."
 - The command is in `<code>` with a small copy button (an `IconButton` that writes it to the
   clipboard).
 - No button to sign in from the page: connecting is CLI only.
 - The banner goes on the next page load after a successful sign-in.
 
 The same text goes out once as a push ("Pinterest needs you", body "Run etsy-listings pinterest
-auth on the PC."), opening `/pinterest`.
+auth on the PC.", or with `--sandbox-only`), opening `/pinterest`. Before the first
+sign-in it goes out only once the app key is stored.
 
 On the phone the banner sits under the tabs the same way, wrapped:
 
@@ -180,6 +186,7 @@ The status chip and Pin details follow the publish check:
 | Found | "Posted · Thu Dec 31" with **On Pinterest ↗** |
 | Not found 2 hours after its time | Status "Didn't post", the reason under it: "Not on Pinterest 2 hours after its time.", and **Check again** (one more check now; while it runs the button reads "Checking…" with `aria-busy`). The week's needs-you count includes it, and the push "Didn't post" opens this pin |
 | Check again doesn't find it | The same, with "Still not on Pinterest at 9:14 pm." under the reason |
+| Pinterest takes no calls for now | The same with **Check again** off and "Pinterest is busy. Check again after 3:12 pm." **Post now** does the same |
 | A pin like it is there, but the app can't tell whether it's this one | Status **Not sure**, never "Didn't post", with the reason ("The app can't tell whether it posted: …") and **Check again**; still so after it: "Still not sure at 9:14 pm." The week's heading counts it apart: "1 not sure". No push, and the app looks again by itself |
 | A similar pin was made more than a day late | The same, and the reason names that pin's day and asks the seller to check whether it's this one. The push "Check a Pinterest pin" goes once |
 | Approved, but its board isn't confirmed as the account's | Status **Approved, waiting**, with why and what to run |
@@ -230,6 +237,7 @@ A fourth section at the top of Settings, read only:
 - **Clean days**: "2 of 3", once the first copy is due. When the latest day added nothing it says
   why: "0 of 3 · Dec 29: A copy was late or failed", or "1 of 3 · Dec 29: No automatic copies that
   day" when only Post now made any. Gone after Standard;
+- **Next call**, only while the app waits: "Waiting until 3:12 pm before it calls Pinterest again";
 - **Stats**: "Read today at 6:02 am · 87 pins" or "Loading…";
 - **Shadow test history**, folded away under the facts: every copy the trial has owed so far, the
   latest first, each with its pin's title, its time and how it went ("Made on time", "Made 3 h late:

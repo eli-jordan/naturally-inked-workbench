@@ -12,7 +12,7 @@ name"`` matches the prompt regardless of what precedes it, and a question with
 no scripted answer is an error naming what was asked rather than an
 ``IndexError`` out of a spent queue.
 
-The double replaces :mod:`etsy_listings.cli.prompts`' three entry points, which is
+The double replaces :mod:`etsy_listings.cli.prompts`' entry points, which is
 the seam both wizards actually use. It does not replace ``input()``: which
 *backend* asks a question is a separate concern with its own tests (a cygwin
 pty cannot run prompt_toolkit, so the plain-input fallback has to keep
@@ -41,6 +41,8 @@ class Scripted:
     def __init__(self, answers: Answers) -> None:
         self.answers = answers
         self.asked: list[str] = []
+        self.hidden: list[str] = []
+        """Those of ``asked`` whose answer isn't shown as it is typed."""
         self.rows_offered: dict[str, list[str]] = {}
         """The choices each picker put on screen. What a wizard *offers* is
         behaviour -- that a garment already used here sorts to the top, that a
@@ -87,6 +89,11 @@ class Scripted:
         answer = self._answer(message)
         return None if answer is None else str(answer)
 
+    def secret(self, message: str, *, host: prompts.PromptHost | None = None) -> str | None:
+        self.hidden.append(message)
+        answer = self._answer(message)
+        return None if answer is None else str(answer)
+
     def confirm(
         self, message: str, *, default: bool = False, host: prompts.PromptHost | None = None
     ) -> bool | None:
@@ -123,7 +130,7 @@ class Scripted:
 
 
 def install(monkeypatch: pytest.MonkeyPatch, answers: Answers) -> Scripted:
-    """Patch the three prompt entry points and hand back the recorder.
+    """Patch the prompt entry points and hand back the recorder.
 
     Patched on :mod:`etsy_listings.cli.prompts` itself rather than on each
     command's module: both wizards call it as a module attribute, so there is
@@ -131,6 +138,7 @@ def install(monkeypatch: pytest.MonkeyPatch, answers: Answers) -> Scripted:
     """
     script = Scripted(answers)
     monkeypatch.setattr(prompts, "text", script.text)
+    monkeypatch.setattr(prompts, "secret", script.secret)
     monkeypatch.setattr(prompts, "confirm", script.confirm)
     monkeypatch.setattr(prompts, "choose", script.choose)
     return script

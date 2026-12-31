@@ -110,8 +110,7 @@ APP_KEY = PinterestAppKey("1662703", "fake-app-secret")
 
 class Pinterest:
     """The real client in ``environment``, signed in, its API answering ``replies`` in turn.
-    ``api`` keeps what was sent, ``slept`` the waits before each retry, and ``grant`` is the
-    token endpoint."""
+    ``api`` keeps what was sent, and ``grant`` is the token endpoint."""
 
     def __init__(
         self,
@@ -123,7 +122,6 @@ class Pinterest:
         self.clock = clock or Clock()
         self.api = Recorder(*replies)
         self.grant = Grant(environment)
-        self.slept: list[float] = []
         self.token_file = workspace.root / ".auth" / f"{environment}.json"
         self.calls = DailyCalls(workspace, now=self.clock)
         self.client = PinterestClient(
@@ -131,7 +129,7 @@ class Pinterest:
                 signed_in(self.token_file, self.grant, self.clock),
                 self.calls,
                 client=httpx.Client(transport=httpx.MockTransport(self.api)),
-                sleep=self.slept.append,
+                now=self.clock,
             )
         )
 
@@ -149,6 +147,4 @@ def oauth_client(
 ) -> tuple[PinterestOAuthClient, Recorder]:
     seen = Recorder(*replies)
     client = httpx.Client(transport=httpx.MockTransport(seen))
-    return PinterestOAuthClient(
-        lambda: APP_KEY, environment, client=client, sleep=lambda _: None
-    ), seen
+    return PinterestOAuthClient(lambda: APP_KEY, environment, client=client, now=Clock()), seen

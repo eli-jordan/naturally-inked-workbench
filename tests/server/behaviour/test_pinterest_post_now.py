@@ -18,9 +18,8 @@ import pytest
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest import connection as pinterest_connection
 from etsy_listings.core.application.pinterest.connection import (
-    PinterestAuthIssue,
+    PinterestConnection,
     disconnect_workspace,
-    write_auth_issue,
 )
 from etsy_listings.core.clients.pinterest import (
     ApiBoard,
@@ -31,6 +30,8 @@ from etsy_listings.core.clients.pinterest import (
     PinterestError,
     PinterestUnreachableError,
 )
+from etsy_listings.core.pinterest import auth_state
+from etsy_listings.core.pinterest.auth_state import PinterestAuthIssue
 from etsy_listings.core.pinterest.model import Board, Pin, PinWeek, Readback
 
 from tests.support.builders import FIXTURE_LISTING, edit_listing
@@ -46,7 +47,7 @@ from tests.support.pinterest_stats import sign_in
 from tests.support.t3 import THREAD
 
 T0 = datetime.now(UTC).replace(microsecond=0)
-DAY, HOUR = timedelta(days=1), timedelta(hours=1)
+DAY, HOUR, MINUTE = timedelta(days=1), timedelta(hours=1), timedelta(minutes=1)
 LINK = "https://naturallyinkedstudio.etsy.com/listing/4630158848"
 HIKING = "b-1"
 LOST = PinterestUnreachableError("The app couldn't reach Pinterest: timed out")
@@ -161,10 +162,14 @@ def test_a_copy_with_no_answer_is_found_by_the_next_press_not_made_again(world: 
     world.sandbox.fail(LOST, on="create_pin", after=True)
 
     first = world.post(f"pins/{pin.id}/post-now")
+    at_once = world.post(f"pins/{pin.id}/post-now")
+    connection: PinterestConnection = world.client.app.state.services.pinterest_connection  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
+    connection.clock = lambda: datetime.now(UTC) + 11 * MINUTE
     second = world.post(f"pins/{pin.id}/post-now")
 
-    assert first.status_code == 422
+    assert (first.status_code, at_once.status_code) == (422, 422)
     assert "still finding out" in first.json()["detail"]
+    assert "waiting before it calls Pinterest again" in at_once.json()["detail"]
     assert (second.status_code, second.json()["sandbox"]["status"]) == (200, "made")
     assert world.sandbox.creates == ["create_board", "create_pin"]
     assert len(world.store.sandbox_tests(pin.id)) == 1
@@ -208,10 +213,8 @@ def test_post_now_refuses_with_needs_you_without_a_sandbox_token(world: PinWorld
 
 def test_post_now_refuses_with_needs_you_when_sandbox_auth_failed(world: PinWorld) -> None:
     pin = _pin(world)
-    write_auth_issue(
-        world.workspace,
-        PinterestAuthIssue(environment=Environment.SANDBOX, reason="Expired", at=T0),
-    )
+    issue = PinterestAuthIssue(reason="Expired", at=T0)
+    auth_state.update(world.workspace, Environment.SANDBOX, lambda _held: {"issue": issue})
 
     response = world.post(f"pins/{pin.id}/post-now")
 
@@ -336,7 +339,7 @@ def test_a_live_post_with_no_answer_is_locked_then_found(world: PinWorld, standa
 
     assert world.post(f"pins/{pin.id}/post-now").status_code == 422
     assert world.patch(pin.id, title="Another title").status_code == 422
-    world.run()
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
 
     posted = world.pin(pin.id)
     assert posted.status == "posted"
@@ -356,7 +359,8 @@ def _lost(world: PinWorld) -> Pin:
     world.api.fail(LOST, on="create_pin")
     assert world.post(f"pins/{pin.id}/post-now").status_code == 422
     assert _shown(world)["ask_posted"] is None
-    world.run()
+    # The app waits 10 minutes, then looks once.
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
     return pin
 
 
@@ -399,7 +403,7 @@ def test_of_several_pins_that_could_be_the_live_post_none_is_taken(
     assert world.post(f"pins/{pin.id}/post-now").status_code == 422
     world.api.put_pin(published(pin, "101", HIKING, created_at=datetime.now(UTC)))
 
-    world.run()
+    world.run(at=datetime.now(UTC) + 11 * MINUTE)
 
     assert world.pin(pin.id).status == "approved"
     assert "more than one pin it could be" in _shown(world)["ask_posted"]
@@ -484,7 +488,7 @@ def test_a_disconnect_leaves_a_lost_post_to_the_seller(world: PinWorld, standard
     world.api.fail(LOST, on="create_pin", after=True)
     assert world.post(f"pins/{pin.id}/post-now").status_code == 422
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
 
     assert _shown(world)["ask_posted"] is not None
     assert world.post(f"pins/{pin.id}/posted", {"posted": True}).json()["status"] == "posted"

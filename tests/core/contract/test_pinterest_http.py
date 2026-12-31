@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import traceback
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -30,7 +31,7 @@ START, END = date(2026, 10, 2), date(2026, 12, 30)
 PIN = "300000000000000001"
 API = "https://api.pinterest.com/v5"
 SANDBOX_API = "https://api-sandbox.pinterest.com/v5"
-NO_HINT = httpx.Response(429, json={"code": 8, "message": "Slow down"})
+MARKER = "pina_fake-secret-in-an-answer"
 
 NEW_PIN = NewPin(
     board_id="400000000000000001",
@@ -149,33 +150,30 @@ def test_the_sandbox_is_never_asked_for_analytics(ws: Workspace) -> None:
 # ------------------------------------------------------------------ rate limits
 
 
-def test_a_429_waits_as_long_as_pinterest_asks_then_backs_off(ws: Workspace) -> None:
-    pinterest = Pinterest(ws, cassette("rate-limited"), NO_HINT, NO_HINT, cassette("boards"))
-
-    assert len(pinterest.client.boards()) == 2
-    assert pinterest.slept == [7, 4, 8]
-
-
-def test_five_429s_give_up(ws: Workspace) -> None:
-    pinterest = Pinterest(ws, NO_HINT)
+@pytest.mark.parametrize(
+    ("hint", "waits"),
+    [
+        (None, None),
+        ("7", timedelta(seconds=7)),
+        ("40000", timedelta(seconds=40000)),
+        ("Wed, 30 Dec 2026 18:30:00 GMT", timedelta(hours=6, minutes=30)),
+        ("Wed, 30 Dec 2026 08:00:00 GMT", timedelta()),
+        ("99999999999", timedelta(days=2)),
+        ("inf", None),
+        ("soon", None),
+    ],
+)
+def test_a_429_is_never_slept_through_and_says_when_to_call_again(
+    ws: Workspace, hint: str | None, waits: timedelta | None
+) -> None:
+    headers = {} if hint is None else {"Retry-After": hint}
+    pinterest = Pinterest(ws, httpx.Response(429, headers=headers, json={"code": 8}))
 
     with pytest.raises(PinterestRateLimitedError) as refused:
         pinterest.client.create_pin(NEW_PIN)
 
-    assert pinterest.api.calls == 5
-    assert pinterest.slept == [2, 4, 8, 16]
-    assert refused.value.status == 429
-
-
-def test_a_wait_of_hours_gives_up_at_once(ws: Workspace) -> None:
-    """The day's limit resets at midnight; a job must not sleep until then."""
-    tomorrow = httpx.Response(429, headers={"Retry-After": "40000"}, json={})
-    pinterest = Pinterest(ws, tomorrow)
-
-    with pytest.raises(PinterestRateLimitedError):
-        pinterest.client.boards()
-
-    assert (pinterest.api.calls, pinterest.slept) == (1, [])
+    assert (pinterest.api.calls, refused.value.status) == (1, 429)
+    assert refused.value.retry_at == (None if waits is None else pinterest.clock.at + waits)
 
 
 # ------------------------------------------------------------- refused sign-ins
@@ -237,15 +235,15 @@ def test_a_new_pair_that_cannot_be_saved_is_never_used(
 @pytest.mark.parametrize(
     ("answer", "message", "status"),
     [
-        (httpx.Response(404, json={"code": 50, "message": "Pin not found."}), "Pin not found", 404),
-        (httpx.Response(502, text="<html>Bad Gateway</html>"), "Bad Gateway", 502),
-        (httpx.ReadTimeout("too slow"), "reach Pinterest", None),
-        (httpx.Response(200, text="<html>hello</html>"), "couldn't read", 200),
-        (httpx.Response(200, json={"items": [{"name": "no id"}]}), "couldn't read", None),
+        (httpx.Response(404, json={"code": 50, "message": f"no {MARKER}"}), "pin not found", 404),
+        (httpx.Response(502, text=f"<html>{MARKER}</html>"), "bad gateway", 502),
+        (httpx.ReadTimeout(MARKER), "it took too long", None),
+        (httpx.Response(200, text=MARKER), "couldn't read", 200),
+        (httpx.Response(200, json={"items": [{"name": MARKER}]}), "items.0.id: missing", None),
     ],
     ids=["refused", "5xx", "timeout", "not JSON", "another shape"],
 )
-def test_anything_else_is_a_pinterest_error_after_one_call(
+def test_anything_else_is_a_pinterest_error_in_the_app_s_own_words(
     ws: Workspace, answer: Any, message: str, status: int | None
 ) -> None:
     pinterest = Pinterest(ws, answer)
@@ -256,7 +254,8 @@ def test_anything_else_is_a_pinterest_error_after_one_call(
     assert refused.value.status == status
     unanswered = isinstance(answer, httpx.TransportError)
     assert isinstance(refused.value, PinterestUnreachableError) is unanswered
-    assert (pinterest.api.calls, pinterest.slept) == (1, [])
+    assert MARKER not in "".join(traceback.format_exception(refused.value))
+    assert pinterest.api.calls == 1
 
 
 # ------------------------------------------------------------- the day's budget
@@ -265,11 +264,12 @@ def test_anything_else_is_a_pinterest_error_after_one_call(
 def test_every_request_counts_in_both_environments_and_the_utc_day_starts_again(
     ws: Workspace,
 ) -> None:
-    production = Pinterest(ws, NO_HINT, cassette("boards"))
+    production = Pinterest(ws, cassette("boards"))
     sandbox = Pinterest(
         ws, cassette("boards"), environment=Environment.SANDBOX, clock=production.clock
     )
 
+    production.client.boards()
     production.client.boards()
     sandbox.client.boards()
     assert production.calls.today() == 3

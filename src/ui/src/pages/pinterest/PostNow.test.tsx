@@ -17,9 +17,8 @@ const TODAY = new Date(2026, 11, 30, 20, 14);
 function connection(over: Partial<Connection> = {}): Connection {
   return {
     state: "connected",
-    production: true,
-    sandbox: true,
-    needs_auth: null,
+    production: { state: "working" },
+    sandbox: { state: "working" },
     access: "trial",
     sandbox_shadow_until: null,
     stats_loading: false,
@@ -201,7 +200,10 @@ describe("Post now on desktop (Trial)", () => {
 
   it("disables Post now when the sandbox isn't connected", async () => {
     const pin = reviewPin({ id: "p1", status: "approved" });
-    const { panel } = await openDesktopPin(pin, { state: "unconnected", sandbox: false });
+    const { panel } = await openDesktopPin(pin, {
+      state: "unconnected",
+      sandbox: { state: "missing" },
+    });
 
     const button = await panel().findByRole("button", { name: "Post now" });
     expect(button).toBeDisabled();
@@ -214,8 +216,7 @@ describe("Post now on desktop (Trial)", () => {
     const pin = reviewPin({ id: "p1", status: "approved" });
     const { panel } = await openDesktopPin(pin, {
       state: "needs_auth",
-      sandbox: true,
-      needs_auth: { environment: "sandbox", reason: "Expired", at: TODAY.toISOString() },
+      sandbox: { state: "refused", reason: "Expired" },
     });
 
     const button = await panel().findByRole("button", { name: "Post now" });

@@ -39,7 +39,10 @@ Redirect URI: `http://localhost:8518/pinterest/callback`. The account is a busin
 - The sign-ins renew themselves. A sign-in lasts 30 days and renews for up to 60 days after each
   use, so a running app never needs the command again unless Pinterest refuses a renewal.
 - When a renewal fails, or before the first sign-in, the Pinterest page shows **"Pinterest needs
-  you: run `etsy-listings pinterest auth`"**, and a push says the same once.
+  you: run `etsy-listings pinterest auth`"**, and a push says the same once. The push waits
+  until Pinterest is set up (its app key is stored, or there was a sign-in), so a shop that never
+  uses Pinterest gets none. The two sign-ins are separate: the banner says which one it is and what
+  waits for it.
 - The sign-ins are stored in the workspace like the Etsy one, never in git, and **are not in
   backups**. After restoring a backup the seller runs `etsy-listings pinterest auth` again.
 - **`etsy-listings pinterest disconnect`** deletes both sign-ins, the stats the app holds, the

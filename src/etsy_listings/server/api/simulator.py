@@ -16,13 +16,9 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse, Response
 
-from etsy_listings.core import connections
 from etsy_listings.core.application.custom_design_jobs import RECEIPTS_JOB
 from etsy_listings.core.application.follow_up_jobs import FOLLOW_UPS_JOB
-from etsy_listings.core.application.pinterest.connection import (
-    PinterestAuthIssue,
-    write_auth_issue,
-)
+from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.application.receipts import shown as receipts
 from etsy_listings.core.application.receipts.receipt import Phase
 from etsy_listings.core.application.simulator import conversations, purchases, shop
@@ -37,6 +33,8 @@ from etsy_listings.core.application.simulator.state import SimMessage, Simulator
 from etsy_listings.core.application.simulator.workspace_copy import read_record
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.orders.transitions import Deadline
+from etsy_listings.core.pinterest import auth_state
+from etsy_listings.core.pinterest.auth_state import PinterestAuthIssue
 from etsy_listings.core.telemetry import active
 from etsy_listings.server.api import app_state
 from etsy_listings.server.api.app_state import App, Shop
@@ -421,20 +419,19 @@ def set_pinterest_auth(
     now = datetime.now(UTC)
     if body.state == "connected":
         seed_simulator_pinterest_tokens(workspace, now=now)
+        for env in Environment:
+            auth_state.signed_in(workspace, env)
         return connection_view(
             services.pinterest_connection.refresh(), services.live_stats.status()
         )
     if body.state == "needs_auth":
         seed_simulator_pinterest_tokens(workspace, now=now)
-        write_auth_issue(
-            workspace,
-            PinterestAuthIssue(
-                environment=body.environment, reason=body.reason, at=now, pushed_at=now
-            ),
+        issue = PinterestAuthIssue(reason=body.reason, at=now)
+        auth_state.update(
+            workspace, body.environment, lambda _held: {"issue": issue, "pushed_at": now}
         )
         return connection_view(services.pinterest_connection.status(), services.live_stats.status())
-    for env in (Environment.PRODUCTION, Environment.SANDBOX):
-        connections.pinterest_tokens_file(workspace.root, env).unlink(missing_ok=True)
+    disconnect_workspace(workspace, now=now)
     return connection_view(services.pinterest_connection.forget(), services.live_stats.status())
 
 

@@ -16,10 +16,10 @@ from etsy_listings.core.application.pinterest.connection import (
     AccessLevel,
     ConnectionState,
     ConnectionStatus,
+    SignInStatus,
 )
 from etsy_listings.core.application.pinterest.live_stats import StatsStatus
 from etsy_listings.core.application.yaml_documents import DocumentView
-from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import (
     AgentSettings,
@@ -345,21 +345,12 @@ def suggest_sections_and_keywords(
     return SuggestResponse(sections=list(found.sections), keywords=list(found.keywords))
 
 
-class AuthIssueView(ApiModel):
-    """Why Pinterest needs a fresh sign-in from the CLI."""
-
-    environment: Environment
-    reason: str
-    at: datetime
-
-
 class PinterestConnectionView(ApiModel):
-    """Whether Pinterest is connected, any refresh failure, access tier and stats freshness."""
+    """How each Pinterest sign-in is doing, access tier and stats freshness."""
 
     state: ConnectionState
-    production: bool
-    sandbox: bool
-    needs_auth: AuthIssueView | None = None
+    production: SignInStatus
+    sandbox: SignInStatus
     access: AccessLevel
     sandbox_shadow_until: date | None = None
     shadow_clean_days: int | None = None
@@ -375,20 +366,10 @@ class PinterestConnectionView(ApiModel):
 
 
 def connection_view(status: ConnectionStatus, stats: StatsStatus) -> PinterestConnectionView:
-    issue = (
-        None
-        if status.needs_auth is None
-        else AuthIssueView(
-            environment=status.needs_auth.environment,
-            reason=status.needs_auth.reason,
-            at=status.needs_auth.at,
-        )
-    )
     return PinterestConnectionView(
         state=status.state,
         production=status.production,
         sandbox=status.sandbox,
-        needs_auth=issue,
         access=status.access,
         sandbox_shadow_until=status.sandbox_shadow_until,
         shadow_clean_days=status.shadow_clean_days,

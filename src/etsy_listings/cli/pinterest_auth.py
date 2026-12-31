@@ -17,8 +17,8 @@ from etsy_listings.cli import credentials
 from etsy_listings.cli.design import DEFAULT_SERVER
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.connection import (
+    PinterestConnection,
     begin_pinterest_sign_in,
-    clear_auth_issue,
     complete_pinterest_sign_in,
     disconnect_workspace,
 )
@@ -27,6 +27,7 @@ from etsy_listings.core.clients.oauth_callback import Callback, wait_for_redirec
 from etsy_listings.core.clients.pinterest import (
     Environment,
     PinterestClient,
+    PinterestError,
     PinterestOAuthClient,
     PinterestTokenStore,
     TokenResponse,
@@ -38,7 +39,7 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
-from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -96,13 +97,24 @@ def run_pinterest_auth(
     credentials.announce_gitignore(workspace.root)
     app_key = _pinterest_app_key(workspace.root)
 
-    for environment in _chosen_environments(
-        production_only=production_only, sandbox_only=sandbox_only
-    ):
-        _sign_in_environment(workspace, app_key, environment, back)
+    connection = PinterestConnection(workspace, back.pinterest_client, now=back.now)
+    chosen = _chosen_environments(production_only=production_only, sandbox_only=sandbox_only)
+    before = _generations(workspace)
+    try:
+        for environment in chosen:
+            _sign_in_environment(workspace, app_key, environment, connection, back)
+    finally:
+        # A sign-in that was stored counts, whatever failed after it.
+        if _generations(workspace) != before:
+            _tell_server(workspace, server, back)
 
+
+def _generations(workspace: Workspace) -> list[int]:
+    return [auth_state.read(workspace, each).generation for each in Environment]
+
+
+def _tell_server(workspace: Workspace, server: str, back: Backends) -> None:
     if not _notify_server(back.server_client, server, "/api/pinterest/connection/refresh"):
-        clear_auth_issue(workspace)
         inventory_state.forget_reading(workspace)
         typer.echo("The server isn't running; it will pick up the sign-in when it starts.")
 
@@ -114,7 +126,7 @@ def run_pinterest_disconnect(
     backends: Backends | None = None,
 ) -> None:
     back = backends or Backends()
-    disconnect_workspace(workspace)
+    disconnect_workspace(workspace, now=back.now())
     _notify_server(back.server_client, server, "/api/pinterest/connection/forget")
     typer.echo("Disconnected from Pinterest.")
 
@@ -145,8 +157,10 @@ def _sign_in_environment(
     workspace: Workspace,
     app_key: PinterestAppKey,
     environment: Environment,
+    connection: PinterestConnection,
     back: Backends,
 ) -> None:
+    connection.check_not_paused(environment)
     sign_in = begin_pinterest_sign_in(app_key)
     label = "Pinterest" if environment is Environment.PRODUCTION else "Pinterest sandbox"
     typer.echo("")
@@ -159,14 +173,23 @@ def _sign_in_environment(
     oauth_client = back.oauth_client(app_key, environment)
     token_path = connections.pinterest_tokens_file(workspace.root, environment)
     store = PinterestTokenStore(token_path, oauth_client, now=back.now)
-    complete_pinterest_sign_in(
-        sign_in, back.wait_for_redirect(), oauth_client=oauth_client, tokens=store
-    )
-    _verify_environment(workspace, environment, back)
+    redirect = back.wait_for_redirect()
+    # The server may have been told to wait while the consent page was open.
+    connection.check_not_paused(environment)
+    try:
+        complete_pinterest_sign_in(sign_in, redirect, oauth_client=oauth_client, tokens=store)
+    except PinterestError as exc:
+        connection.failed(environment, exc)
+        raise
+    auth_state.signed_in(workspace, environment)
+    typer.echo(f"Signed in to {label}. Checking it ...")
+    _verify_environment(workspace, environment, connection, back)
 
 
-def _verify_environment(workspace: Workspace, environment: Environment, back: Backends) -> None:
-    client = back.pinterest_client(workspace, environment)
+def _verify_environment(
+    workspace: Workspace, environment: Environment, connection: PinterestConnection, back: Backends
+) -> None:
+    client = connection.client(environment)
     if environment is Environment.PRODUCTION:
         account = client.user_account()
         kind = f"{account.account_type.lower()} account" if account.account_type else "account"

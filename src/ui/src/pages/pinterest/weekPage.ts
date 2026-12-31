@@ -1,6 +1,7 @@
 // What only the Pinterest page reads of the pin week, and the words it builds from it.
 import { queryOptions } from "@tanstack/react-query";
 import { client, dataOf } from "../../api/client";
+import type { components } from "../../api/schema";
 import type { Pin, PinStatus, PinWeek, ScenePrompt, WeekSlot } from "./week";
 
 export const connectionQuery = queryOptions({
@@ -8,6 +9,14 @@ export const connectionQuery = queryOptions({
   queryFn: () => dataOf(client.GET("/api/pinterest/connection")),
   meta: { refresh: "page" },
 });
+
+type SignIn = components["schemas"]["SignInStatus"];
+
+/** Until when the app makes no call with this sign-in, or null when it may. */
+export function pausedUntil(signIn: SignIn | undefined, now: number): string | null {
+  const until = signIn?.paused_until;
+  return until && Date.parse(until) > now ? until : null;
+}
 
 export const optionsQuery = (pin: string) =>
   queryOptions({

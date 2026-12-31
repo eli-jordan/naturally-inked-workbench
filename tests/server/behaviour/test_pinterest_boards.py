@@ -277,7 +277,7 @@ def test_a_disconnect_sends_back_the_pins_of_every_board_it_drops(world: PinWorl
     world.store.put_board(Board(name=API_TEST))
     _approved(world, API_TEST)
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     world.run()
 
     assert (world.sent(), world.store.boards()) == ([], [])
@@ -292,7 +292,7 @@ def test_a_disconnect_keeps_the_account_s_boards_by_name_until_the_next_read(
     _from_csv_days(world, "Trail Shirts")
     _approved(world)
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     world.run()
     kept = [(board.name, board.id, board.vouched) for board in world.store.boards()]
     assert kept == [("Hiking Shirts", None, True), ("Trail Shirts", None, True)]

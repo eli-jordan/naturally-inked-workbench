@@ -100,14 +100,20 @@ the only callers of `PinterestClient`. Add the package to the Import Linter laye
 
 **App key.** `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` in the workspace's `.env`, resolved
 like the Etsy app key pair (`core/config/secrets.py`). `etsy-listings pinterest auth` asks for
-them the first time, through `cli/prompts.py`, and stores them before opening the browser.
+them the first time, through `cli/prompts.py`, and stores them before opening the browser. The
+secret isn't shown as it is typed: `questionary` masks it, and under a cygwin terminal the app
+turns that terminal's echo off. A terminal that can't hide it isn't asked, and the message says to
+use another or to edit `.env`.
 
 **Tokens.** `PinterestTokens` holds `access_token`, `refresh_token`, `expires_at`,
 `refresh_expires_at` (from `refresh_token_expires_in`, which Pinterest does return, unlike Etsy),
 `scope` and `environment`. `PinterestTokenStore` follows `core/clients/etsy/tokens.py`:
 
 - atomic write through a `.tmp` and `replace`, best-effort `chmod 600`;
-- refresh 5 minutes before expiry, under the keyed lock on the file's path;
+- refresh 5 minutes before either token runs out, under a lock file beside the token file
+  (`core/workspace/process_lock.py`) that the server and the CLI both honour. Whoever writes or
+  deletes the token file holds it, a sign-in and a disconnect too, so an older refresh can't put
+  back what they replaced;
 - **persist before use**: the new pair is written before the new access token is used
   (ADR-0027);
 - after `invalid_grant`, re-read the file once in case another process refreshed it, then give
@@ -115,11 +121,37 @@ them the first time, through `cli/prompts.py`, and stores them before opening th
 
 The Etsy store isn't generalised now; sharing one store is a follow-up.
 
-**Refresh failure.** `PinterestAuthError` from either environment makes `PinterestConnection`
-write `KV_PINTEREST_AUTH` in `kv_state`: `{environment, reason, at, pushed_at}`. The first time it
-is written it pushes "Pinterest needs you" / "Run etsy-listings pinterest auth on the PC." to
-`/pinterest` through `PinterestPushes`. The record clears on the next successful call in that
-environment. While it is set, jobs that need that token skip their run (they don't fail pins).
+**What is kept beside the tokens.** `KV_PINTEREST_AUTH` in `kv_state` has, for each environment on
+its own (`core/pinterest/auth_state.py`):
+
+| Field | Meaning |
+|---|---|
+| `generation` | Raised by every sign-in and every disconnect |
+| `issue` | `{reason, at}` once Pinterest refused the sign-in |
+| `pushed_at` | When the seller was told that this environment needs them |
+| `paused_until` | No call before this (*Transport, limits and errors*) |
+
+**One sign-in's answers.** A client from `PinterestConnection.client` belongs to the generation it
+was made in. Once that has changed it makes no call, and an answer to one under way is dropped with
+`PinterestSignedOutError`. Checking and then saving would leave a gap for the CLI to disconnect in,
+so whatever saves something read from Pinterest does it inside `client.committing()`, which holds a
+second lock file and checks the generation there; `disconnect` raises the generation and clears the
+records under the same lock. The one thing kept from a call that outlived its sign-in is the id of
+a pin or board it made in the sandbox, which must stay out of the account's own lists.
+
+**Refused.** `PinterestAuthError` sets that environment's `issue`, and jobs that need it skip their
+run (they don't fail pins). It clears on the next call that works, or when that environment is
+signed in to again; the other's is left alone.
+
+**Telling the seller.** A refusal, or a sign-in that was never made, pushes "Pinterest needs you"
+to `/pinterest` once: "Run etsy-listings pinterest auth on the PC.", or with `--sandbox-only` when
+only the sandbox needs it. A missing sign-in pushes only where Pinterest was set up: the app key is
+stored, or there has been a sign-in. A shop that doesn't use Pinterest hears nothing. The sandbox
+adds no push of its own while production's is unanswered, since one command signs in to both.
+Nothing is pushed after `disconnect`, which the seller chose.
+
+**Unused sign-ins.** `pinterest_sign_in` runs daily and renews any token with 2 days or less left.
+The sandbox is idle once its 14 days are over, and would otherwise pass its 60 days unnoticed.
 
 ## `etsy-listings pinterest auth`
 
@@ -135,15 +167,26 @@ loopback port (`cli/auth.py`'s shape):
    second time), and the code is exchanged at the **sandbox** token URL. Write
    `.auth/pinterest-sandbox-tokens.json`. Check it by listing every sandbox board and pin, whose
    ids are saved (*Sandbox pins in production lists*).
-4. Tell the running server, if any, with `POST /api/pinterest/connection/refresh`, which clears
-   `KV_PINTEREST_AUTH` and starts a stats read. If no server answers, the next job run picks the
-   tokens up from disk.
+4. After each exchange, raise that environment's `generation` and clear its `issue`.
+5. Tell the running server, if any, with `POST /api/pinterest/connection/refresh`, which starts a
+   stats read. If no server answers, the next job run picks the tokens up from disk.
+
+It keeps to the pause the server recorded (*Transport, limits and errors*): while one stands it
+opens no consent page and exchanges no code, and says until when. An exchange that Pinterest limits,
+or can't answer (a timeout, a 5xx, an answer the app can't read), pauses the server too, by the same
+rule as any other call. A refused consent, code or app key doesn't: only the seller can fix those.
+
+A failure is one line and exit code 1. What a redirect says went wrong is never repeated: anything
+that can open the callback address writes it, so only OAuth's own error names are recognised and
+the rest is the app's wording. A sign-in that was stored stays when a later step fails, and the
+server is told of it.
 
 `--production-only` and `--sandbox-only` redo one half. After Standard the sandbox half goes.
 
 ## `etsy-listings pinterest disconnect`
 
-Deletes both token files and `.cache/pinterest-stats.json`, clears `KV_PINTEREST_AUTH`, and calls
+Waits for a refresh under way, then deletes both token files and `.cache/pinterest-stats.json`,
+raises both generations in `KV_PINTEREST_AUTH`, and calls
 `POST /api/pinterest/connection/forget` on the running server, which empties `LiveStats`. If the
 server isn't running there is nothing in memory. `LiveStats` also drops its numbers on any tick
 where the production token file is gone, so a server that missed the call still forgets within a
@@ -177,8 +220,13 @@ copy for the real pin, and a sandbox board would be created twice.
 `PinterestTransport` wraps one `httpx.Client` per environment, with the bearer token from its
 store for each request.
 
-- **429:** wait `Retry-After` when given, else 2, 4, 8, 16 seconds between tries; at most 5 tries, then
-  `PinterestRateLimitedError`. A `Retry-After` over 2 minutes (the day's limit) gives up at once. The job that called gives up for this run and tries on its next.
+- **429:** `PinterestRateLimitedError` at once, with `retry_at` from `Retry-After` (seconds or a
+  date) counted from when the answer came. Nothing sleeps: the steps of
+  one job run in turn, and a wait in one would make the others late.
+- **Pauses:** after a 429, or when Pinterest couldn't be reached or failed, that environment's
+  `paused_until` is set, to `retry_at` or else 10 minutes on, and never brought forward. Until then
+  every client refuses with `PinterestPausedError` without calling: the timed jobs, Check again and
+  Post now, before and after a restart. A refusal about one pin or board pauses nothing.
 - **Analytics pacing:** the stats read spaces its calls at least 1.1 seconds apart (under 60 a
   minute), so 90 pins take about 1 min 40 s.
 - **Daily budget:** a call count per UTC day in `kv_state` (`KV_PINTEREST_CALLS`, `{day,
@@ -187,6 +235,10 @@ store for each request.
 - **401 with code 3** ("restricted feature"): `PinterestError` with "Pinterest's Trial access
   doesn't allow this", logged; never retried.
 - **401 otherwise:** refresh once, then `PinterestAuthError`.
+- **Messages:** a refusal is told in the app's own words from the status and Pinterest's `code`
+  ("pin not found (HTTP 404, code 50)"), and an answer the app can't read by the names of the wrong
+  fields. Pinterest's own text is neither shown nor kept: it can quote what was sent, and these
+  messages are saved with pins and shown on the page.
 - **5xx and timeouts:** `PinterestError`; a read is tried on a later run. Its `may_have_worked` says
   whether a create may have gone through, and then it isn't sent again (*Creates with no answer*).
 
@@ -504,7 +556,7 @@ from `pinterest_turns`, whose reads could make a copy late:
    first, five a run, so that catching up after two weeks away leaves calls for today's. Video pins
    get a `skipped` row.
 3. **Failures.** A refusal is a `failed` row and final. After a 429, or when Pinterest couldn't
-   be reached, nothing was made: the job waits 10 minutes and tries again. After anything else,
+   be reached, nothing was made: the job tries again after the pause. After anything else,
    see *Creates with no answer*. The first reason stays in `missed` when a later try works, for
    every slot that had come, and a refused sign-in counts as one.
 4. **A copy the seller already made.** A Post now copy of the same content (`Pin.revision`, a
@@ -630,6 +682,7 @@ or any turn. A test asserts the run folder holds no number taken from `LiveStats
 | Job | Every | Change |
 |---|---|---|
 | `pinterest_turns` | 1 min | No longer sends verify or readback turns, and no longer marks pins posted when the slot passes; runs the sandbox repair, the publish checks, Monday's read-back and the cache-age check |
+| `pinterest_sign_in` | 1 day | New: renews unused sign-ins, and tells the seller of a missing one |
 | `pinterest_shadow` | 1 min | New: settles unanswered sandbox creates, makes the copies due, lists the sandbox daily |
 | `pinterest_stats` | daily, and at startup without a fresh cache | New: the stats read |
 | `pinterest_build`, `pinterest_signals` | as before | Unchanged |

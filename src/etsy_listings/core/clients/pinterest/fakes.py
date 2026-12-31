@@ -95,11 +95,15 @@ class FakePinterest(PinterestClient):
     def put_board(self, board: ApiBoard) -> None:
         self._boards[board.id] = board
 
-    def rate_limit(self, *, times: int = 1) -> None:
-        self.fail(
-            PinterestRateLimitedError("Pinterest is limiting the app's calls", status=429),
-            times=times,
+    def rate_limit(self, *, times: int = 1, retry_at: datetime | None = None) -> None:
+        limited = PinterestRateLimitedError(
+            "Pinterest is limiting the app's calls", status=429, retry_at=retry_at
         )
+        self.fail(limited, times=times)
+
+    @override
+    def keep_signed_in(self) -> None:
+        self._called("keep_signed_in")
 
     @override
     def user_account(self) -> ApiAccount:

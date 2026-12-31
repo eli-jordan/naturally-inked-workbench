@@ -302,7 +302,7 @@ def test_a_check_skipped_while_pinterest_needs_the_seller_is_made_later(world: P
     world.run(at=T0 + 3 * HOUR)
     assert (world.pin(pin.id).checks, world.pin(pin.id).error, _reads(world)) == (0, None, 1)
 
-    world.post("connection/refresh")
+    sign_in(world.workspace)
     world.api.put_pin(published(pin, "101", HIKING))
     world.run(at=T0 + 4 * HOUR)
 
@@ -340,11 +340,59 @@ def test_a_failed_check_again_holds_the_publish_checks(world: PinWorld) -> None:
     assert world.post(f"pins/{pin.id}/check").status_code == 422
     world.run(at=now + MINUTE)
     assert (_reads(world), world.pin(pin.id).checks) == (1, 0)
-    # The seller may still ask.
-    assert world.post(f"pins/{pin.id}/check").status_code == 200
     world.run(at=now + 11 * MINUTE)
 
-    assert (_reads(world), world.pin(pin.id).checks) == (3, 1)
+    assert (_reads(world), world.pin(pin.id).checks) == (2, 1)
+
+
+def test_check_again_waits_as_long_as_pinterest_asked_and_says_until_when(world: PinWorld) -> None:
+    now = datetime.now(UTC)
+    pin = _pin(world, slot_at=now - 5 * MINUTE)
+    until = now + 26 * HOUR
+    world.api.rate_limit(retry_at=until)
+    assert world.post(f"pins/{pin.id}/check").status_code == 422
+
+    again = world.post(f"pins/{pin.id}/check")
+
+    shown = until.astimezone()
+    assert again.status_code == 422
+    assert f"until {shown:%b} {shown.day}, " in again.json()["detail"]
+    paused = world.get("connection")["production"]["paused_until"]
+    assert datetime.fromisoformat(paused) == until
+    # A new server reads the same pause, and the timed checks keep to it too.
+    world.run(at=now + 25 * HOUR)
+    assert _reads(world) == 1
+    world.run(at=until)
+    assert _reads(world) == 2
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["signed out", "signed in again"])
+def test_a_check_under_way_at_a_disconnect_saves_nothing(
+    world: PinWorld, monkeypatch: pytest.MonkeyPatch, *, again: bool
+) -> None:
+    pin = _pin(world)
+    world.api.put_pin(published(pin, "101", HIKING))
+    listed = world.api.pins
+
+    def disconnected_meanwhile(*, since: datetime | None = None) -> list[ApiPin]:
+        found = listed(since=since)
+        disconnect_workspace(world.workspace, now=T0)
+        if again:
+            sign_in(world.workspace)
+        return found
+
+    monkeypatch.setattr(world.api, "pins", disconnected_meanwhile)
+    world.run(at=T0 + MINUTE)
+
+    after = world.pin(pin.id)
+    assert (after.status, after.pinterest_id, after.url, after.checks) == (
+        "scheduled",
+        None,
+        None,
+        0,
+    )
+    assert world.get("connection")["production"]["state"] == ("working" if again else "missing")
+    assert world.pushes == []
 
 
 # Check again
@@ -381,7 +429,7 @@ def test_check_again_is_refused_when_it_can_t_look(world: PinWorld) -> None:
         assert world.post(f"pins/{pin.id}/check").status_code == 422
     world.api.fail(PinterestError("Pinterest is down", status=503))
     down = world.post(f"pins/{missed.id}/check")
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     signed_out = world.post(f"pins/{missed.id}/check")
 
     assert (down.status_code, down.json()["detail"]) == (422, "Pinterest is down")
@@ -556,7 +604,7 @@ def test_disconnect_keeps_only_the_ids_that_tell_the_sandbox_s_pins_apart(world:
         world.store.put_sandbox_test(test)
     world.store.put_sandbox_board("Trail Shirts", SANDBOX_BOARD, now=T0)
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
 
     kept = state_db(world.workspace).rows("SELECT id, payload_json FROM pinterest_sandbox")
     assert [(row, json.loads(payload)) for row, payload in kept] == [
@@ -580,7 +628,7 @@ def test_after_a_new_sign_in_the_sandbox_s_pins_and_boards_are_still_left_out(
         world.api.put_pin(published(of, by_id, HIKING))
         world.api.put_pin(published(of, by_board, SANDBOX_BOARD))
 
-    disconnect_workspace(world.workspace)
+    disconnect_workspace(world.workspace, now=T0)
     for environment in Environment:
         sign_in(world.workspace, environment)
     world.run(at=MONDAY_9AM)

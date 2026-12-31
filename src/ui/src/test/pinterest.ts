@@ -127,19 +127,23 @@ export function runningWeek(
 }
 
 /** The fake server holding `week`, or several, the earliest first, and each pin's options with
- * `scenesLeft` of the month's AI scenes. */
-export function serveWeek(week: PinWeekView | PinWeekView[], scenesLeft = 11) {
+ * `scenesLeft` of the month's AI scenes. Pinterest is connected, but for what `connection` says. */
+export function serveWeek(
+  week: PinWeekView | PinWeekView[],
+  scenesLeft = 11,
+  connection: Partial<components["schemas"]["PinterestConnectionView"]> = {},
+) {
   return fakeApi()
     .on("GET", "/api/pinterest/connection", () => ({
       state: "connected",
-      production: true,
-      sandbox: true,
-      needs_auth: null,
+      production: { state: "working" },
+      sandbox: { state: "working" },
       access: "trial",
       sandbox_shadow_until: null,
       stats_loading: false,
       stats_read_at: null,
       stats_pins: 0,
+      ...connection,
     }))
     .on("GET", "/api/pinterest/weeks", () => [week].flat())
     .on("GET", "/api/pinterest/options/{pin}", ({ params }) => ({

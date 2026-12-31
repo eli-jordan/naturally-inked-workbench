@@ -235,8 +235,8 @@ describe("Looking for a pin on Pinterest", () => {
     );
   const panel = () => within(screen.getByRole("complementary"));
 
-  async function openTuesday(over = {}) {
-    const server = serveWeek(week(over));
+  async function openTuesday(over = {}, connection = {}) {
+    const server = serveWeek(week(over), 11, connection);
     renderWeek();
     fireEvent.click(await card("Tuesday Dec 29"));
     return server;
@@ -307,6 +307,16 @@ describe("Looking for a pin on Pinterest", () => {
     ).toBeInTheDocument();
     expect(panel().getByText("Not on Pinterest 2 hours after its time.")).toBeInTheDocument();
     expect(panel().getByRole("button", { name: "Check again" })).toBeEnabled();
+  });
+
+  it("can't check again before Pinterest takes calls again", async () => {
+    const until = new Date(2099, 0, 5, 15, 12).toISOString();
+    await openTuesday(missing, { production: { state: "working", paused_until: until } });
+
+    expect(
+      await panel().findByText(/^Pinterest is busy\. Check again after .*3:12 pm\.$/),
+    ).toBeInTheDocument();
+    expect(panel().getByRole("button", { name: "Check again" })).toBeDisabled();
   });
 
   const unsure = "The app can't tell whether it posted: Pinterest lists a pin like it";

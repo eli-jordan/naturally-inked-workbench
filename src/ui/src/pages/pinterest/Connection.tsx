@@ -8,13 +8,15 @@ import { copyText } from "../../clipboard";
 import { Alert } from "../../components/ui/Alert";
 import { IconButton } from "../../components/ui/IconButton";
 import { Pill } from "../../components/ui/Pill";
+import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
 import { CleanDays, ShadowHistory } from "./ShadowTests";
-import { connectionQuery } from "./weekPage";
+import { connectionQuery, lookedAt, pausedUntil } from "./weekPage";
 
 type PinterestConnection = components["schemas"]["PinterestConnectionView"];
 
 const AUTH_COMMAND = "etsy-listings pinterest auth";
+const SANDBOX_AUTH_COMMAND = "etsy-listings pinterest auth --sandbox-only";
 const DISCONNECT_COMMAND = "etsy-listings pinterest disconnect";
 const CODE = "font-mono text-[0.92em] px-1.5 py-[1px] rounded-[6px] bg-ink-6";
 const SHORT_MONTHS = [
@@ -32,8 +34,28 @@ const SHORT_MONTHS = [
   "Dec",
 ] as const;
 
-/** Shown under the Pinterest tabs whenever Pinterest isn't connected yet (`info`) or a token
- * refresh failed (`danger`). */
+const BOARD_WAITS = "an approved pin waits if the app hasn't confirmed its board";
+
+/** Which sign-in needs the seller, the command for it and what waits meanwhile. The sandbox is
+ * for Trial only, and the account's own checks and stats go on without it, but a board that may be
+ * the sandbox's takes no pin until it can be read. */
+function whatIsNeeded(connection: PinterestConnection): { command: string; effect: string } {
+  const own = connection.production.state !== "working";
+  const sandbox = connection.access === "trial" && connection.sandbox.state !== "working";
+  const command = own ? AUTH_COMMAND : SANDBOX_AUTH_COMMAND;
+  const unread = "check that pins posted, read Monday's links or load stats";
+  if (own) {
+    const copies = sandbox ? ", or make test copies" : "";
+    return { command, effect: `${BOARD_WAITS}, and the app can't ${unread}${copies}` };
+  }
+  return {
+    command,
+    effect: `the app can't make test copies in Pinterest's sandbox, and ${BOARD_WAITS}. Checks and stats still work`,
+  };
+}
+
+/** Shown under the Pinterest tabs whenever a sign-in Pinterest needs isn't there yet (`info`) or
+ * was refused (`danger`). */
 export function ConnectionAlert() {
   const read = useData(connectionQuery);
   const [copied, setCopied] = useState(false);
@@ -47,16 +69,17 @@ export function ConnectionAlert() {
   if (!read.data || read.data.state === "connected") return null;
 
   const tone = read.data.state === "needs_auth" ? "danger" : "info";
+  const { command, effect } = whatIsNeeded(read.data);
 
   async function copy() {
-    if (await copyText(AUTH_COMMAND)) setCopied(true);
+    if (await copyText(command)) setCopied(true);
   }
 
   return (
     <Alert tone={tone} className="mb-4">
       <span className="grid gap-1">
         <span>
-          <b>Pinterest needs you:</b> run <code className={CODE}>{AUTH_COMMAND}</code> on the PC.
+          <b>Pinterest needs you:</b> run <code className={CODE}>{command}</code> on the PC.
           <IconButton
             label={copied ? "Copied" : "Copy the command"}
             className="inline-flex align-middle ml-1"
@@ -65,10 +88,7 @@ export function ConnectionAlert() {
             {copied ? <CheckIcon aria-hidden="true" /> : <CopyIcon aria-hidden="true" />}
           </IconButton>
         </span>
-        <span className="text-ink-soft">
-          Until then an approved pin waits if the app hasn&apos;t confirmed its board, and the app
-          can&apos;t check that pins posted, read Monday&apos;s links or load stats.
-        </span>
+        <span className="text-ink-soft">{`Until then ${effect}.`}</span>
       </span>
     </Alert>
   );
@@ -109,12 +129,19 @@ function statsText(connection: PinterestConnection): string {
   return `Read ${when} at ${formatTime(readAt)} · ${pins}`;
 }
 
+function pauseText(connection: PinterestConnection, now: number): string | null {
+  const until = pausedUntil(connection.production, now) ?? pausedUntil(connection.sandbox, now);
+  return until && `Waiting until ${lookedAt(until, now)} before it calls Pinterest again`;
+}
+
 /** Read-only Pinterest connection section at the top of Settings. */
 export function ConnectionSection() {
   const read = useData(connectionQuery);
+  const now = useNow();
   if (!read.data) return null;
   const connection = read.data;
   const connected = connection.state === "connected";
+  const pause = pauseText(connection, now);
 
   return (
     <section className="card p-4 mb-6" aria-labelledby="pa-conn">
@@ -134,7 +161,7 @@ export function ConnectionSection() {
               <span className="inline-flex flex-wrap items-center gap-2">
                 <Pill tone={connection.state === "needs_auth" ? "danger" : "warn"}>Needs you</Pill>
                 <span>
-                  Run <code className={CODE}>{AUTH_COMMAND}</code>
+                  Run <code className={CODE}>{whatIsNeeded(connection).command}</code>
                 </span>
               </span>
             )}
@@ -144,6 +171,12 @@ export function ConnectionSection() {
           <dt>Access</dt>
           <dd>{accessText(connection)}</dd>
         </div>
+        {pause && (
+          <div>
+            <dt>Next call</dt>
+            <dd>{pause}</dd>
+          </div>
+        )}
         {connection.shadow_clean_days != null && (
           <div>
             <dt>Clean days</dt>

@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from etsy_listings.core import connections
 from etsy_listings.core.application.pinterest.live_stats import LiveStats, StatsRead
 from etsy_listings.core.clients.pinterest import Environment, PinDay, PinterestTokenStore
+from etsy_listings.core.pinterest import auth_state
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.pinterest_api import Clock, Grant, pair
@@ -28,6 +29,7 @@ def sign_in(
     path = connections.pinterest_tokens_file(workspace.root, environment)
     clock = Clock(at or datetime.now(UTC))
     PinterestTokenStore(path, Grant(environment), now=clock).record(pair())
+    auth_state.signed_in(workspace, environment)
 
 
 def hold(

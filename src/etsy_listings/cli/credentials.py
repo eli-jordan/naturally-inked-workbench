@@ -39,6 +39,8 @@ class CredentialPrompt:
     credential: credentials.Credential
     asks: tuple[str, ...]
     blurb: tuple[str, ...]
+    hidden: frozenset[str] = frozenset()
+    """Those of ``asks`` whose answer isn't shown as it is typed."""
 
     def __post_init__(self) -> None:
         if len(self.asks) != len(self.variables):
@@ -77,6 +79,7 @@ PINTEREST_APP_KEY = CredentialPrompt(
         "Pinterest identifies this application by an App ID and App Secret, both on:",
         "  https://developers.pinterest.com/apps",
     ),
+    hidden=frozenset({"Pinterest App Secret:"}),
 )
 """Both halves, one step. ``x-api-key`` carries them joined, so a ping cannot
 say which was wrong, and asking for them separately with a verification
@@ -154,7 +157,8 @@ def _ask(prompt: CredentialPrompt, existing: Sequence[str | None]) -> tuple[str,
 
     answers: list[str] = []
     for ask, already in zip(prompt.asks, existing, strict=True):
-        answers.append(already or prompts.ask_text(ask))
+        question = prompts.ask_secret if ask in prompt.hidden else prompts.ask_text
+        answers.append(already or question(ask))
     return tuple(answer.strip() for answer in answers)
 
 

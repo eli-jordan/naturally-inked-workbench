@@ -5418,20 +5418,6 @@ export interface components {
         | "blocked";
     };
     /**
-     * AuthIssueView
-     * @description Why Pinterest needs a fresh sign-in from the CLI.
-     */
-    AuthIssueView: {
-      /**
-       * At
-       * Format: date-time
-       */
-      at: string;
-      environment: components["schemas"]["Environment"];
-      /** Reason */
-      reason: string;
-    };
-    /**
      * AutomaticView
      * @description Auto-adjust's values after the latest read-back, with why (interactions, *Settings*):
      *     shown while its switch is on, used by the next week's build.
@@ -11583,7 +11569,7 @@ export interface components {
     };
     /**
      * PinterestConnectionView
-     * @description Whether Pinterest is connected, any refresh failure, access tier and stats freshness.
+     * @description How each Pinterest sign-in is doing, access tier and stats freshness.
      */
     PinterestConnectionView: {
       /**
@@ -11591,11 +11577,8 @@ export interface components {
        * @enum {string}
        */
       access: "trial" | "standard";
-      needs_auth?: components["schemas"]["AuthIssueView"] | null;
-      /** Production */
-      production: boolean;
-      /** Sandbox */
-      sandbox: boolean;
+      production: components["schemas"]["SignInStatus"];
+      sandbox: components["schemas"]["SignInStatus"];
       /** Sandbox Shadow Until */
       sandbox_shadow_until?: string | null;
       /**
@@ -14259,6 +14242,18 @@ export interface components {
        * @default 0
        */
       units_sold: number;
+    };
+    /** SignInStatus */
+    SignInStatus: {
+      /** Paused Until */
+      paused_until?: string | null;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "working" | "missing" | "refused";
     };
     /** SimAction */
     SimAction: {

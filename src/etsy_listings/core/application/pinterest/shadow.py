@@ -55,10 +55,7 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
             _make_due(workspace, connection, shadow, clock)
             refresh_sandbox(workspace, connection, now=clock())
     except (PinterestError, PinterestAuthError) as exc:
-        why = _NO_SIGN_IN
-        if isinstance(exc, PinterestError):
-            connection.hold(Environment.SANDBOX, now=clock())
-            why = str(exc)
+        why = _NO_SIGN_IN if isinstance(exc, PinterestAuthError) else str(exc)
         _log.warning("shadow posting waits: %s", exc)
         _keep_owed(workspace, shadow)
         _note_missed(workspace, clock(), why)
