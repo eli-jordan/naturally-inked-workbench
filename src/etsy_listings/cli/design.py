@@ -1,4 +1,4 @@
-"""``etsy-listings design …``: what the design agent calls (technical design, *What the
+"""``naturally-inked-workbench design …``: what the design agent calls (technical design, *What the
 agent can call*; ADR-0065, P7).
 
 A thin HTTP client to the running server's ``/api/design-runs/{run}/…``, so the server
@@ -14,11 +14,12 @@ from typing import Annotated, Any, Final, NoReturn
 import httpx
 import typer
 
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.workspace.userpath import to_native_path
 
-SERVER_ENV_VAR: Final = "ETSY_LISTINGS_SERVER"
+SERVER_ENV_VAR: Final = "NATURALLY_INKED_WORKBENCH_SERVER"
 DEFAULT_SERVER: Final = "http://localhost:8000"
-"""Where ``etsy-listings ui`` listens by default, and the service runs."""
+"""Where ``naturally-inked-workbench ui`` listens by default, and the service runs."""
 _TIMEOUT_SECONDS: Final = 900.0
 """``add-version`` waits for its upscale, and for any design ahead of it."""
 
@@ -32,9 +33,9 @@ Server = Annotated[
     str,
     typer.Option(
         "--server",
-        envvar=SERVER_ENV_VAR,
+        envvar=env_names(SERVER_ENV_VAR),
         show_envvar=True,
-        help="The running etsy-listings server.",
+        help="The running naturally-inked-workbench server.",
     ),
 ]
 Run = Annotated[
@@ -293,13 +294,13 @@ def _request(server: str, method: str, path: str, **request: Any) -> None:
 
 def answer(client: httpx.Client, server: str, method: str, path: str, **request: Any) -> Any:
     """The server's JSON answer (``None`` when empty), or its reason on stderr with exit 1;
-    ``etsy-listings pinterest`` calls the server the same way."""
+    ``naturally-inked-workbench pinterest`` calls the server the same way."""
     try:
         response = client.request(method, path, **request)
     except httpx.TransportError as exc:
         _fail(
-            f"can't reach the etsy-listings server at {server} ({exc}): start it with "
-            f"`etsy-listings ui`, or pass --server"
+            f"can't reach the naturally-inked-workbench server at {server} ({exc}): start it with "
+            f"`naturally-inked-workbench ui`, or pass --server"
         )
     finally:
         client.close()

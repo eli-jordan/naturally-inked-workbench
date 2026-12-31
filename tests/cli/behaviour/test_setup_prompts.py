@@ -86,7 +86,7 @@ def test_an_existing_workspace_keeps_every_prompt_byte_for_byte(
     assert _prompts(wizard) == {**SEEDED, **edited}
     assert _warnings(capsys.readouterr().out) == [
         f"warning: {PROMPTS}/{name} differs from the packaged default; "
-        f"`etsy-listings setup --replace-prompts` replaces it and keeps yours as "
+        f"`naturally-inked-workbench setup --replace-prompts` replaces it and keeps yours as "
         f"{PROMPTS}/{name}.bak"
         for name in edited
     ]

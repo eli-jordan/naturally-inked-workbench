@@ -228,7 +228,7 @@ def test_a_revoked_grant_asks_every_store_to_sign_in_again(tmp_path: Path) -> No
     for each in (store, TokenStore(tmp_path / "t.json", refresh=grant.refresh, now=clock)):
         with pytest.raises(EtsyAuthError, match="consent was withdrawn") as refused:
             each.access_token()
-        assert "`etsy-listings auth`" in str(refused.value)
+        assert "`naturally-inked-workbench auth`" in str(refused.value)
 
     assert (grant.rotations, grant.refused) == (0, 2)
 

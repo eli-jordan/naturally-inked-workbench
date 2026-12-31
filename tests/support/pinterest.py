@@ -1,8 +1,8 @@
 """Pinterest doubles and the pin-week driver (plan, P4, P5, PR 3): :class:`PinWorld` runs the timed
-jobs, plays the agent through ``etsy-listings pinterest`` against the real API and the seller
-through ``client``, with a scripted ``t3`` for T3 Code and pushes going to a recording sender; the
-render queue rendering on the caller's thread, so a test sees a pin's image as soon as the call
-that queued it returns; and the app options of a simulator with its seeded pin week."""
+jobs, plays the agent through ``naturally-inked-workbench pinterest`` against the real API and the
+seller through ``client``, with a scripted ``t3`` for T3 Code and pushes going to a recording
+sender; the render queue rendering on the caller's thread, so a test sees a pin's image as soon as
+the call that queued it returns; and the app options of a simulator with its seeded pin week."""
 
 from __future__ import annotations
 

@@ -129,7 +129,7 @@ def _brief(record: RunRecord, words: str) -> str:
     head = f"Use the custom-order-design skill.\nJob: {record.job}\n{lines}"
     if record.state == "interactive":
         return head
-    finish = f"End this turn with `etsy-listings design finish {record.id}`.\n"
+    finish = f"End this turn with `naturally-inked-workbench design finish {record.id}`.\n"
     return f"{head}{finish}{words}{_notes(record.notes)}"
 
 
@@ -137,14 +137,14 @@ def _order_lines(record: RunRecord) -> str:
     session = record.state == "interactive"
     asked = (
         "The seller is working on this order's design with you in this thread. Save each version "
-        "they ask for with `etsy-listings design add-version`.\n"
+        "they ask for with `naturally-inked-workbench design add-version`.\n"
     )
     return (
         f"Order: {record.receipt}\n"
         f"Run: {record.id}\n"
-        f"Read the run with `etsy-listings design context {record.id}`"
+        f"Read the run with `naturally-inked-workbench design context {record.id}`"
         f"{' at the start of every turn' if session else ''} and change the order only through "
-        "`etsy-listings design`.\n"
+        "`naturally-inked-workbench design`.\n"
         f"{asked if session else ''}"
     )
 
@@ -152,13 +152,14 @@ def _order_lines(record: RunRecord) -> str:
 def _samples_lines(record: RunRecord) -> str:
     asked = (
         "The seller is working on the samples with you in this thread: save each proof they ask "
-        "for with `etsy-listings design add-version --sample`.\n"
+        "for with `naturally-inked-workbench design add-version --sample`.\n"
     )
     return (
         f"Listing: {record.listing}\n"
         f"Run: {record.id}\n"
-        f"Read the run with `etsy-listings design context {record.id}` and save each sample's "
-        "proofs only through `etsy-listings design add-version --sample`.\n"
+        f"Read the run with `naturally-inked-workbench design context {record.id}` and save "
+        f"each sample's "
+        "proofs only through `naturally-inked-workbench design add-version --sample`.\n"
         f"{asked if record.state == 'interactive' else ''}"
     )
 

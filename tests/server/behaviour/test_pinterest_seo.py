@@ -1,6 +1,6 @@
 """A listing's Pinterest SEO variants (plan, PR 12; technical design, *The CLI*, *Data model*;
 spec, *Wording*): the ``pinterest-seo`` skill reads and replaces them through
-``etsy-listings pinterest seo``, against the real API."""
+``naturally-inked-workbench pinterest seo``, against the real API."""
 
 from __future__ import annotations
 

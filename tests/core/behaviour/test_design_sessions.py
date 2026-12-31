@@ -1,7 +1,7 @@
-"""Seller sessions (technical design, *Threads and turns*): the run the design agent opens
-with ``etsy-listings design session`` when the seller asks for changes in the order's thread.
-It takes writes under the shop's spend cap and no version cap until the app's next job, the
-buyer's approval or an hour without a write closes it, with one timeline entry and its cost."""
+"""Seller sessions (technical design, *Threads and turns*): the run the design agent opens with
+``naturally-inked-workbench design session`` when the seller asks for changes in the order's thread.
+It takes writes under the shop's spend cap and no version cap until the app's next job, the buyer's
+approval or an hour without a write closes it, with one timeline entry and its cost."""
 
 from __future__ import annotations
 
@@ -155,7 +155,7 @@ def test_the_app_s_next_job_closes_the_session_with_its_cost(session: Session) -
     closed = session.record
     assert (closed.state, closed.summary, closed.spend) == ("finished", CLOSED_BY_JOB, 0.03)
     assert entries() == [("session", ["v1"], 0.03)]
-    with pytest.raises(ConflictError, match="open a new one with `etsy-listings"):
+    with pytest.raises(ConflictError, match="open a new one with `naturally-inked-workbench"):
         session.add()
 
 
@@ -170,7 +170,7 @@ def test_a_session_closes_an_hour_after_its_last_write(session: Session) -> None
     session.queue.tick()
 
     assert session.record.summary == CLOSED_IDLE
-    with pytest.raises(ConflictError, match="open a new one with `etsy-listings"):
+    with pytest.raises(ConflictError, match="open a new one with `naturally-inked-workbench"):
         session.add()
     assert session.opened().id != session.id
 

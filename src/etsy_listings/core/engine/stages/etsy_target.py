@@ -17,7 +17,9 @@ ETSY_LISTING_ID_KEY = "etsy_listing_id"
 `etsy_listing` and `etsy_media` -- which is why it is named here rather than in
 the stage that happens to mint it."""
 
-SHOP_REMEDY = "Run `etsy-listings setup`, then `etsy-listings auth`, to connect one."
+SHOP_REMEDY = (
+    "Run `naturally-inked-workbench setup`, then `naturally-inked-workbench auth`, to connect one."
+)
 
 
 @dataclass(frozen=True)

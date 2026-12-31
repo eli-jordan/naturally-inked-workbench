@@ -282,10 +282,13 @@ it("says why the search failed and that nothing changed", () => {
 });
 
 it("ends a reason that has no full stop with one", () => {
-  show({ kind: "failed", reason: "no Etsy API key is configured; run `etsy-listings setup`" });
+  show({
+    kind: "failed",
+    reason: "no Etsy API key is configured; run `naturally-inked-workbench setup`",
+  });
 
   expect(panel()).toHaveTextContent(
-    "no Etsy API key is configured; run `etsy-listings setup`. Nothing changed.",
+    "no Etsy API key is configured; run `naturally-inked-workbench setup`. Nothing changed.",
   );
 });
 

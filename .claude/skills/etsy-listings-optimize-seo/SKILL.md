@@ -207,4 +207,4 @@ seo_review.py write RUN --write
 
 The first is a dry run. Fix any problems it lists before the second, which backs up each file, edits it through `ListingDocuments` and verifies it.
 
-Done when every approved change is in `listing.yaml`, and the seller has heard which items stayed and why. Etsy still shows the old text at this point. Running `etsy-listings plan` and `apply` is a separate step that needs the seller's go-ahead.
+Done when every approved change is in `listing.yaml`, and the seller has heard which items stayed and why. Etsy still shows the old text at this point. Running `naturally-inked-workbench plan` and `apply` is a separate step that needs the seller's go-ahead.

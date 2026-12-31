@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 
 // The layer renderer's two bundles (technical design, *The Node renderer*), one per mode:
 //   node   -> dist-renderer/render.mjs: the shared core and protocol for Node. Konva and
-//             @napi-rs/canvas stay external; `etsy-listings setup` installs them beside it.
+//             @napi-rs/canvas stay external; `naturally-inked-workbench setup` installs them beside it.
 //   parity -> dist-renderer/parity.js: the same protocol with Konva's browser build, for the
 //             parity test only.
 const entry = (file: string) => fileURLToPath(new URL(`renderer/${file}`, import.meta.url));

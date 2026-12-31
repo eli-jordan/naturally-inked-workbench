@@ -154,10 +154,10 @@ def t3_project_status(request: Request) -> T3ProjectStatus:
 
 @router.post("/t3-project/set-up")
 def set_up_t3_project(request: Request) -> T3ProjectStatus:
-    """Write what the T3 project lacks and can be written: the project itself (``t3 project
-    add`` with the shop's name), the skill link, the design runs note in
-    ``AGENTS.md`` (imported by ``CLAUDE.md``), and ``.claude/settings.json``'s ``PATH``, with
-    no checkout's ``etsy-listings`` or server address pinned. Answers what is still missing."""
+    """Write what the T3 project lacks and can be written: the project itself (``t3 project add``
+    with the shop's name), the skill link, the design runs note in ``AGENTS.md`` (imported by
+    ``CLAUDE.md``), and ``.claude/settings.json``'s ``PATH``, with no checkout's
+    ``naturally-inked-workbench`` or server address pinned. Answers what is still missing."""
     return _status(request, write=True)
 
 

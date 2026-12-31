@@ -132,7 +132,7 @@ def test_a_corrupt_download_is_refused_and_installs_nothing(tmp_path: Path) -> N
     npm = FakeNpm()
     runtime = _runtime(tmp_path, asset, FakeDownload(archive), npm=npm)
 
-    with pytest.raises(LayerRuntimeError, match=r"SHA-256.*etsy-listings setup"):
+    with pytest.raises(LayerRuntimeError, match=r"SHA-256.*naturally-inked-workbench setup"):
         runtime.install()
 
     assert runtime.installed() is None
@@ -155,7 +155,9 @@ def test_a_failed_npm_ci_names_setup_and_leaves_no_half_install(tmp_path: Path) 
         tools=Tools(fetch=FakeDownload(archive), npm=failing),
     )
 
-    with pytest.raises(LayerRuntimeError, match=r"registry unreachable.*etsy-listings setup"):
+    with pytest.raises(
+        LayerRuntimeError, match=r"registry unreachable.*naturally-inked-workbench setup"
+    ):
         runtime.install()
 
     assert not (tmp_path / "home" / ".etsy-listings" / "layer-renderer").exists() or not any(

@@ -36,10 +36,11 @@ from runs import (
 )
 
 import browser
+from etsy_listings.core.environment import PREFIX
 
 SERVE = Path(__file__).with_name("serve.py")
 CLI_ENTRY = Path(__file__).with_name("cli_entry.py")
-SECRET_PREFIXES = ("ETSY_", "PRINTIFY_", "KIE_", "KITTL_", "T3_")
+SECRET_PREFIXES = ("ETSY_", PREFIX, "PRINTIFY_", "KIE_", "KITTL_", "T3_")
 READY_SECONDS = 180
 
 
@@ -202,16 +203,16 @@ def child_env(state: RunState) -> dict[str, str]:
     finds no AI, T3 or restic CLI."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(SECRET_PREFIXES)}
     env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), *_system_path()])
-    env.update(USERPROFILE=state.home, HOME=state.home, ETSY_LISTINGS_ROOT=state.workspace)
-    env["ETSY_LISTINGS_RESTIC_BINARY"] = str(Path(state.home) / "no-restic")
+    env.update(USERPROFILE=state.home, HOME=state.home)
+    env["NATURALLY_INKED_WORKBENCH_ROOT"] = state.workspace
+    env["NATURALLY_INKED_WORKBENCH_RESTIC_BINARY"] = str(Path(state.home) / "no-restic")
     if state.mode == "real":
         t3_bin = Path(state.real_home) / ".t3" / "bin"
         env["PATH"] = os.pathsep.join([str(t3_bin), env["PATH"]])
-    # Never inherit a server from the launching shell (it may be the live app's); the run's own
-    # server sets its address itself once it has bound its port.
-    env.pop("ETSY_LISTINGS_SERVER", None)
+    # The prefixes above drop any server the launching shell names (it may be the live app's);
+    # the run's own server sets its address itself once it has bound its port.
     if state.url:
-        env["ETSY_LISTINGS_SERVER"] = state.url
+        env["NATURALLY_INKED_WORKBENCH_SERVER"] = state.url
     return env
 
 
@@ -230,7 +231,7 @@ def server_env(state: RunState) -> dict[str, str]:
         PATH=os.pathsep.join([str(Path(state.real_home) / ".t3" / "bin"), os.environ["PATH"]]),
     )
     if real_restic.is_file():
-        env["ETSY_LISTINGS_RESTIC_BINARY"] = str(real_restic)
+        env["NATURALLY_INKED_WORKBENCH_RESTIC_BINARY"] = str(real_restic)
     return env
 
 
@@ -545,10 +546,10 @@ def run_cli(state: RunState, args: argparse.Namespace) -> int:
         code, out, err = -1, str(late.stdout or ""), f"timed out after {args.timeout}s"
     took = time.monotonic() - started
     header = (
-        f"$ etsy-listings {' '.join(argv)}\n"
+        f"$ naturally-inked-workbench {' '.join(argv)}\n"
         f"cwd: {state.workspace}\n"
-        f"env: ETSY_LISTINGS_ROOT={state.workspace} USERPROFILE={state.home}"
-        f" ETSY_LISTINGS_SERVER={state.url} (vendor secrets and PATH stripped)\n"
+        f"env: NATURALLY_INKED_WORKBENCH_ROOT={state.workspace} USERPROFILE={state.home}"
+        f" NATURALLY_INKED_WORKBENCH_SERVER={state.url} (vendor secrets and PATH stripped)\n"
         f"exit: {code} after {took:.1f}s\n"
     )
     transcript = Path(state.evidence) / "cli" / f"{args.name}.txt"

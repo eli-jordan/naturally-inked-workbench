@@ -55,7 +55,7 @@ KEPT_BRIEF = "You wrote the brief, so it was kept"
 NO_COMPARABLES = "No comparable listings found, even with filters relaxed"
 NOT_STARTED = "Not started"
 CANCELLED = "Cancelled. Its T3 thread may still finish in T3 Code; its answer is discarded"
-NO_ETSY_KEY = "no Etsy API key is configured; run `etsy-listings setup`"
+NO_ETSY_KEY = "no Etsy API key is configured; run `naturally-inked-workbench setup`"
 
 
 def timeout_message(run_minutes: int) -> str:
@@ -80,7 +80,7 @@ def _read_prompt(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
         raise UserFacingError(
-            f"{path} could not be read; run `etsy-listings setup` to seed it ({exc})"
+            f"{path} could not be read; run `naturally-inked-workbench setup` to seed it ({exc})"
         ) from exc
 
 

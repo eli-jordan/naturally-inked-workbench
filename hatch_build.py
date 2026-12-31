@@ -5,7 +5,7 @@ Every release wheel rebuilds its SPA with ``npm ci`` and carries it at the
 package asset directory configured as ``assets-dir``; installing that wheel
 needs no Node and no checkout. It also carries the layer renderer's bundle
 (``dist-renderer/render.mjs``) and the renderer's own package.json and lockfile
-at ``renderer-dir``, which ``etsy-listings setup`` installs with a pinned Node
+at ``renderer-dir``, which ``naturally-inked-workbench setup`` installs with a pinned Node
 (``core/layers/runtime.py``), and the editor's seed components at ``seeds-file``,
 which ``core/layers/seeds.py`` reads. Editable installs map nothing: the server
 falls back to the checkout's ``src/ui/dist``, reusing existing assets or

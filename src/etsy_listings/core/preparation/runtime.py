@@ -114,13 +114,15 @@ class Runtime:
         except FileNotFoundError:
             return Capability(
                 available=False,
-                problem="Run etsy-listings marigold setup to install the native worker.",
+                problem="Run naturally-inked-workbench marigold setup to install the native "
+                "worker.",
                 required_engine=self.engine_version,
             )
         except (ValueError, KeyError, TypeError, OSError, SetupError) as exc:
             return Capability(
                 available=False,
-                problem=f"Invalid Marigold installation: {exc}. Run etsy-listings marigold update.",
+                problem=f"Invalid Marigold installation: {exc}. Run naturally-inked-workbench "
+                f"marigold update.",
                 required_engine=self.engine_version,
             )
 
@@ -146,7 +148,9 @@ class Runtime:
         )
 
         if not selected.engine_version or not selected.installation_id:
-            raise SetupError(selected.problem or "Run etsy-listings marigold setup first.")
+            raise SetupError(
+                selected.problem or "Run naturally-inked-workbench marigold setup first."
+            )
         verified = self.selection(selected.engine_version, installation_id=selected.installation_id)
         if not verified.available or not verified.python:
             raise SetupError(

@@ -50,7 +50,7 @@ READ_BACK_AT: Final = time(9)
 """On the PC's clock each Monday."""
 CHECK_PIN: Final = "Check a Pinterest pin"
 """The push about a pin only the seller can tell."""
-_SIGN_IN: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
+_SIGN_IN: Final = "Pinterest needs you: run `naturally-inked-workbench pinterest auth` on the PC."
 _UNREAD: Final = (PinterestError, PinterestAuthError)
 
 

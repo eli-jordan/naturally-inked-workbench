@@ -1,4 +1,4 @@
-// The buyer simulator (etsy-listings simulator) serves Etsy-shaped pages from a test app on
+// The buyer simulator (naturally-inked-workbench simulator) serves Etsy-shaped pages from a test app on
 // this computer. A tab on one of them talks to that app, never to the seller's own.
 export const SIMULATOR_HOSTS = new Set(["localhost", "127.0.0.1"]);
 

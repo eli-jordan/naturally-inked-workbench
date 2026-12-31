@@ -5,7 +5,7 @@ written in place.
 Nothing here names a checkout or a port, so Set up from any checkout writes the same files.
 Each run's brief names the checkout and the server that started it instead
 (:func:`run_host_words`): a run a worktree's server starts uses that worktree's
-``etsy-listings``, and one the main server starts uses the main checkout's.
+``naturally-inked-workbench``, and one the main server starts uses the main checkout's.
 
 T3 Code's Claude sessions read ``.claude/settings.json``'s ``env`` and ``CLAUDE.md``, not
 ``AGENTS.md``; Codex reads ``AGENTS.md``. So the note lives in ``AGENTS.md`` and
@@ -24,19 +24,21 @@ from typing import Any, Final
 import etsy_listings
 from etsy_listings.core.ai.host import CommandHost
 from etsy_listings.core.clients.t3 import T3Projects
+from etsy_listings.core.environment import env_names, read_env
 
 SKILL: Final = "custom-order-design"
 SKILL_LINK: Final = Path(".claude") / "skills" / SKILL
 SETTINGS: Final = Path(".claude") / "settings.json"
-SERVER_VAR: Final = "ETSY_LISTINGS_SERVER"
-"""What ``etsy-listings design`` calls, ``http://localhost:8000`` when unset. ``serve`` sets it
-in its own process to its own address, which :func:`run_host_words` reads; the workspace's
+SERVER_VAR: Final = "NATURALLY_INKED_WORKBENCH_SERVER"
+"""What ``naturally-inked-workbench design`` calls, ``http://localhost:8000`` when unset. ``serve``
+sets it in its own process to its own address, which :func:`run_host_words` reads; the workspace's
 settings no longer pin it."""
 NOTE_START: Final = "<!-- etsy-listings: design runs -->"
 NOTE_END: Final = "<!-- /etsy-listings: design runs -->"
 CLAUDE_IMPORT: Final = "@AGENTS.md"
 COMMANDS: Final = ("t3",)
-_OWN_COMMAND: Final = "etsy-listings"
+_OWN_COMMANDS: Final = ("naturally-inked-workbench", "etsy-listings")
+"""The second is what checkouts from before the rename install."""
 
 # The t3 CLI has no grouping flag. T3 identifies a group across projects by its UUID.
 ORDER_GROUP_INSTRUCTIONS: Final = (
@@ -94,7 +96,8 @@ def agent_host(host: CommandHost, *, project: str | None = None, title: str = ""
 
 
 def own_checkout() -> Path | None:
-    """The etsy-listings checkout this app runs from; ``None`` from an installed wheel."""
+    """The naturally-inked-workbench checkout this app runs from; ``None`` from an installed
+    wheel."""
     for folder in Path(etsy_listings.__file__).parents:
         if (folder / ".claude" / "skills" / SKILL / "SKILL.md").is_file():
             return folder
@@ -103,17 +106,22 @@ def own_checkout() -> Path | None:
 
 def run_host_words(repo: Path | None = None) -> str:
     """The lines a design run's thread gets after its brief: the checkout and the server that
-    started it, so the run uses this app's ``etsy-listings``, whichever checkout that is."""
+    started it, so the run uses this app's ``naturally-inked-workbench``, whichever checkout that
+    is."""
     repo = own_checkout() if repo is None else repo
-    server = os.environ.get(SERVER_VAR)
+    server = read_env(SERVER_VAR)
     lines = []
     if repo is not None:
         lines.append(
-            f"REPO: `{repo}`, the etsy-listings checkout of the server that started this run."
+            f"REPO: `{repo}`, the naturally-inked-workbench checkout of the server that started "
+            f"this run."
         )
-        lines.append(f'Run etsy-listings as `uv run --project "{repo}" etsy-listings`.')
+        lines.append(
+            f'Run naturally-inked-workbench as `uv run --project "{repo}" '
+            f"naturally-inked-workbench`."
+        )
     if server:
-        lines.append(f"Give each `etsy-listings design` command `--server {server}`.")
+        lines.append(f"Give each `naturally-inked-workbench design` command `--server {server}`.")
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -151,7 +159,8 @@ def _host_gaps(root: Path, host: AgentHost) -> list[Gap]:
         gaps.append(
             Gap(
                 "repo",
-                f"The app isn't running from an etsy-listings checkout with the {SKILL} skill.",
+                f"The app isn't running from a naturally-inked-workbench checkout with the "
+                f"{SKILL} skill.",
                 fixable=False,
             )
         )
@@ -210,7 +219,8 @@ NOTE_TEXT: Final = (
     f"{NOTE_START}\n"
     "## Design runs\n\n"
     "The app starts this workspace's design runs in T3 Code. Each run's brief names REPO, the "
-    "etsy-listings checkout of the server that started it, how to run `etsy-listings`, and "
+    "naturally-inked-workbench checkout of the server that started it, how to run "
+    "`naturally-inked-workbench`, and "
     "that server's address. Use those, so a run started from a branch uses that branch's "
     f"code. A session without them uses the checkout `{SKILL_LINK.as_posix()}` links to.\n"
     f"{NOTE_END}\n"
@@ -297,20 +307,27 @@ def _env_gaps(root: Path, host: AgentHost) -> list[Gap]:
             message = f"{SETTINGS.as_posix()} doesn't put {command} on PATH."
             gaps.append(Gap("path", message, fixable=True))
     if any(_holds_own_command(Path(entry)) for entry in entries):
-        message = f"{SETTINGS.as_posix()} pins one checkout's etsy-listings on PATH."
+        message = f"{SETTINGS.as_posix()} pins one checkout's naturally-inked-workbench on PATH."
         gaps.append(Gap("path", message, fixable=True))
-    if SERVER_VAR in env:
-        message = f"{SETTINGS.as_posix()} pins {SERVER_VAR} to one server."
-        gaps.append(Gap("server", message, fixable=True))
-    return gaps
+    return gaps + _server_gaps(env)
+
+
+def _server_gaps(env: dict[str, Any]) -> list[Gap]:
+    return [
+        Gap("server", f"{SETTINGS.as_posix()} pins {name} to one server.", fixable=True)
+        for name in env_names(SERVER_VAR)
+        if name in env
+    ]
 
 
 def _holds_own_command(folder: Path) -> bool:
-    """A folder an etsy-listings install put its command in, such as a checkout's
+    """A folder a naturally-inked-workbench install put its command in, such as a checkout's
     ``.venv/Scripts``: the brief says which checkout's to run instead."""
-    names = (f"{_OWN_COMMAND}.exe", _OWN_COMMAND) if sys.platform == "win32" else (_OWN_COMMAND,)
+    suffixes = (".exe", "") if sys.platform == "win32" else ("",)
     try:
-        return any((folder / name).is_file() for name in names)
+        return any(
+            (folder / f"{name}{suffix}").is_file() for name in _OWN_COMMANDS for suffix in suffixes
+        )
     except OSError:
         return False
 
@@ -328,7 +345,8 @@ def _write_env(root: Path, host: AgentHost) -> None:
         and not _holds_own_command(Path(e))
     ]
     env["PATH"] = os.pathsep.join([*folders, *kept])
-    env.pop(SERVER_VAR, None)
+    for name in env_names(SERVER_VAR):
+        env.pop(name, None)
     path = root / SETTINGS
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes((json.dumps({**settings, "env": env}, indent=2) + "\n").encode("utf-8"))

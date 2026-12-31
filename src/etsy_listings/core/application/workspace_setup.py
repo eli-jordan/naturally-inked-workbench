@@ -129,14 +129,14 @@ def shop_yaml_document(answers: SetupAnswers, existing: dict[str, Any] | None) -
 
 
 SHOP_YAML_HEADER = """\
-# This workspace's shop-wide configuration, written by `etsy-listings setup`.
+# This workspace's shop-wide configuration, written by `naturally-inked-workbench setup`.
 #
 # Safe to edit by hand, comments included -- a later `setup` run changes
 # only the values it asks about and leaves the rest of the file as you wrote it.
 #
 # No credentials live here. Tokens and API keys are in .env, and the Etsy
 # OAuth tokens in .auth/, both gitignored and both written by
-# `etsy-listings auth`.
+# `naturally-inked-workbench auth`.
 """
 
 FIELD_COMMENTS: dict[str, str] = {

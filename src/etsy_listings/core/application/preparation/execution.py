@@ -80,7 +80,9 @@ class WorkerSlot:
                 self.worker.close()
             report = runtime.selection(engine_version, installation_id=installation_id)
             if not report.available:
-                raise ValueError(report.problem or "Run etsy-listings marigold setup first")
+                raise ValueError(
+                    report.problem or "Run naturally-inked-workbench marigold setup first"
+                )
             self.worker = runtime.worker(report, cache_root=cache_root)
             self.selection = selection
         assert self.worker is not None

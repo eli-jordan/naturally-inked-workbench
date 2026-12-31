@@ -1,6 +1,6 @@
 """The mechanical checks on a design, shared by the app and the design agent so they agree
-(technical design, *What the agent can call*; plan PR 8b). ``etsy-listings design check``
-and ``add-version`` run them; fulfilment's print gates build on them (plan PR 16).
+(technical design, *What the agent can call*; plan PR 8b). ``naturally-inked-workbench design
+check`` and ``add-version`` run them; fulfilment's print gates build on them (plan PR 16).
 
 The generator can't make transparency, so a design arrives as artwork on a flat green or
 magenta key colour, which the app cuts out later. A design passes when that key colour is

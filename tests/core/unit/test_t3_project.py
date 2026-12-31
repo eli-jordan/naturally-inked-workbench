@@ -18,8 +18,10 @@ from etsy_listings.core.application.orders.t3_project import (
     set_up,
 )
 from etsy_listings.core.clients.t3 import T3Projects
+from etsy_listings.core.environment import env_names
 
 from tests.support.cli_host import ScriptedCliHost
+from tests.support.environment import clear_env
 from tests.support.t3_projects import ScriptedT3Projects
 
 SERVER = "http://127.0.0.1:8000"
@@ -94,7 +96,7 @@ def test_set_up_from_another_checkout_writes_the_same_files(
     worktree = tmp_path / "worktree"
     (worktree / ".claude" / "skills").mkdir(parents=True)
     (worktree / ".venv" / "Scripts").mkdir(parents=True)
-    (worktree / ".venv" / "Scripts" / "etsy-listings.exe").write_bytes(b"")
+    (worktree / ".venv" / "Scripts" / "naturally-inked-workbench.exe").write_bytes(b"")
     path = os.pathsep.join([str(worktree / ".venv" / "Scripts"), str(tmp_path / "system")])
 
     state = set_up(root, _host(worktree, tmp_path, path=path))
@@ -103,28 +105,30 @@ def test_set_up_from_another_checkout_writes_the_same_files(
     assert {n: (root / n).read_bytes() for n in written} == written
 
 
+@pytest.mark.parametrize("command", ["naturally-inked-workbench", "etsy-listings"])
+@pytest.mark.parametrize("server", env_names(SERVER_VAR))
 def test_a_pinned_checkout_and_server_are_gaps_set_up_removes(
-    root: Path, repo: Path, tmp_path: Path
+    root: Path, repo: Path, tmp_path: Path, command: str, server: str
 ) -> None:
     scripts = tmp_path / "old-checkout" / ".venv" / "Scripts"
     scripts.mkdir(parents=True)
-    (scripts / "etsy-listings").write_bytes(b"")
-    (scripts / "etsy-listings.exe").write_bytes(b"")
+    (scripts / command).write_bytes(b"")
+    (scripts / f"{command}.exe").write_bytes(b"")
     (root / ".claude").mkdir()
-    pinned = {SERVER_VAR: SERVER, "PATH": os.pathsep.join([str(scripts), str(tmp_path / "t3")])}
+    pinned = {server: SERVER, "PATH": os.pathsep.join([str(scripts), str(tmp_path / "t3")])}
     (root / ".claude" / "settings.json").write_bytes(json.dumps({"env": pinned}).encode())
     host = _host(repo, tmp_path, path=os.pathsep.join([str(scripts), str(tmp_path / "system")]))
 
     gaps = {g.message for g in check(root, host).gaps if g.key in {"path", "server"}}
     assert gaps == {
-        ".claude/settings.json pins one checkout's etsy-listings on PATH.",
-        f".claude/settings.json pins {SERVER_VAR} to one server.",
+        ".claude/settings.json pins one checkout's naturally-inked-workbench on PATH.",
+        f".claude/settings.json pins {server} to one server.",
     }
 
     set_up(root, host)
 
     env = _env(root)
-    assert SERVER_VAR not in env
+    assert server not in env
     assert str(scripts) not in env["PATH"].split(os.pathsep)
 
 
@@ -136,14 +140,14 @@ def test_the_brief_names_the_checkout_and_the_server_that_started_the_run(
     words = run_host_words(repo)
 
     assert f"REPO: `{repo}`" in words
-    assert f'`uv run --project "{repo}" etsy-listings`' in words
+    assert f'`uv run --project "{repo}" naturally-inked-workbench`' in words
     assert "`--server http://127.0.0.1:8123`" in words
 
 
 def test_without_its_own_address_the_brief_leaves_the_server_to_the_default(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(SERVER_VAR, raising=False)
+    clear_env(monkeypatch, SERVER_VAR)
 
     assert "--server" not in run_host_words(repo)
 

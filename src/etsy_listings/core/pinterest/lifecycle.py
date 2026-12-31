@@ -53,7 +53,8 @@ NOT_POSTED: Final = f"{DIDNT_POST}: not on Pinterest 2 hours after its time"
 _CANT_TELL: Final[dict[LookReason, str]] = {
     "sandbox_unread": (
         "The app can't tell whether it posted: Pinterest lists a pin like it that may be a test "
-        "copy, and the sandbox can't be read. Run etsy-listings pinterest auth --sandbox-only on "
+        "copy, and the sandbox can't be read. Run naturally-inked-workbench pinterest auth "
+        "--sandbox-only on "
         "the PC"
     ),
     "board_unknown": (

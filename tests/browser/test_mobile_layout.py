@@ -1,7 +1,7 @@
 """Mobile layout regression over the production-built SPA.
 
 The shell and each workflow are exercised through the same FastAPI/browser
-boundary as a real ``etsy-listings ui`` session. The fixture run is local and
+boundary as a real ``naturally-inked-workbench ui`` session. The fixture run is local and
 fake-backed by the browser suite; no remote client is called.
 """
 

@@ -19,6 +19,7 @@ from etsy_listings.core.application.backup_repository import BackupEnvironment
 from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 
+from tests.support.environment import clear_env
 from tests.support.mobile import MOBILE_VIEWPORT, assert_mobile_page_fits
 
 pytestmark = [pytest.mark.browser, pytest.mark.restic]
@@ -34,7 +35,7 @@ def app_options(
 ) -> dict[str, Any]:
     """The real restic, with state and history under ``tmp_path``."""
     monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(restic_binary))
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     return {"backup": BackupEnvironment(home=tmp_path / "home")}
 
 

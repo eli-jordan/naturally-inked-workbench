@@ -622,7 +622,7 @@ def test_inference_setting_change_requires_prepare_and_missing_runtime_is_action
         request_id="settings",
     )
     assert prepared.jobs.reconcile_saved("shirt") is None
-    prepared.runtime.capability = Capability(False, "Run etsy-listings marigold setup")
+    prepared.runtime.capability = Capability(False, "Run naturally-inked-workbench marigold setup")
     with pytest.raises(ValueError, match="marigold setup"):
         prepared.submit("changed")
     jobs = prepared.jobs.list_jobs()

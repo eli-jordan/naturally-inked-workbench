@@ -99,7 +99,7 @@ def test_the_brief_and_the_run_files(built: PinWorld) -> None:
         "Turn: build",
         f"Week: {WEEK}",
         str(built.run_folder),
-        "etsy-listings pinterest week ready",
+        "naturally-inked-workbench pinterest week ready",
     )
     [sent] = [c.input_text for c in built.host.run_calls if c.argv[1:3] == ["thread", "start"]]
     assert sent is not None

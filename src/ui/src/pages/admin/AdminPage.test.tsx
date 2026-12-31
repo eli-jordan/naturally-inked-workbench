@@ -203,10 +203,13 @@ describe("Connected shops", () => {
     ],
     [
       "the command each missing one needs",
-      { state: "not_connected", commands: ["etsy-listings auth etsy", "etsy-listings setup"] },
-      { state: "not_connected", commands: ["etsy-listings auth printify"] },
-      ["Not connected", "etsy-listings auth etsy", "etsy-listings setup"],
-      ["Not connected", "etsy-listings auth printify"],
+      {
+        state: "not_connected",
+        commands: ["naturally-inked-workbench auth etsy", "naturally-inked-workbench setup"],
+      },
+      { state: "not_connected", commands: ["naturally-inked-workbench auth printify"] },
+      ["Not connected", "naturally-inked-workbench auth etsy", "naturally-inked-workbench setup"],
+      ["Not connected", "naturally-inked-workbench auth printify"],
     ],
     [
       "one whose lookup failed, still by name",

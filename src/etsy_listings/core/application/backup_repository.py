@@ -136,7 +136,7 @@ class ConfiguredBackup:
         if self.settings.workspace_id is None:
             raise ConflictError(
                 f"{self.workspace / layout.SETTINGS_FILE} has no backup.workspace_id. Run "
-                "`etsy-listings backup run` or `backup init` to write one."
+                "`naturally-inked-workbench backup run` or `backup init` to write one."
             )
         return self.settings.workspace_id
 
@@ -197,7 +197,8 @@ class ConfiguredBackup:
         binary = find(self.settings.restic_binary)
         if binary is None:
             raise ResticNotInstalledError(
-                "restic is not installed yet. `etsy-listings backup init` downloads the "
+                "restic is not installed yet. `naturally-inked-workbench backup init` "
+                "downloads the "
                 "pinned release, or name one in settings.yaml as backup.restic_binary."
             )
         return (self.env.restic or Restic)(binary, folder or self.storage, password, cancel)

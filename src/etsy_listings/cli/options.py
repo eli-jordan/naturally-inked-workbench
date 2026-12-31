@@ -4,6 +4,7 @@ from typing import Annotated
 
 import typer
 
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.userpath import to_native_path
 from etsy_listings.core.workspace.workspace import Workspace, WorkspaceNotFoundError
@@ -19,7 +20,7 @@ RootOption = Annotated[
     typer.Option(
         "--root",
         help=ROOT_HELP,
-        envvar=layout.ROOT_ENV_VAR,
+        envvar=env_names(layout.ROOT_ENV_VAR),
         show_envvar=True,
         metavar="PATH",
     ),

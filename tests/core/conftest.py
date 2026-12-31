@@ -12,6 +12,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.batches import Batching, Staging
 from tests.support.builders import edit_listing
+from tests.support.environment import clear_env
 
 PROOF_MODEL = "nano-banana-2.1"
 
@@ -46,5 +47,5 @@ def batching(workspace_root: Path) -> Batching:
 @pytest.fixture
 def no_ambient_backup(monkeypatch: pytest.MonkeyPatch) -> None:
     """No backup password or restic binary leaks in from the shell running the tests."""
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
-    monkeypatch.delenv(RESTIC_BINARY_ENV_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
+    clear_env(monkeypatch, RESTIC_BINARY_ENV_VAR)

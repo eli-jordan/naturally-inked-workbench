@@ -18,6 +18,7 @@ from etsy_listings.server import hosting
 from etsy_listings.server.api.app import create_app
 
 from tests.support.cli_host import ScriptedCliHost, completed
+from tests.support.environment import clear_env
 from tests.support.telemetry import recorded
 
 VIEW = "5e551011.71e31"
@@ -270,7 +271,7 @@ def test_the_browser_is_told_the_server_records(client: TestClient, tmp_path: Pa
 def test_a_server_records_into_its_workspace_under_its_commit(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch, described: str, version: str
 ) -> None:
-    monkeypatch.delenv(hosting.TELEMETRY_VAR, raising=False)
+    clear_env(monkeypatch, hosting.TELEMETRY_VAR)
     with hosting.timings(
         workspace, "server", host=ScriptedCliHost(runs={(): completed(described)})
     ) as recorder:

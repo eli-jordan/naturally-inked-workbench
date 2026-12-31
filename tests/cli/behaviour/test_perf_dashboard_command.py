@@ -1,5 +1,5 @@
-"""``etsy-listings perf-dashboard`` installs Grafana once, opens the dashboard, and ends with
-Ctrl-C."""
+"""``naturally-inked-workbench perf-dashboard`` installs Grafana once, opens the dashboard, and ends
+with Ctrl-C."""
 
 from __future__ import annotations
 

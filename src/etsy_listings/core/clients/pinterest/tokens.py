@@ -35,7 +35,8 @@ class PinterestAuthError(UserFacingError, RuntimeError):
     def __init__(self, environment: Environment, detail: str) -> None:
         self.environment = environment
         super().__init__(
-            f"{detail}\n  Run `etsy-listings pinterest auth` to sign in to Pinterest again."
+            f"{detail}\n  Run `naturally-inked-workbench pinterest auth` to sign in to "
+            f"Pinterest again."
         )
 
 

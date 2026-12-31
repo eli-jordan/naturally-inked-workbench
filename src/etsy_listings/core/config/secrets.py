@@ -3,13 +3,13 @@ environment wins over the file."""
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import dotenv_values
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from etsy_listings.core.environment import env_names, read_env
 from etsy_listings.core.errors import UserFacingError
 
 PRINTIFY_TOKEN_VAR = "PRINTIFY_API_TOKEN"
@@ -25,7 +25,8 @@ BACKUP_PASSWORD_VAR = "ETSY_LISTINGS_BACKUP_PASSWORD"
 """The restic repository's password (workspace-backup spec, *Configuration*).
 The workspace ``.env`` holds the only copy on this machine; the seller keeps
 another in a password manager, because the ``.env`` inside a backup is
-encrypted with it."""
+encrypted with it. Workspaces already store it under this older name, so a new
+one does too; :func:`name_in_file` finds either."""
 
 
 class MissingCredentialError(UserFacingError):
@@ -53,13 +54,23 @@ class _EnvValues(BaseSettings):
 
 
 def _backup_password(env_file: Path) -> str | None:
-    override = os.environ.get(BACKUP_PASSWORD_VAR)
+    override = read_env(BACKUP_PASSWORD_VAR)
     if override or not env_file.is_file():
         return override or None
+    return _file_values(env_file).get(name_in_file(env_file, BACKUP_PASSWORD_VAR)) or None
+
+
+def _file_values(env_file: Path) -> dict[str, str | None]:
     # dotenv would expand a literal ${...} in the password.
     values = dotenv_values(env_file, interpolate=False, encoding="utf-8")
-    folded = {key.upper(): value for key, value in values.items()}
-    return folded.get(BACKUP_PASSWORD_VAR) or None
+    return {key.upper(): value for key, value in values.items()}
+
+
+def name_in_file(env_file: Path, variable: str) -> str:
+    """The name ``env_file`` gives ``variable`` its value under, or ``variable`` when it has
+    none, so a new value replaces the one that is read."""
+    values = _file_values(env_file) if env_file.is_file() else {}
+    return next((name for name in env_names(variable) if values.get(name)), variable)
 
 
 @dataclass(frozen=True)
@@ -129,7 +140,7 @@ class Secrets:
                 "identify this application to Etsy (every v3 request carries it)",
                 "Both halves are on your app's page at "
                 "etsy.com/developers/your-apps -- the shared secret behind the "
-                "visibility icon. `etsy-listings auth` captures and verifies them.",
+                "visibility icon. `naturally-inked-workbench auth` captures and verifies them.",
             )
         return value
 
@@ -145,7 +156,7 @@ class Secrets:
                     self.env_file,
                     "sign in to Pinterest and refresh its tokens",
                     "Both are on your app's page at developers.pinterest.com/apps. "
-                    "`etsy-listings pinterest auth` asks for them and stores them.",
+                    "`naturally-inked-workbench pinterest auth` asks for them and stores them.",
                 )
         return PinterestAppKey(self.pinterest_app_id or "", self.pinterest_app_secret or "")
 
@@ -155,7 +166,8 @@ class Secrets:
                 BACKUP_PASSWORD_VAR,
                 self.env_file,
                 "open the backup repository",
-                "`etsy-listings backup init` asks for one and stores it; keep a copy in "
+                "`naturally-inked-workbench backup init` asks for one and stores it; keep a "
+                "copy in "
                 "a password manager.",
             )
         return self.backup_password

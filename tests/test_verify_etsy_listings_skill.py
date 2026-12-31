@@ -15,10 +15,15 @@ import pytest
 from PIL import Image
 
 from etsy_listings.core import connections
+from etsy_listings.core.application.orders.t3_project import SERVER_VAR
 from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.clients.printify import PrintifyApiError
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.orders import OrderStore
+from etsy_listings.core.workspace import layout
+
+from tests.support.environment import clear_env
 
 SKILL = Path(__file__).parents[1] / ".claude/skills/verify-etsy-listings"
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -58,9 +63,11 @@ def test_the_seller_s_and_the_orchestrator_s_ports_are_refused(port: int) -> Non
         runs.guard_port(port)
 
 
-def test_an_inherited_workspace_root_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ETSY_LISTINGS_ROOT", str(runs.LIVE_WORKSPACE))
-    with pytest.raises(runs.RefusedError, match="env -u ETSY_LISTINGS_ROOT"):
+@pytest.mark.parametrize("name", env_names(layout.ROOT_ENV_VAR))
+def test_an_inherited_workspace_root_is_refused(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_env(monkeypatch, layout.ROOT_ENV_VAR)
+    monkeypatch.setenv(name, str(runs.LIVE_WORKSPACE))
+    with pytest.raises(runs.RefusedError, match=f"env -u {name}"):
         runs.refuse_inherited_root()
 
 
@@ -73,15 +80,16 @@ def test_a_run_name_is_used_once() -> None:
 def test_children_get_the_throwaway_root_and_no_vendor_secrets(
     state: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for name in ("PRINTIFY_API_TOKEN", "ETSY_KEYSTRING", "KIE_API_KEY", "ETSY_LISTINGS_SERVER"):
+    servers, roots = env_names(SERVER_VAR), env_names(layout.ROOT_ENV_VAR)
+    for name in ("PRINTIFY_API_TOKEN", "ETSY_KEYSTRING", "KIE_API_KEY", *servers, *roots):
         monkeypatch.setenv(name, "secret")
 
     env = commands.child_env(state)
 
-    assert env["ETSY_LISTINGS_ROOT"] == state.workspace
+    assert {env[name] for name in roots if name in env} == {state.workspace}
     assert env["USERPROFILE"] == env["HOME"] == state.home
     assert not {"PRINTIFY_API_TOKEN", "ETSY_KEYSTRING", "KIE_API_KEY"} & env.keys()
-    assert "ETSY_LISTINGS_SERVER" not in env
+    assert not set(servers) & env.keys()
 
 
 def feature_files() -> list[Path]:

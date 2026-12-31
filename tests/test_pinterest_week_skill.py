@@ -42,11 +42,11 @@ def test_the_skill_shows_each_command_the_agent_ends_or_fills_a_turn_with() -> N
     commands = {" ".join(shlex.split(example)[:4]) for example in _examples()}
 
     assert commands == {
-        "etsy-listings pinterest pin add",
-        "etsy-listings pinterest pin replace",
-        "etsy-listings pinterest week ready",
-        "etsy-listings pinterest week uploaded",
-        "etsy-listings pinterest turn failed",
+        "naturally-inked-workbench pinterest pin add",
+        "naturally-inked-workbench pinterest pin replace",
+        "naturally-inked-workbench pinterest week ready",
+        "naturally-inked-workbench pinterest week uploaded",
+        "naturally-inked-workbench pinterest turn failed",
     }
 
 

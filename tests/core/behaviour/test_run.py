@@ -144,7 +144,7 @@ def test_an_unconfigured_workspace_blocks_every_shop_stage_and_still_renders(
     assert set(blocked) == {"printify_product", "publish", "etsy_listing", "etsy_media"}
     consequence, remedy = blocked["printify_product"].splitlines()
     assert consequence.startswith("this listing will not be uploaded to Printify")
-    assert remedy == "Run `etsy-listings setup` to point it at one."
+    assert remedy == "Run `naturally-inked-workbench setup` to point it at one."
     assert report.outcomes[0].planned is not None
     assert report.outcomes[0].planned.plan.stage_plans[0].will_run
 

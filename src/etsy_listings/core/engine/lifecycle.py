@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 UNREADABLE_ETSY = (
     "this listing has an Etsy id but this run cannot read it, so "
     "delete/retire cannot be proven safe.\n"
-    "Connect Etsy (`etsy-listings auth`) and re-run."
+    "Connect Etsy (`naturally-inked-workbench auth`) and re-run."
 )
 
 

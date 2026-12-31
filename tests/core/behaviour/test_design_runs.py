@@ -564,7 +564,7 @@ def test_each_turn_sends_its_brief_with_this_server_s_checkout(
         assert f"REPO: `{own_checkout()}`" in thread_brief
         assert "`--server http://127.0.0.1:8123`" in thread_brief
     assert f"Run: {record.id}" in brief
-    assert f"`etsy-listings design finish {record.id}`" in brief
+    assert f"`naturally-inked-workbench design finish {record.id}`" in brief
     assert "\n> Crop to Bella\n" in brief
     budget = yaml.safe_load((folder / "budget.json").read_text(encoding="utf-8"))
     assert budget == {

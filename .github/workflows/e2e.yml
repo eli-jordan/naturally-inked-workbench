@@ -166,7 +166,7 @@ jobs:
       # first run that needs a refresh (the access token is good for ~1h)
       # invalidates ETSY_TOKENS_JSON for every run after it. There is no
       # write-back here: when this job starts failing to authenticate, re-run
-      # `etsy-listings auth etsy` locally and update the secret.
+      # `naturally-inked-workbench auth etsy` locally and update the secret.
       - name: pytest -m e2e
         env:
           # E2E_REAL_AI is deliberately unset: CI uses FakeAiProvider while

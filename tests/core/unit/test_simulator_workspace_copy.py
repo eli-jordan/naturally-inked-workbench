@@ -62,7 +62,8 @@ def live(tmp_path: Path) -> Path:
         )
     )
     (root / ".env").write_text(
-        "PRINTIFY_API_TOKEN=t\nETSY_LISTINGS_BACKUP_PASSWORD=secret\nKIE_API_KEY=k\n"
+        "PRINTIFY_API_TOKEN=t\nETSY_LISTINGS_BACKUP_PASSWORD=secret\n"
+        "NATURALLY_INKED_WORKBENCH_BACKUP_PASSWORD=secret\nKIE_API_KEY=k\n"
     )
     left_out_dirs = (
         ".cache/renders",

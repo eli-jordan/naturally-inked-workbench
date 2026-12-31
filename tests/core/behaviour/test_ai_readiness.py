@@ -74,7 +74,7 @@ def test_both_prompts_every_run_reads_are_needed(workspace: Workspace, prompt: s
 
     assert reason is not None
     assert prompt in reason
-    assert reason.endswith("is missing; run `etsy-listings setup` to seed it")
+    assert reason.endswith("is missing; run `naturally-inked-workbench setup` to seed it")
 
 
 NO_DESIGN = "the listing has no selected design"
@@ -158,7 +158,8 @@ def test_a_batch_names_the_first_missing_prompt_by_its_workspace_path(
 
     assert batch_blocked(workspace, READY) == AiReadinessBlock(
         message=f"{PROMPTS_DIR}/{BRIEF_PROMPT_FILE} is missing.",
-        remedy="Run `etsy-listings setup` to seed it, then come back. Your staging is kept.",
+        remedy="Run `naturally-inked-workbench setup` to seed it, then come back. Your staging "
+        "is kept.",
     )
 
 

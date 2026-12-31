@@ -1,7 +1,7 @@
-"""The buyer simulator's endpoints and pages (``etsy-listings simulator``). Every endpoint
-answers 404 on a server that isn't a simulator. The pages sit at Etsy's own paths
-(``/messages``, ``/your/orders/sold``), so the extension reads them with the routes and
-selectors it uses on Etsy."""
+"""The buyer simulator's endpoints and pages (``naturally-inked-workbench simulator``). Every
+endpoint answers 404 on a server that isn't a simulator. The pages sit at Etsy's own paths
+(``/messages``, ``/your/orders/sold``), so the extension reads them with the routes and selectors it
+uses on Etsy."""
 
 from __future__ import annotations
 

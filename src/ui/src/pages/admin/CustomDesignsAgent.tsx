@@ -102,7 +102,7 @@ function T3Card({ state, onSetUp }: { state: T3State; onSetUp: () => void }) {
       </div>
       {status.ready ? (
         <span className="hint">
-          Design runs find the skill, the repo, etsy-listings, t3 and this app.
+          Design runs find the skill, the repo, naturally-inked-workbench, t3 and this app.
         </span>
       ) : (
         <div className="flex items-end justify-between gap-4 phone:flex-col phone:items-stretch">

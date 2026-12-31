@@ -6,7 +6,6 @@ workspace's credentials add up to; the terminal-free half of ``auth`` and
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,7 +29,9 @@ from etsy_listings.core.config.secrets import (
     PRINTIFY_TOKEN_VAR,
     EtsyAppKey,
     Secrets,
+    name_in_file,
 )
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.workspace import layout, scaffold
 
 
@@ -51,7 +52,7 @@ BACKUP_PASSWORD = Credential((BACKUP_PASSWORD_VAR,))
 def stored(root: Path, variable: str) -> str | None:
     """Environment first, as :class:`Secrets` resolves it, so a wizard never
     stores a token the next command ignores."""
-    from_env = os.environ.get(variable)
+    from_env = read_env(variable)
     if from_env:
         return from_env
     return _by_variable(Secrets.load(root / layout.ENV_FILE))[variable]
@@ -83,7 +84,8 @@ def store(root: Path, credential: Credential, values: tuple[str, ...]) -> None:
     if blank:
         raise ValueError(f"refusing to store a blank {', '.join(blank)}")
     for variable, value in zip(credential.variables, values, strict=True):
-        scaffold.write_env_value(root, variable, _env_value(variable, value))
+        name = name_in_file(root / layout.ENV_FILE, variable)
+        scaffold.write_env_value(root, name, _env_value(variable, value))
 
 
 def _env_value(variable: str, value: str) -> str:

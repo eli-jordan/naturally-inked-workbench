@@ -24,6 +24,8 @@ from etsy_listings.core.config.secrets import (
     Secrets,
 )
 
+from tests.support.environment import clear_env
+
 
 def _env(tmp_path: Path, content: str) -> Secrets:
     path = tmp_path / ".env"
@@ -86,7 +88,7 @@ def test_a_missing_half_is_reported_by_name(tmp_path: Path, content: str, expect
 def test_the_process_environment_wins_over_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """What makes a one-off `ETSY_KEYSTRING=... etsy-listings ...` work."""
+    """What makes a one-off `ETSY_KEYSTRING=... naturally-inked-workbench ...` work."""
     monkeypatch.setenv(ETSY_KEYSTRING_VAR, "from-the-shell")
 
     secrets = _env(tmp_path, f"{ETSY_KEYSTRING_VAR}=from-the-file\n{ETSY_SHARED_SECRET_VAR}=s\n")
@@ -120,7 +122,7 @@ def test_missing_token_names_the_file_it_should_be_in(tmp_path: Path, monkeypatc
 def test_the_backup_password_is_read_from_the_workspace_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
 
     secrets = _env(tmp_path, f"{BACKUP_PASSWORD_VAR}=correct horse battery\n")
 
@@ -130,7 +132,7 @@ def test_the_backup_password_is_read_from_the_workspace_env(
 def test_a_backup_password_holding_a_dollar_brace_is_read_literally(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     monkeypatch.setenv("HOME", "/somewhere")
 
     secrets = _env(tmp_path, f"{BACKUP_PASSWORD_VAR}=pa${{HOME}}ss\n")
@@ -141,7 +143,7 @@ def test_a_backup_password_holding_a_dollar_brace_is_read_literally(
 def test_a_missing_backup_password_names_the_variable_and_the_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
 
     with pytest.raises(MissingCredentialError) as caught:
         _env(tmp_path, "").require_backup_password()
@@ -156,7 +158,7 @@ def test_the_backup_password_stays_out_of_the_secrets_repr(
 ) -> None:
     """A ``Secrets`` that reaches a log line or a traceback's locals must not
     carry the only key to every backup (workspace-backup plan, PR 2)."""
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
 
     secrets = _env(tmp_path, f"{BACKUP_PASSWORD_VAR}=correct horse battery\n")
 
@@ -185,7 +187,9 @@ def test_a_missing_pinterest_half_is_named(
         monkeypatch.delenv(name, raising=False)
     secrets = _env(tmp_path, "".join(f"{k}={v}\n" for k, v in both.items() if k != missing))
 
-    with pytest.raises(MissingCredentialError, match="etsy-listings pinterest auth") as caught:
+    with pytest.raises(
+        MissingCredentialError, match="naturally-inked-workbench pinterest auth"
+    ) as caught:
         secrets.require_pinterest_app_key()
 
     assert caught.value.variable == missing

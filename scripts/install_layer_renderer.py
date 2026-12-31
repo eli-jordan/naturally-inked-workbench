@@ -1,9 +1,10 @@
 """Install the pinned Node and the layer renderer under a given home and print that home.
 
 CI runs this before the tests marked ``layers_node`` and exports the home as
-``ETSY_LISTINGS_LAYER_RENDERER_HOME`` (P6). It goes through the app's own installer, so Node's
-version and SHA-256 digests are pinned in one place, ``core/layers/runtime.py``, and a mismatched
-download fails here. The bundle must be built first (``npm run build`` in src/ui).
+``NATURALLY_INKED_WORKBENCH_LAYER_RENDERER_HOME`` (P6). It goes through the app's own
+installer, so Node's version and SHA-256 digests are pinned in one place,
+``core/layers/runtime.py``, and a mismatched download fails here. The bundle must be
+built first (``npm run build`` in src/ui).
 
     uv run python scripts/install_layer_renderer.py <home>
 """

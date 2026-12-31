@@ -50,6 +50,7 @@ from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.run import RunReport, apply_listings, plan_listings
 from etsy_listings.core.engine.stages import STAGES, publishing_pipeline
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
+from etsy_listings.core.environment import OLD_PREFIX, PREFIX, env_names
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.layers.runtime import LayerRuntime
 from etsy_listings.core.workspace import layout
@@ -59,7 +60,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 _ENVIRONMENT = {
     layout.ROOT_ENV_VAR: "the workspace, as --root sets it (--root wins)",
     PRINTIFY_TOKEN_VAR: "the Printify API token",
-    BACKUP_PASSWORD_VAR: "the backup repository's password",
+    env_names(BACKUP_PASSWORD_VAR)[0]: "the backup repository's password",
     RESTIC_BINARY_ENV_VAR: "a restic to run instead of the pinned download",
     SERVER_ENV_VAR: "the running server `design` and `pinterest` commands call (http://localhost:8000)",
     "NO_COLOR": "turn off the colour swatches apply prints",
@@ -74,6 +75,9 @@ EPILOG = f"""
 [bold]Environment variables[/bold]
 
 {_VARIABLES}
+
+Each {PREFIX}* variable also works under its old
+name, {OLD_PREFIX}*; the new one wins.
 
 Paths accept cygwin, /cygdrive and Windows forms. Secrets live in the
 workspace .env, which the process environment overrides. See docs/guides/setup.md.
@@ -186,7 +190,7 @@ def setup(
         None,
         "--root",
         help="Where to create the workspace. Defaults to the current directory.",
-        envvar=layout.ROOT_ENV_VAR,
+        envvar=env_names(layout.ROOT_ENV_VAR),
         show_envvar=True,
         metavar="PATH",
     ),
@@ -238,7 +242,7 @@ AuthRootOption = Annotated[
     typer.Option(
         "--root",
         help="Which workspace to store credentials in. Defaults to the current directory.",
-        envvar=layout.ROOT_ENV_VAR,
+        envvar=env_names(layout.ROOT_ENV_VAR),
         show_envvar=True,
         metavar="PATH",
     ),
@@ -395,10 +399,10 @@ def unlock_listing(
         raise typer.Exit(code=1) from exc
     printify = printify_client(workspace)
     printify.publishing_failed(
-        shop_id, str(product_id), reason="cleared via `etsy-listings unlock`"
+        shop_id, str(product_id), reason="cleared via `naturally-inked-workbench unlock`"
     )
     typer.echo(f"{listing}: asked Printify to clear the publish lock on product {product_id}")
-    typer.echo("Run `etsy-listings apply` again to continue.")
+    typer.echo("Run `naturally-inked-workbench apply` again to continue.")
 
 
 @app.command(epilog=EPILOG)

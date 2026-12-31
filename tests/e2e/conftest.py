@@ -2,8 +2,8 @@
 
 The token is read from the process environment first and from a workspace
 ``.env`` second, using the same :class:`Secrets` loader the CLI uses -- so a
-contributor with a working ``etsy-listings`` setup can run this layer by
-pointing ``ETSY_LISTINGS_ROOT`` at that workspace, with nothing new to
+contributor with a working ``naturally-inked-workbench`` setup can run this layer by
+pointing ``NATURALLY_INKED_WORKBENCH_ROOT`` at that workspace, with nothing new to
 configure and no second place for a credential to live.
 
 Never part of a default run: ``addopts = "-m 'not e2e'"`` in pyproject
@@ -28,6 +28,7 @@ from etsy_listings.core.clients.etsy import EtsyAuthError, EtsyListingClient
 from etsy_listings.core.clients.printify import CatalogClient, PrintifyClient, Transport
 from etsy_listings.core.config.secrets import PRINTIFY_TOKEN_VAR, MissingCredentialError, Secrets
 from etsy_listings.core.config.settings import Settings
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.workspace.userpath import to_native_path
 from etsy_listings.core.workspace.workspace import Workspace, layout
 
@@ -48,14 +49,16 @@ Optional -- an account with a single shop needs no answer."""
 @pytest.fixture(scope="session")
 def etsy_market_workspace(prerequisite_missing) -> Workspace:
     """A configured Etsy key pair for read-only market calls; no sign-in is needed."""
-    root = os.environ.get(layout.ROOT_ENV_VAR)
+    root = read_env(layout.ROOT_ENV_VAR)
     if not root:
         prerequisite_missing(
             f"{layout.ROOT_ENV_VAR} must point at a workspace with an Etsy app key"
         )
     workspace = Workspace.discover(root_override=to_native_path(root))
     if connections.etsy_market_client(workspace.root) is None:
-        prerequisite_missing(f"{root}: no Etsy app key -- run `etsy-listings auth etsy` there")
+        prerequisite_missing(
+            f"{root}: no Etsy app key -- run `naturally-inked-workbench auth etsy` there"
+        )
     return workspace
 
 
@@ -91,7 +94,7 @@ def _token() -> str | None:
     if from_env:
         return from_env
 
-    root = os.environ.get(layout.ROOT_ENV_VAR)
+    root = read_env(layout.ROOT_ENV_VAR)
     if not root:
         return None
     env_file = to_native_path(root) / layout.ENV_FILE
@@ -158,7 +161,7 @@ def printify_api(printify_token: str) -> Iterator[httpx.Client]:
         timeout=120.0,
         headers={
             "Authorization": f"Bearer {printify_token}",
-            "User-Agent": "etsy-listings (e2e test)",
+            "User-Agent": "naturally-inked-workbench (e2e test)",
         },
     ) as client:
         yield client
@@ -204,22 +207,26 @@ PrerequisiteMissing = Callable[[str], NoReturn]
 
 @pytest.fixture(scope="session")
 def credentials_workspace(prerequisite_missing: PrerequisiteMissing) -> Workspace:
-    """The already-set-up workspace named by ``ETSY_LISTINGS_ROOT`` -- the
+    """The already-set-up workspace named by ``NATURALLY_INKED_WORKBENCH_ROOT`` -- the
     source of the shop ids and the Etsy sign-in the write-side tests borrow
     rather than fabricate. Distinct from each test's own workspace, which is
     a fresh copy of the fixture that the test renders and applies into.
     """
-    root = os.environ.get(layout.ROOT_ENV_VAR)
+    root = read_env(layout.ROOT_ENV_VAR)
     if not root:
         prerequisite_missing(
             f"{layout.ROOT_ENV_VAR} must point at a workspace that has already run "
-            f"`etsy-listings setup` and `etsy-listings auth etsy`"
+            f"`naturally-inked-workbench setup` and `naturally-inked-workbench auth etsy`"
         )
     workspace = Workspace.discover(root_override=to_native_path(root))
     if workspace.defaults.printify.shop_id is None:
-        prerequisite_missing(f"{root}: no printify.shop_id -- run `etsy-listings setup` there")
+        prerequisite_missing(
+            f"{root}: no printify.shop_id -- run `naturally-inked-workbench setup` there"
+        )
     if workspace.defaults.etsy.shop_id is None:
-        prerequisite_missing(f"{root}: no etsy.shop_id -- run `etsy-listings setup` there")
+        prerequisite_missing(
+            f"{root}: no etsy.shop_id -- run `naturally-inked-workbench setup` there"
+        )
     return workspace
 
 
@@ -238,10 +245,12 @@ def etsy_client(
     root = credentials_workspace.root
     transport = connections.etsy_transport(root)
     if transport is None:
-        prerequisite_missing(f"{root}: no Etsy app key -- run `etsy-listings auth etsy` there")
+        prerequisite_missing(
+            f"{root}: no Etsy app key -- run `naturally-inked-workbench auth etsy` there"
+        )
     if connections.etsy_token_store(root).load() is None:
         prerequisite_missing(
-            f"{root}: no stored Etsy sign-in -- run `etsy-listings auth etsy` there"
+            f"{root}: no stored Etsy sign-in -- run `naturally-inked-workbench auth etsy` there"
         )
     try:
         transport.ping()

@@ -703,7 +703,9 @@ def _refuse_malformed(request: PreparationRequest) -> None:
 
 def _check_capability(selected: Capability, snapshot: PreparationInputs) -> None:
     if not selected.available or not selected.engine_version or not selected.installation_id:
-        raise PreparationRefusedError(selected.problem or "Run etsy-listings marigold setup first")
+        raise PreparationRefusedError(
+            selected.problem or "Run naturally-inked-workbench marigold setup first"
+        )
     if (
         snapshot.inference.num_inference_steps > selected.max_num_inference_steps
         or snapshot.inference.ensemble_size > selected.max_ensemble_size

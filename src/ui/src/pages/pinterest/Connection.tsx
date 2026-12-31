@@ -21,7 +21,7 @@ import {
 
 type PinterestConnection = components["schemas"]["PinterestConnectionView"];
 
-const DISCONNECT_COMMAND = "etsy-listings pinterest disconnect";
+const DISCONNECT_COMMAND = "naturally-inked-workbench pinterest disconnect";
 const CODE = "font-mono text-[0.92em] px-1.5 py-[1px] rounded-[6px] bg-ink-6";
 const SHORT_MONTHS = [
   "Jan",

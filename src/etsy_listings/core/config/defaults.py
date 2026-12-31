@@ -33,7 +33,7 @@ class PrintifyDefaults(BaseModel, extra="forbid"):
             raise MissingDefaultError(
                 "printify.shop_id",
                 "create or update a Printify product",
-                "Run `etsy-listings setup`: it reads the shops your token can "
+                "Run `naturally-inked-workbench setup`: it reads the shops your token can "
                 "reach from Printify and writes the id here, so there is no id "
                 "to go and find by hand.",
             )

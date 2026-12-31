@@ -47,6 +47,7 @@ from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.support.backups import NOW, OTHER_ID, PASSWORD, WORKSPACE_ID, Backups
+from tests.support.environment import clear_env
 from tests.support.repository_files import FakeRepository, files
 
 DISK_FULL = ResticError("restic: Fatal: disk full", exit_code=1)
@@ -110,7 +111,7 @@ class _Provisioner(Backups):
 @pytest.fixture
 def backups(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> _Provisioner:
     """Backups off, and a restic that only :data:`PASSWORD` opens."""
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     backups = _Provisioner(workspace)
     monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(backups.tmp / "restic"))
     backups.restic.password = PASSWORD

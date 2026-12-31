@@ -91,7 +91,7 @@ def test_a_rewritten_message_gets_a_turn_whose_answer_moves_the_order(order: Bou
     brief = threads.briefs[0]
     assert REWRITTEN in brief
     assert _proof_draft(order).splitlines()[0] in brief
-    assert f"etsy-listings design reading {RECEIPT} s1 <proof|own_words>" in brief
+    assert f"naturally-inked-workbench design reading {RECEIPT} s1 <proof|own_words>" in brief
 
     assert _read(order, "proof") == "sent"
     assert order.status == "proof_sent"

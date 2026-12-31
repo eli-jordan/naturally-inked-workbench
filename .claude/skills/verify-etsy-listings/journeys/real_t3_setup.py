@@ -12,6 +12,9 @@ from typing import Any
 
 import real_steps
 
+from etsy_listings.core.application.orders.t3_project import SERVER_VAR
+from etsy_listings.core.environment import env_names
+
 
 def run(j: Any) -> None:
     real_steps.require_real(j)
@@ -29,7 +32,8 @@ def run(j: Any) -> None:
     j.snap("02-ready")
     j.shot("02-ready")
     env = json.loads((j.workspace / ".claude" / "settings.json").read_bytes())["env"]
-    j.check("ETSY_LISTINGS_SERVER" not in env, "no server pinned: each brief names the run's app")
+    pinned = set(env_names(SERVER_VAR)) & env.keys()
+    j.check(not pinned, "no server pinned: each brief names the run's app")
     agents = (j.workspace / "AGENTS.md").read_text(encoding="utf-8")
     j.check("Each run's brief names REPO" in agents, "AGENTS.md explains how runs find the repo")
     claude = (j.workspace / "CLAUDE.md").read_text(encoding="utf-8")

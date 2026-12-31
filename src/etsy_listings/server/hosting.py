@@ -1,4 +1,4 @@
-"""Serve the workspace's HTTP app in the foreground for ``etsy-listings ui``,
+"""Serve the workspace's HTTP app in the foreground for ``naturally-inked-workbench ui``,
 with uvicorn on the main thread, where it owns Ctrl-C.
 
 Shutdown runs the ASGI lifespan with no timeout, so a queued run is cancelled,
@@ -23,6 +23,7 @@ from etsy_listings.core.application.orders.t3_project import SERVER_VAR
 from etsy_listings.core.application.scene_previews import SceneLayers, full_scene
 from etsy_listings.core.application.simulator.clients import local_only_context, simulator_clients
 from etsy_listings.core.batches import BatchStore
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.push.sender import NoSender, WebPushSender
 from etsy_listings.core.telemetry import Recorder, recording
 from etsy_listings.core.workspace.facts import WorkspaceFacts
@@ -35,7 +36,7 @@ from etsy_listings.server.api.simulator import SimulatorMode
 from etsy_listings.server.simulator_dev import serve_development
 
 SIMULATOR_HOST = "127.0.0.1"
-TELEMETRY_VAR = "ETSY_LISTINGS_TELEMETRY"
+TELEMETRY_VAR = "NATURALLY_INKED_WORKBENCH_TELEMETRY"
 """``off`` records no timings (ADR-0076)."""
 SHUTDOWN_GRACE_SECONDS = 3
 """How long Ctrl-C waits for open requests before closing them. An open page's
@@ -87,7 +88,7 @@ def _start_workspace_warmup(workspace: Workspace) -> None:
 def timings(
     workspace: Workspace, app: str, *, host: CliHost = LOCAL_CLI_HOST
 ) -> AbstractContextManager[object]:
-    if os.environ.get(TELEMETRY_VAR, "").lower() == "off":
+    if (read_env(TELEMETRY_VAR) or "").lower() == "off":
         return nullcontext()
     return recording(Recorder(workspace.telemetry_file(), app=app, version=_version(host)))
 

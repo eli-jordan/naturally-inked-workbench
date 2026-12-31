@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import shutil
 import sys
 from collections.abc import Callable, Iterator
@@ -9,6 +8,8 @@ from typing import NoReturn
 
 import pytest
 
+from etsy_listings.core.backup.binary import RESTIC_BINARY_ENV_VAR
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.imaging.realesrgan import REALESRGAN_BINARY_ENV_VAR
 from etsy_listings.core.layers.fonts import using_font_client
 from etsy_listings.core.layers.renderer import LayerRenderer, using_renderer
@@ -24,7 +25,7 @@ from tests.support.worker_budget import budget as worker_budget
 
 FIXTURE_WORKSPACE = Path(__file__).parent / "fixtures" / "workspace"
 
-REQUIRE_EVERY_LAYER_ENV_VAR = "ETSY_LISTINGS_REQUIRE_EVERY_LAYER"
+REQUIRE_EVERY_LAYER_ENV_VAR = "NATURALLY_INKED_WORKBENCH_REQUIRE_EVERY_LAYER"
 
 
 @pytest.fixture(scope="session")
@@ -35,12 +36,12 @@ def prerequisite_missing() -> Callable[[str], NoReturn]:
     absent: chromium, a built SPA, a Printify token. That is right on a
     contributor's machine, and wrong in CI, where a layer that quietly runs
     nothing still reports a green tick for work it never did. Setting
-    ``ETSY_LISTINGS_REQUIRE_EVERY_LAYER`` turns the skip into a failure
+    ``NATURALLY_INKED_WORKBENCH_REQUIRE_EVERY_LAYER`` turns the skip into a failure
     naming the prerequisite that was missing.
     """
 
     def _missing(reason: str) -> NoReturn:
-        if os.environ.get(REQUIRE_EVERY_LAYER_ENV_VAR):
+        if read_env(REQUIRE_EVERY_LAYER_ENV_VAR):
             pytest.fail(reason, pytrace=False)
         pytest.skip(reason)
 
@@ -50,22 +51,23 @@ def prerequisite_missing() -> Callable[[str], NoReturn]:
 @pytest.fixture(scope="session")
 def restic_binary(prerequisite_missing: Callable[[str], NoReturn]) -> Path:
     """The pinned restic for tests marked ``restic`` (workspace-backup plan,
-    P3), named by ``ETSY_LISTINGS_RESTIC_BINARY``; skipped when it is absent."""
-    named = os.environ.get("ETSY_LISTINGS_RESTIC_BINARY")
+    P3), named by ``NATURALLY_INKED_WORKBENCH_RESTIC_BINARY``; skipped when it is absent."""
+    named = read_env(RESTIC_BINARY_ENV_VAR)
     if not named or not Path(named).is_file():
-        prerequisite_missing("restic not found: set ETSY_LISTINGS_RESTIC_BINARY to restic 0.19.1")
+        prerequisite_missing(f"restic not found: set {RESTIC_BINARY_ENV_VAR} to restic 0.19.1")
     return Path(named)
 
 
-LAYER_RENDERER_HOME_ENV_VAR = "ETSY_LISTINGS_LAYER_RENDERER_HOME"
+LAYER_RENDERER_HOME_ENV_VAR = "NATURALLY_INKED_WORKBENCH_LAYER_RENDERER_HOME"
 
 
 @pytest.fixture(scope="session")
 def layer_renderer(prerequisite_missing: Callable[[str], NoReturn]) -> Iterator[LayerRenderer]:
     """The real Node layer renderer for tests marked ``layers_node`` (P6), installed under
-    ``ETSY_LISTINGS_LAYER_RENDERER_HOME`` by ``scripts/install_layer_renderer.py``; skipped when
-    that is unset. A bundle rebuilt since is copied in beside the installed packages."""
-    named = os.environ.get(LAYER_RENDERER_HOME_ENV_VAR)
+    ``NATURALLY_INKED_WORKBENCH_LAYER_RENDERER_HOME`` by
+    ``scripts/install_layer_renderer.py``; skipped when that is unset. A bundle rebuilt since
+    is copied in beside the installed packages."""
+    named = read_env(LAYER_RENDERER_HOME_ENV_VAR)
     if not named:
         prerequisite_missing(
             f"no layer renderer: run scripts/install_layer_renderer.py <home> and set "

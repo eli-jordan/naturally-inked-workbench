@@ -303,9 +303,9 @@ def _post_brief(
         week.id,
         f"Upload: {upload}, the file {csv_file.name} ({_counted(pins)}), its media listed in "
         f"upload-{upload}.json.\n"
-        f"End this turn with `etsy-listings pinterest week uploaded --week {week.id} "
+        f"End this turn with `naturally-inked-workbench pinterest week uploaded --week {week.id} "
         f"--upload {upload} --pins {','.join(p.id for p in pins)}` (the pins you uploaded), or "
-        f"with `etsy-listings pinterest turn failed --week {week.id} --upload {upload} "
+        f"with `naturally-inked-workbench pinterest turn failed --week {week.id} --upload {upload} "
         '--reason "…"`',
     )
     relative = csv_file.relative_to(workspace.root).as_posix()

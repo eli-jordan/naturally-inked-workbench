@@ -137,7 +137,7 @@ class ShopConnections:
     printify: ConnectionRow
 
 
-SETUP = "etsy-listings setup"
+SETUP = "naturally-inked-workbench setup"
 
 
 def shop_connections(
@@ -199,7 +199,7 @@ def _etsy_lookup(
 def _etsy_commands(workspace: Workspace, *, signed_in: bool) -> list[str]:
     commands: list[str] = []
     if connections.etsy_app_key(workspace.root) is None or not signed_in:
-        commands.append("etsy-listings auth etsy")
+        commands.append("naturally-inked-workbench auth etsy")
     if workspace.defaults.etsy.shop_id is None:
         commands.append(SETUP)
     return commands
@@ -209,7 +209,7 @@ def _printify_row(workspace: Workspace, client: PrintifyClient) -> ConnectionRow
     configured = workspace.defaults.printify
     commands: list[str] = []
     if not Secrets.load(workspace.root / layout.ENV_FILE).printify_api_token:
-        commands.append("etsy-listings auth printify")
+        commands.append("naturally-inked-workbench auth printify")
     if configured.shop_id is None:
         commands.append(SETUP)
     if commands:

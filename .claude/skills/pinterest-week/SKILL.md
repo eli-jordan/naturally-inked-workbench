@@ -1,15 +1,15 @@
 ---
 name: pinterest-week
-description: Pick, word and board next week's Pinterest pins in the pin week's one T3 thread. Each turn the app sends (build, remake, post) names its week and ends with an `etsy-listings pinterest` command. Use when a brief names this skill or a pin week (its Monday's date, `2026-12-28`).
+description: Pick, word and board next week's Pinterest pins in the pin week's one T3 thread. Each turn the app sends (build, remake, post) names its week and ends with a `naturally-inked-workbench pinterest` command. Use when a brief names this skill or a pin week (its Monday's date, `2026-12-28`).
 ---
 
 # Pinterest week
 
-A pin week is the pins for one Monday–Sunday. It has one T3 thread, and each message the app sends into it is one **turn**: the brief names the turn, the week and the run folder. Your work reaches the app only through `etsy-listings pinterest …`. The app owns the rules, the records and the images: it renders every pin you add and checks every field, and the seller approves each pin before anything posts. You choose: which listings, which image, the words and the board.
+A pin week is the pins for one Monday–Sunday. It has one T3 thread, and each message the app sends into it is one **turn**: the brief names the turn, the week and the run folder. Your work reaches the app only through `naturally-inked-workbench pinterest …`. The app owns the rules, the records and the images: it renders every pin you add and checks every field, and the seller approves each pin before anything posts. You choose: which listings, which image, the words and the board.
 
 ## Start
 
-1. Read the brief: `Turn`, `Week`, `Run folder`, and the lines after it that say how to run `etsy-listings` (`uv run --project "REPO" etsy-listings …`) and which `--server` to give each `etsy-listings pinterest` command. Without those lines, use the ones from the thread's latest brief, or `etsy-listings` as it is.
+1. Read the brief: `Turn`, `Week`, `Run folder`, and the lines after it that say how to run `naturally-inked-workbench` (`uv run --project "REPO" naturally-inked-workbench …`) and which `--server` to give each `naturally-inked-workbench pinterest` command. Without those lines, use the ones from the thread's latest brief, or `naturally-inked-workbench` as it is.
 2. Read the run folder's files, again at the start of every turn:
    - `shortlist.json`: the listings this week may use, each with `listing_name`, `etsy_id`, `title`, `tags`, `section`, `reasons` (`seasonal` occasions with `days_until`, `created_at` when new, `units_sold`), `taken_as` (the reason whose quota took it), `pinterest` (`strong`, `average`, `weak` or `unknown`, from the last 90 days of posted pins), `mockups` (gallery images you pass as `--mockup`), `design` (its print file), `variants` (its unused SEO wording, each with an `id`) and `needs_variants` (true when it has none left);
    - `mix.json`: the week's `slots` (number and time, US Eastern), how many are `app_made`, `scenes` (AI scenes) and `videos`, `scenes_left` (the month's AI scenes left) and `rankings` (`strong`, `average`, `weak` or `unknown` per pin type);
@@ -33,7 +33,7 @@ Fill every slot, then end the turn.
 5. **Add the pin**, one command a slot:
 
    ```sh
-   etsy-listings pinterest pin add --week 2026-12-28 --slot 1 --listing take-a-hike --pattern mockup --mockup .cache/renders/take-a-hike/flat-lay-01/moss.png --title "Hiking Shirt for National Park Lovers" --description "A retro hiking shirt for national park trips." --variant 3f2a9c1b --board "Hiking Shirts"
+   naturally-inked-workbench pinterest pin add --week 2026-12-28 --slot 1 --listing take-a-hike --pattern mockup --mockup .cache/renders/take-a-hike/flat-lay-01/moss.png --title "Hiking Shirt for National Park Lovers" --description "A retro hiking shirt for national park trips." --variant 3f2a9c1b --board "Hiking Shirts"
    ```
 
    It prints `{ok, pin, errors, render_errors}`. With `ok: false` nothing was added: `errors` lists every field's refusal at once, so fix them all and run it again.
@@ -49,7 +49,7 @@ The seller asked for a new AI scene for one pin. The brief names the `Pin`, its 
 2. **Replace the pin** with the scene, the prompt you used, and the brief's title, description and board. Keep the words: they are the pin's SEO variant, or the seller's own. Add `--new-board` when the brief's command has it.
 
    ```sh
-   etsy-listings pinterest pin replace 2026-12-28-1 --pattern model --image scene.png --prompt "Setting: a pine forest trail at golden hour
+   naturally-inked-workbench pinterest pin replace 2026-12-28-1 --pattern model --image scene.png --prompt "Setting: a pine forest trail at golden hour
    Person: a hiker in her 30s, laughing
    Props: a trail map
    Mood: warm and candid" --title "Hiking Shirt for National Park Lovers" --description "A retro hiking shirt for national park trips." --board "Hiking Shirts"
@@ -59,7 +59,7 @@ The seller asked for a new AI scene for one pin. The brief names the `Pin`, its 
 3. **When Kittl fails the check twice**, or Kittl can't be reached, end the turn with `turn failed` for that pin. The pin keeps its old image:
 
    ```sh
-   etsy-listings pinterest turn failed --week 2026-12-28 --pin 2026-12-28-1 --reason "Kittl warped the print on both tries"
+   naturally-inked-workbench pinterest turn failed --week 2026-12-28 --pin 2026-12-28-1 --reason "Kittl warped the print on both tries"
    ```
 
 Done when `pin replace` answered `ok: true`, or `turn failed --pin` did. The remake turn ends there: there is no `week ready`.
@@ -99,13 +99,13 @@ Put the approved pins on Pinterest's schedule with a bulk CSV. The seller approv
 6. **Say what went up.** End the turn with `week uploaded`, listing the pins in the CSV you uploaded (all of `pins`, unless Pinterest refused some rows at upload: leave those out, and the app tells the seller and tries them again):
 
    ```sh
-   etsy-listings pinterest week uploaded --week 2026-12-28 --upload UPLOAD --pins 2026-12-28-1,2026-12-28-2
+   naturally-inked-workbench pinterest week uploaded --week 2026-12-28 --upload UPLOAD --pins 2026-12-28-1,2026-12-28-2
    ```
 
    A post turn that failed names its upload too:
 
    ```sh
-   etsy-listings pinterest turn failed --week 2026-12-28 --upload UPLOAD --reason "Chrome isn't signed in to Pinterest"
+   naturally-inked-workbench pinterest turn failed --week 2026-12-28 --upload UPLOAD --reason "Chrome isn't signed in to Pinterest"
    ```
 
 Done when Pinterest accepted the CSV and `week uploaded` answered `ok: true`. A pin you name is taken as scheduled: the app looks for it on Pinterest itself once its time comes, and tells the seller if it isn't there.
@@ -113,7 +113,7 @@ Done when Pinterest accepted the CSV and `week uploaded` answered `ok: true`. A 
 ## Replacing a pin
 
 ```sh
-etsy-listings pinterest pin replace 2026-12-28-1 --pattern artwork --colour "#1d3b2a" --title "Retro Hiking Shirt for National Park Lovers" --description "A retro hiking shirt for national park trips." --board "Hiking Shirts"
+naturally-inked-workbench pinterest pin replace 2026-12-28-1 --pattern artwork --colour "#1d3b2a" --title "Retro Hiking Shirt for National Park Lovers" --description "A retro hiking shirt for national park trips." --board "Hiking Shirts"
 ```
 
 The pin keeps its slot, gets the new image and words, and goes back to the seller for review. It takes the same fields as `pin add`, `--shows-model` for a slideshow included, without `--week`, `--slot` and `--listing`.
@@ -123,11 +123,11 @@ The pin keeps its slot, gets the new image and words, and goes back to the selle
 End every turn with exactly one command: `week ready` for a build, `pin replace` for a remake, `week uploaded` for a post, or `turn failed` for any turn you can't finish (with `--pin` for a remake and `--upload` for a post):
 
 ```sh
-etsy-listings pinterest week ready --week 2026-12-28
+naturally-inked-workbench pinterest week ready --week 2026-12-28
 ```
 
 ```sh
-etsy-listings pinterest turn failed --week 2026-12-28 --reason "The shortlist is empty"
+naturally-inked-workbench pinterest turn failed --week 2026-12-28 --reason "The shortlist is empty"
 ```
 
 `week ready` ends the build and tells the seller next week's pins are ready; `week uploaded` ends a post turn (above). `turn failed` is for a turn you can't finish; the reason goes to the seller's phone and the Pinterest page word for word, so write it as one plain sentence to them. The app tries a failed post turn again by itself later, or when the seller taps Try again. When the app's time limit (an hour by default) runs out first, it sends the week to review as it stands; a `week ready` after that is accepted and changes nothing.

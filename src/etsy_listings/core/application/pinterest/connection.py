@@ -56,9 +56,13 @@ from etsy_listings.core.workspace.workspace import Workspace
 _log = logging.getLogger(__name__)
 
 NEEDS_YOU_TITLE: Final = "Pinterest needs you"
-NEEDS_YOU_BODY: Final = "Run etsy-listings pinterest auth on the PC."
-NEEDS_YOU_SANDBOX_BODY: Final = "Run etsy-listings pinterest auth --sandbox-only on the PC."
-SIGN_IN_TEXT: Final = "Pinterest needs you: run `etsy-listings pinterest auth` on the PC."
+NEEDS_YOU_BODY: Final = "Run naturally-inked-workbench pinterest auth on the PC."
+NEEDS_YOU_SANDBOX_BODY: Final = (
+    "Run naturally-inked-workbench pinterest auth --sandbox-only on the PC."
+)
+SIGN_IN_TEXT: Final = (
+    "Pinterest needs you: run `naturally-inked-workbench pinterest auth` on the PC."
+)
 STANDARD_ACCESS: bool = False
 """Switched on in a later PR after Pinterest grants Standard access (D6, D8, ADR-0082)."""
 

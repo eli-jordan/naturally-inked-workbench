@@ -208,7 +208,7 @@ def test_post_now_refuses_with_needs_you_without_a_sandbox_token(world: PinWorld
     response = world.post(f"pins/{pin.id}/post-now")
 
     assert response.status_code == 422
-    assert "etsy-listings pinterest auth" in response.json()["detail"]
+    assert "naturally-inked-workbench pinterest auth" in response.json()["detail"]
     assert world.sandbox.creates == []
 
 
@@ -220,7 +220,7 @@ def test_post_now_refuses_with_needs_you_when_sandbox_auth_failed(world: PinWorl
     response = world.post(f"pins/{pin.id}/post-now")
 
     assert response.status_code == 422
-    assert "etsy-listings pinterest auth" in response.json()["detail"]
+    assert "naturally-inked-workbench pinterest auth" in response.json()["detail"]
     assert world.sandbox.creates == []
 
 
@@ -231,7 +231,7 @@ def test_a_refused_sandbox_sign_in_during_post_now_records_no_sandbox_row(world:
     response = world.post(f"pins/{pin.id}/post-now")
 
     assert response.status_code == 422
-    assert "etsy-listings pinterest auth" in response.json()["detail"]
+    assert "naturally-inked-workbench pinterest auth" in response.json()["detail"]
     assert world.store.sandbox_tests(pin.id) == []
 
 
@@ -289,7 +289,7 @@ def test_with_standard_access_post_now_refuses_without_a_production_token(
     response = world.post(f"pins/{pin.id}/post-now")
 
     assert response.status_code == 422
-    assert "etsy-listings pinterest auth" in response.json()["detail"]
+    assert "naturally-inked-workbench pinterest auth" in response.json()["detail"]
     assert world.pin(pin.id).status == "approved"
 
 

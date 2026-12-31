@@ -1,5 +1,5 @@
-"""``etsy-listings pinterest auth`` and ``disconnect``: browser OAuth sign-in for production and
-the sandbox during Trial, and local token/cache removal (D1, ADR-0082)."""
+"""``naturally-inked-workbench pinterest auth`` and ``disconnect``: browser OAuth sign-in for
+production and the sandbox during Trial, and local token/cache removal (D1, ADR-0082)."""
 
 from __future__ import annotations
 

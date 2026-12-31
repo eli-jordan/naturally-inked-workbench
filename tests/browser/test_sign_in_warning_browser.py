@@ -62,7 +62,7 @@ def test_connected_shops_warns_that_the_etsy_sign_in_ends(
 
     warning = page.get_by_role("alert")
     expect(warning).to_contain_text("in 11 days. Orders stop syncing after that.")
-    expect(warning.locator("code")).to_have_text("etsy-listings auth")
+    expect(warning.locator("code")).to_have_text("naturally-inked-workbench auth")
     expect(page.get_by_test_id("connection-etsy")).to_contain_text("Sign-in ends ")
 
 

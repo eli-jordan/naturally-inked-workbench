@@ -1,6 +1,6 @@
 """A generate run done the way the custom-order-design skill says, against a fake order folder:
-``etsy-listings design`` through the real API in a ``TestClient``, the skill's helper with Kie
-stubbed, and the turn ended with ``design finish``, which moves the order on."""
+``naturally-inked-workbench design`` through the real API in a ``TestClient``, the skill's helper
+with Kie stubbed, and the turn ended with ``design finish``, which moves the order on."""
 
 from __future__ import annotations
 

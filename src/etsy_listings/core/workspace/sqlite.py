@@ -216,7 +216,7 @@ class WorkspaceDb:
         if not self.disposable:
             raise sqlite3.DatabaseError(
                 f"Database {self.path} is corrupt; "
-                "restore from backup with 'etsy-listings backup restore'."
+                "restore from backup with 'naturally-inked-workbench backup restore'."
             ) from exc
         path = self.path.resolve()
         _close_where(lambda other: other == path)

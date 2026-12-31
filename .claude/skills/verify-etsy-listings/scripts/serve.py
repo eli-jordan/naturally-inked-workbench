@@ -1,6 +1,6 @@
-"""The app a verification run drives: `etsy-listings ui`'s FastAPI app and built SPA over the
-run's throwaway workspace. A real run (the default) uses the real shop, T3 Code, Kittl, Kie and
-Marigold behind ``real.py``'s guards; a ``--fake`` run puts a test double behind every service.
+"""The app a verification run drives: `naturally-inked-workbench ui`'s FastAPI app and built SPA
+over the run's throwaway workspace. A real run (the default) uses the real shop, T3 Code, Kittl, Kie
+and Marigold behind ``real.py``'s guards; a ``--fake`` run puts a test double behind every service.
 
     serve.py STATE_JSON
 
@@ -53,6 +53,7 @@ from etsy_listings.core.application.orders.agent_api import (
 )
 from etsy_listings.core.application.orders.design_runs import DesignRuns
 from etsy_listings.core.application.orders.intake import take_in_receipts
+from etsy_listings.core.application.orders.t3_project import SERVER_VAR
 from etsy_listings.core.application.scheduler import TimedJob
 from etsy_listings.core.clients.printify.fakes import FakeCatalogClient
 from etsy_listings.core.clients.t3 import T3Client
@@ -91,10 +92,10 @@ def main() -> None:
     listening.bind(("127.0.0.1", 0))
     port: int = listening.getsockname()[1]
     guard_port(port)
-    # Design runs' briefs name the server that started them (`--server`), as `etsy-listings ui`
-    # does; without it the agent's `etsy-listings design` would default to localhost:8000, the
-    # seller's live app.
-    os.environ["ETSY_LISTINGS_SERVER"] = f"http://127.0.0.1:{port}"
+    # Design runs' briefs name the server that started them (`--server`), as
+    # `naturally-inked-workbench ui` does; without it the agent's `naturally-inked-workbench design`
+    # would default to localhost:8000, the seller's live app.
+    os.environ[SERVER_VAR] = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(build_app(workspace, state), log_level="info"))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [listening]})
     thread.start()

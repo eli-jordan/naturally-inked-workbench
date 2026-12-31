@@ -16,7 +16,9 @@ from typing import Any
 
 import pytest
 
+from etsy_listings.core.application.orders.t3_project import SERVER_VAR
 from etsy_listings.core.config.settings import Settings
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.workspace.template_state import template_state
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -97,7 +99,7 @@ def test_completed_edits_persist_and_the_custom_designs_section_sets_up_the_t3_p
     # settings.json is only written when the host has a command folder to put on PATH.
     settings = workspace_root / ".claude" / "settings.json"
     env = json.loads(settings.read_bytes())["env"] if settings.is_file() else {}
-    assert "ETSY_LISTINGS_SERVER" not in env
+    assert not set(env_names(SERVER_VAR)) & env.keys()
 
 
 def _record_design_run_balances(workspace_root: Path) -> None:

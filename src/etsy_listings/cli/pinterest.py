@@ -1,11 +1,10 @@
-"""``etsy-listings pinterest …``: what the pin-week agent calls (technical design, *The CLI*;
-ADR-0079).
+"""``naturally-inked-workbench pinterest …``: what the pin-week agent calls (technical design, *The
+CLI*; ADR-0079).
 
-A thin HTTP client to the running server's ``/api/pinterest/…``, like ``etsy-listings design``,
-so the server stays the only writer. It opens no workspace. Every command prints the server's
-JSON, ``{ok, pin?, errors[], render_errors[]}`` (``{ok, listing, variants[], errors[]}`` for
-``seo``), and exits 1 when ``ok`` is false.
-"""
+A thin HTTP client to the running server's ``/api/pinterest/…``, like ``naturally-inked-workbench
+design``, so the server stays the only writer. It opens no workspace. Every command prints the
+server's JSON, ``{ok, pin?, errors[], render_errors[]}`` (``{ok, listing, variants[], errors[]}``
+for ``seo``), and exits 1 when ``ok`` is false."""
 
 from __future__ import annotations
 
@@ -22,6 +21,7 @@ from etsy_listings.cli.options import RootOption, open_workspace
 from etsy_listings.cli.pinterest_auth import run_pinterest_auth, run_pinterest_disconnect
 from etsy_listings.core.clients.oauth_callback import CallbackError
 from etsy_listings.core.clients.oauth_grant import OAuthError
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.errors import UserFacingError
 
 _TIMEOUT_SECONDS: Final = 120.0
@@ -63,9 +63,9 @@ Server = Annotated[
     str,
     typer.Option(
         "--server",
-        envvar=SERVER_ENV_VAR,
+        envvar=env_names(SERVER_ENV_VAR),
         show_envvar=True,
-        help="The running etsy-listings server.",
+        help="The running naturally-inked-workbench server.",
     ),
 ]
 Week = Annotated[str, typer.Option("--week", help="The week id from the brief: its Monday.")]

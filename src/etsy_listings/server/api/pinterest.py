@@ -395,13 +395,14 @@ def read_connection(services: App) -> PinterestConnectionView:
 
 @router.post("/connection/refresh")
 def refresh_connection(services: App) -> PinterestConnectionView:
-    """Called by ``etsy-listings pinterest auth`` after writing fresh tokens."""
+    """Called by ``naturally-inked-workbench pinterest auth`` after writing fresh tokens."""
     status = services.pinterest_connection.refresh()
     return connection_view(status, services.live_stats.status())
 
 
 @router.post("/connection/forget")
 def forget_connection(services: App) -> PinterestConnectionView:
-    """Called by ``etsy-listings pinterest disconnect`` to drop needs-you state and cached stats."""
+    """Called by ``naturally-inked-workbench pinterest disconnect`` to drop needs-you state and
+    cached stats."""
     status = services.pinterest_connection.forget()
     return connection_view(status, services.live_stats.status())

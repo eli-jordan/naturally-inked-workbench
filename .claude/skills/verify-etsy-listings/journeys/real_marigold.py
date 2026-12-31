@@ -1,5 +1,5 @@
 """Real Marigold preparation of the seeded one-photo template on the seller's installed worker.
-Real runs only; needs `etsy-listings marigold setup` done on this machine
+Real runs only; needs `naturally-inked-workbench marigold setup` done on this machine
 (~/.etsy-listings/marigold/current.json).
 
     verify.py journey .claude/skills/verify-etsy-listings/journeys/real_marigold.py

@@ -236,7 +236,7 @@ def create_app(  # noqa: PLR0913 -- every argument after the workspace is a test
             await run_in_threadpool(wait_for_measuring)
             close_all_dbs()
 
-    app = FastAPI(title="etsy-listings", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="naturally-inked-workbench", version="0.1.0", lifespan=lifespan)
     unclaimed_requests = UnclaimedRequests()
     app.state.services = Services(
         preparations=preparations,

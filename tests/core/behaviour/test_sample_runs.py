@@ -187,7 +187,7 @@ def test_the_queue_runs_the_samples_jobs_in_the_listing_s_one_thread(
     assert queue.wait(timeout=60)
 
     assert "Job: samples" in agent.briefs[0]
-    assert f"`etsy-listings design finish {run}`" in agent.briefs[0]
+    assert f"`naturally-inked-workbench design finish {run}`" in agent.briefs[0]
     ended = load_run(workspace, run)
     assert (ended.state, ended.summary) == ("finished", "Proofs for both samples.")
     assert (ended.spend, ended.thread_id, ended.link) == (0.22, THREAD, LINK)
@@ -333,7 +333,10 @@ def test_a_seller_session_on_the_samples_goes_in_the_listing_s_thread(
     assert record.caps is not None
     assert record.caps.max_versions is None
     brief = (run_dir(workspace, record.id) / "brief.txt").read_text("utf-8")
-    assert "save each proof they ask for with `etsy-listings design add-version --sample`" in brief
+    assert (
+        "save each proof they ask for with `naturally-inked-workbench design add-version --sample`"
+        in brief
+    )
     assert "design finish" not in brief
     for _ in range(6):
         _add(workspace, record.id, "s2")
