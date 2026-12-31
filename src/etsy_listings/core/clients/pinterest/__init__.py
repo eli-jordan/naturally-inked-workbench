@@ -4,6 +4,11 @@ creating boards and pins while the app has Trial access.
 Only ``pinterest auth`` may wait for the OAuth redirect (``clients.oauth_callback``)."""
 
 from etsy_listings.core.clients.oauth_grant import OAuthError
+from etsy_listings.core.clients.pinterest.board_names import (
+    SANDBOX_PREFIX,
+    is_sandbox_name,
+    sandbox_board_name,
+)
 from etsy_listings.core.clients.pinterest.budget import DailyCalls
 from etsy_listings.core.clients.pinterest.client import PinterestClient
 from etsy_listings.core.clients.pinterest.models import (
@@ -29,6 +34,7 @@ from etsy_listings.core.clients.pinterest.tokens import (
 from etsy_listings.core.clients.pinterest.transport import PinterestOAuthClient, PinterestTransport
 
 __all__ = [
+    "SANDBOX_PREFIX",
     "AiDisclosure",
     "ApiAccount",
     "ApiBoard",
@@ -51,4 +57,6 @@ __all__ = [
     "PinterestTransport",
     "PinterestUnreachableError",
     "TokenResponse",
+    "is_sandbox_name",
+    "sandbox_board_name",
 ]

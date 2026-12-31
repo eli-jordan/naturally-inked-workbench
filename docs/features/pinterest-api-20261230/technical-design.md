@@ -80,10 +80,16 @@ returns a new refresh token.
 | `core/pinterest/pin_payload.py` | A `Pin` to Create Pin's body: title, description, link, alt text, media, AI disclosures |
 | `core/application/pinterest/connection.py` | `PinterestConnection`: which tokens exist, the needs-you record and its push, `client(env)` |
 | `core/application/pinterest/live_stats.py` | `LiveStats`: the in-memory stats, the cache file, the daily read |
-| `core/application/pinterest/checks.py` | The publish check and Monday's read-back as app jobs (replace the verify and readback turns), and the sandbox filter every production list goes through |
-| `core/application/pinterest/sandbox.py` | Shadow posting and Post now, and their records |
+| `core/application/pinterest/checks.py` | The publish check and Monday's read-back as app jobs (replace the verify and readback turns) |
+| `core/application/pinterest/inventory.py` | `read_sandbox`, `Production` (the account's own boards and pins) and the repair |
+| `core/application/pinterest/creating.py` | What making a pin shares: the claimed attempt, the body, finding an unanswered one |
+| `core/application/pinterest/sandbox.py` | Copies in the sandbox and their records |
+| `core/application/pinterest/shadow.py` | Shadow posting: what is owed, and catching up |
+| `core/application/pinterest/trial.py` | What the shadow trial has shown: its copies and clean days |
+| `core/application/pinterest/post_now.py` | Post now, in the sandbox and for real |
+| `core/pinterest/ledger.py` | `PostingLedger`: the claims and the shadow copies |
 | `cli/pinterest.py` | New `auth` and `disconnect` commands, which run locally like `etsy-listings auth` |
-| `server/api/pinterest*.py` | `POST /api/pinterest/pins/{id}/post-now`, `POST /api/pinterest/pins/{id}/check`, `GET /api/pinterest/connection`, the stats route changed |
+| `server/api/pinterest*.py` | `POST /api/pinterest/pins/{id}/post-now`, `POST /api/pinterest/pins/{id}/posted`, `POST /api/pinterest/pins/{id}/check`, `GET /api/pinterest/shadow-history`, `GET /api/pinterest/connection`, the stats route changed |
 | `src/ui/src/pages/pinterest/` | Post now, the connection banner and section, the stats changes |
 
 `core/clients/pinterest` depends on nothing in `core/application`. The application modules are
@@ -127,7 +133,8 @@ loopback port (`cli/auth.py`'s shape):
    print "Connected to Pinterest as <username> (business account)".
 3. **Sandbox:** the same authorize URL and redirect again (Pinterest shows the consent page a
    second time), and the code is exchanged at the **sandbox** token URL. Write
-   `.auth/pinterest-sandbox-tokens.json`. Check it with `GET /v5/boards` on the sandbox base.
+   `.auth/pinterest-sandbox-tokens.json`. Check it by listing every sandbox board and pin, whose
+   ids are saved (*Sandbox pins in production lists*).
 4. Tell the running server, if any, with `POST /api/pinterest/connection/refresh`, which clears
    `KV_PINTEREST_AUTH` and starts a stats read. If no server answers, the next job run picks the
    tokens up from disk.
@@ -147,12 +154,23 @@ with `json_remove`). Pin records keep their board names, which the seller chose 
 Statuses stay as they are: a `posted` pin stays posted, without its link, and a later read-back
 after `auth` fills the id and link again.
 
+The boards go the same way. One rule (`PinterestStore.lasting_boards`) says which stay: those whose
+id was verified, and those vouched for by name (*Sandbox pins in production lists*). They lose
+their id and are vouched for from then on, and `pinterest_own_boards` is emptied. Any other is
+deleted, with or without an id, as nothing would find it out later, and pins approved for it go
+back to review, proposing it as a new one. After the next `auth` the account's boards are read in
+full before an upload uses one.
+
 Of the sandbox records it keeps only what tells the test pins apart: `pinterest_sandbox_boards`
 (name and board id), and in each `pinterest_sandbox` row only `sandbox_pin_id`. The rest of the
-payload goes, and Pin details show nothing for such a row. The ids stay because the copies do:
+payload goes, and Pin details show nothing for such a row. `pinterest_excluded` stays whole, and so
+do the shadow copies still owed, which never hold a real pin's id or link. An unanswered sandbox
+create is marked `forgotten`: once settled, only the copy's id is kept. A live post without an
+answer can't be looked for any more, so the seller is asked. The sandbox ids stay because the
+copies do:
 disconnecting deletes nothing at Pinterest, and after a new `auth` the production pin and board
 lists show the copies again. Without the ids the publish check and the read-back would take a
-copy for the real pin, and a sandbox board of the same name would be created twice.
+copy for the real pin, and a sandbox board would be created twice.
 
 ## Transport, limits and errors
 
@@ -169,7 +187,8 @@ store for each request.
 - **401 with code 3** ("restricted feature"): `PinterestError` with "Pinterest's Trial access
   doesn't allow this", logged; never retried.
 - **401 otherwise:** refresh once, then `PinterestAuthError`.
-- **5xx and timeouts:** `PinterestError`; the job tries on its next run.
+- **5xx and timeouts:** `PinterestError`; a read is tried on a later run. Its `may_have_worked` says
+  whether a create may have gone through, and then it isn't sent again (*Creates with no answer*).
 
 Budget for the worst day: stats ~90, publish checks ~30 (a day's 2–3 slots × up to 6 checks ×
 1–2 pages of `pins`; one check serves every pin due in the same minute), the read-back 2–3,
@@ -200,12 +219,22 @@ The first statement deletes the stats snapshots the Chrome read-back has saved s
 `Pin.stats` and `PinStats` leave `core/pinterest/model.py` in the same PR (the model is
 `extra="forbid"`, so the migration has to land with it).
 
-**`pinterest_sandbox` payload:** `status` (`made`, `failed`, `skipped`), `sandbox_pin_id`,
+**`pinterest_sandbox` payload:** `status` (`made`, `failed`, `skipped`, `uncertain`), `sandbox_pin_id`,
 `board`, `error`, and the body sent (without media). Live pins and their statuses never read this
 table.
 
+A later migration adds `pinterest_excluded`, `pinterest_own_boards`, `pinterest_claims` and
+`pinterest_shadow`. It fills the first from the two sandbox tables, claims the approved pins of every
+upload that hasn't been answered, and deletes the shadow record that was kept in `kv_state`. What
+such an upload's CSV said wasn't kept, so the claim has the pin as it is when the database is
+upgraded: a pin changed after its upload was sent is recorded, and looked for, as changed. Where the
+API was never used it vouches for the boards held by name, which the agent read in the seller's
+account.
+
 **`Pin` gains** `shows_model: bool = False` (*AI disclosures*), `checks: int = 0` (*The publish
-check*) and `posted_early: bool = False` (after Standard, for Post now). **`Upload` loses**
+check*) and `posted_early: bool = False` (after Standard, for Post now), whose
+`published_at` is when it went up. It also gains `unsure` (*The publish check*) and `dispatch`
+(*Creates with no answer*). **`Upload` gains** `id` (a UUID, none on one sent before ids) and `unanswered_at`, and **loses**
 `verify_due`, `checks` and `verified_at`. The uploads are a list inside each week's payload, which
 the SQL migration can't easily rewrite, so a `mode="before"` validator on `Upload` drops those keys
 from old weeks (the model is `extra="forbid"`).
@@ -219,7 +248,7 @@ api:
     days: 14              # the window is [start, start + days)
 ```
 
-**New `kv_state` keys:** `KV_PINTEREST_AUTH`, `KV_PINTEREST_CALLS`.
+**New `kv_state` keys:** `KV_PINTEREST_AUTH`, `KV_PINTEREST_CALLS`, `KV_PINTEREST_INVENTORY`.
 
 ## Stats
 
@@ -280,12 +309,42 @@ Both move from agent turns to `core/application/pinterest/checks.py`, run from t
 `pinterest_turns` minute job. The agent's `verify` and `readback` turns, `week verified`,
 `week readback`, their routes and the skill sections go.
 
-### After the upload
+### The upload
 
-The post turn is unchanged: the agent uploads the CSV in Chrome and ends with `week uploaded`,
-naming the pins Pinterest accepted. That report is the upload's confirmation. Accepted pins go
-`uploading → scheduled`; pins left out go back to `approved` with an error and a push, as today.
-`Upload.verify_due` and `checks` go: nothing is checked until each pin's slot time.
+The CSV is written from the pins as they are when the post turn is sent, and Pinterest publishes
+what the CSV says. So the week's `Upload`, its turn and a production claim on every pin in it are
+saved in one transaction before the turn goes to T3 Code. A claimed pin is locked: no edit, image,
+move, swap, remake, Undo or Remove, for the seller or the agent. Pin details say "It's being
+uploaded to Pinterest".
+
+How the upload ends:
+
+| What happened | The pins |
+|---|---|
+| `week uploaded` | Those named go `approved → scheduled` as the claims have them; the rest are free again, with an error and a push |
+| `turn failed`, or T3 Code refused the turn | All free again: nothing was uploaded, and the job tries again in 30 minutes |
+| T3 Code didn't answer | The turn may be running, so it is treated as sent |
+| The turn's time ran out | Nobody knows (below) |
+
+When the time runs out the agent may already have uploaded the CSV. The pins stay locked ("It may
+be on Pinterest already") and aren't uploaded again by themselves. The week shows each such upload
+on its own, whatever happens to later ones: "Upload of 2 pins on Mon Dec 28 at 3:05 pm ET may
+already be on Pinterest: check your scheduled pins, then confirm." The seller's answer
+(`POST /api/pinterest/weeks/{week}/unanswered`) names the upload and every pin it is about, and one
+transaction schedules those pins or gives them back. **Try again** is for a turn that failed; it
+says nothing of an uncertain upload, whose pins stay out of the next CSV. Until the seller answers,
+a late `week uploaded` or `turn failed` still settles the upload, and a pin whose slot comes goes
+to `scheduled`, so that the publish check finds out.
+
+A second upload can be under way by the time the first is heard of, so each has an id. The brief
+and `upload-<id>.json` name it, both answers carry it as `--upload`, and each claim holds it: an
+answer ends that upload and gives up its claims, and touches no other. The id is a UUID, so that
+word of an upload the seller gave up can't be taken for a later one, even once its files are gone. An answer without the id is
+refused, but for an upload sent before uploads had one.
+
+The minute job ends an overdue turn before it looks at the pins' times, and a week isn't done while
+one of its pins has a production claim. So a restart after the last slot still settles the upload,
+and a week that ended with a claimed pin goes on.
 
 ### The publish check
 
@@ -302,9 +361,11 @@ A pin's next check is `slot_at + PUBLISH_CHECKS[pin.checks]`; `Pin` gains
    were all created more than a day before the oldest due pin's slot. The list goes through the
    sandbox filter.
 2. Match each due pin to an API pin with the same `link` (the Share & Save URL carries the Etsy
-   listing id), the same board, and the same title (`same_words`), created no earlier than an
-   hour before the slot. Ties go to the pin created closest to the slot. An API pin already
-   recorded on another pin doesn't match.
+   listing id), the same board, and the same title (`same_words`), created between an hour before
+   the slot and 24 hours after it. A listing is pinned again with the same words weeks later, so
+   without the end a missed pin would take a later pin's id. Ties go to the pin created closest to the slot. An API pin already
+   recorded on another pin doesn't match, and neither does one on a board not known to be the
+   account's own (*Sandbox pins in production lists*).
 3. **Found:** `scheduled → posted`, record `pinterest_id` and `url`
    (`https://www.pinterest.com/pin/<id>/`), clear `error`.
 4. **Not found:** `checks += 1`. After the last check (slot + 2 hours) the pin stays `scheduled`
@@ -313,7 +374,21 @@ A pin's next check is `slot_at + PUBLISH_CHECKS[pin.checks]`; `Pin` gains
    with this error counts in the week's needs-you count. Monday's read-back, or **Check again**
    in Pin details (`POST /api/pinterest/pins/{id}/check`, one more check now), still moves it to
    `posted` and clears the error if the pin turns up.
-5. Boards seen on matched pins are recorded (`_record_boards`, `settle_new_boards`).
+5. **Can't tell.** `error` is only for a pin known not to be there. When the last check found a pin
+   like it, `Pin.unsure` says why the app can't tell, and the pin counts as uncertain, not as one
+   that didn't post:
+
+   | `reason` | What was found | Looked for again |
+   |---|---|---|
+   | `sandbox_unread` | One on a board that may be the sandbox's, which can't be listed | At once after a sandbox sign-in, else as below |
+   | `board_unknown` | One on a board that the account's list of boards doesn't have | After 10 minutes, then twice as long each time, a day at most, until 7 days after the slot |
+   | `went_up_late` | One made more than a day after the slot: the text names the day, and the push "Check a Pinterest pin" goes once | No: only the seller can tell |
+
+   The time of the next look is saved with it, so a pin nobody can settle doesn't use up the day's
+   calls. Monday's read-back and **Check again** look for all three.
+6. A match is on one of the account's own boards, where no sandbox copy can be. So neither an
+   unanswered sandbox create of the same pin nor a sandbox that is down keeps a pin from it.
+7. Boards seen on matched pins are recorded (`_record_boards`, `settle_new_boards`).
 
 A pin no longer becomes `posted` just because its slot time passed; only a match does. A check
 skipped because of `KV_PINTEREST_AUTH` doesn't count against `checks`, so a pin whose checks ran
@@ -323,7 +398,8 @@ out while signed out gets its remaining checks after `auth`, late, rather than a
 
 Monday 9 am local, once (the `Readback` record on the week stays, without a thread):
 
-1. `GET /v5/boards`, through the sandbox filter, replaces `pinterest_boards`.
+1. `GET /v5/boards`, through the sandbox filter, replaces `pinterest_boards`. A pin not yet posted
+   whose board isn't among them proposes it as a new board from now on, and the other way round.
 2. `GET /v5/pins`, through the sandbox filter, fills any missing `pinterest_id` and `url` on the
    last 4 weeks' `scheduled` and `posted` pins, matched as above; a `scheduled` pin it finds
    becomes `posted`.
@@ -331,33 +407,163 @@ Monday 9 am local, once (the `Readback` record on the week stays, without a thre
 
 ### Sandbox pins in production lists
 
-The production `GET /v5/pins` includes the pins the app made in the sandbox. `checks.py` holds
-one filter, `production_only(pins, boards)`, that every reader of a production list calls first:
-the publish check, the read-back, the board replacement and the stats job's pin list. It drops:
+What each environment lists goes one way. The sandbox's `GET /v5/boards` and `/v5/pins` answer
+with sandbox objects only, and don't know a real pin's id (404, code 50). Production's lists have
+both, with the same links and nothing on an entry that says which it is. So
+everything the sandbox lists can be kept, by id, as something production must never use.
 
-- a pin whose id is a `sandbox_pin_id` in `pinterest_sandbox`;
-- a pin on a board whose id is in `pinterest_sandbox_boards`;
-- from the boards list, every board in `pinterest_sandbox_boards`.
+`pinterest_excluded` (`kind`, `id`, `name`, `seen_at`) holds those ids. They are never deleted:
+not by `disconnect`, and not after Standard, because the objects stay in the production lists.
+`pinterest_sandbox_boards` is separate. It holds the boards the sandbox had at its last listing, one
+per name, so two sandbox boards of one name are both excluded while one is used.
 
-So a sandbox pin never matches a live pin, never fills a link, never adds a board, and is never
-read for stats.
+**Sandbox boards have names of their own.** A bulk CSV picks its board by name, and how Pinterest
+routes a row whose name is both a real board's and a sandbox board's isn't known. So no two may
+share one (`core/clients/pinterest/board_names.py`):
+
+- The sandbox board for copies of pins on "Hiking Shirts" is **`Sandbox · Hiking Shirts`**.
+  `create_board` refuses a sandbox board without the prefix, and a production board with it.
+- A name over 50 characters is cut, and ends in `#` and 6 characters of a hash of the whole name.
+  So boards whose long names start alike each get their own, and the same one every time. This needs
+  no record of the real board's id, which a proposed board doesn't have yet. Pinterest's OpenAPI
+  description gives no limit for a board's name; 50 is what published guides say.
+- **A production board whose name starts with `Sandbox · ` is never one of the account's.**
+  `Production` leaves it out, so the picker, `boards.json` and Fill don't have it. `pin add`,
+  `pin replace`, an edit, Fill and a live Post now refuse the name, and a pin that has it anyway is
+  held. Case and spacing make no difference. The seller must not name a real board that way.
+- A sandbox board that an earlier version made under the real board's name stays excluded by its
+  id. New copies go on a new one with the prefix. The live workspace has none, as it never ran
+  this code.
+
+`read_sandbox` in `application/pinterest/inventory.py` lists every sandbox board and pin and
+saves their ids. It runs:
+
+- in `etsy-listings pinterest auth`, as the check that the sandbox sign-in works;
+- after a sign-in, when a day has passed since the last listing, and when a create has been sent
+  to the sandbox since then, answered or not (`KV_PINTEREST_INVENTORY` counts the creates before
+  they leave);
+- just before each copy is made, and before a create that had no answer is settled (*Creates with
+  no answer*);
+- whenever the account's list has a board the app hasn't met, even minutes after the last listing:
+  the board may have been made in the sandbox since, by other means.
+
+**A board is the account's own only when that is verified.** `pinterest_own_boards` holds the ids
+of boards that the account's list had and a sandbox listing made afterwards didn't. While the
+sandbox can't be listed, one more way counts: a board that `pinterest_boards` holds by name and
+**vouches** for (`Board.vouched`), as the agent read it there before the app used the API or it was
+verified before a disconnect, is verified once the account's list has it. That is the state of a
+workspace that has never run the API. The name must be in the list once only, and not among the
+sandbox boards on record: a name both have tells nothing without the ids. A sandbox pin
+is always on a sandbox board, so a pin's board tells whose it is. When the sandbox isn't signed in
+or doesn't answer, boards the app hasn't met are **unsure**: the known ones go on being used, and
+nothing is taken from the others. They aren't saved as the account's, a pin on one is neither
+matched nor counted as missing, and a live post on a board of that name is refused.
+
+`Production` is the only reader of the account's lists: the publish check, Check again, the
+read-back, the board list and Post now all go through it. It leaves out every excluded pin and
+board, and every pin on an excluded board, and splits the boards into own and unsure.
+
+**Only a verified board is offered or uploaded to.** `pinterest_boards` also holds boards that
+aren't resolved yet, so the board picker, the agent's `boards.json`, `pin add` and Fill read
+`PinterestStore.verified_boards`. An approved pin goes in a CSV when its board is verified, or when
+it proposes a new board of a name that isn't unresolved (`BoardCheck`). Any other is **held**: the
+seller's words for the board stay on the pin, and the pin and the week's heading say why, what to
+run, and by when Pinterest needs the upload. The account's boards are read as soon as one is
+unresolved; while the sandbox can't be listed, once a day after that.
+
+**A name that a sandbox board has too holds its pins**, verified or proposed as new: the ids tell
+the two boards apart, but the CSV has only the name. The pin and the week's heading say to choose
+another board. The prefix means this normally never happens. It ends when a listing of the sandbox
+no longer has the board. A live post isn't affected, as it names its board by id.
+
+Analytics leaves out excluded pin ids. Before a CSV is written, an approved pin on a board that only the sandbox has goes back to review,
+proposing it as a new board: Pinterest would otherwise make, on the real account, a board the
+seller took for an existing one.
+
+**Repair.** Each `pinterest_turns` run undoes what an id saved before it was known to be the
+sandbox's has caused. A board saved under an excluded id is deleted, and the account's boards are
+read again. A posted pin linked to an excluded pin goes back to `scheduled` without its id and
+link, and the publish check looks for the real one.
 
 ## Sandbox posting
 
 ### Shadow posting
 
-In each `pinterest_turns` tick, while `today` is inside `[start, start + days)`:
+`pinterest_shadow` holds the one copy owed to each pin, from the pin's approval until the copy is
+made, refused or skipped: the pin as approved, its slot, when the copy was made, and `missed`, why
+an earlier try or its time passed without one. The `pinterest_shadow` job runs each minute, apart
+from `pinterest_turns`, whose reads could make a copy late:
 
-- For each pin whose slot time has come (`slot_at <= now < slot_at + 1 hour`), whose status is
-  `uploading`, `scheduled` or `posted` (it was approved and went to an upload), and which has no
-  `shadow` row: make it in the sandbox (*Making a pin*) and write a `shadow` row.
-- Video pins get a `skipped` row with "Videos can't go in the sandbox".
-- A 429, a 5xx or no answer is tried again on each tick of the pin's hour, with nothing written
-  but `KV_PINTEREST_SHADOW`, `{failing: {pin id: why}}`. When the hour is over a pin in it gets a
-  `failed` row with the last message.
-- Any other failure writes a `failed` row with Pinterest's message at once and is not retried:
-  a refusal would be refused again, and after an answer the app couldn't read the pin may exist.
-- A `failed` row counts against the "3 clean days".
+1. **What is owed.** Every `approved`, `scheduled` or `posted` pin whose slot falls on one of the
+   window's Eastern days is owed a copy, and so is one `dropped` because it was too late for a
+   CSV: the API has no such limit. A waiting copy follows its pin's edits, and is cancelled when
+   the pin loses its approval, is removed or moves out of the window. The window's end cancels
+   nothing, so a slot missed on its last day is still caught up on. `start: null` stops it all.
+   The record's copy of the pin leaves out its Pinterest id and link.
+2. **Making them.** The slots that have just come go first, then the missed ones, the oldest
+   first, five a run, so that catching up after two weeks away leaves calls for today's. Video pins
+   get a `skipped` row.
+3. **Failures.** A refusal is a `failed` row and final. After a 429, or when Pinterest couldn't
+   be reached, nothing was made: the job waits 10 minutes and tries again. After anything else,
+   see *Creates with no answer*. The first reason stays in `missed` when a later try works, for
+   every slot that had come, and a refused sign-in counts as one.
+4. **A copy the seller already made.** A Post now copy of the same content (`Pin.revision`, a
+   hash of everything Pinterest is sent) stands for the shadow copy, marked `by_hand`. It follows
+   the pin: a new slot moves it, a change to the content before the slot makes a copy owed again,
+   and a withdrawn approval cancels it. The `pinterest_sandbox` row stays as history.
+
+A copy is **on time** when it is made within 5 minutes of its slot, at the first try, by the app.
+The time is read as the copy is recorded, not when the run began. Pin details say how late a
+later one was.
+
+**Clean days** (`core/pinterest/clean_days.py`) are counted back from the latest posting day,
+Eastern, over the days `pinterest.yaml` sets. A day adds one when every slot of its week has passed,
+empty ones too, and every image copy was on time. A late, failed, uncertain or retried copy ends
+the run at once. A day with only the seller's own copies is `manual`: it neither adds nor ends. A
+day with no image copy is passed over. Settings show the count out of three, which is the evidence
+the Standard request needs, and how the latest day went.
+
+**What stays visible.** Pin details show a late, failed or uncertain copy after the window too, and
+a copy whose time came without one, with the reason. `GET /api/pinterest/shadow-history` answers
+every copy the trial has owed so far, for Settings, where it outlives the weeks on the page.
+
+### Creates with no answer
+
+`POST /v5/pins` and `/v5/boards` have no idempotency key. A read timeout, a 5xx or an answer the
+app can't read may each come after Pinterest made the object, so the app never sends such a create
+again without looking.
+
+`pinterest_claims` (`environment`, `pin_id`, `payload_json`) has at most one row for a pin in each
+environment: who is posting it (`shadow`, `post_now` or `csv`), the pin exactly as sent, and, once
+a create is about to leave, when and to which board. It is written before the request and deleted
+in the same transaction that records the outcome. A second poster finds the row and is refused.
+
+Just before a pin's create leaves, the environment is listed, and the pins like it that are there
+already are saved in the claim (`before`).
+
+A claim is unanswered when its create was, or when it is 5 minutes old because the app stopped
+halfway. Then the list is read again. A **candidate** is a pin on that board with that title and
+link that isn't in `before`, isn't on record for another pin, and was created from 10 seconds before
+the create was sent (the two clocks may differ) to 5 minutes after:
+
+- **One** is what it made, and is recorded as such.
+- **Two or more** leave it uncertain. A sandbox copy is recorded as `uncertain` and isn't tried
+  again.
+- **None** proves little the first time in the sandbox: Pinterest usually lists a pin within 2
+  seconds, but may take longer. After a second listing without it, 30 seconds or more after the
+  first, a shadow copy is tried again and a Post now copy is recorded as failed.
+- If only the board had been sent, the listing has put it on record and the next try uses it.
+
+**A live post is never sent again by the app.** With several candidates, or none in the **first**
+listing, the claim gets a `review` reason and the pin stays locked. Pin details ask the seller to
+look on Pinterest and to say **It's on Pinterest** or **It isn't there**
+(`POST /api/pinterest/pins/{id}/posted`). The second gives the pin back. The first makes the pin
+`posted`, with the address when the seller picks one of the candidates or pastes it. Without an
+address, what the claim knew (when the create left, its board, and `before`) stays on the pin as
+`Pin.dispatch` until the id is known, and the next read-back looks by the same rules for a
+candidate, not for the pin closest to the slot. Several then are the seller's to pick from again.
+A pasted address is refused when that pin was there before, is on record for another, or is the
+sandbox's.
 
 ### Post now
 
@@ -367,19 +573,20 @@ In each `pinterest_turns` tick, while `today` is inside `[start, start + days)`:
   text when the sandbox token is missing or `KV_PINTEREST_AUTH` is set for it.
 - **Trial:** makes the pin in the sandbox now and writes a `post_now` row. The pin itself is not
   changed. Answers the row.
-- **After Standard** (a later PR): makes the pin on production, moves it `approved → posted`
-  with `posted_early`, records `pinterest_id` and `url`, and its slot is skipped by the CSV writer
-  and the slot-time creator. The route is written so this branch is a flag check and a different
-  environment, not a new route.
+- **After Standard** (behind `STANDARD_ACCESS`): claims the pin in production, makes it, and in one
+  transaction moves it `approved → posted` with `posted_early`, `published_at`, `pinterest_id` and
+  `url`, and gives up the claim. The slot keeps its time and the CSV leaves the pin out; stats,
+  auto-adjust and the rankings count it from `published_at`. The board is looked up in the
+  account's own boards each time, never by a saved id. Pressing Post now on a pin whose last try
+  had no answer looks for that one first.
 
 ### Making a pin
 
-The same function serves shadow, Post now and, after Standard, real posting
-(`sandbox.make_pin(client, pin)`):
+`creating.py` holds what shadow posting, Post now and, after Standard, real posting share:
 
-1. **Board.** Production after Standard: `pinterest_boards` holds the board's id once read.
-   Sandbox: look up `pinterest_sandbox_boards` by name; if missing, `POST /v5/boards`
-   `{name, description: "", privacy: "PUBLIC"}` and record its id. This is how a pin with
+1. **Board.** Production after Standard: the account's own boards, read then (`Production`).
+   Sandbox: look up `Sandbox · <board>` in `pinterest_sandbox_boards`; if missing, `POST /v5/boards`
+   `{name, description: "", privacy: "PUBLIC"}` with that name and record its id. This is how a pin with
    `new_board` gets its board first.
 2. **Body** from `pin_payload.py`:
 
@@ -422,7 +629,8 @@ or any turn. A test asserts the run folder holds no number taken from `LiveStats
 
 | Job | Every | Change |
 |---|---|---|
-| `pinterest_turns` | 1 min | No longer sends verify or readback turns, and no longer marks pins posted when the slot passes; runs the publish checks, Monday's read-back, shadow posting and the cache-age check |
+| `pinterest_turns` | 1 min | No longer sends verify or readback turns, and no longer marks pins posted when the slot passes; runs the sandbox repair, the publish checks, Monday's read-back and the cache-age check |
+| `pinterest_shadow` | 1 min | New: settles unanswered sandbox creates, makes the copies due, lists the sandbox daily |
 | `pinterest_stats` | daily, and at startup without a fresh cache | New: the stats read |
 | `pinterest_build`, `pinterest_signals` | as before | Unchanged |
 
@@ -463,9 +671,10 @@ state tells the seller to run `etsy-listings pinterest auth`.
 
 ## After Standard (a follow-up PR, not in this plan)
 
-- Real posting: `make_pin` on production at each approved pin's slot time; video through
+- Real posting: the same claims and `creating.py` on production at each approved pin's slot time; video through
   `POST /v5/media` first.
 - **Post now** with the confirm step publishes and skips the slot.
 - Remove `core/pinterest/bulk_csv.py`, the post turn, the publish check, the Pages push and the
   `pinterest-week` skill's post section.
-- Drop the sandbox token, shadow posting and `pinterest_sandbox*` tables.
+- Drop the sandbox token, shadow posting and the `pinterest_sandbox*` tables, but keep
+  `pinterest_excluded` for as long as the sandbox's objects are in the production lists.

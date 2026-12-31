@@ -1077,6 +1077,24 @@
         "title": "ArtworkSource",
         "type": "object"
       },
+      "AskedPin": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "AskedPin",
+        "type": "object"
+      },
       "AskingCard": {
         "additionalProperties": false,
         "description": "*What was this message?* on the Next card: a seller message no T3 Code turn placed.",
@@ -3131,6 +3149,33 @@
           "config"
         ],
         "title": "CalibrationSaveRequest",
+        "type": "object"
+      },
+      "Candidate": {
+        "additionalProperties": false,
+        "description": "A pin on Pinterest that may be the one posted.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Candidate",
         "type": "object"
       },
       "CanvasMediaEntry": {
@@ -5741,6 +5786,49 @@
           "endpoint"
         ],
         "title": "DeviceLookup",
+        "type": "object"
+      },
+      "Dispatch": {
+        "additionalProperties": false,
+        "description": "What the app knew when it sent a pin to which Pinterest gave no answer. It is kept until\nthe pin's id is known, as only this tells the pin from others like it.",
+        "properties": {
+          "before": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Before",
+            "type": "array"
+          },
+          "board_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Id"
+          },
+          "candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "title": "Sent At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sent_at"
+        ],
+        "title": "Dispatch",
         "type": "object"
       },
       "DisplaceConfig": {
@@ -8405,6 +8493,32 @@
           "alert"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "HeldPins": {
+        "description": "Approved pins that can't go up yet for one reason.",
+        "properties": {
+          "pins": {
+            "title": "Pins",
+            "type": "integer"
+          },
+          "upload_by": {
+            "description": "When the first of them is too late for Pinterest to schedule.",
+            "format": "date-time",
+            "title": "Upload By",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "why",
+          "pins",
+          "upload_by"
+        ],
+        "title": "HeldPins",
         "type": "object"
       },
       "HistoryEntry": {
@@ -14266,6 +14380,16 @@
             "title": "Description",
             "type": "string"
           },
+          "dispatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Dispatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "error": {
             "anyOf": [
               {
@@ -14355,6 +14479,18 @@
             "title": "Posted Early",
             "type": "boolean"
           },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
             "default": {
@@ -14423,6 +14559,16 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "unsure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Unsure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "url": {
             "anyOf": [
@@ -14892,7 +15038,7 @@
       "PinWeekView": {
         "properties": {
           "didnt_post": {
-            "description": "Its pins that aren't on Pinterest and need the seller.",
+            "description": "Its pins known not to be on Pinterest, which need the seller.",
             "title": "Didnt Post",
             "type": "integer"
           },
@@ -14900,6 +15046,13 @@
             "description": "Slots with no pin.",
             "title": "Empty",
             "type": "integer"
+          },
+          "held": {
+            "items": {
+              "$ref": "#/components/schemas/HeldPins"
+            },
+            "title": "Held",
+            "type": "array"
           },
           "id": {
             "description": "The week's Monday.",
@@ -14963,6 +15116,18 @@
             "description": "The build ran out of time: some slots may have no pin.",
             "title": "Timed Out",
             "type": "boolean"
+          },
+          "unanswered": {
+            "items": {
+              "$ref": "#/components/schemas/UnansweredUploadView"
+            },
+            "title": "Unanswered",
+            "type": "array"
+          },
+          "uncertain": {
+            "description": "Its pins that may be there: the app can't tell.",
+            "title": "Uncertain",
+            "type": "integer"
           }
         },
         "required": [
@@ -14972,7 +15137,10 @@
           "ready_at",
           "timed_out",
           "needs_you",
+          "unanswered",
+          "held",
           "didnt_post",
+          "uncertain",
           "slots",
           "empty"
         ],
@@ -15019,6 +15187,47 @@
               }
             ],
             "title": "Sandbox Shadow Until"
+          },
+          "shadow_clean_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many posting days in a row, up to the latest, had every test copy made on time;\n``None`` before the trial's first is due.",
+            "title": "Shadow Clean Days"
+          },
+          "shadow_latest": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clean",
+                  "broken",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the latest day whose outcome is known went: ``manual`` when only the seller's own\ncopies were made.",
+            "title": "Shadow Latest"
+          },
+          "shadow_latest_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Latest Day"
           },
           "state": {
             "enum": [
@@ -15777,6 +15986,31 @@
         "title": "PositionedListing",
         "type": "object"
       },
+      "PostedAnswer": {
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pin's on Pinterest, picked from ``candidates`` or pasted.",
+            "title": "Address"
+          },
+          "posted": {
+            "title": "Posted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "posted"
+        ],
+        "title": "PostedAnswer",
+        "type": "object"
+      },
       "PostingSettings": {
         "additionalProperties": false,
         "properties": {
@@ -15815,6 +16049,30 @@
           }
         },
         "title": "PostingSettings",
+        "type": "object"
+      },
+      "PostingState": {
+        "description": "Neither on its way as usual nor known to have failed.",
+        "properties": {
+          "state": {
+            "description": "``held``: approved, but it can't go up yet. ``uncertain``: it may be on Pinterest, and the\napp can't tell.",
+            "enum": [
+              "held",
+              "uncertain"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "why"
+        ],
+        "title": "PostingState",
         "type": "object"
       },
       "PreferProofRequest": {
@@ -18013,9 +18271,28 @@
             ],
             "title": "Approved At"
           },
+          "ask_posted": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask Posted"
+          },
           "board": {
             "title": "Board",
             "type": "string"
+          },
+          "candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "title": "Candidates",
+            "type": "array"
           },
           "checked_again_at": {
             "anyOf": [
@@ -18048,6 +18325,16 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "dispatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Dispatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "error": {
             "anyOf": [
@@ -18108,6 +18395,17 @@
             "title": "Locked",
             "type": "boolean"
           },
+          "locked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Reason"
+          },
           "media": {
             "$ref": "#/components/schemas/PinMedia",
             "default": {
@@ -18167,6 +18465,28 @@
             "default": false,
             "title": "Posted Early",
             "type": "boolean"
+          },
+          "posting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostingState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "reasons": {
             "$ref": "#/components/schemas/ShortlistReasons",
@@ -18256,6 +18576,16 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "unsure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Unsure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "url": {
             "anyOf": [
@@ -19422,11 +19752,26 @@
             ],
             "title": "Error"
           },
+          "late_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How long after the pin's time the app made it, when that was late.",
+            "title": "Late Minutes"
+          },
           "status": {
+            "description": "``uncertain``: several pins there could be it. ``waiting``: its time passed without one,\nwhich the app still makes.",
             "enum": [
               "made",
               "failed",
-              "skipped"
+              "skipped",
+              "uncertain",
+              "waiting"
             ],
             "title": "Status",
             "type": "string"
@@ -20393,6 +20738,72 @@
           }
         },
         "title": "ShadeConfig",
+        "type": "object"
+      },
+      "ShadowCopyView": {
+        "description": "One of the trial's copies, in Settings' Shadow test history.",
+        "properties": {
+          "late_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Late Minutes"
+          },
+          "outcome": {
+            "description": "``retried``: on time, but not at the first try. ``by_hand``: the seller's own. ``forgotten``:\nmade before a disconnect, which deleted when.",
+            "enum": [
+              "on_time",
+              "retried",
+              "late",
+              "by_hand",
+              "failed",
+              "skipped",
+              "uncertain",
+              "waiting",
+              "forgotten"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "pin": {
+            "title": "Pin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "slot_at": {
+            "format": "date-time",
+            "title": "Slot At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin",
+          "title",
+          "slot_at",
+          "outcome",
+          "late_minutes",
+          "reason"
+        ],
+        "title": "ShadowCopyView",
         "type": "object"
       },
       "Shares": {
@@ -22742,12 +23153,59 @@
             "description": "Why the turn can't be finished, in the seller's words: it is the push's text.",
             "title": "Reason",
             "type": "string"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The upload that failed, as the post turn's brief names it.",
+            "title": "Upload"
           }
         },
         "required": [
           "reason"
         ],
         "title": "TurnFailedRequest",
+        "type": "object"
+      },
+      "UnansweredUploadView": {
+        "description": "An upload that may be on Pinterest: only the seller, who sees the pins scheduled there, can\nsay before their time comes.",
+        "properties": {
+          "pins": {
+            "items": {
+              "$ref": "#/components/schemas/AskedPin"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload"
+          }
+        },
+        "required": [
+          "upload",
+          "sent_at",
+          "pins"
+        ],
+        "title": "UnansweredUploadView",
         "type": "object"
       },
       "Undo": {
@@ -22765,6 +23223,88 @@
         "title": "Undo",
         "type": "object"
       },
+      "Unsure": {
+        "additionalProperties": false,
+        "description": "Pinterest has a pin like this one, but the app can't tell whether it is this one: neither\nposted nor known to be missing.",
+        "properties": {
+          "looks": {
+            "default": 1,
+            "title": "Looks",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "sandbox_unread",
+              "board_unknown",
+              "went_up_late"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "sandbox_signed_in": {
+            "default": false,
+            "title": "Sandbox Signed In",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "text"
+        ],
+        "title": "Unsure",
+        "type": "object"
+      },
+      "UploadAnswer": {
+        "additionalProperties": false,
+        "description": "What the seller found on Pinterest for one upload nobody answered for.",
+        "properties": {
+          "pins": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pins",
+            "type": "array"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload"
+          },
+          "uploaded": {
+            "title": "Uploaded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "upload",
+          "pins",
+          "uploaded"
+        ],
+        "title": "UploadAnswer",
+        "type": "object"
+      },
       "Uploaded": {
         "additionalProperties": false,
         "properties": {
@@ -22774,6 +23314,17 @@
             },
             "title": "Pins",
             "type": "array"
+          },
+          "upload": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload"
           }
         },
         "required": [
@@ -32579,6 +33130,59 @@
         ]
       }
     },
+    "/api/pinterest/pins/{pin}/posted": {
+      "post": {
+        "description": "The seller's answer to ``ask_posted``: whether the pin is on Pinterest.",
+        "operationId": "say_pin_posted_api_pinterest_pins__pin__posted_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pin",
+            "required": true,
+            "schema": {
+              "title": "Pin",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostedAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say Pin Posted",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
     "/api/pinterest/pins/{pin}/remake": {
       "post": {
         "description": "A new AI model shot or flat lay: a ``remake`` turn to the week's agent; the pin shows\nRemaking\u2026 and waits for review again.",
@@ -32889,6 +33493,32 @@
           }
         },
         "summary": "Edit Settings",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/shadow-history": {
+      "get": {
+        "description": "Every copy the trial has owed so far, the latest slot first.",
+        "operationId": "shadow_history_api_pinterest_shadow_history_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ShadowCopyView"
+                  },
+                  "title": "Response Shadow History Api Pinterest Shadow History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Shadow History",
         "tags": [
           "pinterest"
         ]
@@ -33374,6 +34004,60 @@
           }
         },
         "summary": "Turn Failed",
+        "tags": [
+          "pinterest"
+        ]
+      }
+    },
+    "/api/pinterest/weeks/{week}/unanswered": {
+      "post": {
+        "description": "The seller's word on one upload that may be on Pinterest: whether its pins are there.",
+        "operationId": "answer_upload_api_pinterest_weeks__week__unanswered_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "week",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Week",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinWeekView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Upload",
         "tags": [
           "pinterest"
         ]

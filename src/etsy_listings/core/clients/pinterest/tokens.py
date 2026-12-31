@@ -125,7 +125,8 @@ class PinterestTokenStore:
         if not lock.acquire(timeout=ROTATION_WAIT_SECONDS):
             raise PinterestError(
                 f"Another call is still refreshing the Pinterest sign-in after "
-                f"{ROTATION_WAIT_SECONDS:.0f}s. If it keeps happening, restart the app."
+                f"{ROTATION_WAIT_SECONDS:.0f}s. If it keeps happening, restart the app.",
+                sent=False,
             )
         try:
             yield
@@ -145,7 +146,9 @@ class PinterestTokenStore:
             response = self._grants.refresh(stored.refresh_token)
         except OAuthError as exc:
             if not exc.is_grant_failure:
-                raise PinterestError(f"Pinterest didn't refresh the sign-in: {exc}") from exc
+                raise PinterestError(
+                    f"Pinterest didn't refresh the sign-in: {exc}", sent=False
+                ) from exc
             current = self.load() if reread else None
             if current is None or current.refresh_token == stored.refresh_token:
                 raise PinterestAuthError(

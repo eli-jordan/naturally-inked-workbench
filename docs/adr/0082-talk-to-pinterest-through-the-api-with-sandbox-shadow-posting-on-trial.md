@@ -32,11 +32,32 @@ data the guidelines say an app may not store.
   minutes, marks it posted with its id and link when found, and puts the pin in needs-you if it
   isn't there 2 hours after its time. A pin is posted only once found. Monday's read-back moves
   to an app job too; the verify and readback turns go.
-- **Sandbox pins are filtered out of production lists.** The production `GET /v5/pins` includes
-  the account's sandbox pins, so the publish check, the read-back, the board list and the stats
-  job skip any pin whose id is recorded as a sandbox pin and anything on a sandbox board.
+- **Sandbox pins are filtered out of production lists.** The production lists include the
+  account's sandbox pins and boards, while the sandbox lists only its own. So the app lists the
+  whole sandbox at sign-in, daily and after every create there, keeps each id it finds, and reads
+  the account's boards and pins through one filter that drops them. The ids are kept after
+  `disconnect` and after Standard. A board the app hasn't met is the account's own only once a
+  sandbox listing made after it was seen doesn't have it; until then nothing is taken from it. A
+  board the app already knew by name to be the account's, from before the API or a disconnect, is
+  also confirmed when production alone lists it, unless the sandbox has that name too.
+- **The app's sandbox boards are named `Sandbox · <board>`.** A bulk CSV picks its board by name, so a
+  sandbox board of the same name could take a real pin. The app never makes a sandbox board without
+  the prefix, and never takes a production board that has it for the account's own. Should a sandbox
+  board still share a name with one of the account's, its pins aren't uploaded until the seller
+  chooses another board.
+- **A create with no answer is looked for, never sent again blindly.** Create Pin has no
+  idempotency key. Who is posting a pin, and exactly what, is saved before the request leaves, and
+  only one poster can hold a pin. When no answer comes, the environment's list says whether the pin
+  was made: a pin that wasn't listed before the create and appeared just after it. A sandbox copy is
+  made again only after two listings without it. For a real pin the app never decides that: with no
+  single match in the first listing, the seller looks on Pinterest and says. A CSV upload holds its pins the same way:
+  they are locked from the moment the post turn is sent until the agent, or the seller, answers for
+  that upload, by its id.
 - **Shadow posting in the sandbox.** For 14 days from a configured start date, the posting code
-  also creates every approved image pin in the sandbox at its slot time, its new board first.
+  also creates every approved image pin in the sandbox at its slot time, on a board of the
+  sandbox's own, which it makes first if there is none. A
+  slot missed while the PC was off is caught up on and stays on record as late; three posting days
+  in a row with every copy on time are the evidence for Standard.
   Sandbox pins are recorded apart from live pins and never affect a pin's status or the stats.
   **Post now** on an approved pin creates it in the sandbox. This is the code that will post for
   real after Standard, exercised against Pinterest for two weeks before the request.
@@ -78,6 +99,12 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
   promises keys are kept private and says nothing of backups; re-running `auth` after a restore
   is cheap.
 
+- *Retry a timed-out create on the next run.* Simpler, and what was first built, but Pinterest may
+  have made the pin: the second one is a duplicate, and nothing records the first.
+- *Skip sandbox pins only by the ids the app recorded when it made them.* A lost answer, a restored
+  database or a board made by hand leaves an object without a record, and the app then takes it for
+  a real one.
+
 **Consequences.**
 
 - What ADR-0079 says about verify and readback turns, weekly stats, and "the app never holds a
@@ -90,4 +117,7 @@ risk than a history. If Pinterest objects, removing the file leaves memory only.
 - A pin shows Scheduled past its time until the publish check finds it, usually within minutes.
   A pin missing 2 hours after its time needs the seller, who can check again from Pin details.
 - After `disconnect` and a new `auth`, links come back with the next Monday read-back.
+- While the sandbox can't be listed, a pin on a board the app hasn't met waits to be confirmed, and
+  an approved pin on one isn't uploaded. Pins on the account's known boards don't wait.
+- The seller can't use a board whose name starts with `Sandbox · `.
 - After Standard, the sandbox token, shadow posting and the CSV path are removed in one PR.

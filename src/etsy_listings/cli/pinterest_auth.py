@@ -22,6 +22,7 @@ from etsy_listings.core.application.pinterest.connection import (
     complete_pinterest_sign_in,
     disconnect_workspace,
 )
+from etsy_listings.core.application.pinterest.inventory import read_sandbox
 from etsy_listings.core.clients.oauth_callback import Callback, wait_for_redirect
 from etsy_listings.core.clients.pinterest import (
     Environment,
@@ -37,6 +38,8 @@ from etsy_listings.core.config.secrets import (
     PINTEREST_APP_SECRET_VAR,
     PinterestAppKey,
 )
+from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
 _NOTIFY_TIMEOUT_SECONDS: Final = 10.0
@@ -100,6 +103,7 @@ def run_pinterest_auth(
 
     if not _notify_server(back.server_client, server, "/api/pinterest/connection/refresh"):
         clear_auth_issue(workspace)
+        inventory_state.forget_reading(workspace)
         typer.echo("The server isn't running; it will pick up the sign-in when it starts.")
 
 
@@ -168,7 +172,8 @@ def _verify_environment(workspace: Workspace, environment: Environment, back: Ba
         kind = f"{account.account_type.lower()} account" if account.account_type else "account"
         typer.echo(f"Connected to Pinterest as {account.username} ({kind})")
         return
-    boards = client.boards()
+    read_sandbox(workspace, client, now=back.now())
+    boards = PinterestStore(workspace).sandbox_boards()
     typer.echo(f"Connected to Pinterest sandbox ({len(boards)} board(s)).")
 
 

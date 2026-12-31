@@ -9,6 +9,7 @@ import { FlaskIcon } from "@phosphor-icons/react/dist/csr/Flask";
 import { PencilSimpleIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
+import { QuestionIcon } from "@phosphor-icons/react/dist/csr/Question";
 import { SparkleIcon } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { StorefrontIcon } from "@phosphor-icons/react/dist/csr/Storefront";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
@@ -21,6 +22,7 @@ import { plural } from "../../plural";
 import { useMenu } from "../../hooks/useMenuDismiss";
 import { useNow } from "../../hooks/useNow";
 import { useData } from "../../shell/query";
+import { AskPosted } from "./AskPosted";
 import {
   checking,
   imageBusy,
@@ -44,6 +46,7 @@ import {
   reasonOf,
   sandboxResult,
   whyLine,
+  whyNotFound,
   weekday,
 } from "./weekPage";
 import { useWeek, type WeekActions } from "./weekActions";
@@ -139,10 +142,17 @@ const DIDNT_POST: [string, PillTone, ReactNode] = [
   <WarningCircleIcon key="i" weight="bold" aria-hidden="true" />,
 ];
 
+const NOT_KNOWN: Record<"held" | "uncertain", [string, PillTone, ReactNode]> = {
+  held: ["Approved, waiting", "warn", <ClockIcon key="i" weight="bold" aria-hidden="true" />],
+  uncertain: ["Not sure", "warn", <QuestionIcon key="i" weight="bold" aria-hidden="true" />],
+};
+
 /** The pin's status chip; with its slot, its day too: "To review · Mon Dec 28". An approved
- * pin Pinterest refused, or a scheduled one it doesn't have, says "Didn't post". */
+ * pin Pinterest refused, or a scheduled one it doesn't have, says "Didn't post"; one the app can't
+ * tell of never does. */
 export function PinStatusTag({ pin, dated = false }: { pin: Pin; dated?: boolean }) {
-  const [text, tone, icon] = didntPost(pin) ? DIDNT_POST : STATUS[pin.status];
+  const plain = didntPost(pin) ? DIDNT_POST : STATUS[pin.status];
+  const [text, tone, icon] = pin.posting ? NOT_KNOWN[pin.posting.state] : plain;
   const at = dated ? pin.slot_at : null;
   return (
     <Pill tone={tone} className="pp-status">
@@ -167,8 +177,8 @@ export function PinChips({ pin }: { pin: Pin }) {
   );
 }
 
-/** A pin that went up but isn't on Pinterest, with Check again: sending it again could post it
- * twice (Pinterest API interactions, *Scheduled, then Posted*). */
+/** A pin that went up but isn't on Pinterest, or may be, with Check again: sending it again could
+ * post it twice (Pinterest API interactions, *Scheduled, then Posted*). */
 function NotFound({ pin, now }: { pin: Pin; now: number }) {
   const { actions } = useWeek();
   const [looking, setLooking] = useState(false);
@@ -180,10 +190,13 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
   return (
     <div className="pp-posting">
       <div>
-        <p className="hint m-0 text-warning-ink">Not on Pinterest 2 hours after its time.</p>
+        <p className="hint m-0 text-warning-ink">
+          {pin.unsure ? `${pin.unsure.text}.` : whyNotFound(pin)}
+        </p>
         {pin.checked_again_at && (
           <p className="hint m-0">
-            {`Still not on Pinterest at ${lookedAt(pin.checked_again_at, now)}.`}
+            {pin.unsure ? "Still not sure at " : "Still not on Pinterest at "}
+            {lookedAt(pin.checked_again_at, now)}.
           </p>
         )}
       </div>
@@ -205,6 +218,12 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
 export function PostingNote({ pin }: { pin: Pin }) {
   const { actions } = useWeek();
   const now = useNow();
+  if (pin.ask_posted) return <AskPosted key={pin.id} pin={pin} />;
+  if (pin.locked_reason)
+    return <p className="hint m-0">{pin.locked_reason}, so it can&apos;t change now.</p>;
+  if (pin.unsure) return <NotFound key={pin.id} pin={pin} now={now} />;
+  if (pin.posting?.state === "held")
+    return <p className="hint m-0 text-warning-ink">{pin.posting.why}.</p>;
   if (checking(pin, now)) return <p className="hint m-0">Checking Pinterest…</p>;
   if (notFound(pin)) return <NotFound key={pin.id} pin={pin} now={now} />;
   if (didntPost(pin))
@@ -770,7 +789,11 @@ export function DayChips({ pin }: { pin: Pin }) {
                 .filter(Boolean)
                 .join(", ")}
               disabled={!here && locked}
-              title={locked && !here ? "Already gone to Pinterest" : undefined}
+              title={
+                locked && !here
+                  ? (slot.pin?.locked_reason ?? "Already gone to Pinterest")
+                  : undefined
+              }
               onClick={() => {
                 if (!here) void actions.move(pin.id, slot.slot);
               }}

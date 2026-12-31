@@ -20,6 +20,9 @@ Before starting:
 - set `api.sandbox_shadow.start` in the workspace's `pinterest.yaml` to the deploy day in US
   Eastern (`YYYY-MM-DD`, see the [guide](../../guides/pinterest-pins.md)).
 
+- check on Pinterest that no board of the account starts with `Sandbox · `. The app keeps that prefix
+  for its test boards and ignores any board that has it.
+
 Never paste a token or the app secret into this file (P5).
 
 ## The seven steps
@@ -72,7 +75,9 @@ Look at:
 - within a few minutes of the slot time, the pin moves to **Posted** with its **On Pinterest ↗**
   link opening the real pin on Pinterest;
 - the sandbox copy created in step 4 never matches as the live pin, never supplies the live
-  pin's link, and never adds a sandbox board to `pinterest_boards`.
+  pin's link, and never adds a sandbox board to `pinterest_boards`;
+- the pin is on the account's own board, not on the one named `Sandbox · <board>`;
+- no approved pin waits because the sandbox has a board of the same name.
 
 **Result:**
 
@@ -86,9 +91,11 @@ Look at:
 - within a few minutes of the image pin's slot time, Pin details show the **Sandbox test** row
   as `Made <date>, <time>` and the **AI label** row as `AI-modified` (plus
   `synthetic performer` on model pins);
+- the copy's board on Pinterest is named `Sandbox · <the pin's board>`, and no board there has the
+  same name as one of the account's (a name over 50 characters is cut and ends in `#` and a code);
 - the pin's status, the week's counts and **Pin stats** are unchanged by the sandbox row;
-- the live server was running, with the sandbox signed in, during the hour after the slot. If
-  not, no copy is made and there is no row;
+- the live server was running, with the sandbox signed in, during the 5 minutes after the slot. If
+  not, the copy is made once it is running again and its row says how late it was;
 - if a video pin reaches its slot time, its **Sandbox test** row shows
   `Skipped: videos can't go in the sandbox`.
 
@@ -107,7 +114,7 @@ Look at:
 - the button switches to `Posting…`, then shows `Sandbox test made <time>`;
 - the pin stays **Approved**, with its slot unchanged, so the bulk CSV still posts it at its
   time;
-- Pin details show the copy under **Sandbox test**;
+- Pin details show the copy under **Sandbox test**, and its board is `Sandbox · <the pin's board>`;
 - `pinterest_sandbox` in `.state/state.db` has a `post_now` row for the pin.
 
 **Result:**
@@ -120,7 +127,7 @@ Look at:
 
 - no readback turn is sent into the week's T3 thread;
 - `pinterest_boards` in `.state/state.db` reflects the real account's boards, with no sandbox
-  boards mixed in;
+  boards mixed in: neither `Workbench API test` nor any that starts with `Sandbox · `;
 - any posted or late pin from the last 4 weeks that was missing its id or **On Pinterest ↗**
   link gets it filled in;
 - the newest week's `readback` record in `pinterest_weeks` has `done_at` set for that Monday.

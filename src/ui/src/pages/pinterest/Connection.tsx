@@ -9,6 +9,7 @@ import { Alert } from "../../components/ui/Alert";
 import { IconButton } from "../../components/ui/IconButton";
 import { Pill } from "../../components/ui/Pill";
 import { useData } from "../../shell/query";
+import { CleanDays, ShadowHistory } from "./ShadowTests";
 import { connectionQuery } from "./weekPage";
 
 type PinterestConnection = components["schemas"]["PinterestConnectionView"];
@@ -65,8 +66,8 @@ export function ConnectionAlert() {
           </IconButton>
         </span>
         <span className="text-ink-soft">
-          Until then the app can&apos;t check that pins posted, read Monday&apos;s links or load
-          stats.
+          Until then an approved pin waits if the app hasn&apos;t confirmed its board, and the app
+          can&apos;t check that pins posted, read Monday&apos;s links or load stats.
         </span>
       </span>
     </Alert>
@@ -143,11 +144,20 @@ export function ConnectionSection() {
           <dt>Access</dt>
           <dd>{accessText(connection)}</dd>
         </div>
+        {connection.shadow_clean_days != null && (
+          <div>
+            <dt>Clean days</dt>
+            <dd>
+              <CleanDays connection={connection} />
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Stats</dt>
           <dd>{statsText(connection)}</dd>
         </div>
       </dl>
+      {connection.shadow_clean_days != null && <ShadowHistory />}
       <p className="hint mb-0 mt-3">
         Disconnect with <code className={CODE}>{DISCONNECT_COMMAND}</code>. It deletes the sign-in,
         the stats and the pins&apos; Pinterest links.

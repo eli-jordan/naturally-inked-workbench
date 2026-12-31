@@ -67,7 +67,14 @@ What changes is what happens after:
   missing, catches a late pin, and lists the boards. No agent turn.
 - The test pins the app makes in the sandbox also show up in the account's pin list. The app
   ignores them everywhere it reads that list, so they never pass for a real pin, add a board or
-  count in stats.
+  count in stats. A new board it can't tell from the sandbox's, because the sandbox needs a
+  sign-in, waits: nothing is posted on it or taken from it until the app can. The page says which
+  approved pins wait, why, and what to do before their upload is too late.
+- The app's test boards are named `Sandbox · <board>`, so none has the name of a real board, which is
+  all a CSV has to go by. The app never uses a board of the account that has that prefix.
+- When the app can't tell whether a pin is on Pinterest, it says that. **Didn't post** is only for a
+  pin it knows isn't there, and a pin or upload that may be there is never sent again without the
+  seller's word.
 
 ## Sandbox tests
 
@@ -76,14 +83,19 @@ account that made them, and never reach the public site or the real account's st
 
 - **Shadow posting.** For **14 days** from a start date set at deploy, every approved pin is also
   made in the sandbox at its posting time, by the same code that will post for real after
-  Standard. A pin with a new board gets that board made in the sandbox first.
+  Standard. Its board there is `Sandbox · <board>`, made first if there is none. A time missed
+  because the PC was off or the sandbox needed a sign-in is caught up on, oldest first, and shown
+  as late.
 - **Video pins are skipped** in the sandbox: it doesn't take video.
 - Sandbox pins are kept apart from the real ones. They never change a pin's status, the week's
   counts or the stats.
 - **Post now.** Every approved pin has a **Post now** button on desktop and phone. During Trial
   it makes that pin in the sandbox now and leaves the pin's status alone: the real pin still
   goes up from the CSV at its time.
-- Pin details show the latest sandbox test: when it was made, or why it failed.
+- Pin details show the latest sandbox test: when it was made, or why it failed. One that was late
+  or went wrong stays there after the 14 days.
+- When Pinterest doesn't answer, the app looks for the copy before it makes another. If several
+  pins could be it, the test shows as uncertain.
 
 ## AI labels
 
@@ -122,8 +134,11 @@ or weak for each listing and each pin type, plus the board names. Never a Pinter
 
 ## Standard access
 
-- The seller applies after **3 clean days** of shadow posting: every approved image pin made in
-  the sandbox at its time, no failures.
+- The seller applies after **3 clean days** of shadow posting: three posting days in a row, US
+  Eastern, with every approved image pin made in the sandbox within 5 minutes of its time, at the
+  first try. A day counts once all its posting times have passed. A late or failed copy starts the
+  count again. Copies made with **Post now** neither count nor start it again. Settings show the
+  count, and a history of every copy.
 - The request includes a demo video, scripted in [standard-access.md](standard-access.md):
   `etsy-listings pinterest auth` showing Pinterest's consent screen, the week page, approving a
   pin, **Post now**, the pin on the profile, and Pin stats.

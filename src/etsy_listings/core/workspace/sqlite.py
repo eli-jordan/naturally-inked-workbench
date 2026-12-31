@@ -450,6 +450,61 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     WHERE pinterest_pins.id = addressed.id
         AND addressed.found != '' AND addressed.found NOT GLOB '*[^0-9]*';
     """,
+    # Every pin and board the sandbox has ever listed, which the account's own lists show too.
+    # The board new sandbox pins go on stays in pinterest_sandbox_boards. Then who is posting each
+    # pin, the copies shadow posting owes, and the boards known to be the account's own (ADR-0082).
+    # The pins of an upload already with the agent are claimed for it, as they are now: what its
+    # CSV had wasn't kept. Boards held by name alone are vouched for where the API was never used:
+    # the agent read them in the seller's own account.
+    """
+    CREATE TABLE IF NOT EXISTS pinterest_excluded (
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        name TEXT,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (kind, id)
+    );
+    INSERT OR IGNORE INTO pinterest_excluded (kind, id, seen_at)
+    SELECT 'pin', json_extract(payload_json, '$.sandbox_pin_id'), created_at
+    FROM pinterest_sandbox WHERE json_extract(payload_json, '$.sandbox_pin_id') IS NOT NULL;
+    INSERT OR IGNORE INTO pinterest_excluded (kind, id, name, seen_at)
+    SELECT 'board', board_id, name, created_at FROM pinterest_sandbox_boards;
+    CREATE TABLE IF NOT EXISTS pinterest_claims (
+        environment TEXT NOT NULL,
+        pin_id TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        PRIMARY KEY (environment, pin_id)
+    );
+    CREATE TABLE IF NOT EXISTS pinterest_shadow (
+        pin_id TEXT PRIMARY KEY,
+        slot_at TEXT NOT NULL,
+        state TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pinterest_own_boards (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO pinterest_claims (environment, pin_id, payload_json)
+    SELECT 'production', pins.id, json_object(
+        'environment', 'production',
+        'kind', 'csv',
+        'pin', json(pins.payload_json),
+        'claimed_at', json_extract(upload.value, '$.sent_at'),
+        'sent_at', json_extract(upload.value, '$.sent_at')
+    )
+    FROM pinterest_weeks AS weeks,
+        json_each(weeks.payload_json, '$.uploads') AS upload,
+        json_each(upload.value, '$.pin_ids') AS sent
+        JOIN pinterest_pins AS pins ON pins.id = sent.value
+    WHERE json_extract(upload.value, '$.uploaded_at') IS NULL AND pins.status = 'approved';
+    UPDATE pinterest_boards SET payload_json = json_set(payload_json, '$.vouched', json('true'))
+    WHERE json_extract(payload_json, '$.id') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM kv_state WHERE key = 'pinterest_calls')
+        AND NOT EXISTS (SELECT 1 FROM pinterest_sandbox);
+    DELETE FROM kv_state WHERE key = 'pinterest_shadow';
+    """,
 )
 
 
@@ -489,9 +544,9 @@ KV_PINTEREST_AUTH = "pinterest_auth"
 """Why Pinterest needs the seller to sign in again, ``{environment, reason, at, pushed_at}``."""
 KV_PINTEREST_CALLS = "pinterest_calls"
 """Calls to Pinterest's API this UTC day, both environments together, ``{day, count}``."""
-KV_PINTEREST_SHADOW = "pinterest_shadow"
-"""Why each pin's shadow copy so far failed, while it is still tried, ``{failing: {pin id: why}}``
-(technical design, *Shadow posting*)."""
+KV_PINTEREST_INVENTORY = "pinterest_inventory"
+"""When the sandbox was last listed, and what must be listed again before the account's own list
+is trusted (technical design, *Sandbox pins in production lists*)."""
 
 
 def kv_get(conn: sqlite3.Connection, key: str) -> str | None:

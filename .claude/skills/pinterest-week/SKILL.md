@@ -29,7 +29,7 @@ Fill every slot, then end the turn.
    - `flatlay`: the shirt laid flat with one prop that names the occasion or hobby. Make both in Kittl (*Making an AI scene*).
    - `video`: a slideshow the app makes from up to 6 of the listing's mockup photos (its `mockups` without size guides or info cards), for a listing with at least 4 whose photos differ (models, colours, settings). Pass `--mockup` for the photo it opens on, which is also its cover; the rest follow in the gallery's order. The app refuses a listing with fewer than 4. Look at the photos it takes: when a person is in any of them, even only their torso or hands, pass `--shows-model`, which Pinterest needs for its AI label (the app labels a `model` pin itself).
 3. **Word the pin from a variant.** Give the pin one of the listing's `variants`: its `id` as `--variant`, its `title` and `description` word for word. Pick the variant whose phrase fits the pin's occasion and image best. When the listing has `needs_variants: true`, run the `pinterest-seo` skill for it first and use one of the variants its `seo set` answer prints. The app refuses a variant already used on an earlier pin, and marks the one you give used when the pin is uploaded.
-4. **Pick the board.** Prefer a board in `boards.json` whose name fits the pin's occasion, section or theme. Propose a new board only when several shortlisted listings share a theme no board covers, named the way people search ("Valentines Day Shirts"), and pass `--new-board` with it. Pass `--new-board` on every pin you put on a board that isn't in `boards.json`, and never on one that is.
+4. **Pick the board.** Prefer a board in `boards.json` whose name fits the pin's occasion, section or theme. Propose a new board only when several shortlisted listings share a theme no board covers, named the way people search ("Valentines Day Shirts"), and pass `--new-board` with it. Pass `--new-board` on every pin you put on a board that isn't in `boards.json`, and never on one that is. Never name a board "Sandbox · …": the app keeps that prefix for its test boards and refuses it.
 5. **Add the pin**, one command a slot:
 
    ```sh
@@ -83,7 +83,7 @@ Each scene costs one of the shop's monthly AI scenes and about 20 Kittl tokens, 
 
 Put the approved pins on Pinterest's schedule with a bulk CSV. The seller approved every pin in it; the app wrote the CSV and decided when each posts. Pinterest fetches each pin's image from the shop's public GitHub Pages site, so the images go there first.
 
-1. **Read the upload.** The brief names `upload-N.csv` and its media list `upload-N.json` in the run folder: `pins` (their ids), `csv`, `pages_repo`, `pages_url`, `pages_clone` (the local clone of the Pages repo) and `media` (each file's `from` on this PC, `to` in the clone, and the `url` Pinterest will fetch).
+1. **Read the upload.** The brief gives the upload's id, UPLOAD below: `upload-UPLOAD.csv` and its media list `upload-UPLOAD.json` are in the run folder. Every command that ends this turn takes that id as `--upload`, because the app may already be waiting on another upload of the same week. The media list has `upload` (the id), `pins` (their ids), `csv`, `pages_repo`, `pages_url`, `pages_clone` (the local clone of the Pages repo) and `media` (each file's `from` on this PC, `to` in the clone, and the `url` Pinterest will fetch).
 2. **Find the clone.** When `pages_clone` is null, end the turn with `turn failed` and the reason "Pinterest posting needs the Pages site's folder on this PC: set posting.pages_clone in pinterest.yaml". Otherwise bring it up to date with `git -C "CLONE" pull --ff-only`.
 3. **Publish the images.** Copy each `from` to `CLONE/to`, creating `media/WEEK/`. Delete each `media/<week>/` folder whose week (its folder name, a Monday) is more than 4 weeks before this turn's week: Pinterest keeps its own copy once a pin is made. Then commit and push with this shell's own git credentials:
 
@@ -94,12 +94,18 @@ Put the approved pins on Pinterest's schedule with a bulk CSV. The seller approv
    ```
 
    A push that is refused ends the turn with `turn failed`, saying what git said.
-4. **Wait for the site.** GitHub Pages serves new files about 2 minutes after a push. Run `wait_for_pages.py`, next to this skill, on the upload's media list: `python "REPO/.claude/skills/pinterest-week/wait_for_pages.py" "RUN/upload-N.json"`. It reads each `url` from the file itself and checks them every 30 seconds for up to 10 minutes, then exits 0 when all answer 200. Don't write your own loop: a URL piped out of Python on Windows keeps its `\r`, and curl then fails it with code `000`. When it exits 1, end the turn with `turn failed`, naming the URL it prints.
-5. **Upload the CSV in Chrome.** Open `https://www.pinterest.com/settings/bulk-create-pins` with Claude in Chrome, choose the CSV file from `csv`, and upload it. Pinterest answers "Upload successful" and says processing takes about 2 hours. When Chrome isn't signed in to Pinterest, end the turn with `turn failed` and the reason "Chrome isn't signed in to Pinterest". Don't sign in or type a password yourself.
+4. **Wait for the site.** GitHub Pages serves new files about 2 minutes after a push. Run `wait_for_pages.py`, next to this skill, on the upload's media list: `python "REPO/.claude/skills/pinterest-week/wait_for_pages.py" "RUN/upload-UPLOAD.json"`. It reads each `url` from the file itself and checks them every 30 seconds for up to 10 minutes, then exits 0 when all answer 200. Don't write your own loop: a URL piped out of Python on Windows keeps its `\r`, and curl then fails it with code `000`. When it exits 1, end the turn with `turn failed`, naming the URL it prints.
+5. **Upload the CSV in Chrome.** Open `https://www.pinterest.com/settings/bulk-create-pins` with Claude in Chrome, choose the CSV file from `csv`, and upload it. Pinterest answers "Upload successful" and says processing takes about 2 hours. When Chrome isn't signed in to Pinterest, end the turn with `turn failed` and the reason "Chrome isn't signed in to Pinterest". Don't sign in or type a password yourself. Once you've chosen **Upload**, `turn failed` is no longer true unless Pinterest says it refused the file: the app would upload the same pins again. When you can't tell whether it went through, say `week uploaded` only for pins Pinterest confirmed, and otherwise end your turn without a command: the app then asks the seller to look.
 6. **Say what went up.** End the turn with `week uploaded`, listing the pins in the CSV you uploaded (all of `pins`, unless Pinterest refused some rows at upload: leave those out, and the app tells the seller and tries them again):
 
    ```sh
-   etsy-listings pinterest week uploaded --week 2026-12-28 --pins 2026-12-28-1,2026-12-28-2
+   etsy-listings pinterest week uploaded --week 2026-12-28 --upload UPLOAD --pins 2026-12-28-1,2026-12-28-2
+   ```
+
+   A post turn that failed names its upload too:
+
+   ```sh
+   etsy-listings pinterest turn failed --week 2026-12-28 --upload UPLOAD --reason "Chrome isn't signed in to Pinterest"
    ```
 
 Done when Pinterest accepted the CSV and `week uploaded` answered `ok: true`. A pin you name is taken as scheduled: the app looks for it on Pinterest itself once its time comes, and tells the seller if it isn't there.
@@ -114,7 +120,7 @@ The pin keeps its slot, gets the new image and words, and goes back to the selle
 
 ## Ending a turn
 
-End every turn with exactly one command: `week ready` for a build, `pin replace` for a remake, `week uploaded` for a post, or `turn failed` for any turn you can't finish (with `--pin` for a remake):
+End every turn with exactly one command: `week ready` for a build, `pin replace` for a remake, `week uploaded` for a post, or `turn failed` for any turn you can't finish (with `--pin` for a remake and `--upload` for a post):
 
 ```sh
 etsy-listings pinterest week ready --week 2026-12-28

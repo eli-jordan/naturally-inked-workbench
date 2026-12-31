@@ -94,11 +94,12 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            7,
+            8,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
             "pinterest_sandbox pinterest_sandbox_boards pinterest_sandbox_pin "
+            "pinterest_excluded pinterest_claims pinterest_shadow "
             "idx_batch_rows_listing idx_orders_custom idx_conversations_msg "
             "idx_pinterest_pins_week idx_pinterest_pins_listing_status",
         ),
@@ -572,3 +573,63 @@ def test_the_upgrade_takes_a_pin_s_missing_id_from_its_pinterest_address(tmp_pat
         pin_id: expected for pin_id, (_, expected) in pins.items()
     }
     assert found["slash"]["url"] == f"{www}/102/"
+
+
+def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "pinterest_claims" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    sent = "2026-12-28T09:00:00Z"
+    uploads = [
+        {"csv": "1.csv", "sent_at": sent, "pin_ids": ["done"], "uploaded_at": sent},
+        {"csv": "2.csv", "sent_at": sent, "pin_ids": ["open", "withdrawn"], "uploaded_at": None},
+    ]
+    weeks = (("2026-12-28", {"uploads": uploads}), ("2026-12-21", {}))
+    for week, payload in weeks:
+        old.execute(
+            "INSERT INTO pinterest_weeks VALUES (?, 'running', NULL, 'now', ?)",
+            (week, json.dumps(payload)),
+        )
+    for pin_id, status in (("done", "scheduled"), ("open", "approved"), ("withdrawn", "pending")):
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, '2026-12-28', NULL, 'tee', ?, ?)",
+            (pin_id, status, json.dumps({"id": pin_id, "slides": [1, 2]})),
+        )
+    for key in ("pinterest_shadow", "pinterest_auth"):
+        old.execute("INSERT INTO kv_state VALUES (?, 'now', '{}')", (key,))
+    close_all_dbs()
+
+    db = state_db_at(path)
+
+    [(environment, pin_id, payload)] = db.rows("SELECT * FROM pinterest_claims")
+    assert (environment, pin_id) == ("production", "open")
+    assert json.loads(payload) == {
+        "environment": "production",
+        "kind": "csv",
+        "pin": {"id": "open", "slides": [1, 2]},
+        "claimed_at": sent,
+        "sent_at": sent,
+    }
+    # The old record of a failed copy, which had the pin's details in it.
+    assert db.rows("SELECT key FROM kv_state") == [("pinterest_auth",)]
+
+
+@pytest.mark.parametrize("used_the_api", [False, True])
+def test_the_upgrade_vouches_for_boards_the_agent_read_before_the_api(
+    tmp_path: Path, *, used_the_api: bool
+) -> None:
+    """Once the API was used, a board held by name alone may be the sandbox's."""
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "pinterest_claims" in script)
+    path = tmp_path / "state.db"
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:before])
+    for name, board_id in (("Hiking Shirts", None), ("Trail Shirts", "b-2")):
+        payload = json.dumps({"name": name, "id": board_id})
+        old.execute("INSERT INTO pinterest_boards VALUES (?, ?)", (name, payload))
+    if used_the_api:
+        old.execute("INSERT INTO kv_state VALUES ('pinterest_calls', 'now', '{}')")
+    close_all_dbs()
+
+    rows = state_db_at(path).rows("SELECT name, payload_json FROM pinterest_boards")
+
+    vouched = {name for name, payload in rows if json.loads(payload).get("vouched")}
+    assert vouched == (set() if used_the_api else {"Hiking Shirts"})

@@ -24,7 +24,13 @@ from etsy_listings.core.application.pinterest.weeks import (
 )
 from etsy_listings.core.application.simulator.state import RecordedTurn, SimRecords, SimulatorState
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
-from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, PinDay
+from etsy_listings.core.clients.pinterest import (
+    ApiBoard,
+    ApiPin,
+    PinDay,
+    is_sandbox_name,
+    sandbox_board_name,
+)
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clients.t3 import Activity, T3Client, ThreadRun, ThreadStart, Wait
 from etsy_listings.core.clock import utc_now
@@ -158,7 +164,7 @@ def seed_pin_week(workspace: Workspace, renders: Renders, *, now: datetime) -> P
         entry = _entry(workspace, entries, n, pattern)
         pin = _seeded_pin(workspace, week, n, pattern=pattern, entry=entry, link_base=link_base)
         if not pin.new_board:
-            store.put_board(Board(name=pin.board))
+            store.put_board(Board(name=pin.board, vouched=True))
         store.put_pin(_worded(store, pin, entry, now))
         renders.submit(pin.id)
     _seed_posted_weeks(store, week)
@@ -267,13 +273,16 @@ def _seed_sandbox_tests(store: PinterestStore, pins: list[Pin]) -> None:
         store.put_sandbox_test(SandboxTest(**test, created_at=pin.slot_at, **result))
     made = pins[0]
     if store.sandbox_board(made.board) is None and made.slot_at is not None:
-        store.put_sandbox_board(made.board, "sim-sandbox-board-1", now=made.slot_at)
+        twin = sandbox_board_name(made.board)
+        store.put_sandbox_board(twin, "sim-sandbox-board-1", now=made.slot_at)
 
 
 def seed_sandbox_boards(workspace: Workspace, fake: FakePinterest) -> None:
-    """Gives ``fake`` the sandbox boards on record, which it forgets across a restart."""
+    """Gives ``fake`` the sandbox boards on record, which it forgets across a restart, but for
+    those an earlier version named as the account's: they would hold the pins on their twins."""
     for name, board_id in PinterestStore(workspace).sandbox_boards().items():
-        fake.put_board(ApiBoard(id=board_id, name=name))
+        if is_sandbox_name(name):
+            fake.put_board(ApiBoard(id=board_id, name=name))
 
 
 def _done_readback(week: PinWeek) -> Readback:
@@ -312,15 +321,25 @@ def _again(pin: Pin, week_id: date, n: int, slot: datetime, **state: Any) -> Pin
     )
 
 
+def _seed_boards(store: PinterestStore, fake: FakePinterest, now: datetime) -> dict[str, str]:
+    """The ids by name. The seeded boards are saved as the account's, as the app's first read of
+    them would, so that their pins aren't held until its job has run."""
+    boards = {board.name: board.id for board in fake.boards()}
+    for board in store.boards():
+        if board.name not in boards:
+            boards[board.name] = board.id or f"sim-board-{board.name.lower().replace(' ', '-')}"
+            fake.put_board(ApiBoard(id=boards[board.name], name=board.name))
+        if board.vouched:
+            store.put_board(board.model_copy(update={"id": boards[board.name], "seen_at": now}))
+            store.put_own_boards({boards[board.name]: board.name}, now=now)
+    return boards
+
+
 def seed_pin_days(workspace: Workspace, fake: FakePinterest, *, now: datetime) -> None:
     """Gives ``fake`` the known boards and every posted pin with 90 days of numbers, the last 3
     still being counted. The fake holds nothing across a restart, so this runs at every start."""
     store = PinterestStore(workspace)
-    boards = {board.name: board.id for board in fake.boards()}
-    for n, board in enumerate(store.boards(), start=2):
-        if board.name not in boards:
-            boards[board.name] = f"sim-board-{n}"
-            fake.put_board(ApiBoard(id=boards[board.name], name=board.name))
+    boards = _seed_boards(store, fake, now)
     for n, pin in enumerate(store.pins_with(("posted",))):
         if pin.pinterest_id is None or pin.slot_at is None:
             continue

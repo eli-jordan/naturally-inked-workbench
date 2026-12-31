@@ -29,6 +29,8 @@ class TurnFailedRequest(ApiModel):
     """Why the turn can't be finished, in the seller's words: it is the push's text."""
     pin: str | None = None
     """The pin whose remake failed: the pin keeps its image."""
+    upload: str | None = None
+    """The upload that failed, as the post turn's brief names it."""
 
 
 def _pushes(request: Request) -> weeks.PinterestPushes:
@@ -70,6 +72,7 @@ def turn_failed(
         body.reason,
         now=datetime.now(UTC),
         pin_id=body.pin,
+        upload_id=body.upload,
     )
 
 

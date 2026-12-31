@@ -1,11 +1,11 @@
 """Wait until GitHub Pages serves every media file of a post turn's upload.
 
-Reads the URLs straight from the upload's media list (`upload-N.json`), so no shell
+Reads the URLs straight from the upload's media list (`upload-<id>.json`), so no shell
 pipeline can add a stray carriage return to them, and asks for each one until all
 answer 200. Exits 0 when they do, or 1 naming a URL still failing and what it
 answered once the time is up.
 
-    python wait_for_pages.py upload-1.json
+    python wait_for_pages.py upload-<id>.json
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def failing(urls: list[str]) -> dict[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("upload", type=Path, help="the upload's media list, upload-N.json")
+    parser.add_argument("upload", type=Path, help="the upload's media list, upload-<id>.json")
     parser.add_argument("--every", type=float, default=30, help="seconds between checks")
     parser.add_argument("--for", dest="limit", type=float, default=600, help="seconds to wait")
     args = parser.parse_args(argv)

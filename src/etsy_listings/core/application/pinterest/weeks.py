@@ -26,7 +26,9 @@ from PIL import Image, UnidentifiedImageError
 from etsy_listings.core.ai.listing_inputs import stock_design_image
 from etsy_listings.core.application.orders.t3_project import SERVER_VAR, own_checkout
 from etsy_listings.core.application.pinterest.config import read_pinterest, shop_listings
-from etsy_listings.core.clients.t3 import T3Client, ThreadStart
+from etsy_listings.core.application.pinterest.locks import lock_reason
+from etsy_listings.core.clients.pinterest import is_sandbox_name
+from etsy_listings.core.clients.t3 import T3Client, ThreadRun, ThreadStart
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.config.media import media_kind
 from etsy_listings.core.config.pinterest import PinterestSettings
@@ -34,6 +36,7 @@ from etsy_listings.core.engine.lock import to_workspace_relative_posix
 from etsy_listings.core.engine.stages.render import entry_image
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest.adjust import effective, read_auto
+from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
     MockupSource,
@@ -362,7 +365,7 @@ def _write_run(
     files = {
         "shortlist.json": _shortlist_json(week.shortlist, rankings),
         # Board names only: no pin_count, url or Pinterest id reaches the agent (D3, ADR-0082).
-        "boards.json": [board.name for board in store.boards()],
+        "boards.json": [board.name for board in store.verified_boards()],
         "mix.json": {
             "slots": slots,
             **_mix(len(week.slots), scenes, videos),
@@ -410,8 +413,10 @@ def turn_brief(
 def send_turn(t3: T3Client, thread_id: str, brief: str, name: str) -> str | None:
     """Sends the turn into the week's thread; why T3 Code didn't take it, or ``None``."""
     sent = t3.send(thread_id, brief + host_words())
-    if sent.outcome == "started":
-        return None
+    return None if sent.outcome == "started" else turn_refusal(sent, name)
+
+
+def turn_refusal(sent: ThreadRun, name: str) -> str:
     return f"T3 Code didn't take the {name}: {sent.error or 'no answer'}"
 
 
@@ -494,6 +499,8 @@ def replace_pin(
         if own.status not in _REPLACEABLE:
             refusal = FieldError(field="pin", message=f"pin {pin_id} is {own.status}: it stays")
             checked = [refusal, *(checked if isinstance(checked, list) else [])]
+        elif (locked := lock_reason(workspace, pin_id)) is not None:
+            checked = [FieldError(field="pin", message=f"{locked}: pin {pin_id} stays")]
         if isinstance(checked, list):
             return _answer(store, own.week_id, errors=checked)
         _entry, source = checked
@@ -820,9 +827,11 @@ def _wording_refusals(
 
 def _board_refusal(store: PinterestStore, fields: PinFields, refused: dict[str, str]) -> None:
     board = fields.board.strip()
-    known = board in {b.name for b in store.boards()}
+    known = board in {b.name for b in store.verified_boards()}
     if not board:
         refused["board"] = "name the pin's board"
+    elif is_sandbox_name(board):
+        refused["board"] = f"{board} is a name for the app's test boards: use another"
     elif known and fields.new_board:
         refused["new_board"] = f"{board} is already a board: leave out --new-board"
     elif not known and not fields.new_board:
@@ -922,11 +931,13 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
     *,
     now: datetime,
     pin_id: str | None = None,
+    upload_id: str | None = None,
 ) -> AgentAnswer:
     """The agent couldn't finish its turn (Chrome signed out, a Pages push refused): the seller
     hears why. A failed post turn shows on the week, and ``pinterest_turns`` tries it
     again; a build left unfinished still ends at its timeout. With ``pin_id`` it is that pin's
-    remake that failed: the pin keeps its image and stops showing "Remaking…"."""
+    remake that failed: the pin keeps its image and stops showing "Remaking…". A post turn says
+    which upload failed, as an earlier one may be heard of while a later one is under way."""
     store = PinterestStore(workspace)
     words = reason.strip()
     if not words:
@@ -935,11 +946,32 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
         return _remake_failed(workspace, pushes, week_id, pin_id, words, now=now)
     with WEEK_LOCK:
         week = existing_week(store, week_id)
-        kind = "build" if week.turn is None else week.turn.kind
-        if kind == "post":
-            store.put_week(failed_turn(week, words, now))
+        kind: TurnKind = "build" if week.turn is None else week.turn.kind
+        if upload_id is not None or kind == "post" or open_upload(week, None) is not None:
+            kind = "post"
+            if (upload := open_upload(week, upload_id)) is None:
+                refusal = FieldError(field="upload", message=upload_refusal(week, upload_id))
+                return _answer(store, week_id, errors=[refusal])
+            fail_post(workspace, week, upload, words, now)
     pushes.send(workspace, FAILED_TITLES[kind], words, now=now)
     return _answer(store, week_id)
+
+
+def open_upload(week: PinWeek, upload_id: str | None) -> Upload | None:
+    """The upload of that id, if nobody has said how it went. Only one sent before uploads had
+    ids goes without."""
+    open_ = (upload for upload in reversed(week.uploads) if upload.uploaded_at is None)
+    return next((upload for upload in open_ if upload.id == upload_id), None)
+
+
+def upload_refusal(week: PinWeek, upload_id: str | None) -> str:
+    waiting = [upload.id for upload in week.uploads if upload.uploaded_at is None and upload.id]
+    if not waiting:
+        return "no upload is waiting: the app sends a post turn first"
+    named = "give --upload, from the turn's brief"
+    if upload_id is not None:
+        named = f"{upload_id} isn't waiting to hear how it went"
+    return f"{named}: the week's open uploads are {', '.join(waiting)}"
 
 
 def _remake_failed(  # noqa: PLR0913 -- the week, the pin and the reason
@@ -968,17 +1000,37 @@ def pin_path(pin_id: str) -> str:
 
 
 def sending_upload(week: PinWeek) -> Upload | None:
-    """The upload a post turn in flight sent: the last, until the agent says it uploaded it."""
+    """The upload a post turn in flight sent: the last, until the agent says it uploaded it or
+    its time runs out."""
     last = week.uploads[-1] if week.uploads else None
-    return last if last is not None and last.uploaded_at is None else None
+    if last is None or last.uploaded_at is not None or last.unanswered_at is not None:
+        return None
+    return last
 
 
-def failed_turn(week: PinWeek, reason: str, now: datetime) -> PinWeek:
-    """The week after a failed post turn: no turn, the reason on the page, and its upload
-    forgotten, as it never reached Pinterest."""
-    uploads = week.uploads if sending_upload(week) is None else week.uploads[:-1]
-    needs_you = NeedsYou(reason=reason, at=now)
-    return week.model_copy(update={"turn": None, "uploads": uploads, "needs_you": needs_you})
+def use_variant(store: PinterestStore, pin: Pin, now: datetime) -> None:
+    variants = store.seo(pin.listing_name)
+    if not any(v.id == pin.variant_id and v.used_at is None for v in variants):
+        return
+    marked = tuple(
+        v.model_copy(update={"used_at": now}) if v.id == pin.variant_id else v for v in variants
+    )
+    store.put_seo(pin.listing_name, marked)
+
+
+def fail_post(
+    workspace: Workspace, week: PinWeek, failed: Upload, reason: str, now: datetime
+) -> PinWeek:
+    """The week after a post turn that uploaded nothing: the reason on the page, its upload
+    forgotten and its pins the seller's to change again. A later upload under way goes on."""
+    update: dict[str, object] = {"uploads": tuple(u for u in week.uploads if u is not failed)}
+    if failed is sending_upload(week):
+        update["turn"] = None
+    if week.turn is None or "turn" in update:
+        update["needs_you"] = NeedsYou(reason=reason, at=now)
+    week = week.model_copy(update=update)
+    PostingLedger(workspace).end_upload(week, released=failed)
+    return week
 
 
 def _placed(store: PinterestStore, week: PinWeek) -> int:

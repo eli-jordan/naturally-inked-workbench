@@ -41,8 +41,8 @@ def rank_pins(pins: Sequence[Pin], read: DaysByPin, *, now: datetime) -> Ranking
         (pin, days)
         for pin in pins
         if pin.status == "posted"
-        and pin.slot_at is not None
-        and now - pin.slot_at <= WINDOW
+        and pin.went_up_at is not None
+        and now - pin.went_up_at <= WINDOW
         and pin.pinterest_id is not None
         and (days := read.get(pin.pinterest_id))
     ]

@@ -168,7 +168,31 @@ A pin still missing after 2 hours shows **Didn't post** and you get a push. Pin 
 read-back also looks for it, for 4 weeks after its slot.
 
 The account's pin list includes the test copies the app makes in the sandbox. The app keeps
-their ids and ignores them, so a copy never passes for the real pin.
+their ids and ignores them, so a copy never passes for the real pin. A pin on a board the app
+hasn't seen before is confirmed only while the sandbox is signed in too, because the app has to
+check that the board isn't a sandbox one. A pin the app can't tell shows **Not sure**, and Pin
+details say why. When it's the sandbox that can't be read, run
+`etsy-listings pinterest auth --sandbox-only`; the app then looks again.
+
+### Pins that wait for their board
+
+The app puts a pin only on a board it knows is yours, or on a new one you named. Boards from before
+you signed in to the API are confirmed by the first read of your account, a minute or so after
+`etsy-listings pinterest auth`. Until then their approved pins show **Approved, waiting**, and the
+week's banner says what to do and by when. The usual reason is a sandbox that isn't signed in: run
+`etsy-listings pinterest auth --sandbox-only`.
+
+**Never name a board of your own "Sandbox · …".** The app gives that name to the test boards it
+makes, and it ignores every board that has it. A pin also waits when the sandbox has a board with
+the same name as yours, because the CSV has only the name to go by. The app never makes one, so
+this happens only when you made it by other means. Choose another board for the pin.
+
+### An upload that may be on Pinterest already
+
+When the agent runs out of time without saying whether it uploaded the CSV, the week asks you:
+"Upload of 2 pins on … may already be on Pinterest". Look at your scheduled pins on Pinterest, then
+tap **They're scheduled there** or **None is there: upload again**. **Try again** never uploads
+those pins. If only some are there, leave it: the app looks for each pin at its time.
 
 ### Shadow posting and Post now during Trial
 
@@ -177,19 +201,24 @@ they never count in Pin stats. Trial access can create pins only there
 ([ADR-0082](../adr/0082-talk-to-pinterest-through-the-api-with-sandbox-shadow-posting-on-trial.md)).
 A sandbox copy never changes the real pin's status or the week's counts.
 
-**Shadow posting** runs for 14 days from `api.sandbox_shadow.start`. At each uploaded pin's slot
-time the app also makes that pin in the sandbox, with its board first if the sandbox hasn't got
-it. Pin details show how it went under **Sandbox test**:
+**Shadow posting** runs for 14 days from `api.sandbox_shadow.start`. At each approved pin's slot
+time the app also makes that pin in the sandbox, on a board named after yours: "Sandbox · Hiking
+Shirts" for "Hiking Shirts". Pin details show how it went under **Sandbox test**:
 
-- "Made", with the time.
-- "Failed", with Pinterest's reason. If Pinterest is busy or unreachable, the app keeps trying
-  for an hour after the slot before it says this. It doesn't retry a refusal.
+- "Made", with the time, and how late it was if the app was off or signed out at the slot time.
+- "Not made yet", with the reason. The app makes the copy as soon as it can, however late.
+- "Failed", with Pinterest's reason. The app doesn't retry a refusal.
+- "Uncertain": Pinterest didn't answer, and several pins in the sandbox could be the copy. The app
+  doesn't make another.
 - "Skipped" for a video. The sandbox doesn't take video.
-- No row. The server was off, or the sandbox signed out, for the whole hour after the slot. The
-  app doesn't make that copy later.
+
+Settings → **Pinterest connection** shows **Clean days**, "2 of 3" for example. A clean day is one
+where every image pin's copy was made within 5 minutes of its slot, at the first try. It counts
+once all the day's slots have passed. A late or failed copy starts the count again. A day with only
+copies you made with **Post now** changes nothing. **Shadow test history**, below it, lists every
+copy, also after the 14 days.
 
 After 3 clean days, apply for [Standard access](../features/pinterest-api-20261230/standard-access.md).
-A clean day is one where every image pin says "Made".
 
 **Post now** is on every Approved pin, under the image on desktop and under the status chip on
 the phone. During Trial it makes a sandbox copy at once and leaves the pin Approved. The real pin
@@ -255,7 +284,8 @@ A push about one pin opens that pin's page; the others open the Pinterest page.
 | Pinterest needs you | Run etsy-listings pinterest auth on the PC. | Pinterest refused a token refresh in production or the sandbox. Sent once, until you sign in again. |
 | Didn't post | *Pin title*: Pinterest didn't take it from the upload | The agent's upload left this pin out. It is still Approved, and a later upload tries it again while its slot is more than 3 hours away. |
 | Didn't post | *Pin title*: not on Pinterest 2 hours after its time | The app looked for this pin six times and didn't find it. If it turns up later, **Check again** on the pin, or Monday's read of Pinterest, marks it Posted. |
-| Pinterest posting needs you | The agent didn't finish posting in time. Check Chrome and T3 Code, then Try again. | A post turn ran past `agent.timeout_minutes`. |
+| Check a Pinterest pin | *Pin title*: The app can't tell whether it posted: a similar pin went up on … | A pin with the same words went up more than a day after this one's time. Look whether it's this one. |
+| Pinterest posting needs you | The agent didn't say in time whether it uploaded 2 pins, so they may be on Pinterest already. Check your scheduled pins there, then confirm on the Pinterest page. | A post turn ran past `agent.timeout_minutes`. |
 | Pinterest posting needs you | T3 Code didn't take the post turn | The app couldn't send the turn to the week's thread. Check T3 Code is running. |
 | Pinterest posting needs you | *the agent's reason* | The agent couldn't finish a post turn: Chrome signed out, `pages_clone` not set, a refused git push, images the Pages site didn't serve. Fix it, then tap **Try again** on the Pinterest page, or wait: the app tries again by itself after 30 minutes. |
 | Next week's Pinterest pins need you | *the agent's reason* | The agent couldn't finish the build. The week goes to review as it stands when the build times out. |

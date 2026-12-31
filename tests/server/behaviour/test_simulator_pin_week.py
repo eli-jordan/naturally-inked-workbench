@@ -122,6 +122,21 @@ def test_the_simulator_starts_with_a_seeded_ready_week_rendered_for_real(
         assert (chosen["title"], chosen["description"]) == words
 
 
+def test_a_pin_on_a_seeded_board_isn_t_held_when_approved(
+    workspace: Workspace, tmp_path: Path
+) -> None:
+    with _simulator(workspace, tmp_path) as client:
+        rendered = [p for p in _seeded(client)[1] if p["media"]["render"] == "done"]
+        pin = next(p for p in rendered if not p["new_board"])
+        client.patch(f"/api/pinterest/pins/{pin['id']}", json={"status": "approved"})
+        [approved] = [p for p in _seeded(client)[1] if p["id"] == pin["id"]]
+    with _simulator(workspace, tmp_path) as client:  # whose fake forgot its boards
+        [later] = [p for p in _seeded(client)[1] if p["id"] == pin["id"]]
+
+    for shown in (approved, later):
+        assert (shown["status"], shown["posting"]) == ("approved", None)
+
+
 def _shows_label(jpeg: bytes) -> bool:
     with Image.open(io.BytesIO(jpeg)) as image:
         pixels = image.convert("RGB").getdata()
@@ -215,14 +230,18 @@ def test_this_week_shows_each_way_a_sandbox_test_can_go(
 
 
 def test_the_sandbox_keeps_its_boards_across_a_restart(workspace: Workspace) -> None:
-    PinterestStore(workspace).put_sandbox_board("Trail Shirts", "sb-1", now=PREPARE)
+    store = PinterestStore(workspace)
+    store.put_sandbox_board("Sandbox · Trail Shirts", "sb-1", now=PREPARE)
+    # From an earlier version: it would hold the pins of the account's board.
+    store.put_sandbox_board("Trail Shirts", "sb-2", now=PREPARE)
     clients = simulator_clients(workspace.root, "http://localhost:8100")
     production, sandbox = (clients.pinterest(workspace, env) for env in Environment)
 
     assert isinstance(sandbox, FakePinterest)
     seed_sandbox_boards(workspace, sandbox)
 
-    assert [(board.name, board.id) for board in sandbox.boards()] == [("Trail Shirts", "sb-1")]
+    seeded = [(board.name, board.id) for board in sandbox.boards()]
+    assert seeded == [("Sandbox · Trail Shirts", "sb-1")]
     # As Pinterest does, the account's own list has them too (D4).
     assert "sb-1" in {board.id for board in production.boards()}
 

@@ -4,22 +4,26 @@ write answers with the changed pin or the whole week, so the page doesn't read i
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Final, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
 from starlette.responses import Response
 
-from etsy_listings.core.application.pinterest import checks, posting, remakes, review, sandbox
+from etsy_listings.core.application.pinterest import checks, posting, remakes, review
 from etsy_listings.core.application.pinterest.config import (
     read_pinterest,
     read_shadow,
     shop_listings,
 )
+from etsy_listings.core.application.pinterest.inventory import BoardCheck
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
+from etsy_listings.core.application.pinterest.locks import UNANSWERED, lock_reason
+from etsy_listings.core.application.pinterest.post_now import asked_about, post_now, say_posted
 from etsy_listings.core.application.pinterest.remakes import RemakeRequest
 from etsy_listings.core.application.pinterest.review import (
     EDITABLE,
@@ -30,14 +34,19 @@ from etsy_listings.core.application.pinterest.review import (
     Swatch,
 )
 from etsy_listings.core.application.pinterest.sandbox import shown_test
-from etsy_listings.core.clients.pinterest import AiDisclosure
+from etsy_listings.core.application.pinterest.trial import trial_copies
+from etsy_listings.core.clients.pinterest import AiDisclosure, Environment
+from etsy_listings.core.clock import utc_now
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
+    Candidate,
     Pattern,
     Pin,
     PinStatus,
     PinWeek,
     SeoVariant,
+    ShadowCopy,
     WeekStatus,
 )
 from etsy_listings.core.pinterest.pin_payload import ai_disclosures
@@ -78,14 +87,67 @@ class PinNumbers(ApiModel):
 class SandboxTestView(ApiModel):
     """The pin's latest copy in Pinterest's sandbox, or why there is none."""
 
-    status: Literal["made", "failed", "skipped"]
+    status: Literal["made", "failed", "skipped", "uncertain", "waiting"]
+    """``uncertain``: several pins there could be it. ``waiting``: its time passed without one,
+    which the app still makes."""
     at: datetime
     error: str | None
+    late_minutes: int | None = None
+    """How long after the pin's time the app made it, when that was late."""
+
+
+CopyOutcome = Literal[
+    "on_time",
+    "retried",
+    "late",
+    "by_hand",
+    "failed",
+    "skipped",
+    "uncertain",
+    "waiting",
+    "forgotten",
+]
+
+
+class ShadowCopyView(ApiModel):
+    """One of the trial's copies, in Settings' Shadow test history."""
+
+    pin: str
+    title: str
+    slot_at: datetime
+    outcome: CopyOutcome
+    """``retried``: on time, but not at the first try. ``by_hand``: the seller's own. ``forgotten``:
+    made before a disconnect, which deleted when."""
+    late_minutes: int | None
+    reason: str | None
+
+
+class PostedAnswer(ApiModel):
+    posted: bool
+    address: str | None = None
+    """The pin's on Pinterest, picked from ``candidates`` or pasted."""
+
+
+class PostingState(ApiModel):
+    """Neither on its way as usual nor known to have failed."""
+
+    state: Literal["held", "uncertain"]
+    """``held``: approved, but it can't go up yet. ``uncertain``: it may be on Pinterest, and the
+    app can't tell."""
+    why: str
 
 
 class ReviewPin(Pin):
     locked: bool
-    """Gone to Pinterest, missed or removed: it doesn't move and nothing on it changes."""
+    """On its way to Pinterest or there, missed or removed: it doesn't move and nothing on it
+    changes."""
+    locked_reason: str | None = None
+    """Why, while an approved pin is on its way."""
+    ask_posted: str | None = None
+    """Why the seller must say whether it is on Pinterest: the app can't tell."""
+    candidates: tuple[Candidate, ...] = ()
+    """The pins there that it could be, for the seller to pick from."""
+    posting: PostingState | None = None
     media_url: str | None
     """The rendered image, or a slideshow's MP4, once there is one."""
     cover_url: str | None
@@ -99,7 +161,8 @@ class ReviewPin(Pin):
     stats: PinNumbers | None = None
     """``None`` unless posted, and for a pin the last read of Pinterest didn't have."""
     sandbox: SandboxTestView | None = None
-    """The latest copy, while shadow posting runs or once the seller has made one."""
+    """The latest copy, while shadow posting runs or once the seller has made one, and at any time
+    one that was late or went wrong."""
 
 
 class WeekSlot(ApiModel):
@@ -108,6 +171,29 @@ class WeekSlot(ApiModel):
     at: datetime
     """US Eastern."""
     pin: ReviewPin | None
+
+
+class HeldPins(ApiModel):
+    """Approved pins that can't go up yet for one reason."""
+
+    why: str
+    pins: int
+    upload_by: datetime
+    """When the first of them is too late for Pinterest to schedule."""
+
+
+class AskedPin(ApiModel):
+    id: str
+    title: str
+
+
+class UnansweredUploadView(ApiModel):
+    """An upload that may be on Pinterest: only the seller, who sees the pins scheduled there, can
+    say before their time comes."""
+
+    upload: str | None
+    sent_at: datetime
+    pins: list[AskedPin]
 
 
 class PinWeekView(ApiModel):
@@ -120,8 +206,12 @@ class PinWeekView(ApiModel):
     """The build ran out of time: some slots may have no pin."""
     needs_you: str | None
     """Why the last post turn failed, until one ends well or Try again."""
+    unanswered: list[UnansweredUploadView]
+    held: list[HeldPins]
     didnt_post: int
-    """Its pins that aren't on Pinterest and need the seller."""
+    """Its pins known not to be on Pinterest, which need the seller."""
+    uncertain: int
+    """Its pins that may be there: the app can't tell."""
     slots: list[WeekSlot]
     empty: int
     """Slots with no pin."""
@@ -164,6 +254,9 @@ class _Shown:
     """Every listing's by name, from the listing index (no Etsy call)."""
     shadowing: bool
     """Pins are being made in Pinterest's sandbox too."""
+    overdue: dict[str, ShadowCopy]
+    """The copies not made at their time, by pin."""
+    boards: BoardCheck | None = None
 
 
 def _shown(request: Request) -> _Shown:
@@ -172,15 +265,32 @@ def _shown(request: Request) -> _Shown:
     return _Shown(
         {each.name: each.title for each in shop_listings(workspace) if each.title},
         shadowing=read_shadow(workspace).covers(today),
+        overdue={
+            copy.pin.id: copy
+            for copy in PostingLedger(workspace).copies()
+            if copy.state == "waiting" and copy.missed is not None
+        },
+        boards=BoardCheck(workspace, app_state.services(request).pinterest_connection),
     )
 
 
 def _sandbox_view(workspace: Workspace, pin: Pin, shown: _Shown) -> SandboxTestView | None:
+    if (copy := shown.overdue.get(pin.id)) is not None:
+        return SandboxTestView(status="waiting", at=copy.slot_at, error=copy.missed)
     tests = PinterestStore(workspace).sandbox_tests(pin.id)
     test = shown_test(tests, shadowing=shown.shadowing)
     if test is None:
         return None
-    return SandboxTestView(status=test.status, at=test.created_at, error=test.error)
+    return SandboxTestView(
+        status=test.status,
+        at=test.created_at,
+        error=test.error,
+        late_minutes=_minutes(test.late_by),
+    )
+
+
+def _minutes(late: timedelta | None) -> int | None:
+    return None if late is None else late // timedelta(minutes=1)
 
 
 def _picture_version(workspace: Workspace, pin: Pin, file: str) -> str:
@@ -218,9 +328,16 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
         version = _picture_version(workspace, pin, file)
         return f"/api/pinterest/pins/{quote(pin.id)}/{part}?v={version}"
 
+    claim = PostingLedger(workspace).claim_on(Environment.PRODUCTION, pin.id)
+    reason = lock_reason(workspace, pin.id)
+    asked, candidates = asked_about(claim, pin)
     return ReviewPin(
         **pin.model_dump(),
-        locked=pin.status not in EDITABLE,
+        locked=pin.status not in EDITABLE or reason is not None,
+        locked_reason=reason,
+        ask_posted=asked,
+        candidates=candidates,
+        posting=_posting(pin, reason, asked, shown),
         media_url=url("media", pin.media.file),
         cover_url=url("cover", pin.media.cover),
         picture_url=url("picture", review.picture_of(pin)),
@@ -229,6 +346,39 @@ def _view_pin(services: Services, pin: Pin, shown: _Shown) -> ReviewPin:
         stats=_numbers(services.live_stats, pin),
         sandbox=_sandbox_view(workspace, pin, shown),
     )
+
+
+def _posting(pin: Pin, locked: str | None, asked: str | None, shown: _Shown) -> PostingState | None:
+    uncertain = (
+        asked or (pin.unsure and pin.unsure.text) or (locked if locked == UNANSWERED else None)
+    )
+    if uncertain:
+        return PostingState(state="uncertain", why=uncertain)
+    if locked is None and pin.status == "approved" and shown.boards and shown.boards.holds(pin):
+        return PostingState(state="held", why=shown.boards.why(pin.board))
+    return None
+
+
+def _held(pins: Iterable[ReviewPin]) -> list[HeldPins]:
+    slots: dict[str, list[datetime]] = {}
+    for pin in pins:
+        if pin.posting is not None and pin.posting.state == "held" and pin.slot_at is not None:
+            slots.setdefault(pin.posting.why, []).append(pin.slot_at)
+    return [
+        HeldPins(why=why, pins=len(at), upload_by=min(at) - posting.LEAD)
+        for why, at in slots.items()
+    ]
+
+
+def _unanswered(workspace: Workspace, week: PinWeek) -> list[UnansweredUploadView]:
+    return [
+        UnansweredUploadView(
+            upload=found.upload.id,
+            sent_at=found.upload.sent_at,
+            pins=[AskedPin(id=pin.id, title=pin.title) for pin in found.pins],
+        )
+        for found in posting.unanswered_uploads(workspace, week)
+    ]
 
 
 def _view_week(request: Request, week: PinWeek) -> PinWeekView:
@@ -246,6 +396,8 @@ def _titled_week(request: Request, week: PinWeek, shown: _Shown) -> PinWeekView:
         )
         for n, at in enumerate(week.slots, start=1)
     ]
+    views = [slot.pin for slot in slots if slot.pin is not None]
+    states = [pin.posting.state for pin in views if pin.posting is not None]
     return PinWeekView(
         id=week.id,
         status=week.status,
@@ -253,6 +405,9 @@ def _titled_week(request: Request, week: PinWeek, shown: _Shown) -> PinWeekView:
         ready_at=week.ready_at,
         timed_out=week.timed_out,
         needs_you=None if week.needs_you is None else week.needs_you.reason,
+        unanswered=_unanswered(app_state.workspace(request), week),
+        held=_held(views),
+        uncertain=states.count("uncertain"),
         didnt_post=sum(pin.status in _TO_POST and pin.error is not None for pin in pins),
         slots=slots,
         empty=sum(slot.pin is None for slot in slots),
@@ -386,6 +541,14 @@ def retry_week(request: Request, workspace: Shop, week: date) -> PinWeekView:
     return _view_week(request, posting.retry_week(workspace, week))
 
 
+@router.post("/weeks/{week}/unanswered")
+def answer_upload(
+    request: Request, workspace: Shop, week: date, body: posting.UploadAnswer
+) -> PinWeekView:
+    """The seller's word on one upload that may be on Pinterest: whether its pins are there."""
+    return _view_week(request, posting.answer_upload(workspace, week, body, now=utc_now()))
+
+
 @router.post("/pins/{pin}/retry")
 def retry_pin(request: Request, workspace: Shop, pin: str) -> ReviewPin:
     """Try again on a pin Pinterest refused: approved again, for the next post turn."""
@@ -407,10 +570,47 @@ def check_pin(request: Request, services: App, pin: str) -> ReviewPin:
 def post_pin_now(request: Request, services: App, pin: str) -> ReviewPin:
     """Post an approved pin now: into the sandbox during Trial, or to Pinterest once Standard
     access is on (D6, ADR-0082)."""
-    after = sandbox.post_now(
-        services.workspace, services.pinterest_connection, pin, now=datetime.now(UTC)
+    after = post_now(services.workspace, services.pinterest_connection, pin, clock=utc_now)
+    return _view_pin(services, after, _shown(request))
+
+
+@router.post("/pins/{pin}/posted")
+def say_pin_posted(request: Request, services: App, pin: str, body: PostedAnswer) -> ReviewPin:
+    """The seller's answer to ``ask_posted``: whether the pin is on Pinterest."""
+    after = say_posted(
+        services.workspace, pin, posted=body.posted, address=body.address, clock=utc_now
     )
     return _view_pin(services, after, _shown(request))
+
+
+@router.get("/shadow-history")
+def shadow_history(workspace: Shop) -> list[ShadowCopyView]:
+    """Every copy the trial has owed so far, the latest slot first."""
+    now = utc_now()
+    copies = [copy for copy in trial_copies(workspace) if copy.slot_at <= now]
+    return [
+        ShadowCopyView(
+            pin=copy.pin.id,
+            title=copy.pin.title,
+            slot_at=copy.slot_at,
+            outcome=_outcome(copy),
+            late_minutes=_minutes(copy.late_by),
+            reason=copy.missed,
+        )
+        for copy in reversed(copies)
+    ]
+
+
+def _outcome(copy: ShadowCopy) -> CopyOutcome:
+    if copy.state != "made":
+        return copy.state
+    if copy.finished_at is None:
+        return "forgotten"
+    if copy.by_hand:
+        return "by_hand"
+    if copy.late_by is not None:
+        return "late"
+    return "on_time" if copy.is_clean else "retried"
 
 
 class ClicksBar(ApiModel):
@@ -504,7 +704,7 @@ def read_stats(
 
 def _top_pin(services: Services, pin: Pin, clicks: int) -> TopPin:
     view = _view_pin(
-        services, pin, _Shown({}, shadowing=False)
+        services, pin, _Shown({}, shadowing=False, overdue={})
     )  # for its image URL only: no titles needed
     return TopPin(
         id=pin.id,

@@ -34,6 +34,7 @@ from etsy_listings.core.config.pinterest import (
 )
 from etsy_listings.core.config.pinterest import Rule as OccasionRule
 from etsy_listings.core.pinterest.adjust import AutoValues, mix_slots, read_auto
+from etsy_listings.core.pinterest.clean_days import DayOutcome
 from etsy_listings.core.pinterest.occasions import ListingText, matches, next_occurrence
 from etsy_listings.core.pinterest.scenes import scene_budget
 from etsy_listings.server.api import app_state
@@ -361,6 +362,13 @@ class PinterestConnectionView(ApiModel):
     needs_auth: AuthIssueView | None = None
     access: AccessLevel
     sandbox_shadow_until: date | None = None
+    shadow_clean_days: int | None = None
+    """How many posting days in a row, up to the latest, had every test copy made on time;
+    ``None`` before the trial's first is due."""
+    shadow_latest_day: date | None = None
+    shadow_latest: DayOutcome | None = None
+    """How the latest day whose outcome is known went: ``manual`` when only the seller's own
+    copies were made."""
     stats_loading: bool = False
     stats_read_at: datetime | None = None
     stats_pins: int = 0
@@ -383,6 +391,9 @@ def connection_view(status: ConnectionStatus, stats: StatsStatus) -> PinterestCo
         needs_auth=issue,
         access=status.access,
         sandbox_shadow_until=status.sandbox_shadow_until,
+        shadow_clean_days=status.shadow_clean_days,
+        shadow_latest_day=status.shadow_latest_day,
+        shadow_latest=status.shadow_latest,
         stats_loading=stats.loading,
         stats_read_at=stats.read_at,
         stats_pins=stats.pins,

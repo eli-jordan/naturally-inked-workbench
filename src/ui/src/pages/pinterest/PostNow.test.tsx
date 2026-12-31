@@ -52,6 +52,55 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("A live post the app can't settle", () => {
+  const why = "Pinterest didn't answer when this was posted, and the app can't find it there";
+  const pin = reviewPin({ id: "p1", status: "approved", locked: true, ask_posted: why });
+
+  it.each([
+    ["It's on Pinterest", true],
+    ["It isn't there", false],
+  ])("asks the seller, who answers %s", async (label, posted) => {
+    const { server, panel } = await openDesktopPin(pin, { access: "standard" });
+    server.on("POST", "/api/pinterest/pins/{pin}/posted", () => ({ ...pin, ask_posted: null }));
+    expect(panel().getByText(`${why}.`)).toBeInTheDocument();
+    expect(panel().queryByRole("button", { name: "Post now" })).toBeNull();
+    server.on("GET", "/api/pinterest/weeks", () => [pinWeek([{ ...pin, ask_posted: null }])]);
+
+    fireEvent.click(panel().getByRole("button", { name: label }));
+
+    await waitFor(() => expect(panel().queryByText(`${why}.`)).toBeNull());
+    const [sent] = server.sent("POST", "/api/pinterest/pins/p1/posted");
+    expect(sent?.body).toEqual({ posted });
+  });
+
+  it("lets the seller pick which of several pins it is, or paste its address", async () => {
+    const candidates = [{ id: "101", created_at: slotAt(1, "15:00") }, { id: "102" }];
+    const { server, panel } = await openDesktopPin({ ...pin, candidates }, { access: "standard" });
+    server.on("POST", "/api/pinterest/pins/{pin}/posted", () => pin);
+
+    expect(panel().getByRole("link", { name: "Pinned Mon Dec 28 at 3:00 pm ET" })).toHaveAttribute(
+      "href",
+      "https://www.pinterest.com/pin/101/",
+    );
+    fireEvent.click(must(panel().getAllByRole("button", { name: "It's this one" })[1]));
+    const path = "/api/pinterest/pins/p1/posted";
+    const picked = { posted: true, address: "https://www.pinterest.com/pin/102/" };
+    await waitFor(() => expect(server.sent("POST", path).map((s) => s.body)).toEqual([picked]));
+
+    const pasted = "https://pinterest.com/pin/103";
+    await waitFor(() =>
+      expect(panel().getByRole("button", { name: "It's on Pinterest" })).toBeEnabled(),
+    );
+    fireEvent.change(panel().getByLabelText("The pin's address on Pinterest"), {
+      target: { value: pasted },
+    });
+    fireEvent.click(panel().getByRole("button", { name: "It's on Pinterest" }));
+    await waitFor(() =>
+      expect(server.sent("POST", path)[1]?.body).toEqual({ posted: true, address: pasted }),
+    );
+  });
+});
+
 describe("Post now on desktop (Trial)", () => {
   it.each(["pending", "skipped", "uploading", "scheduled", "posted", "dropped"] as const)(
     "doesn't show on a %s pin",

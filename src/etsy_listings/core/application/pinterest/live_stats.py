@@ -13,9 +13,9 @@ from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
-from etsy_listings.core.application.pinterest.checks import ProductionOnly
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
+from etsy_listings.core.application.pinterest.inventory import Production
 from etsy_listings.core.clients.pinterest import (
     Environment,
     PinDay,
@@ -191,6 +191,7 @@ class LiveStats:
     def _read(self, begun: int) -> StatsRead:
         read_at, zone, today = self._now(), self.zone(), self.today()
         start = first_day(today)
+        Production(self._workspace, self._connection, now=read_at).refresh_exclusions()
         client = self._connection.client(Environment.PRODUCTION)
         pins: dict[str, tuple[PinDay, ...]] = {}
         next_call = self._monotonic()
@@ -204,7 +205,7 @@ class LiveStats:
 
     def _pins_since(self, start: date, zone: ZoneInfo) -> list[str]:
         store = PinterestStore(self._workspace)
-        sandbox = ProductionOnly.of(store).sandbox_pins
+        sandbox = store.sandbox_pin_ids()
         return [
             pin.pinterest_id
             for pin in store.pins_with(("posted",))

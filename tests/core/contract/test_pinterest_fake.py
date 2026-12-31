@@ -18,6 +18,8 @@ from etsy_listings.core.clients.pinterest import (
     PinterestClient,
     PinterestError,
     PinterestRateLimitedError,
+    is_sandbox_name,
+    sandbox_board_name,
 )
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.workspace.workspace import Workspace
@@ -81,10 +83,10 @@ def sandbox(request: pytest.FixtureRequest, ws: Workspace) -> PinterestClient:
 
 
 def test_the_fake_makes_boards_and_pins_like_the_client(sandbox: PinterestClient) -> None:
-    board = sandbox.create_board(NewBoard(name="Cat Shirts"))
+    board = sandbox.create_board(NewBoard(name="Sandbox · Cat Shirts"))
     pin = sandbox.create_pin(new_pin(board.id))
 
-    assert board.name == "Cat Shirts"
+    assert board.name == "Sandbox · Cat Shirts"
     assert board.id.isdigit()
     assert (pin.board_id, pin.title) == (board.id, "Retro cat tee")
     assert pin.link == "https://www.etsy.com/listing/9000000001/example"
@@ -92,9 +94,44 @@ def test_the_fake_makes_boards_and_pins_like_the_client(sandbox: PinterestClient
         sandbox.pin_analytics(pin.id, START, END)
 
 
+@pytest.mark.parametrize("kind", ["http", "fake"])
+@pytest.mark.parametrize(
+    ("environment", "name"),
+    [
+        (Environment.SANDBOX, "Cat Shirts"),
+        (Environment.PRODUCTION, "Sandbox · Cat Shirts"),
+        (Environment.PRODUCTION, "sandbox · cat shirts"),
+    ],
+)
+def test_a_board_whose_name_says_the_wrong_environment_is_never_made(
+    ws: Workspace, kind: str, environment: Environment, name: str
+) -> None:
+    fake = FakePinterest(environment)
+    http = Pinterest(ws, {}, environment=environment)
+    client = fake if kind == "fake" else http.client
+
+    with pytest.raises(ValueError, match="sandbox"):
+        client.create_board(NewBoard(name=name))
+
+    assert (fake.calls, http.api.calls) == ([], 0)
+
+
+def test_a_sandbox_board_s_name_fits_and_is_its_board_s_alone() -> None:
+    long = "Funny Hiking and Camping Shirts for the Whole Family"
+    names = [sandbox_board_name(name) for name in ("Cat  Shirts", long, f"{long} 2", "C" * 40)]
+
+    assert names[0] == "Sandbox · Cat Shirts"
+    assert names[1].startswith("Sandbox · Funny Hiking and Camping")
+    assert names[3] == "Sandbox · " + "C" * 40
+    assert len(set(names)) == len(names)
+    assert max(map(len, names)) == 50
+    assert all(map(is_sandbox_name, names))
+    assert not is_sandbox_name("Sandbox Toys")
+
+
 def test_what_is_made_is_listed_and_kept_as_sent() -> None:
     fake = FakePinterest(Environment.SANDBOX)
-    board = fake.create_board(NewBoard(name="Cat Shirts"))
+    board = fake.create_board(NewBoard(name="Sandbox · Cat Shirts"))
     sent = new_pin(board.id)
     pin = fake.create_pin(sent)
 

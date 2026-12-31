@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { components } from "../../api/schema";
 import * as clipboard from "../../clipboard";
+import { must } from "../../test/helpers";
 import { serveWeek, pinWeek, sevenPins } from "../../test/pinterest";
 import { serveYear } from "../../test/pinterestYear";
 import { renderAt } from "../../test/router";
@@ -79,7 +80,7 @@ describe("ConnectionAlert", () => {
     expect(banner).toHaveTextContent("Pinterest needs you:");
     expect(banner).toHaveTextContent("etsy-listings pinterest auth");
     expect(banner).toHaveTextContent(
-      "Until then the app can't check that pins posted, read Monday's links or load stats.",
+      "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check that pins posted, read Monday's links or load stats.",
     );
 
     fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
@@ -123,6 +124,7 @@ describe("Settings: ConnectionSection", () => {
         sandbox_shadow_until: "2027-01-13",
         stats_read_at: today,
         stats_pins: 87,
+        shadow_clean_days: 2,
       }),
     );
 
@@ -132,9 +134,53 @@ describe("Settings: ConnectionSection", () => {
       within(section).getByText("Trial: pins post by bulk CSV; sandbox tests until Jan 13"),
     ).toBeInTheDocument();
     expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
+    expect(within(section).getByText("2 of 3")).toBeInTheDocument();
     expect(section).toHaveTextContent(
       "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
     );
+  });
+
+  it.each([
+    [{ shadow_clean_days: 5 }, "3 of 3"],
+    [
+      { shadow_clean_days: 0, shadow_latest_day: "2026-12-29", shadow_latest: "broken" },
+      "0 of 3 · Dec 29: A copy was late or failed",
+    ],
+    [
+      { shadow_clean_days: 1, shadow_latest_day: "2026-12-29", shadow_latest: "manual" },
+      "1 of 3 · Dec 29: No automatic copies that day",
+    ],
+  ] as const)(
+    "counts the clean days and says why the latest added none: %o",
+    async (over, text) => {
+      renderTab("/pinterest/settings", connection(over));
+
+      const section = await screen.findByRole("region", { name: "Pinterest connection" });
+      expect(within(section).getByText(text)).toBeInTheDocument();
+    },
+  );
+
+  it("lists how each of the trial's copies went", async () => {
+    const server = renderTab("/pinterest/settings", connection({ shadow_clean_days: 0 }));
+    const copy = { pin: "p1", title: "Trail Tee", slot_at: "2026-12-29T01:00:00Z" };
+    server.on("GET", "/api/pinterest/shadow-history", () => [
+      { ...copy, outcome: "late", late_minutes: 194, reason: "Pinterest is down" },
+      {
+        ...copy,
+        pin: "p2",
+        title: "Hike Tee",
+        outcome: "on_time",
+        late_minutes: null,
+        reason: null,
+      },
+    ]);
+
+    const history = must((await screen.findByText("Shadow test history (2)")).parentElement);
+    const [late, onTime] = within(history).getAllByRole("listitem", { hidden: true });
+    expect(late).toHaveTextContent(
+      "Trail TeeMon Dec 28, 8:00 pm ET · Made 3 h late: Pinterest is down",
+    );
+    expect(onTime).toHaveTextContent("Made on time");
   });
 
   it("formats a stats read from an earlier day and singular pin count", async () => {

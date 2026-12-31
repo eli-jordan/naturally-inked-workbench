@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from etsy_listings.core.clients.pinterest.board_names import check_board_name
 from etsy_listings.core.clients.pinterest.budget import ANALYTICS_LIMIT
 from etsy_listings.core.clients.pinterest.models import (
     ApiAccount,
@@ -68,6 +69,7 @@ class PinterestClient:
         return _decode(PinAnalytics, answer).days
 
     def create_board(self, board: NewBoard) -> ApiBoard:
+        check_board_name(self.environment, board.name)
         return _decode(
             ApiBoard, self._transport.request("POST", "/boards", json=board.model_dump())
         )

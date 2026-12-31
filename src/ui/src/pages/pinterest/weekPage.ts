@@ -79,14 +79,22 @@ function weekMeta(week: PinWeek): string {
   return `${weekDates(week)} · ${when} · ${approved} of ${week.slots.length} approved${needYou(week)}`;
 }
 
-/** " · 1 needs you", for the pins that didn't post. */
-function needYou({ didnt_post }: PinWeek): string {
-  if (didnt_post === 0) return "";
-  return ` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`;
+/** " · 1 needs you · 1 not sure": the pins that didn't post, then those the app can't tell. */
+function needYou({ didnt_post, uncertain }: PinWeek): string {
+  const parts = [];
+  if (didnt_post > 0) parts.push(` · ${didnt_post} ${didnt_post === 1 ? "needs" : "need"} you`);
+  if (uncertain > 0) parts.push(` · ${uncertain} not sure`);
+  return parts.join("");
 }
 
 /** Uploaded, but not on Pinterest 2 hours after its time. */
 export const notFound = (pin: Pin) => pin.status === "scheduled" && pin.error != null;
+
+/** The app's reason without the status chip's words: "Not on Pinterest 2 hours after its time." */
+export function whyNotFound(pin: Pin): string {
+  const why = (pin.error ?? "").replace(/^Didn't post: /, "");
+  return `${why.charAt(0).toUpperCase()}${why.slice(1)}.`;
+}
 
 /** "Didn't post": not found, or an approved pin Pinterest refused from the upload. */
 export const didntPost = (pin: Pin) =>
@@ -110,11 +118,22 @@ export function lookedAt(at: string, now: number): string {
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** How the pin's latest copy in Pinterest's sandbox went. */
-export function sandboxResult({ status, at, error }: NonNullable<Pin["sandbox"]>): string {
+/** "12 min", "3 h", "2 days". */
+export function lateBy(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
+}
+
+/** How the pin's latest copy in Pinterest's sandbox went, and how late the app was with it. */
+export function sandboxResult(test: NonNullable<Pin["sandbox"]>): string {
+  const { status, at, error, late_minutes: late } = test;
   if (status === "skipped") return `Skipped: ${lowerFirst(error ?? "")}`;
+  if (status === "waiting") return `Not made yet: ${error}`;
   const when = readerDayTime(new Date(at));
-  return status === "made" ? `Made ${when}` : `Failed ${when}: ${error}`;
+  if (status === "uncertain") return `Uncertain ${when}: ${error}`;
+  const made = late ? `${when}, ${lateBy(late)} late` : when;
+  return status === "made" ? `Made ${made}` : `Failed ${made}: ${error}`;
 }
 
 const AI_LABELS: Record<Pin["ai_labels"][number], string> = {

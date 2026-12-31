@@ -174,6 +174,8 @@ class T3Client:
         """``t3``'s stdout once it took the message, or why it didn't."""
         try:
             result = self._host.run(argv, input_text=message, timeout=_OPENING)
+        except subprocess.TimeoutExpired as exc:
+            return ThreadRun("timed_out", error=str(exc))
         except (OSError, subprocess.SubprocessError) as exc:
             return ThreadRun("failed", error=str(exc))
         if NOT_RUNNING_MESSAGE in result.stderr or NOT_RUNNING_MESSAGE in result.stdout:

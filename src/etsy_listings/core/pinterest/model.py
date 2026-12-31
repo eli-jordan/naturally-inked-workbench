@@ -5,10 +5,11 @@ A pin's status changes only through :func:`moved`, which follows the status diag
 
 from __future__ import annotations
 
-from datetime import date, datetime
+import hashlib
+from datetime import date, datetime, timedelta
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from etsy_listings.core.errors import RefusedError
 
@@ -163,6 +164,44 @@ class Remaking(PinModel):
     deadline: datetime | None = None
 
 
+UnsureReason = Literal["sandbox_unread", "board_unknown", "went_up_late"]
+
+
+class Unsure(PinModel):
+    """Pinterest has a pin like this one, but the app can't tell whether it is this one: neither
+    posted nor known to be missing."""
+
+    reason: UnsureReason
+    """``sandbox_unread``: it may be a test copy, and the sandbox can't be read.
+    ``board_unknown``: the account's list of boards doesn't have its board. ``went_up_late``: only
+    the seller can tell."""
+    text: str
+    looks: int = 1
+    retry_at: datetime | None = None
+    """When it is looked for again; ``None`` when no look would tell."""
+    sandbox_signed_in: bool = False
+    """At the last look. A sign-in since then is worth a look at once."""
+
+
+class Candidate(PinModel):
+    """A pin on Pinterest that may be the one posted."""
+
+    id: str
+    created_at: datetime | None = None
+
+
+class Dispatch(PinModel):
+    """What the app knew when it sent a pin to which Pinterest gave no answer. It is kept until
+    the pin's id is known, as only this tells the pin from others like it."""
+
+    sent_at: datetime
+    board_id: str | None = None
+    before: tuple[str, ...] = ()
+    """The pins like it that were there already, by Pinterest's id."""
+    candidates: tuple[Candidate, ...] = ()
+    """Those it may have become, when there are several: the seller picks."""
+
+
 class Pin(PinModel):
     id: str
     """``<week>-<n>``."""
@@ -188,7 +227,8 @@ class Pin(PinModel):
     pinterest_id: str | None = None
     url: str | None = None
     error: str | None = None
-    """Why it didn't post, or why it was missed."""
+    """Why it didn't post, or why it was missed: only once the app knows that it isn't there."""
+    unsure: Unsure | None = None
     checks: int = 0
     """How many of the looks for it on Pinterest, from its slot time, didn't find it."""
     checked_again_at: datetime | None = None
@@ -197,9 +237,36 @@ class Pin(PinModel):
     """The seller's latest approval: a post turn waits 10 minutes after the week's last one."""
     posted_early: bool = False
     """Published ahead of its slot through Post now after Standard access (D6, ADR-0082)."""
+    published_at: datetime | None = None
+    """When Post now published it; ``None`` for a pin that went up at its slot."""
+    dispatch: Dispatch | None = None
     history: tuple[PinSource, ...] = ()
     """Replaced sources, so remakes count against the scene budget."""
     remaking: Remaking | None = None
+
+    @property
+    def went_up_at(self) -> datetime | None:
+        """When it was published, once it is ``posted``."""
+        return self.published_at or self.slot_at
+
+    @property
+    def revision(self) -> str:
+        """Changes with anything Pinterest would be sent, but not with the pin's day."""
+        sent = self.model_dump_json(include=_SENT)
+        return hashlib.sha256(sent.encode()).hexdigest()[:16]
+
+
+_SENT: Final = {
+    "listing_name",
+    "pattern",
+    "source",
+    "shows_model",
+    "media",
+    "title",
+    "description",
+    "board",
+    "link",
+}
 
 
 def moved(pin: Pin, status: PinStatus) -> Pin:
@@ -220,12 +287,18 @@ class Turn(PinModel):
 class Upload(PinModel):
     """One post turn's CSV."""
 
+    id: str | None = None
+    """Its own for good, and in its CSV's name: the agent says by it how the upload went. ``None``
+    for one sent before uploads had it."""
     csv: str
     """Workspace-relative."""
     sent_at: datetime
     pin_ids: tuple[str, ...]
     """The pins the post turn sent; once uploaded, those the agent uploaded."""
     uploaded_at: datetime | None = None
+    unanswered_at: datetime | None = None
+    """When the turn ran out of time without saying whether it uploaded them. Only the seller, the
+    agent's late word or the pins' own times settle it."""
 
     @model_validator(mode="before")
     @classmethod
@@ -281,6 +354,8 @@ class PinWeek(PinModel):
 
 
 SandboxKind = Literal["shadow", "post_now"]
+SandboxOutcome = Literal["made", "failed", "skipped", "uncertain"]
+"""``uncertain``: Pinterest didn't answer, and several pins there could be the copy."""
 
 
 class SandboxTest(PinModel):
@@ -292,7 +367,7 @@ class SandboxTest(PinModel):
     kind: SandboxKind
     """Made at the pin's slot time, or by the seller."""
     created_at: datetime
-    status: Literal["made", "failed", "skipped"]
+    status: SandboxOutcome
     sandbox_pin_id: str | None = None
     """Pinterest's own."""
     board: str
@@ -300,12 +375,72 @@ class SandboxTest(PinModel):
     """Why it wasn't made."""
     sent: dict[str, Any] | None = None
     """What Pinterest took, less the picture."""
+    slot_at: datetime | None = None
+    """A shadow copy's time to be made, which ``created_at`` may be long after."""
+    revision: str | None = None
+    """The :attr:`Pin.revision` it is a copy of."""
+
+    @property
+    def late_by(self) -> timedelta | None:
+        """How long after its slot the app made it, when that was late."""
+        if self.kind != "shadow" or self.slot_at is None:
+            return None
+        return _late(self.slot_at, self.created_at)
+
+
+SHADOW_TOLERANCE: Final = timedelta(minutes=5)
+"""A shadow copy made within this of its slot is on time: the job runs once a minute and the
+picture takes a while to send."""
+
+
+def _late(slot_at: datetime, at: datetime) -> timedelta | None:
+    return None if at <= slot_at + SHADOW_TOLERANCE else at - slot_at
+
+
+class ShadowCopy(PinModel):
+    """The one copy shadow posting owes an approved pin, from its approval until it is made or
+    refused (ADR-0082)."""
+
+    pin: Pin
+    """As the seller approved it, without what Pinterest later said of it: this outlives a
+    disconnect."""
+    slot_at: datetime
+    state: Literal["waiting", "made", "failed", "skipped", "uncertain"] = "waiting"
+    finished_at: datetime | None = None
+    by_hand: bool = False
+    """The seller's Post now had already made it."""
+    missed: str | None = None
+    """Why the first try, or its time, passed without a copy; kept once a later try works."""
+
+    @field_validator("pin")
+    @classmethod
+    def _seller_s_own(cls, pin: Pin) -> Pin:
+        return pin.model_copy(update={"pinterest_id": None, "url": None})
+
+    @property
+    def is_due_by(self) -> datetime:
+        return self.slot_at + SHADOW_TOLERANCE
+
+    @property
+    def is_clean(self) -> bool:
+        """The app made it by itself, first time, at its slot."""
+        if self.state != "made" or self.by_hand or self.missed is not None:
+            return False
+        return self.late_by is None
+
+    @property
+    def late_by(self) -> timedelta | None:
+        """How long after its slot the app made it, when that was late."""
+        return None if self.finished_at is None else _late(self.slot_at, self.finished_at)
 
 
 class Board(PinModel):
     name: str
     id: str | None = None
     """Pinterest's own, once the app has seen the board there."""
+    vouched: bool = False
+    """The account's own, known by name only: the agent saw it there before the app read the API,
+    or the app had told it from the sandbox's before a disconnect."""
     url: str | None = None
     pin_count: int | None = None
     seen_at: datetime | None = None

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import csv
 import io
+import re
+import subprocess
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,7 +17,12 @@ from typing import Any
 
 import pytest
 
+from etsy_listings.core.application.pinterest.connection import disconnect_workspace
+from etsy_listings.core.clients.pinterest import ApiBoard, Environment, PinterestError
+from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import (
+    Board,
     PinMedia,
     PinStatus,
     PinWeek,
@@ -32,14 +39,15 @@ from tests.support.pinterest import (
     missing,
     pin_id,
     pin_world,
+    published,
     variant,
 )
+from tests.support.pinterest_stats import sign_in
 from tests.support.t3 import T3_PATH, THREAD, t3_refused
 
 T0 = datetime.now(UTC).replace(microsecond=0)
 PAGES = "https://eli-jordan.github.io/naturallyinkedstudio-pins/"
 DAY, HOUR, MINUTE = timedelta(days=1), timedelta(hours=1), timedelta(minutes=1)
-SIGNED_OUT = ("turn", "failed", "--reason", "Chrome is signed out")
 MONDAY = datetime.combine(WEEK, datetime.min.time(), tzinfo=EASTERN)
 
 
@@ -51,6 +59,7 @@ def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
     T0 = datetime.now(UTC).replace(microsecond=0)
     world = pin_world(workspace_root, monkeypatch)
     world.now = T0
+    world.own_board()
     return world
 
 
@@ -88,8 +97,26 @@ def _statuses(world: PinWorld) -> list[str]:
     return [pin.status for pin in world.store.pins(WEEK)]
 
 
-def _uploaded(world: PinWorld, *numbers: int, ok: bool = True) -> dict[str, Any]:
-    return world.ends("week", "uploaded", "--pins", ",".join(map(pin_id, numbers)), ok=ok)
+def _upload_id(world: PinWorld, nth: int) -> str:
+    """As the ``nth`` post turn's brief names it."""
+    found = re.search(r"^Upload: (\w+),", world.sent()[nth - 1], re.MULTILINE)
+    assert found is not None
+    return found[1]
+
+
+def _upload_file(world: PinWorld, nth: int, kind: str = "json") -> str:
+    return f"upload-{_upload_id(world, nth)}.{kind}"
+
+
+def _uploaded(world: PinWorld, *numbers: int, upload: int = 1, ok: bool = True) -> dict[str, Any]:
+    pins = ",".join(map(pin_id, numbers))
+    named = _upload_id(world, upload)
+    return world.ends("week", "uploaded", "--upload", named, "--pins", pins, ok=ok)
+
+
+def _signed_out(world: PinWorld, *, upload: int = 1, ok: bool = True) -> dict[str, Any]:
+    reason = ("--reason", "Chrome is signed out")
+    return world.ends("turn", "failed", "--upload", _upload_id(world, upload), *reason, ok=ok)
 
 
 def _titles(world: PinWorld) -> Sequence[str]:
@@ -112,7 +139,9 @@ def test_a_post_turn_waits_ten_minutes_after_the_last_approval_and_goes_once(
     world.run(at=T0 + 2 * MINUTE)
 
     [turn] = world.sent()
-    assert not missing(turn, "pinterest-week skill", "Turn: post", f"Week: {WEEK}", "upload-1.csv")
+    assert not missing(
+        turn, "pinterest-week skill", "Turn: post", f"Week: {WEEK}", _upload_file(world, 1, "csv")
+    )
     assert world.week.turn is not None
     assert world.week.turn.kind == "post"
     [upload] = world.week.uploads
@@ -131,13 +160,13 @@ def test_the_upload_s_csv_and_media_list(world: PinWorld) -> None:
 
     world.run()
 
-    text = (world.run_folder / "upload-1.csv").read_text(encoding="utf-8")
+    text = (world.run_folder / _upload_file(world, 1, "csv")).read_text(encoding="utf-8")
     [row] = list(csv.DictReader(io.StringIO(text)))
     media = f"media/{WEEK}/{pin_id(1)}.jpg"
     assert (row["Title"], row["Keywords"]) == ("Hiking Shirt 1", "hiking shirt")
     assert row["Media URL"] == f"{PAGES}{media}"
     assert row["Publish date"] == (T0 + DAY).replace(tzinfo=None).isoformat()
-    listed = world.run_file("upload-1.json")
+    listed = world.run_file(_upload_file(world, 1))
     assert listed["pins"] == [pin_id(1)]
     assert listed["pages_repo"] == "eli-jordan/naturallyinkedstudio-pins"
     [copy] = listed["media"]
@@ -207,8 +236,8 @@ def test_a_refused_pin_goes_up_again_after_a_wait_with_no_second_push(world: Pin
     world.run(at=T0 + 32 * MINUTE)
 
     assert ["Turn: post" in turn for turn in world.sent()] == [True, True]
-    assert world.run_file("upload-2.json")["pins"] == [pin_id(2), pin_id(3)]
-    _uploaded(world, 3)
+    assert world.run_file(_upload_file(world, 2))["pins"] == [pin_id(2), pin_id(3)]
+    _uploaded(world, 3, upload=2)
     assert _statuses(world) == ["scheduled", "approved", "scheduled"]
     assert len(world.pushes) == 1
 
@@ -254,7 +283,7 @@ def test_a_failed_post_turn_shows_on_the_week_and_is_retried_after_the_wait(
     _approved(world, 1)
     world.run()
 
-    world.ends(*SIGNED_OUT)
+    _signed_out(world)
 
     assert world.week.turn is None
     assert world.week.needs_you is not None
@@ -265,16 +294,15 @@ def test_a_failed_post_turn_shows_on_the_week_and_is_retried_after_the_wait(
     world.run(at=T0 + 29 * MINUTE)
     assert len(world.sent()) == 1
     world.run(at=T0 + 31 * MINUTE)
-    [_first, second] = world.sent()
-    assert "upload-2.csv" in second
-    _uploaded(world, 1)
+    assert len(world.sent()) == 2
+    _uploaded(world, 1, upload=2)
     assert world.week.needs_you is None
 
 
 def test_try_again_on_the_week_retries_on_the_next_run(world: PinWorld) -> None:
     _approved(world, 1)
     world.run()
-    world.ends(*SIGNED_OUT)
+    _signed_out(world)
 
     answer = world.post(f"weeks/{WEEK}/retry")
 
@@ -283,19 +311,22 @@ def test_try_again_on_the_week_retries_on_the_next_run(world: PinWorld) -> None:
     assert len(world.sent()) == 2
 
 
-def test_a_post_turn_the_agent_never_ends_needs_you_at_its_deadline(world: PinWorld) -> None:
+def test_a_post_turn_the_agent_never_ends_asks_the_seller_at_its_deadline(world: PinWorld) -> None:
     """Meanwhile its pin isn't dropped as too late, though its slot is within 3 hours."""
     _week(world, T0 + 3.5 * HOUR)
     _pin(world, 1, T0 + 3.5 * HOUR)
     world.run()
 
     world.run(at=T0 + 59 * MINUTE)
-    assert (world.week.needs_you, _statuses(world)) == (None, ["approved"])
+    assert (_unanswered(world), _statuses(world)) == ([], ["approved"])
     world.run(at=T0 + 60 * MINUTE)
 
     assert world.week.turn is None
-    assert world.week.needs_you is not None
-    assert _titles(world) == ["Pinterest posting needs you"]
+    [asked] = _unanswered(world)
+    assert asked["pins"] == [{"id": pin_id(1), "title": "Hiking Shirt 1"}]
+    [push] = world.pushes
+    assert push.title == "Pinterest posting needs you"
+    assert "whether it uploaded 1 pin" in push.body
 
 
 def test_a_thread_t3_won_t_take_a_turn_on_needs_you(world: PinWorld) -> None:
@@ -308,6 +339,374 @@ def test_a_thread_t3_won_t_take_a_turn_on_needs_you(world: PinWorld) -> None:
     assert world.week.needs_you is not None
     assert "T3 Code" in world.week.needs_you.reason
     assert _titles(world) == ["Pinterest posting needs you"]
+
+
+def _unanswered(world: PinWorld) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = world.get(f"weeks/{WEEK}")["unanswered"]
+    return found
+
+
+def _answer(world: PinWorld, *, uploaded: bool, **changes: Any) -> int:
+    """The seller's, for the oldest upload that waits for one."""
+    asked = _unanswered(world)[0]
+    body = {"upload": asked["upload"], "pins": [pin["id"] for pin in asked["pins"]]}
+    answer = world.post(f"weeks/{WEEK}/unanswered", {**body, "uploaded": uploaded, **changes})
+    return answer.status_code
+
+
+def test_pins_an_upload_never_answered_for_stay_locked_until_the_seller_says(
+    world: PinWorld,
+) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    world.run(at=T0 + 2 * HOUR)
+    assert len(world.sent()) == 1
+    shown = _slot_pin(world)
+    assert shown["locked_reason"] == "It may be on Pinterest already"
+    assert shown["posting"]["state"] == "uncertain"
+    assert (world.get(f"weeks/{WEEK}")["uncertain"], world.week.needs_you) == (1, None)
+    # Try again is about a failure, and says nothing of this one.
+    assert world.post(f"weeks/{WEEK}/retry").status_code == 200
+    assert _slot_pin(world)["locked"] is True
+
+    assert _answer(world, uploaded=False) == 200
+    assert (_slot_pin(world)["locked"], _unanswered(world)) == (False, [])
+    world.run(at=T0 + 2 * HOUR + MINUTE)
+    assert len(world.sent()) == 2
+
+
+def test_the_seller_finds_an_unanswered_upload_s_pins_scheduled(world: PinWorld) -> None:
+    world.store.put_seo(FIXTURE_LISTING, (variant("v1"),))
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    # An answer for other pins than those asked about is none.
+    assert _answer(world, uploaded=True, pins=[pin_id(1), pin_id(2)]) == 422
+    assert _answer(world, uploaded=True) == 200
+
+    assert (_statuses(world), _unanswered(world)) == (["scheduled"], [])
+    [used] = world.store.seo(FIXTURE_LISTING)
+    assert used.used_at is not None
+    world.run(at=T0 + 2 * HOUR)
+    assert len(world.sent()) == 1
+
+
+def test_trying_a_failed_upload_again_leaves_an_uncertain_one_alone(world: PinWorld) -> None:
+    """The first may be on Pinterest; the second is known not to be."""
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+    _pin(world, 2, T0 + 2 * DAY)
+    world.run(at=T0 + 2 * HOUR)
+    _signed_out(world, upload=2)
+
+    assert world.get(f"weeks/{WEEK}")["needs_you"] == "Chrome is signed out"
+    assert [pin["id"] for pin in _unanswered(world)[0]["pins"]] == [pin_id(1)]
+    world.post(f"weeks/{WEEK}/retry")
+    world.run(at=T0 + 2 * HOUR + MINUTE)
+
+    assert world.run_file(_upload_file(world, 3))["pins"] == [pin_id(2)]
+    _uploaded(world, 2, upload=3)
+    assert _statuses(world) == ["approved", "scheduled"]
+    assert len(_unanswered(world)) == 1
+
+
+def test_an_upload_s_id_is_never_used_again(world: PinWorld) -> None:
+    """Not even once its files are gone, so late word of it can't settle the next one."""
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+    assert _answer(world, uploaded=False) == 200
+    for file in world.run_folder.glob("upload-*"):
+        file.unlink()
+    world.run(at=T0 + 2 * HOUR)
+    assert _upload_id(world, 1) != _upload_id(world, 2)
+
+    _signed_out(world, upload=1, ok=False)
+
+    assert world.week.turn is not None
+    claims = PostingLedger(world.workspace).claims(Environment.PRODUCTION)
+    assert [claim.upload for claim in claims] == [_upload_id(world, 2)]
+
+
+def test_an_upload_told_of_late_still_schedules_its_pins(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    _uploaded(world, 1)
+
+    assert _statuses(world) == ["scheduled"]
+    assert (_unanswered(world), _slot_pin(world)["locked_reason"]) == ([], None)
+    [upload] = world.week.uploads
+    assert upload.uploaded_at is not None
+
+
+def test_a_late_word_that_the_upload_failed_frees_its_pins(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    _signed_out(world)
+
+    assert world.week.needs_you is not None
+    assert world.week.needs_you.reason == "Chrome is signed out"
+    assert _slot_pin(world)["locked"] is False
+
+
+def test_a_late_failure_leaves_a_later_upload_alone(world: PinWorld) -> None:
+    """The first upload's time ran out, and another goes up with the pins approved since."""
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+    _pin(world, 2, T0 + 2 * DAY)
+    world.run(at=T0 + 2 * HOUR)
+    assert world.run_file(_upload_file(world, 2))["pins"] == [pin_id(2)]
+    turn = world.week.turn
+    assert turn is not None
+
+    _signed_out(world, upload=1)
+
+    assert world.week.turn == turn
+    assert [upload.id for upload in world.week.uploads] == [_upload_id(world, 2)]
+    claims = PostingLedger(world.workspace).claims(Environment.PRODUCTION)
+    assert [claim.pin.id for claim in claims] == [pin_id(2)]
+    _uploaded(world, 2, upload=2)
+    assert world.pin(pin_id(2)).status == "scheduled"
+
+
+def test_a_late_upload_leaves_a_later_one_alone(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+    _pin(world, 2, T0 + 2 * DAY)
+    world.run(at=T0 + 2 * HOUR)
+
+    _uploaded(world, 1, upload=1)
+
+    assert _statuses(world) == ["scheduled", "approved"]
+    assert world.week.turn is not None
+    claims = PostingLedger(world.workspace).claims(Environment.PRODUCTION)
+    assert [claim.pin.id for claim in claims] == [pin_id(2)]
+
+
+def test_an_answer_names_an_upload_that_waits_for_one(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+
+    unnamed = world.ends("turn", "failed", "--reason", "No", ok=False)
+    unknown = world.ends("turn", "failed", "--upload", "gone", "--reason", "No", ok=False)
+    pins = ("--pins", pin_id(1))
+    unnamed_success = world.ends("week", "uploaded", *pins, ok=False)
+
+    refused = (unnamed, unknown, unnamed_success)
+    assert [fields(answer["errors"]) for answer in refused] == [["upload"]] * 3
+    assert _upload_id(world, 1) in unnamed["errors"][0]["message"]
+    assert world.week.turn is not None
+    _uploaded(world, 1)
+    assert _uploaded(world, 1, ok=False)["errors"][0]["field"] == "upload"
+
+
+def test_a_restart_after_the_last_slot_still_finds_an_unanswered_upload_s_pin(
+    world: PinWorld,
+) -> None:
+    """The app was off from before the turn's deadline until after the week's only slot."""
+    sign_in(world.workspace)
+    slot = MONDAY + 20 * HOUR
+    _week(world, slot)
+    _pin(world, 1, slot, approved_at=slot - 6 * HOUR)
+    world.run(at=slot - 4 * HOUR)
+    assert len(world.sent()) == 1
+    world.api.put_pin(published(world.pin(pin_id(1)), "101", "b-1"))
+
+    world.run(at=slot + 3 * HOUR)
+
+    pin = world.pin(pin_id(1))
+    assert (pin.status, pin.pinterest_id) == ("posted", "101")
+    assert world.pushes == []
+    world.run(at=slot + 3 * HOUR + MINUTE)
+    assert (world.week.status, world.week.needs_you) == ("done", None)
+
+
+def test_a_week_that_ended_with_a_pin_still_claimed_goes_on(world: PinWorld) -> None:
+    """As an earlier version left it, with the pin locked for good."""
+    slot = MONDAY + 20 * HOUR
+    _week(world, slot)
+    _pin(world, 1, slot)
+    pin = world.pin(pin_id(1))
+    claim = Claim(environment=Environment.PRODUCTION, kind="csv", pin=pin, claimed_at=slot)
+    assert PostingLedger(world.workspace).claim(claim)
+    world.store.put_week(world.week.model_copy(update={"status": "done"}))
+
+    world.run(at=slot + HOUR)
+
+    assert (world.week.status, _statuses(world)) == ("running", ["scheduled"])
+    assert PostingLedger(world.workspace).claims(Environment.PRODUCTION) == []
+
+
+def test_an_upload_from_before_uploads_had_ids_is_still_answered(world: PinWorld) -> None:
+    """Its pins were claimed when the database was upgraded, and its brief names no upload."""
+    _approved(world, 1)
+    world.run()
+    [upload] = world.week.uploads
+    old = upload.model_copy(update={"id": None})
+    world.store.put_week(world.week.model_copy(update={"uploads": (old,)}))
+    ledger = PostingLedger(world.workspace)
+    [claim] = ledger.claims(Environment.PRODUCTION)
+    ledger.update(claim.model_copy(update={"upload": None}))
+
+    world.run(at=T0 + 30 * MINUTE)
+    assert _statuses(world) == ["approved"]
+    world.ends("week", "uploaded", "--pins", pin_id(1))
+
+    assert _statuses(world) == ["scheduled"]
+    assert ledger.claims(Environment.PRODUCTION) == []
+
+
+# Boards that may be the sandbox's
+
+
+def _boards(world: PinWorld) -> list[str]:
+    return [board.name for board in world.store.boards()]
+
+
+def _with_sandbox_board(world: PinWorld) -> None:
+    """A sandbox board saved as the account's, and a pin approved for it."""
+    _approved(world, 1)
+    pin = world.pin(pin_id(1)).model_copy(update={"board": "Workbench API test"})
+    world.store.put_pin(pin)
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Workbench API test"))
+    world.store.put_board(Board(name="Workbench API test", id="sb-1"))
+
+
+def test_no_pin_goes_up_on_a_sandbox_board_after_a_new_sign_in(world: PinWorld) -> None:
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+    _with_sandbox_board(world)
+
+    disconnect_workspace(world.workspace)
+    assert _boards(world) == ["Hiking Shirts"]
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+    world.run()
+
+    assert (world.sent(), _boards(world)) == ([], ["Hiking Shirts"])
+    pin = world.pin(pin_id(1))
+    # The seller's own words for it stay, as a board the CSV would make.
+    assert (pin.status, pin.board, pin.new_board) == ("pending", "Workbench API test", True)
+
+
+def test_a_board_saved_without_its_id_is_confirmed_before_a_pin_goes_up_on_it(
+    world: PinWorld,
+) -> None:
+    """As a disconnect by an earlier version left it."""
+    _with_sandbox_board(world)
+    world.store.put_board(Board(name="Workbench API test"))
+    for environment in Environment:
+        sign_in(world.workspace, environment)
+    inventory_state.forget_reading(world.workspace)
+    world.api.fail(PinterestError("Pinterest is down", status=503), on="boards")
+
+    world.run()
+    assert world.sent() == []
+    world.run(at=T0 + 11 * MINUTE)
+
+    assert (world.sent(), _boards(world)) == ([], ["Hiking Shirts"])
+    assert world.pin(pin_id(1)).status == "pending"
+
+
+def test_a_board_the_sandbox_can_t_vouch_for_holds_its_pins(world: PinWorld) -> None:
+    sign_in(world.workspace)
+    _with_sandbox_board(world)
+
+    world.run()
+
+    assert (world.sent(), _statuses(world)) == ([], ["approved"])
+
+
+def test_a_pin_never_answered_for_is_looked_for_from_its_time(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    world.run(at=T0 + HOUR)
+
+    world.run(at=T0 + DAY)
+
+    assert (_statuses(world), _unanswered(world)) == (["scheduled"], [])
+
+
+def test_a_turn_t3_may_have_taken_isn_t_sent_twice(world: PinWorld) -> None:
+    """T3 Code gave no answer in time, and the agent is working on it."""
+    _approved(world, 1)
+
+    def silent(*_args: object, **_kwargs: object) -> None:
+        raise subprocess.TimeoutExpired("t3", 60)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(world.host, "run", silent)
+        world.run()
+    world.run(at=T0 + MINUTE)
+
+    assert (world.week.needs_you, world.sent()) == (None, [])
+    [upload] = world.week.uploads
+    world.ends("week", "uploaded", "--upload", upload.id or "", "--pins", pin_id(1))
+    assert _statuses(world) == ["scheduled"]
+
+
+# What the seller approved is what goes up
+
+
+def _slot_pin(world: PinWorld, slot: int = 1) -> dict[str, Any]:
+    pin: dict[str, Any] = world.get(f"weeks/{WEEK}")["slots"][slot - 1]["pin"]
+    return pin
+
+
+def test_a_pin_being_uploaded_can_t_change(world: PinWorld) -> None:
+    _approved(world)
+    _pin(world, 2, T0 + 2 * DAY, "pending")
+    world.run()
+    before = world.pin(pin_id(1))
+    assert _slot_pin(world)["locked_reason"] == "It's being uploaded to Pinterest"
+
+    changes = [{"title": "Another"}, {"board": "Other"}, {"status": "pending"}]
+    refused = [world.patch(pin_id(1), **change) for change in (*changes, {"status": "removed"})]
+    refused.append(world.post(f"pins/{pin_id(1)}/move", {"slot": 2}))
+    refused.append(world.post(f"pins/{pin_id(2)}/move", {"slot": 1}))
+    image = {"pattern": "artwork", "colour": "#000000"}
+    refused.append(world.post(f"pins/{pin_id(1)}/image", image))
+    refused.append(world.post(f"pins/{pin_id(1)}/remake", {"pattern": "model"}))
+
+    assert [answer.status_code for answer in refused] == [422] * 8
+    assert "being uploaded" in refused[0].json()["detail"]
+    assert world.pin(pin_id(1)) == before
+    assert _slot_pin(world, 2)["locked"] is False
+
+    _uploaded(world, 1)
+    assert world.pin(pin_id(1)) == before.model_copy(update={"status": "scheduled"})
+
+
+def test_the_agent_can_t_replace_a_pin_it_is_uploading(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+
+    refused = world.replace(
+        pin_id(1), ok=False, pattern="mockup", title="t", description="d", board="b"
+    )
+
+    assert "being uploaded" in refused["errors"][0]["message"]
+
+
+def test_what_was_uploaded_is_scheduled_even_if_the_pin_changed_since(world: PinWorld) -> None:
+    _approved(world, 1)
+    world.run()
+    sent = world.pin(pin_id(1))
+    world.store.put_pin(sent.model_copy(update={"title": "Another"}))
+
+    _uploaded(world, 1)
+
+    assert world.pin(pin_id(1)).title == sent.title
 
 
 # The reminder
