@@ -95,13 +95,13 @@ def test_layout_places_the_databases(workspace: Workspace) -> None:
         (
             state_db,
             2,
-            12,
+            13,
             "meta kv_state push_keys push_devices push_notified batches batch_rows proposals "
             "orders order_events conversations "
             "pinterest_weeks pinterest_pins pinterest_boards pinterest_seo "
             "pinterest_sandbox pinterest_sandbox_boards pinterest_sandbox_pin "
             "pinterest_excluded pinterest_claims pinterest_shadow "
-            "pinterest_own_boards pinterest_unresolved_boards "
+            "pinterest_own_boards pinterest_unresolved_boards pinterest_uploads "
             "idx_batch_rows_listing idx_orders_custom idx_conversations_msg "
             "idx_pinterest_pins_week idx_pinterest_pins_listing_status",
         ),
@@ -209,11 +209,12 @@ def test_deleting_a_record_deletes_what_belongs_to_it(tmp_path: Path) -> None:
     state.execute("INSERT INTO conversations VALUES (42, 1, 'message', 'm1', '{}')")
     state.execute("INSERT INTO pinterest_weeks VALUES ('w', 'ready', NULL, '2026-12-17', '{}')")
     state.execute("INSERT INTO pinterest_pins VALUES ('p', 'w', NULL, 'moss', 'new', '{}')")
+    state.execute("INSERT INTO pinterest_uploads VALUES ('u', 'w', '2026-12-17', 'sending', '{}')")
 
     for table in ("batches", "orders", "pinterest_weeks"):
         assert state.execute(f"DELETE FROM {table}") == 1
 
-    for table in ("batch_rows", "order_events", "pinterest_pins"):
+    for table in ("batch_rows", "order_events", "pinterest_pins", "pinterest_uploads"):
         assert state.rows(f"SELECT * FROM {table}") == []
     assert state.rows("SELECT message_id FROM conversations") == [("m1",)]
 
@@ -652,6 +653,7 @@ def test_the_upgrade_claims_the_pins_of_an_upload_already_with_the_agent(tmp_pat
     assert claim.pop("id")
     assert claim == {
         "environment": "production",
+        "upload": "legacy-2026-12-28-2",
         "kind": "csv",
         "pin": {"id": "open", "slides": [1, 2]},
         "claimed_at": sent,
@@ -702,3 +704,116 @@ def test_the_upgrade_vouches_for_boards_the_agent_read_before_the_api(
 
     vouched = {name for name, payload in rows if json.loads(payload).get("vouched")}
     assert vouched == (set() if used_the_api else {"Hiking Shirts"})
+
+
+SENT, LATER = "2026-12-28T09:00:00Z", "2026-12-28T10:00:00Z"
+
+
+def _saved_with_uploads(
+    path: Path, version: int, uploads: list[dict[str, Any]], turn: dict[str, Any] | None
+) -> WorkspaceDb:
+    """The database at ``version`` with one week, whose uploads are in its payload, and pins p1
+    to p4, all approved."""
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:version])
+    week = {"id": "2026-12-28", "turn": turn, "uploads": uploads}
+    old.execute(
+        "INSERT INTO pinterest_weeks VALUES ('2026-12-28', 'running', NULL, 'now', ?)",
+        (json.dumps(week),),
+    )
+    for pin_id in ("p1", "p2", "p3", "p4"):
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, '2026-12-28', NULL, 'tee', 'approved', ?)",
+            (pin_id, json.dumps({"id": pin_id})),
+        )
+    return old
+
+
+def _uploads(db: WorkspaceDb) -> list[Any]:
+    rows = db.rows("SELECT * FROM pinterest_uploads ORDER BY rowid")
+    return [(*key, json.loads(payload)) for *key, payload in rows]
+
+
+def _of_claims(db: WorkspaceDb) -> dict[str, Any]:
+    rows = db.rows("SELECT pin_id, payload_json FROM pinterest_claims")
+    return {pin_id: json.loads(payload)["upload"] for pin_id, payload in rows}
+
+
+def _week_payload(db: WorkspaceDb) -> Any:
+    [(payload,)] = db.rows("SELECT payload_json FROM pinterest_weeks")
+    return json.loads(payload)
+
+
+def test_the_upgrade_from_the_csv_days_gives_each_upload_a_row_and_an_id(tmp_path: Path) -> None:
+    csv_days = next(n for n, script in enumerate(STATE_MIGRATIONS) if "$.stats" in script)
+    path = tmp_path / "state.db"
+    checked = {"verify_due": SENT, "checks": 2, "verified_at": None}
+    uploads = [
+        {"csv": "1.csv", "sent_at": SENT, "pin_ids": ["p1"], "uploaded_at": LATER, **checked},
+        {"csv": "2.csv", "sent_at": SENT, "pin_ids": ["p2", "p3"], "unanswered_at": LATER},
+        {"csv": "3.csv", "sent_at": LATER, "pin_ids": ["p3", "p4"], "uploaded_at": None},
+    ]
+    turn = {"kind": "post", "sent_at": LATER, "deadline": None}
+    _saved_with_uploads(path, csv_days, uploads, turn)
+    close_all_dbs()
+
+    db = state_db_at(path)
+
+    week = "2026-12-28"
+    states = (("uploaded", LATER), ("unanswered", LATER), ("sending", None))
+    assert _uploads(db) == [
+        (
+            f"legacy-{week}-{n}",
+            week,
+            upload["sent_at"],
+            state,
+            {
+                "id": f"legacy-{week}-{n}",
+                "week_id": week,
+                **{key: upload[key] for key in ("csv", "sent_at", "pin_ids")},
+                "state": state,
+                "ended_at": ended_at,
+            },
+        )
+        for n, (upload, (state, ended_at)) in enumerate(zip(uploads, states, strict=True), start=1)
+    ]
+    # p3 is in two: the later has it.
+    assert _of_claims(db) == {
+        "p2": f"legacy-{week}-2",
+        "p3": f"legacy-{week}-3",
+        "p4": f"legacy-{week}-3",
+    }
+    assert _week_payload(db) == {"id": week, "turn": {**turn, "upload": f"legacy-{week}-3"}}
+
+
+def test_the_upgrade_keeps_the_ids_that_uploads_and_their_claims_have(tmp_path: Path) -> None:
+    before = next(n for n, script in enumerate(STATE_MIGRATIONS) if "pinterest_uploads" in script)
+    path = tmp_path / "state.db"
+    uploads = [
+        {"id": "a", "csv": "a.csv", "sent_at": SENT, "pin_ids": ["p1"], "unanswered_at": LATER},
+        {"id": "b", "csv": "b.csv", "sent_at": LATER, "pin_ids": ["p2"], "uploaded_at": LATER},
+    ]
+    old = _saved_with_uploads(path, before, uploads, {"kind": "post", "sent_at": LATER})
+    claims = {
+        "p1": {"id": "1", "kind": "csv", "upload": "a", "unanswered": "It didn't say"},
+        "p3": {"id": "3", "kind": "csv", "upload": None, "unanswered": None},
+        "p4": {"id": "4", "kind": "post_now", "upload": None, "unanswered": "timed out"},
+    }
+    for pin_id, claim in claims.items():
+        old.execute(
+            "INSERT INTO pinterest_claims VALUES ('production', ?, ?)", (pin_id, json.dumps(claim))
+        )
+    close_all_dbs()
+
+    db = state_db_at(path)
+
+    found = [(upload_id, state) for upload_id, _week, _sent, state, _payload in _uploads(db)]
+    assert found == [("a", "unanswered"), ("b", "uploaded")]
+    rows = db.rows("SELECT pin_id, payload_json FROM pinterest_claims")
+    # Only the upload says whether it was answered for.
+    assert {pin_id: json.loads(payload) for pin_id, payload in rows} == {
+        "p1": {"id": "1", "kind": "csv", "upload": "a"},
+        "p3": {"id": "3", "kind": "csv", "upload": None},
+        "p4": claims["p4"],
+    }
+    # The last upload has ended, so the turn has none to end.
+    assert _week_payload(db)["turn"] == {"kind": "post", "sent_at": LATER, "upload": None}

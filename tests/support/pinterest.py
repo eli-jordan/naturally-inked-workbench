@@ -33,6 +33,7 @@ from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_l
 from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clock import utc_now
+from etsy_listings.core.pinterest.csv_upload import CsvUploads
 from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.model import (
     Board,
@@ -46,7 +47,12 @@ from etsy_listings.core.pinterest.slots import EASTERN
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.push.devices import DeviceStore, Subscription, SubscriptionKeys
 from etsy_listings.core.push.sender import Push, RecordingSender
-from etsy_listings.core.workspace.sqlite import state_db
+from etsy_listings.core.workspace.sqlite import (
+    STATE_MIGRATIONS,
+    WorkspaceDb,
+    close_workspace_dbs,
+    state_db,
+)
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.simulator import SimulatorMode
@@ -134,15 +140,39 @@ def saved_by_an_earlier_version(workspace: Workspace, *boards: Board) -> None:
         )
 
 
-def sent_before_uploads_had_ids(workspace: Workspace) -> None:
-    """Every upload and its pins' attempts as they were when the app told the agent no id."""
-    with state_db(workspace).write() as conn:
-        conn.execute(
-            "UPDATE pinterest_claims SET payload_json = json_remove(payload_json, '$.upload')"
+def saved_in_the_csv_days(
+    workspace: Workspace, week: PinWeek, pins: Sequence[Pin], *, uploads: Sequence[dict[str, Any]]
+) -> None:
+    """The workspace's database in place of its own, as the version before Pinterest's API left it:
+    the ``uploads`` are in the week's payload and nothing has an id. The next read upgrades it."""
+    close_workspace_dbs(workspace.root)
+    path = workspace.state_db_file()
+    for file in path.parent.glob(f"{path.name}*"):
+        file.unlink()
+    csv_days = next(n for n, script in enumerate(STATE_MIGRATIONS) if "$.stats" in script)
+    old = WorkspaceDb(path, STATE_MIGRATIONS[:csv_days])
+    payload = week.model_dump(mode="json", exclude_none=True) | {"uploads": list(uploads)}
+    old.execute(
+        "INSERT INTO pinterest_weeks VALUES (?, ?, ?, ?, ?)",
+        (str(week.id), week.status, week.thread_id, str(week.created_at), json.dumps(payload)),
+    )
+    for pin in pins:
+        old.execute(
+            "INSERT INTO pinterest_pins VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                pin.id,
+                str(pin.week_id),
+                None if pin.slot_at is None else pin.slot_at.isoformat(),
+                pin.listing_name,
+                pin.status,
+                pin.model_dump_json(exclude_defaults=True),
+            ),
         )
-        conn.execute(
-            "UPDATE pinterest_weeks SET payload_json = json_remove(payload_json, '$.uploads[0].id')"
+    for board in {pin.board for pin in pins}:
+        old.execute(
+            "INSERT INTO pinterest_boards VALUES (?, ?)", (board, json.dumps({"name": board}))
         )
+    close_workspace_dbs(workspace.root)
 
 
 def boards_on_record(workspace: Workspace) -> list[Board]:
@@ -297,6 +327,10 @@ class PinWorld:
     @property
     def store(self) -> PinterestStore:
         return PinterestStore(self.workspace)
+
+    @property
+    def uploads(self) -> CsvUploads:
+        return CsvUploads(self.workspace)
 
     @property
     def identity(self) -> AccountIdentity:

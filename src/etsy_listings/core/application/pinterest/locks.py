@@ -14,7 +14,8 @@ import threading
 from typing import Final
 
 from etsy_listings.core.clients.pinterest import Environment
-from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.csv_upload import CsvUploads
+from etsy_listings.core.pinterest.ledger import Attempt, PostingLedger
 from etsy_listings.core.workspace.workspace import Workspace
 
 MAKING_LOCK: Final = threading.Lock()
@@ -32,4 +33,12 @@ def lock_reason(workspace: Workspace, pin_id: str) -> str | None:
     attempt = PostingLedger(workspace).on(Environment.PRODUCTION, pin_id)
     if attempt is None:
         return None
-    return UPLOADING if attempt.unanswered is None else UNANSWERED
+    return UNANSWERED if _is_unanswered(workspace, attempt) else UPLOADING
+
+
+def _is_unanswered(workspace: Workspace, attempt: Attempt) -> bool:
+    if attempt.kind != "csv":
+        return attempt.unanswered is not None
+    return attempt.upload is not None and (
+        CsvUploads(workspace).state(attempt.upload) == "unanswered"
+    )

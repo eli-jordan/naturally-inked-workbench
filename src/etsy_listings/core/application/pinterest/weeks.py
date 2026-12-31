@@ -34,12 +34,11 @@ from etsy_listings.core.engine.lock import to_workspace_relative_posix
 from etsy_listings.core.engine.stages.render import entry_image
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest.adjust import effective, read_auto
+from etsy_listings.core.pinterest.csv_upload import CsvUploads, Upload, UploadRefusal
 from etsy_listings.core.pinterest.identity import AccountIdentity, is_reserved
-from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
     MockupSource,
-    NeedsYou,
     Pattern,
     Pin,
     PinMedia,
@@ -52,7 +51,6 @@ from etsy_listings.core.pinterest.model import (
     SlidesSource,
     Turn,
     TurnKind,
-    Upload,
     moved,
 )
 from etsy_listings.core.pinterest.ranking import Rankings, rank_pins
@@ -62,7 +60,7 @@ from etsy_listings.core.pinterest.shortlist import Candidate, build_shortlist
 from etsy_listings.core.pinterest.signals import has_signals, listing_signals
 from etsy_listings.core.pinterest.slots import week_slots
 from etsy_listings.core.pinterest.stats import monday
-from etsy_listings.core.pinterest.store import PinterestStore, write_week
+from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.pinterest.video import TooFewSlidesError, pick_slides
 from etsy_listings.core.push.devices import DeviceStore
 from etsy_listings.core.push.needs import needs_you
@@ -932,7 +930,7 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
     again; a build left unfinished still ends at its timeout. With ``pin_id`` it is that pin's
     remake that failed: the pin keeps its image and stops showing "Remaking…". A post turn says
     which upload failed, as an earlier one may be heard of while a later one is under way."""
-    store = PinterestStore(workspace)
+    store, uploads = PinterestStore(workspace), CsvUploads(workspace)
     words = reason.strip()
     if not words:
         return _answer(store, week_id, errors=[FieldError(field="reason", message="say why")])
@@ -941,31 +939,15 @@ def turn_failed(  # noqa: PLR0913 -- the week, the pin and the reason
     with WEEK_LOCK:
         week = existing_week(store, week_id)
         kind: TurnKind = "build" if week.turn is None else week.turn.kind
-        if upload_id is not None or kind == "post" or open_upload(week, None) is not None:
+        upload = uploads.named(week_id, upload_id)
+        if upload_id is not None or kind == "post" or isinstance(upload, Upload):
             kind = "post"
-            if (upload := open_upload(week, upload_id)) is None:
-                refusal = FieldError(field="upload", message=upload_refusal(week, upload_id))
+            if isinstance(upload, UploadRefusal):
+                refusal = FieldError(field="upload", message=upload.why)
                 return _answer(store, week_id, errors=[refusal])
-            fail_post_locked(workspace, week, upload, words, now)
+            uploads.failed_locked(upload.id, words, now=now)
     pushes.send(workspace, FAILED_TITLES[kind], words, now=now)
     return _answer(store, week_id)
-
-
-def open_upload(week: PinWeek, upload_id: str | None) -> Upload | None:
-    """The upload of that id, if nobody has said how it went. Only one sent before uploads had
-    ids goes without."""
-    open_ = (upload for upload in reversed(week.uploads) if upload.uploaded_at is None)
-    return next((upload for upload in open_ if upload.id == upload_id), None)
-
-
-def upload_refusal(week: PinWeek, upload_id: str | None) -> str:
-    waiting = [upload.id for upload in week.uploads if upload.uploaded_at is None and upload.id]
-    if not waiting:
-        return "no upload is waiting: the app sends a post turn first"
-    named = "give --upload, from the turn's brief"
-    if upload_id is not None:
-        named = f"{upload_id} isn't waiting to hear how it went"
-    return f"{named}: the week's open uploads are {', '.join(waiting)}"
 
 
 def _remake_failed(  # noqa: PLR0913 -- the week, the pin and the reason
@@ -993,15 +975,6 @@ def pin_path(pin_id: str) -> str:
     return f"/pinterest/pin/{pin_id}"
 
 
-def sending_upload(week: PinWeek) -> Upload | None:
-    """The upload a post turn in flight sent: the last, until the agent says it uploaded it or
-    its time runs out."""
-    last = week.uploads[-1] if week.uploads else None
-    if last is None or last.uploaded_at is not None or last.unanswered_at is not None:
-        return None
-    return last
-
-
 def use_variant_locked(store: PinterestStore, pin: Pin, now: datetime) -> None:
     variants = store.seo(pin.listing_name)
     if not any(v.id == pin.variant_id and v.used_at is None for v in variants):
@@ -1010,23 +983,6 @@ def use_variant_locked(store: PinterestStore, pin: Pin, now: datetime) -> None:
         v.model_copy(update={"used_at": now}) if v.id == pin.variant_id else v for v in variants
     )
     store.put_seo(pin.listing_name, marked)
-
-
-def fail_post_locked(
-    workspace: Workspace, week: PinWeek, failed: Upload, reason: str, now: datetime
-) -> PinWeek:
-    """The week after a post turn that uploaded nothing: the reason on the page, its upload
-    forgotten and its pins the seller's to change again. A later upload under way goes on."""
-    update: dict[str, object] = {"uploads": tuple(u for u in week.uploads if u is not failed)}
-    if failed is sending_upload(week):
-        update["turn"] = None
-    if week.turn is None or "turn" in update:
-        update["needs_you"] = NeedsYou(reason=reason, at=now)
-    week = week.model_copy(update=update)
-    PostingLedger(workspace).finish_together(
-        failed.id, failed.pin_ids, lambda conn: write_week(conn, week)
-    )
-    return week
 
 
 def _placed(store: PinterestStore, week: PinWeek) -> int:

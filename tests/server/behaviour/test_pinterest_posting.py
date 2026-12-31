@@ -26,6 +26,7 @@ from etsy_listings.core.pinterest.model import (
     PinMedia,
     PinStatus,
     PinWeek,
+    Turn,
 )
 from etsy_listings.core.pinterest.slots import EASTERN
 
@@ -41,7 +42,7 @@ from tests.support.pinterest import (
     pin_world,
     published,
     saved_by_an_earlier_version,
-    sent_before_uploads_had_ids,
+    saved_in_the_csv_days,
     variant,
 )
 from tests.support.pinterest_stats import sign_in
@@ -146,7 +147,8 @@ def test_a_post_turn_waits_ten_minutes_after_the_last_approval_and_goes_once(
     )
     assert world.week.turn is not None
     assert world.week.turn.kind == "post"
-    [upload] = world.week.uploads
+    upload = world.uploads.sending(WEEK)
+    assert upload is not None
     assert upload.pin_ids == (pin_id(1), pin_id(2))
     assert _statuses(world) == ["approved", "approved"]
     # A pin approved while the turn is in flight waits for the next.
@@ -216,9 +218,7 @@ def test_week_uploaded_schedules_the_pins_pinterest_took_and_pushes_the_rest(
 
     assert _statuses(world) == ["scheduled", "approved"]
     assert world.week.turn is None
-    [upload] = world.week.uploads
-    assert upload.pin_ids == (pin_id(1),)
-    assert upload.uploaded_at is not None
+    assert world.uploads.state(_upload_id(world, 1)) == "uploaded"
     [used] = world.store.seo(FIXTURE_LISTING)
     assert used.used_at is not None  # a pin's variant is used once it is uploaded
     assert world.pin(pin_id(2)).error == "Pinterest didn't take it from the upload"
@@ -368,7 +368,7 @@ def test_a_thread_t3_won_t_take_a_turn_on_needs_you(world: PinWorld) -> None:
 
     world.run()
 
-    assert (world.week.turn, world.week.uploads) == (None, ())
+    assert (world.week.turn, world.uploads.state(_upload_id(world, 1))) == (None, None)
     assert world.week.needs_you is not None
     assert "T3 Code" in world.week.needs_you.reason
     assert _titles(world) == ["Pinterest posting needs you"]
@@ -474,8 +474,7 @@ def test_an_upload_told_of_late_still_schedules_its_pins(world: PinWorld) -> Non
 
     assert _statuses(world) == ["scheduled"]
     assert (_unanswered(world), _slot_pin(world)["locked_reason"]) == ([], None)
-    [upload] = world.week.uploads
-    assert upload.uploaded_at is not None
+    assert world.uploads.state(_upload_id(world, 1)) == "uploaded"
 
 
 def test_a_late_word_that_the_upload_failed_frees_its_pins(world: PinWorld) -> None:
@@ -504,7 +503,7 @@ def test_a_late_failure_leaves_a_later_upload_alone(world: PinWorld) -> None:
     _signed_out(world, upload=1)
 
     assert world.week.turn == turn
-    assert [upload.id for upload in world.week.uploads] == [_upload_id(world, 2)]
+    assert [world.uploads.state(_upload_id(world, n)) for n in (1, 2)] == [None, "sending"]
     attempts = PostingLedger(world.workspace).open(Environment.PRODUCTION)
     assert [attempt.pin.id for attempt in attempts] == [pin_id(2)]
     _uploaded(world, 2, upload=2)
@@ -524,6 +523,45 @@ def test_a_late_upload_leaves_a_later_one_alone(world: PinWorld) -> None:
     assert world.week.turn is not None
     attempts = PostingLedger(world.workspace).open(Environment.PRODUCTION)
     assert [attempt.pin.id for attempt in attempts] == [pin_id(2)]
+
+
+def _confirmed_while_another_runs(world: PinWorld) -> None:
+    """Nobody answers for the first upload; the seller confirms it while the second runs, whose
+    time then runs out too."""
+    _week(world, *(T0 + n * DAY for n in (1, 2, 3)))
+    _pin(world, 1, T0 + DAY)
+    world.run()
+    world.run(at=T0 + HOUR)
+    _pin(world, 2, T0 + 2 * DAY)
+    world.run(at=T0 + 2 * HOUR)
+    assert world.run_file(_upload_file(world, 2))["pins"] == [pin_id(2)]
+    assert _answer(world, uploaded=True) == 200
+    assert world.week.turn is not None
+    world.run(at=T0 + 3 * HOUR)
+
+
+def test_confirming_an_older_upload_leaves_the_running_one_s_time_limit(world: PinWorld) -> None:
+    _confirmed_while_another_runs(world)
+
+    assert (world.week.turn, _statuses(world)) == (None, ["scheduled", "approved"])
+    assert [asked["upload"] for asked in _unanswered(world)] == [_upload_id(world, 2)]
+    assert _slot_pin(world, 2)["locked_reason"] == "It may be on Pinterest already"
+    assert "whether it uploaded 1 pin" in world.pushes[-1].body
+
+
+def test_late_word_of_an_older_upload_leaves_a_later_turn_alone(world: PinWorld) -> None:
+    _confirmed_while_another_runs(world)
+    _pin(world, 3, T0 + 3 * DAY)
+    world.run(at=T0 + 4 * HOUR)
+    turn = world.week.turn
+    assert turn is not None
+
+    _uploaded(world, 2, upload=2)
+
+    assert _statuses(world) == ["scheduled", "scheduled", "approved"]
+    assert world.week.turn == turn
+    _uploaded(world, 3, upload=3)
+    assert _statuses(world) == ["scheduled"] * 3
 
 
 def test_an_answer_names_an_upload_that_waits_for_one(world: PinWorld) -> None:
@@ -581,18 +619,36 @@ def test_a_week_that_ended_with_a_pin_still_claimed_goes_on(world: PinWorld) -> 
     assert ledger.open(Environment.PRODUCTION) == []
 
 
-def test_an_upload_from_before_uploads_had_ids_is_still_answered(world: PinWorld) -> None:
-    """Its pins were claimed when the database was upgraded, and its brief names no upload."""
-    _approved(world, 1)
+@pytest.mark.parametrize("named", [(), ("--upload", f"legacy-{WEEK}-1")], ids=["unnamed", "named"])
+def test_an_upload_from_before_uploads_had_ids_is_still_answered(
+    world: PinWorld, named: tuple[str, ...]
+) -> None:
+    """Its agent was at work while the app was upgraded, and its brief names no upload."""
+    pins = [make_pin(n, status="approved", slot_at=T0 + n * DAY) for n in (1, 2)]
+    sent = T0 - 10 * MINUTE
+    upload = {"csv": "upload-1.csv", "sent_at": sent.isoformat(), "pin_ids": [pin_id(1)]}
+    saved_in_the_csv_days(world.workspace, _posting_week(sent), pins, uploads=[upload])
+
     world.run()
-    sent_before_uploads_had_ids(world.workspace)
+    assert (_statuses(world), world.sent()) == (["approved", "approved"], [])
+    assert _slot_pin(world)["locked_reason"] == "It's being uploaded to Pinterest"
+    world.ends("week", "uploaded", *named, "--pins", pin_id(1))
 
-    world.run(at=T0 + 30 * MINUTE)
-    assert _statuses(world) == ["approved"]
-    world.ends("week", "uploaded", "--pins", pin_id(1))
-
-    assert _statuses(world) == ["scheduled"]
+    assert _statuses(world) == ["scheduled", "approved"]
+    assert world.week.turn is None
     assert PostingLedger(world.workspace).open(Environment.PRODUCTION) == []
+
+
+def _posting_week(sent: datetime) -> PinWeek:
+    """Its post turn went to the agent at ``sent``."""
+    return PinWeek(
+        id=WEEK,
+        status="ready",
+        thread_id=THREAD,
+        created_at=T0 - DAY,
+        slots=(T0 + DAY, T0 + 2 * DAY),
+        turn=Turn(kind="post", sent_at=sent, deadline=sent + HOUR),
+    )
 
 
 # Boards that may be the sandbox's
@@ -679,8 +735,9 @@ def test_a_turn_t3_may_have_taken_isn_t_sent_twice(world: PinWorld) -> None:
     world.run(at=T0 + MINUTE)
 
     assert (world.week.needs_you, world.sent()) == (None, [])
-    [upload] = world.week.uploads
-    world.ends("week", "uploaded", "--upload", upload.id or "", "--pins", pin_id(1))
+    upload = world.uploads.sending(WEEK)
+    assert upload is not None
+    world.ends("week", "uploaded", "--upload", upload.id, "--pins", pin_id(1))
     assert _statuses(world) == ["scheduled"]
 
 

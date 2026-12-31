@@ -298,28 +298,8 @@ class Turn(PinModel):
     kind: TurnKind
     sent_at: datetime
     deadline: datetime | None = None
-
-
-class Upload(PinModel):
-    """One post turn's CSV."""
-
-    id: str | None = None
-    """Its own for good, and in its CSV's name: the agent says by it how the upload went. ``None``
-    for one sent before uploads had it."""
-    csv: str
-    """Workspace-relative."""
-    sent_at: datetime
-    pin_ids: tuple[str, ...]
-    """The pins the post turn sent; once uploaded, those the agent uploaded."""
-    uploaded_at: datetime | None = None
-    unanswered_at: datetime | None = None
-    """When the turn ran out of time without saying whether it uploaded them. Only the seller, the
-    agent's late word or the pins' own times settle it."""
-
-    @model_validator(mode="before")
-    @classmethod
-    def _saved_with_its_checks(cls, record: Any) -> Any:
-        return _without(record, "verify_due", "checks", "verified_at")
+    upload: str | None = None
+    """The CSV upload a post turn asks for, by its id."""
 
 
 class NeedsYou(PinModel):
@@ -356,7 +336,6 @@ class PinWeek(PinModel):
     turn: Turn | None = None
     ready_at: datetime | None = None
     timed_out: bool = False
-    uploads: tuple[Upload, ...] = ()
     reminder_sent_at: datetime | None = None
     needs_you: NeedsYou | None = None
     readback: Readback | None = None

@@ -91,6 +91,7 @@ returns a new refresh token.
 | `core/application/pinterest/trial.py` | What the shadow trial has shown: its copies and clean days |
 | `core/application/pinterest/post_now.py` | Post now, in the sandbox and for real (`ProductionCreate`) |
 | `core/pinterest/ledger.py` | `PostingLedger`: every posting attempt, from before it is sent until its outcome is saved ([ADR-0083](../../adr/0083-keep-every-pinterest-posting-attempt-in-one-ledger.md)) |
+| `core/pinterest/csv_upload.py` | `CsvUploads`: what became of each CSV upload, with its pins' attempts and the week's post turn |
 | `core/pinterest/shadow_copies.py` | `ShadowCopies`: the copies shadow posting owes and has made |
 | `cli/pinterest.py` | New `auth` and `disconnect` commands, which run locally like `etsy-listings auth` |
 | `server/api/pinterest*.py` | `POST /api/pinterest/pins/{id}/post-now`, `POST /api/pinterest/pins/{id}/posted`, `POST /api/pinterest/pins/{id}/check`, `GET /api/pinterest/shadow-history`, `GET /api/pinterest/connection`, the stats route changed |
@@ -306,10 +307,13 @@ account.
 **`Pin` gains** `shows_model: bool = False` (*AI disclosures*), `checks: int = 0` (*The publish
 check*) and `posted_early: bool = False` (after Standard, for Post now), whose
 `published_at` is when it went up. It also gains `unsure` (*The publish check*) and `dispatch`
-(*Creates with no answer*). **`Upload` gains** `id` (a UUID, none on one sent before ids) and `unanswered_at`, and **loses**
-`verify_due`, `checks` and `verified_at`. The uploads are a list inside each week's payload, which
-the SQL migration can't easily rewrite, so a `mode="before"` validator on `Upload` drops those keys
-from old weeks (the model is `extra="forbid"`).
+(*Creates with no answer*).
+
+**`Upload` leaves the week's payload** for a table of its own, `pinterest_uploads`, with an `id` (a
+UUID, or `legacy-<week>-<position>` for one sent before ids), a `state` (`sending`, `unanswered` or
+`uploaded`) and `ended_at`. The migration moves each week's list there without `verify_due`, `checks`
+and `verified_at`, gives the claims of an upload without an id the one it gets, and has the post
+turn under way name its upload (`Turn.upload`).
 
 **`pinterest.yaml` gains:**
 
@@ -426,7 +430,7 @@ Both move from agent turns to `core/application/pinterest/checks.py`, run from t
 ### The upload
 
 The CSV is written from the pins as they are when the post turn is sent, and Pinterest publishes
-what the CSV says. So the week's `Upload`, its turn and a production posting attempt for every pin in it are
+what the CSV says. So the `Upload`, the week's turn and a production posting attempt for every pin in it are
 saved in one transaction before the turn goes to T3 Code. A pin with an open attempt is locked: no edit, image,
 move, swap, remake, Undo or Remove, for the seller or the agent. Pin details say "It's being
 uploaded to Pinterest".
@@ -452,9 +456,10 @@ to `scheduled`, so that the publish check finds out.
 
 A second upload can be under way by the time the first is heard of, so each has an id. The brief
 and `upload-<id>.json` name it, both answers carry it as `--upload`, and each attempt holds it: an
-answer ends that upload and its attempts, and touches no other. The id is a UUID, so that
+answer ends that upload and its attempts, and touches no other. The week's turn names its upload
+too, and only that upload's end ends the turn. The id is a UUID, so that
 word of an upload the seller gave up can't be taken for a later one, even once its files are gone. An answer without the id is
-refused, but for an upload sent before uploads had one.
+refused, but for an upload whose agent was told none, sent before uploads had one.
 
 The minute job ends an overdue turn before it looks at the pins' times, and a week isn't done while
 one of its pins has an open attempt in production. So a restart after the last slot still settles the upload,

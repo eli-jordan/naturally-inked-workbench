@@ -530,6 +530,62 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     SET payload_json = json_set(payload_json, '$.id', lower(hex(randomblob(16))))
     WHERE json_extract(payload_json, '$.id') IS NULL;
     """,
+    # Each week's CSV uploads, out of its payload and each with an id: the agent of one sent before
+    # they had any was told none. The post turn under way names its own.
+    """
+    CREATE TABLE IF NOT EXISTS pinterest_uploads (
+        id TEXT PRIMARY KEY,
+        week_id TEXT NOT NULL REFERENCES pinterest_weeks(id) ON DELETE CASCADE,
+        sent_at TEXT NOT NULL,
+        state TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+    );
+    WITH saved AS (
+        SELECT weeks.id AS week_id, sent.key AS place, sent.value AS upload,
+            coalesce(
+                json_extract(sent.value, '$.id'), 'legacy-' || weeks.id || '-' || (sent.key + 1)
+            ) AS id,
+            CASE
+                WHEN json_extract(sent.value, '$.uploaded_at') IS NOT NULL THEN 'uploaded'
+                WHEN json_extract(sent.value, '$.unanswered_at') IS NOT NULL THEN 'unanswered'
+                ELSE 'sending'
+            END AS state
+        FROM pinterest_weeks AS weeks, json_each(weeks.payload_json, '$.uploads') AS sent
+    )
+    INSERT INTO pinterest_uploads (id, week_id, sent_at, state, payload_json)
+    SELECT id, week_id, json_extract(upload, '$.sent_at'), state, json_object(
+        'id', id,
+        'week_id', week_id,
+        'csv', json_extract(upload, '$.csv'),
+        'sent_at', json_extract(upload, '$.sent_at'),
+        'pin_ids', json(json_extract(upload, '$.pin_ids')),
+        'state', state,
+        'ended_at', coalesce(
+            json_extract(upload, '$.uploaded_at'), json_extract(upload, '$.unanswered_at')
+        )
+    )
+    FROM saved ORDER BY week_id, place;
+    UPDATE pinterest_claims
+    SET payload_json = json_set(
+        json_remove(payload_json, '$.unanswered'),
+        '$.upload',
+        coalesce(json_extract(payload_json, '$.upload'), (
+            SELECT uploads.id
+            FROM pinterest_uploads AS uploads,
+                json_each(uploads.payload_json, '$.pin_ids') AS sent
+            WHERE uploads.state != 'uploaded' AND sent.value = pinterest_claims.pin_id
+            ORDER BY uploads.rowid DESC LIMIT 1
+        ))
+    )
+    WHERE json_extract(payload_json, '$.kind') = 'csv';
+    UPDATE pinterest_weeks
+    SET payload_json = json_set(payload_json, '$.turn.upload', (
+        SELECT CASE state WHEN 'sending' THEN id END FROM pinterest_uploads
+        WHERE week_id = pinterest_weeks.id ORDER BY rowid DESC LIMIT 1
+    ))
+    WHERE json_extract(payload_json, '$.turn.kind') = 'post';
+    UPDATE pinterest_weeks SET payload_json = json_remove(payload_json, '$.uploads');
+    """,
 )
 
 

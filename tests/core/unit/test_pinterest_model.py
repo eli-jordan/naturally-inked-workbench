@@ -67,14 +67,7 @@ def _loaded(**given: object) -> PinWeek:
 
 
 def test_a_week_saved_while_the_agent_checked_uploads_still_loads() -> None:
-    upload = {"csv": "upload-1.csv", "sent_at": AT, "pin_ids": ["2026-12-21-1"], "uploaded_at": AT}
-    gone = {"verify_due": AT, "checks": 2, "verified_at": None}
-
-    week = _loaded(uploads=[upload | gone], turn={"kind": "verify", "sent_at": AT})
-
-    [held] = week.uploads
-    assert held.model_dump(mode="json", exclude_none=True) == upload
-    assert week.turn is None
+    assert _loaded(turn={"kind": "verify", "sent_at": AT}).turn is None
 
 
 def test_a_week_whose_read_back_was_an_agent_s_turn_still_loads() -> None:
