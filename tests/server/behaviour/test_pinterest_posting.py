@@ -40,6 +40,7 @@ from tests.support.pinterest import (
     pin_id,
     pin_world,
     published,
+    saved_by_an_earlier_version,
     variant,
 )
 from tests.support.pinterest_stats import sign_in
@@ -570,7 +571,7 @@ def test_an_upload_from_before_uploads_had_ids_is_still_answered(world: PinWorld
 
 
 def _boards(world: PinWorld) -> list[str]:
-    return [board.name for board in world.store.boards()]
+    return [board.name for board in world.boards]
 
 
 def _with_sandbox_board(world: PinWorld) -> None:
@@ -579,7 +580,7 @@ def _with_sandbox_board(world: PinWorld) -> None:
     pin = world.pin(pin_id(1)).model_copy(update={"board": "Workbench API test"})
     world.store.put_pin(pin)
     world.sandbox.put_board(ApiBoard(id="sb-1", name="Workbench API test"))
-    world.store.put_board(Board(name="Workbench API test", id="sb-1"))
+    saved_by_an_earlier_version(world.workspace, Board(name="Workbench API test", id="sb-1"))
 
 
 def test_no_pin_goes_up_on_a_sandbox_board_after_a_new_sign_in(world: PinWorld) -> None:
@@ -604,7 +605,7 @@ def test_a_board_saved_without_its_id_is_confirmed_before_a_pin_goes_up_on_it(
 ) -> None:
     """As a disconnect by an earlier version left it."""
     _with_sandbox_board(world)
-    world.store.put_board(Board(name="Workbench API test"))
+    saved_by_an_earlier_version(world.workspace, Board(name="Workbench API test"))
     for environment in Environment:
         sign_in(world.workspace, environment)
     inventory_state.forget_reading(world.workspace)

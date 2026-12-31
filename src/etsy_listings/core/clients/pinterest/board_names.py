@@ -27,8 +27,12 @@ def sandbox_board_name(name: str) -> str:
 
 
 def is_sandbox_name(name: str) -> bool:
-    """Whether the name is kept for the sandbox, however Pinterest shows its case and spacing."""
-    return " ".join(name.casefold().split()).startswith(SANDBOX_PREFIX.strip().casefold())
+    """Whether the name is kept for the sandbox, whatever its case and spacing."""
+    return _joined(name).startswith(_joined(SANDBOX_PREFIX))
+
+
+def _joined(text: str) -> str:
+    return "".join(text.casefold().split())
 
 
 def check_board_name(environment: Environment, name: str) -> None:

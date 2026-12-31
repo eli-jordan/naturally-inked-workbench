@@ -32,6 +32,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import Pin, SandboxKind, SandboxTest
 from etsy_listings.core.pinterest.store import PinterestStore
@@ -108,13 +109,14 @@ def _made(
         return {"status": "skipped", "error": NO_VIDEO}
     body = pin_body(workspace, pin)
     attempt.listed(read_sandbox(workspace, client, now=attempt.claim.claimed_at))
-    board_id = PinterestStore(workspace).sandbox_board(pin.board)
+    identity = AccountIdentity(workspace)
+    board_id = identity.twin(pin.board)
     if board_id is None:
         attempt.sending()
         inventory_state.sandbox_written(workspace)
         name = sandbox_board_name(pin.board)
         board_id = client.create_board(NewBoard(name=name)).id
-        PinterestStore(workspace).put_sandbox_board(name, board_id, now=attempt.claim.claimed_at)
+        identity.made_sandbox_board(name, board_id, now=attempt.claim.claimed_at)
     sent = body(board_id)
     attempt.sending(board_id)
     inventory_state.sandbox_written(workspace)
@@ -172,7 +174,8 @@ def _settle(workspace: Workspace, claim: Claim, listed: list[ApiPin], now: datet
         _record(workspace, claim, at, {"status": "made", "sandbox_pin_id": found[0].id})
         return
     # Only its board was sent, and the listing has put that on record.
-    board_made = claim.board_id is None and store.sandbox_board(claim.pin.board) is not None
+    twin = AccountIdentity(workspace).twin(claim.pin.board)
+    board_made = claim.board_id is None and twin is not None
     if claim.sent_at is None or board_made:
         ledger.release(claim)
         return

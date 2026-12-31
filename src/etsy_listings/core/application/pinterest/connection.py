@@ -43,6 +43,8 @@ from etsy_listings.core.config.secrets import PinterestAppKey
 from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.pinterest.auth_state import EnvironmentAuth, PinterestAuthIssue
 from etsy_listings.core.pinterest.clean_days import DayOutcome
+from etsy_listings.core.pinterest.forgetting import forget_pinterest
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import moved
 from etsy_listings.core.pinterest.retention import delete_stats
@@ -157,15 +159,15 @@ def disconnect_workspace(workspace: Workspace, *, now: datetime) -> None:
                 auth_state.signed_out(workspace, environment, now=now)
             inventory_state.forget_reading(workspace)
             _send_back(workspace)
-            PinterestStore(workspace).forget_pinterest()
+            forget_pinterest(workspace)
 
 
 def _send_back(workspace: Workspace) -> None:
     """The pins approved for a board that goes with the disconnect, as it was never told apart
     from the sandbox's, wait for review again and propose it as a new one."""
-    store = PinterestStore(workspace)
-    kept = {board.name for board in store.lasting_boards()}
-    gone = {board.name for board in store.boards()} - kept
+    store, identity = PinterestStore(workspace), AccountIdentity(workspace)
+    kept = {board.name for board in identity.lasting()}
+    gone = identity.fleeting_names()
     sent = {claim.pin.id for claim in PostingLedger(workspace).claims(Environment.PRODUCTION)}
     for pin in store.pins_with(("approved",)):
         astray = pin.board in gone or not (pin.new_board or pin.board in kept)
@@ -347,8 +349,8 @@ class PinterestConnection:
         """What was made in the sandbox is kept out of the account's own, even when the sign-in
         ended before the answer came."""
         if environment is Environment.SANDBOX:
-            store = PinterestStore(self._workspace)
-            store.exclude(boards=boards or {}, pins=pins, now=self.clock())
+            identity = AccountIdentity(self._workspace)
+            identity.made_in_sandbox(boards=boards, pins=pins, now=self.clock())
 
     @contextmanager
     def committing(self, environment: Environment, generation: int) -> Iterator[None]:

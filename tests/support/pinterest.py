@@ -33,6 +33,7 @@ from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_l
 from etsy_listings.core.clients.pinterest import ApiBoard, ApiPin, Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
 from etsy_listings.core.clock import utc_now
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.model import (
     Board,
     MockupSource,
@@ -45,6 +46,7 @@ from etsy_listings.core.pinterest.slots import EASTERN
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.push.devices import DeviceStore, Subscription, SubscriptionKeys
 from etsy_listings.core.push.sender import Push, RecordingSender
+from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 from etsy_listings.server.api.simulator import SimulatorMode
@@ -115,11 +117,27 @@ def record_sandbox(
     workspace: Workspace, *, pins: Sequence[str] = (), boards: Sequence[str] = ()
 ) -> None:
     """The pins and boards, by Pinterest's ids, that the app made in the sandbox."""
-    store = PinterestStore(workspace)
+    store, identity = PinterestStore(workspace), AccountIdentity(workspace)
     for n, found in enumerate(pins, start=1):
         store.put_sandbox_test(sandbox_test(n, sandbox_pin_id=found))
     for found in boards:
-        store.put_sandbox_board(f"b{found}", found, now=PREPARE)
+        identity.made_sandbox_board(f"b{found}", found, now=PREPARE)
+
+
+def saved_by_an_earlier_version(workspace: Workspace, *boards: Board) -> None:
+    """``boards`` on record as the account's, though nobody has told them from the sandbox's: rows
+    this version no longer writes."""
+    with state_db(workspace).write() as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO pinterest_boards (name, payload_json) VALUES (?, ?)",
+            [(board.name, board.model_dump_json()) for board in boards],
+        )
+
+
+def boards_on_record(workspace: Workspace) -> list[Board]:
+    """Every row, by name, whoever may see it."""
+    sql = "SELECT payload_json FROM pinterest_boards ORDER BY name"
+    return state_db(workspace).records(Board, sql)
 
 
 def sandbox_test(n: int = 1, *, pin: str | None = None, **changes: Any) -> SandboxTest:
@@ -269,11 +287,18 @@ class PinWorld:
     def store(self) -> PinterestStore:
         return PinterestStore(self.workspace)
 
+    @property
+    def identity(self) -> AccountIdentity:
+        return AccountIdentity(self.workspace)
+
+    @property
+    def boards(self) -> list[Board]:
+        return boards_on_record(self.workspace)
+
     def own_board(self, name: str = "Hiking Shirts", board_id: str = "b-1") -> None:
         """A board the app has told apart as the account's own."""
         self.api.put_board(ApiBoard(id=board_id, name=name))
-        self.store.put_board(Board(name=name, id=board_id))
-        self.store.put_own_boards({board_id: name}, now=PREPARE)
+        self.identity.made_board(ApiBoard(id=board_id, name=name), now=PREPARE)
 
     @property
     def week(self) -> PinWeek:

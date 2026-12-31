@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Final, Literal
 
 from etsy_listings.core.application.pinterest.config import read_pinterest
-from etsy_listings.core.application.pinterest.inventory import KEPT_NAME
 from etsy_listings.core.application.pinterest.locks import lock_reason
 from etsy_listings.core.application.pinterest.weeks import (
     DESCRIPTION_MAX,
@@ -33,10 +32,10 @@ from etsy_listings.core.application.pinterest.weeks import (
     with_image,
     wording_refusals,
 )
-from etsy_listings.core.clients.pinterest import is_sandbox_name
 from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.errors import MissingError, RefusedError
+from etsy_listings.core.pinterest.identity import KEPT_NAME, AccountIdentity, is_reserved
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
     Board,
@@ -194,7 +193,7 @@ def options(workspace: Workspace, pin_id: str) -> PinOptions:
         colours=_swatches(workspace, listing),
         artwork=design_ref(workspace, name, listing) is not None,
         variants=store.seo(name),
-        boards=tuple(sorted(_names(store.verified_boards()))),
+        boards=tuple(sorted(_names(AccountIdentity(workspace).offerable()))),
     )
 
 
@@ -259,17 +258,17 @@ def edit_pin(workspace: Workspace, pin_id: str, changes: PinChanges, *, now: dat
         pin = unlocked(workspace, existing_pin(store, pin_id))
         wording = changes.model_dump(exclude_unset=True, exclude={"status"})
         if wording:
-            pin = _reworded(store, editable(workspace, pin), changes)
+            pin = _reworded(workspace, editable(workspace, pin), changes)
         if changes.status is not None:
             pin = _moved(pin, changes.status, now)
         store.put_pin(pin)
     return pin
 
 
-def _reworded(store: PinterestStore, pin: Pin, changes: PinChanges) -> Pin:
+def _reworded(workspace: Workspace, pin: Pin, changes: PinChanges) -> Pin:
     update: dict[str, object] = {}
     if changes.variant_id is not None:
-        variant = store.variant(pin.listing_name, changes.variant_id)
+        variant = PinterestStore(workspace).variant(pin.listing_name, changes.variant_id)
         if variant is None:
             raise PinRefusedError(f"{pin.listing_name} has no variant {changes.variant_id}")
         update |= {"title": variant.title, "description": variant.description}
@@ -280,12 +279,13 @@ def _reworded(store: PinterestStore, pin: Pin, changes: PinChanges) -> Pin:
         if not board:
             raise PinRefusedError("name the pin's board")
         _check_own_name(board)
-        update |= {"board": board, "new_board": board not in _names(store.verified_boards())}
+        offered = _names(AccountIdentity(workspace).offerable())
+        update |= {"board": board, "new_board": board not in offered}
     return pin.model_copy(update=update)
 
 
 def _check_own_name(board: str) -> None:
-    if is_sandbox_name(board):
+    if is_reserved(board):
         raise PinRefusedError(KEPT_NAME.format(name=board))
 
 
@@ -382,7 +382,7 @@ def fill(
             raise PinRefusedError(f"{name} has no mockup image to pin")
         variant = _next_variant(store.seo(name), (p for p in pins if p.listing_name == name))
         title = found.listing.title
-        board, new_board = _board_for(store.verified_boards(), found)
+        board, new_board = _board_for(AccountIdentity(workspace).offerable(), found)
         _check_own_name(board)
         entry = next((e for e in week.shortlist.entries if e.listing_name == name), None)
         pin = Pin(

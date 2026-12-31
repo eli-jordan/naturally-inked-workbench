@@ -32,8 +32,8 @@ from etsy_listings.core.application.simulator.state import RecordedTurn, Simulat
 from etsy_listings.core.clients.etsy.fakes import FakeEtsyMarketClient, market_listing
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.clients.pinterest.fakes import FakePinterest
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.signals import refresh_signals
-from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.push.devices import DeviceStore
 from etsy_listings.core.push.sender import RecordingSender
 from etsy_listings.core.workspace.workspace import Workspace
@@ -228,10 +228,10 @@ def test_this_week_shows_each_way_a_sandbox_test_can_go(
 
 
 def test_the_sandbox_keeps_its_boards_across_a_restart(workspace: Workspace) -> None:
-    store = PinterestStore(workspace)
-    store.put_sandbox_board("Sandbox · Trail Shirts", "sb-1", now=PREPARE)
+    identity = AccountIdentity(workspace)
+    identity.made_sandbox_board("Sandbox · Trail Shirts", "sb-1", now=PREPARE)
     # From an earlier version: it would hold the pins of the account's board.
-    store.put_sandbox_board("Trail Shirts", "sb-2", now=PREPARE)
+    identity.made_sandbox_board("Trail Shirts", "sb-2", now=PREPARE)
     clients = simulator_clients(workspace.root, "http://localhost:8100")
     production, sandbox = (clients.pinterest(workspace, env) for env in Environment)
 

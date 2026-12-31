@@ -19,7 +19,16 @@ from etsy_listings.core.clients.pinterest import ApiBoard, Environment
 from etsy_listings.core.pinterest.model import Board, PinMedia, PinWeek, Readback
 from etsy_listings.core.pinterest.stats import monday
 
-from tests.support.pinterest import WEEK, PinWorld, make_pin, pin_id, pin_world
+from tests.support.pinterest import (
+    WEEK,
+    PinWorld,
+    fields,
+    make_pin,
+    pin_id,
+    pin_world,
+    published,
+    saved_by_an_earlier_version,
+)
 from tests.support.pinterest_stats import sign_in
 from tests.support.t3 import THREAD
 
@@ -53,7 +62,7 @@ def _approved(world: PinWorld, board: str = "Hiking Shirts", **changes: Any) -> 
 def _from_csv_days(world: PinWorld, *names: str) -> None:
     """The boards as the upgrade leaves those the agent read before the app used the API."""
     for name in names:
-        world.store.put_board(Board(name=name, vouched=True))
+        world.identity.vouch(name)
 
 
 def _shown(world: PinWorld) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -100,11 +109,11 @@ def test_boards_from_the_csv_days_are_confirmed_by_the_first_read(
 
     assert _goes_up(world)
     assert _offered(world) == ["Hiking Shirts"]
-    assert world.store.own_boards() == {"b-1": "Hiking Shirts"}
+    assert world.identity.own_board_names() == {"b-1": "Hiking Shirts"}
 
 
 def _in_the_sandbox_s_record(world: PinWorld) -> None:
-    world.store.put_sandbox_board("Hiking Shirts", "sb-1", now=T0)
+    world.identity.made_sandbox_board("Hiking Shirts", "sb-1", now=T0)
 
 
 def _twice_in_production(world: PinWorld) -> None:
@@ -150,7 +159,7 @@ def test_a_name_the_sandbox_has_too_holds_its_pins_even_once_told_apart(
     world.run()
 
     assert world.sent() == []
-    assert world.store.own_boards() == {"b-1": "Hiking Shirts"}
+    assert world.identity.own_board_names() == {"b-1": "Hiking Shirts"}
     why = _why_held(world)
     assert "sandbox has a board named" in why
     assert "Choose another board" in why
@@ -174,6 +183,55 @@ def test_pins_go_up_once_the_sandbox_s_board_has_another_name(world: PinWorld) -
     world.run(at=T0 + DAY + MINUTE)
 
     assert _goes_up(world)
+
+
+# An unfamiliar board, while only the sandbox could say whose it is
+
+
+def _signed_in(world: PinWorld, environment: Environment = Environment.PRODUCTION) -> None:
+    """As ``etsy-listings pinterest auth`` leaves it: the server reads the boards again."""
+    sign_in(world.workspace, environment)
+    assert world.post("connection/refresh").status_code == 200
+
+
+def _waits_until_the_sandbox_frees_the_name(world: PinWorld) -> None:
+    """The board ``sb-1`` is placed by a sandbox sign-in, and then renamed there."""
+    assert world.sent() == []
+    assert SANDBOX_ONLY in _why_held(world)
+
+    _signed_in(world, Environment.SANDBOX)
+    world.run(at=T0 + MINUTE)
+    assert world.sent() == []
+    assert "sandbox has a board named" in _why_held(world)
+
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Old test"))
+    world.run(at=T0 + DAY + 2 * MINUTE)
+    assert _goes_up(world)
+
+
+def test_a_verified_board_waits_while_an_unfamiliar_board_has_its_name(world: PinWorld) -> None:
+    """The CSV has only the name, so it could take the pin to either."""
+    world.own_board()
+    world.sandbox.put_board(ApiBoard(id="sb-1", name="Hiking Shirts"))
+    _approved(world)
+    _signed_in(world)
+
+    world.run()
+
+    _waits_until_the_sandbox_frees_the_name(world)
+
+
+@pytest.mark.parametrize("proposed", [API_TEST, "workbench  API Test"])
+def test_a_proposed_board_waits_while_an_unfamiliar_board_has_its_name(
+    world: PinWorld, proposed: str
+) -> None:
+    world.sandbox.put_board(ApiBoard(id="sb-1", name=API_TEST))
+    _approved(world, proposed, new_board=True)
+    _signed_in(world)
+
+    world.run()
+
+    _waits_until_the_sandbox_frees_the_name(world)
 
 
 def test_the_sandbox_s_own_boards_hold_no_pins(world: PinWorld) -> None:
@@ -201,7 +259,7 @@ def test_a_production_board_named_for_the_sandbox_is_never_the_account_s(
 ) -> None:
     world.api.put_board(ApiBoard(id="b-1", name="Hiking Shirts"))
     world.api.put_board(ApiBoard(id="b-2", name=name))
-    world.store.put_board(Board(name=name, id="b-2", vouched=True))
+    saved_by_an_earlier_version(world.workspace, Board(name=name, id="b-2", vouched=True))
     _approved(world, name)
     for environment in Environment:
         sign_in(world.workspace, environment)
@@ -209,8 +267,8 @@ def test_a_production_board_named_for_the_sandbox_is_never_the_account_s(
     world.run()
 
     assert (world.sent(), _offered(world)) == ([], ["Hiking Shirts"])
-    assert [board.name for board in world.store.boards()] == ["Hiking Shirts"]
-    assert world.store.own_boards() == {"b-1": "Hiking Shirts"}
+    assert [board.name for board in world.boards] == ["Hiking Shirts"]
+    assert world.identity.own_board_names() == {"b-1": "Hiking Shirts"}
     assert "names that start with Sandbox · are for the app's test boards" in _why_held(world)
 
 
@@ -234,13 +292,51 @@ def test_no_pin_can_be_put_on_a_name_kept_for_the_sandbox(world: PinWorld) -> No
     assert (edited.status_code, world.pin(pin_id(1)).board) == (422, "Hiking Shirts")
 
 
+@pytest.mark.parametrize("name", ["Sandbox· X", "SANDBOX·Test", "sandbox · x"])
+def test_a_board_name_kept_for_the_sandbox_is_known_however_it_is_spaced(
+    world: PinWorld, name: str
+) -> None:
+    _approved(world)
+    edited = world.patch(pin_id(1), board=name)
+    added = world.add(ok=False, board=name)
+    world.api.put_board(ApiBoard(id="b-2", name=name))
+    for environment in Environment:
+        _signed_in(world, environment)
+    world.run()
+
+    known = {
+        "edit": edited.status_code == 422,
+        "add": "board" in fields(added["errors"]),
+        "listing": _offered(world) == [],
+    }
+    assert known == {"edit": True, "add": True, "listing": True}
+
+
+def test_a_board_renamed_to_a_kept_name_stops_being_offered(world: PinWorld) -> None:
+    """Also once a pin that went up on it before is found there."""
+    _approved(world)
+    world.own_board("Trail Shirts", "b-2")
+    world.api.put_board(ApiBoard(id="b-2", name="Sandbox · Trail Shirts"))
+    for environment in Environment:
+        _signed_in(world, environment)
+    world.run()
+    assert _offered(world) == []
+
+    pin = make_pin(2, status="scheduled", slot_at=T0, board="Trail Shirts")
+    world.store.put_pin(pin)
+    world.api.put_pin(published(pin, "101", "b-2"))
+    world.run(at=T0 + MINUTE)
+
+    assert _offered(world) == []
+
+
 @pytest.mark.parametrize("board_id", ["sb-1", None])
 def test_a_board_nobody_vouches_for_is_never_offered_or_uploaded_to(
     world: PinWorld, board_id: str | None
 ) -> None:
     """Saved from the sandbox by an earlier version, or left without its id by a disconnect."""
     world.sandbox.put_board(ApiBoard(id="sb-1", name=API_TEST))
-    world.store.put_board(Board(name=API_TEST, id=board_id))
+    saved_by_an_earlier_version(world.workspace, Board(name=API_TEST, id=board_id))
     _approved(world, API_TEST)
     sign_in(world.workspace)
 
@@ -256,7 +352,7 @@ def test_a_board_nobody_vouches_for_is_never_offered_or_uploaded_to(
 
 def test_boards_only_the_sandbox_can_settle_are_read_once_a_day(world: PinWorld) -> None:
     world.sandbox.put_board(ApiBoard(id="sb-1", name=API_TEST))
-    world.store.put_board(Board(name=API_TEST, id="sb-1"))
+    saved_by_an_earlier_version(world.workspace, Board(name=API_TEST, id="sb-1"))
     sign_in(world.workspace)
 
     for minutes in range(30):
@@ -269,18 +365,21 @@ def test_boards_only_the_sandbox_can_settle_are_read_once_a_day(world: PinWorld)
     sign_in(world.workspace, Environment.SANDBOX)
     world.run(at=T0 + DAY + MINUTE)
     assert world.api.calls.count("boards") == 3
-    assert world.store.boards() == []
+    assert world.boards == []
 
 
-def test_a_disconnect_sends_back_the_pins_of_every_board_it_drops(world: PinWorld) -> None:
+@pytest.mark.parametrize("proposed", [False, True])
+def test_a_disconnect_sends_back_the_pins_of_every_board_it_drops(
+    world: PinWorld, *, proposed: bool
+) -> None:
     """With no board known to be the account's own, one without an id goes too."""
-    world.store.put_board(Board(name=API_TEST))
-    _approved(world, API_TEST)
+    saved_by_an_earlier_version(world.workspace, Board(name=API_TEST))
+    _approved(world, API_TEST, new_board=proposed)
 
     disconnect_workspace(world.workspace, now=T0)
     world.run()
 
-    assert (world.sent(), world.store.boards()) == ([], [])
+    assert (world.sent(), world.boards) == ([], [])
     pin = world.pin(pin_id(1))
     assert (pin.status, pin.board, pin.new_board) == ("pending", API_TEST, True)
 
@@ -294,7 +393,7 @@ def test_a_disconnect_keeps_the_account_s_boards_by_name_until_the_next_read(
 
     disconnect_workspace(world.workspace, now=T0)
     world.run()
-    kept = [(board.name, board.id, board.vouched) for board in world.store.boards()]
+    kept = [(board.name, board.id, board.vouched) for board in world.boards]
     assert kept == [("Hiking Shirts", None, True), ("Trail Shirts", None, True)]
     assert (world.sent(), world.pin(pin_id(1)).status) == ([], "approved")
     assert "Run etsy-listings pinterest auth on the PC" in _why_held(world)
@@ -306,7 +405,7 @@ def test_a_disconnect_keeps_the_account_s_boards_by_name_until_the_next_read(
 
 def test_a_board_the_seller_proposes_goes_up_as_new(world: PinWorld) -> None:
     """Whatever else is unresolved: the CSV makes it."""
-    world.store.put_board(Board(name=API_TEST, id="sb-1"))
+    saved_by_an_earlier_version(world.workspace, Board(name=API_TEST, id="sb-1"))
     _approved(world, "Trail Shirts", new_board=True)
 
     world.run()

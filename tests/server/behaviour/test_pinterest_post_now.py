@@ -41,6 +41,7 @@ from tests.support.pinterest import (
     make_pin,
     pin_world,
     published,
+    saved_by_an_earlier_version,
     variant,
 )
 from tests.support.pinterest_stats import sign_in
@@ -64,9 +65,7 @@ def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
     world.now = T0
     for environment in Environment:
         sign_in(world.workspace, environment)
-    world.api.put_board(ApiBoard(id=HIKING, name="Hiking Shirts"))
-    world.store.put_board(Board(name="Hiking Shirts", id=HIKING))
-    world.store.put_own_boards({HIKING: "Hiking Shirts"}, now=T0)
+    world.own_board(board_id=HIKING)
     done = Readback(on=WEEK, sent_at=T0, done_at=T0)
     slots = (T0 + DAY, T0 + 2 * DAY)
     values = {"status": "ready", "thread_id": THREAD, "created_at": T0, "slots": slots}
@@ -275,7 +274,7 @@ def test_with_standard_access_post_now_creates_a_new_board_on_production(
     assert response.status_code == 200, response.text
     assert response.json()["new_board"] is False
     assert world.api.creates == ["create_board", "create_pin"]
-    assert any(b.name == "Trail Shirts" and b.id is not None for b in world.store.boards())
+    assert any(b.name == "Trail Shirts" and b.id is not None for b in world.boards)
 
 
 def test_with_standard_access_post_now_refuses_without_a_production_token(
@@ -535,7 +534,7 @@ def test_a_pin_posted_now_counts_from_when_it_went_up(world: PinWorld, standard:
 def test_a_live_post_never_uses_a_sandbox_board(world: PinWorld, standard: None) -> None:
     """Even when its id was saved as the account's own."""
     world.sandbox.put_board(ApiBoard(id="sb-1", name="Hiking Shirts"))
-    world.store.put_board(Board(name="Hiking Shirts", id="sb-1"))
+    saved_by_an_earlier_version(world.workspace, Board(name="Hiking Shirts", id="sb-1"))
     pin = _pin(world)
 
     assert world.post(f"pins/{pin.id}/post-now").status_code == 200

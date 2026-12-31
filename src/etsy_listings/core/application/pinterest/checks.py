@@ -16,14 +16,10 @@ from typing import Final, Literal
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.creating import candidates_of, may_have_made
 from etsy_listings.core.application.pinterest.inventory import (
-    Boards,
     Production,
-    boards_are_due,
-    own_pins,
     refresh_sandbox,
     repair_locked,
     save_boards_locked,
-    seen_board,
     settle_new_boards,
 )
 from etsy_listings.core.application.pinterest.weeks import (
@@ -35,6 +31,7 @@ from etsy_listings.core.application.pinterest.weeks import (
     pin_path,
 )
 from etsy_listings.core.clients.pinterest import (
+    ApiBoard,
     ApiPin,
     Environment,
     PinterestAuthError,
@@ -42,6 +39,7 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest import auth_state, inventory_state
+from etsy_listings.core.pinterest.identity import AccountBoards, AccountIdentity
 from etsy_listings.core.pinterest.inventory_state import LinkLook, LinkReason
 from etsy_listings.core.pinterest.model import (
     Pin,
@@ -155,7 +153,7 @@ def check_published(
         return
     production = Production(workspace, connection, now=now)
     try:
-        listing = _listing(store, production, due)
+        listing = _listing(workspace, production, due)
         with WEEK_LOCK, production.committing():
             missing = _post_found(workspace, listing, due, now)
             look = _Look(listing, now, sandbox=connection.can_read(Environment.SANDBOX))
@@ -256,7 +254,7 @@ def check_again(
         raise RefusedError(_SIGN_IN)
     production = Production(workspace, connection, now=now)
     try:
-        listing = _listing(store, production, [pin])
+        listing = _listing(workspace, production, [pin])
         with WEEK_LOCK, production.committing():
             look = _Look(listing, now, sandbox=connection.can_read(Environment.SANDBOX))
             for missing in _post_found(workspace, listing, [pin], now):
@@ -288,7 +286,7 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
     wanted = _unlinked(store, now, READ_BACK)
     try:
         boards = production.boards()
-        listing = _listing(store, production, wanted, boards) if wanted else None
+        listing = _listing(workspace, production, wanted, boards) if wanted else None
         with WEEK_LOCK, production.committing():
             save_boards_locked(workspace, boards, now=now)
             if listing is not None:
@@ -326,7 +324,7 @@ def recover_links(workspace: Workspace, connection: PinterestConnection, *, now:
         return
     store = PinterestStore(workspace)
     production = Production(workspace, connection, now=now)
-    listing = _listing(store, production, due) if due else None
+    listing = _listing(workspace, production, due) if due else None
     with WEEK_LOCK, production.committing():
         looks = links.others(due)
         if listing is not None:
@@ -411,7 +409,7 @@ def keep_to_own(workspace: Workspace, connection: PinterestConnection, *, now: d
     with WEEK_LOCK:
         repair_locked(workspace)
     sandbox = connection.may_check(Environment.SANDBOX, now=now)
-    if not boards_are_due(workspace, sandbox_read=sandbox, now=now):
+    if not AccountIdentity(workspace).boards_are_due(sandbox_readable=sandbox, now=now):
         return
     if not connection.may_check(now=now):
         return
@@ -443,16 +441,17 @@ def _wanted(pin: Pin) -> bool:
 
 
 def _listing(
-    store: PinterestStore,
+    workspace: Workspace,
     production: Production,
     pins: Sequence[Pin],
-    boards: Boards | None = None,
+    boards: AccountBoards | None = None,
 ) -> _Listing:
     """The pins made since a day before the oldest of ``pins``, and the account's own boards by
     id: read only when a pin that may be one of ``pins`` is on a board the app doesn't know."""
     since = min(pin.went_up_at for pin in pins if pin.went_up_at is not None) - _LIST_BACK
     listed = production.pins(since=since)
-    names = store.own_boards()
+    identity = AccountIdentity(workspace)
+    names = identity.own_board_names()
     unknown = any(
         found.board_id not in names and (_same_words(pin, found) or found.id == pin.pinterest_id)
         for pin in pins
@@ -460,9 +459,11 @@ def _listing(
     )
     if boards is None and unknown:
         boards = production.boards()
-    unsure = () if boards is None else boards.unsure
+    unplaced = () if boards is None else boards.unplaced
     return _Listing(
-        own_pins(store, listed), store.own_boards(), {board.id: board.name for board in unsure}
+        identity.own_pins(listed),
+        identity.own_board_names(),
+        {board.id: board.name for board in unplaced},
     )
 
 
@@ -486,8 +487,8 @@ def _post_found(
     they are now. The listing was read without the lock, so a pin may have changed since, or one
     in the listing be known as the sandbox's by now. Only what is on one of the account's own
     boards is taken, so a copy the sandbox may hold can't be, answered or not."""
-    store = PinterestStore(workspace)
-    listing = replace(listing, pins=own_pins(store, listing.pins))
+    store, identity = PinterestStore(workspace), AccountIdentity(workspace)
+    listing = replace(listing, pins=identity.own_pins(listing.pins))
     pins = _as_now(store, sought)
     recorded = store.pinterest_ids()
     several = _ask_which(store, pins, listing, recorded)
@@ -497,8 +498,8 @@ def _post_found(
         if pin.id in matches:
             store.put_pin(_posted(pin, matches[pin.id]))
     if matches:
-        _record_boards(store, listing, matches.values(), now)
-        settle_new_boards(store)
+        _record_boards(identity, listing, matches.values(), now)
+        settle_new_boards(workspace)
     return missing
 
 
@@ -526,12 +527,11 @@ def _ask_which(
 
 
 def _record_boards(
-    store: PinterestStore, listing: _Listing, found: Iterable[ApiPin], now: datetime
+    identity: AccountIdentity, listing: _Listing, found: Iterable[ApiPin], now: datetime
 ) -> None:
-    known = store.boards()
     for board_id in {pin.board_id for pin in found}:
         if board_id is not None and (name := listing.boards.get(board_id)) is not None:
-            store.put_board(seen_board(known, board_id, name, now))
+            identity.made_board(ApiBoard(id=board_id, name=name), now=now)
 
 
 def _matches(pins: Sequence[Pin], listing: _Listing, recorded: frozenset[str]) -> dict[str, ApiPin]:

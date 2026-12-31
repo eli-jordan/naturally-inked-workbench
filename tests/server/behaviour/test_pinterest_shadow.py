@@ -33,7 +33,6 @@ from etsy_listings.core.clients.pinterest import (
 from etsy_listings.core.pinterest.clean_days import CleanDays
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import (
-    Board,
     Pin,
     PinWeek,
     Readback,
@@ -71,9 +70,7 @@ def world(workspace_root: Path, monkeypatch: pytest.MonkeyPatch) -> PinWorld:
     for environment in Environment:
         sign_in(world.workspace, environment)
     _shadow(world, WEEK)
-    world.api.put_board(ApiBoard(id=HIKING, name="Hiking Shirts"))
-    world.store.put_board(Board(name="Hiking Shirts", id=HIKING))
-    world.store.put_own_boards({HIKING: "Hiking Shirts"}, now=T0)
+    world.own_board(board_id=HIKING)
     done = Readback(on=WEEK, sent_at=T0, done_at=T0)
     slots = (T0, T0 + 8 * HOUR)
     values = {"status": "running", "thread_id": THREAD, "created_at": T0, "slots": slots}
@@ -191,7 +188,7 @@ def test_a_new_board_is_made_in_the_sandbox_once_and_used_again(world: PinWorld)
     assert world.sandbox.creates.count("create_board") == 1
     [board] = world.sandbox.boards()
     assert board.name == "Sandbox · Trail Shirts"
-    assert board.id == world.store.sandbox_board("Trail Shirts")
+    assert board.id == world.identity.twin("Trail Shirts")
     assert {sent.board_id for sent in world.sandbox.sent.values()} == {board.id}
     assert _test(world, later).board == "Trail Shirts"
 
@@ -205,7 +202,7 @@ def test_two_boards_whose_long_names_start_alike_get_a_sandbox_board_each(world:
     boards = {board.id: board.name for board in world.sandbox.boards()}
     assert len(set(boards.values())) == 2
     assert all(len(name) <= 50 for name in boards.values())
-    assert [world.store.sandbox_board(pin.board) for pin in pins] == [
+    assert [world.identity.twin(pin.board) for pin in pins] == [
         sent.board_id for sent in world.sandbox.sent.values()
     ]
 
@@ -214,7 +211,7 @@ def test_a_sandbox_board_named_as_the_account_s_is_left_out_and_not_used_again(
     world: PinWorld,
 ) -> None:
     """As earlier versions made them, in development workspaces only."""
-    world.store.put_sandbox_board("Hiking Shirts", "sb-9", now=T0)
+    world.identity.made_sandbox_board("Hiking Shirts", "sb-9", now=T0)
     world.sandbox.put_board(ApiBoard(id="sb-9", name="Hiking Shirts"))
     pin = _pin(world)
 
@@ -224,7 +221,7 @@ def test_a_sandbox_board_named_as_the_account_s_is_left_out_and_not_used_again(
     [sent] = world.sandbox.sent.values()
     assert boards[sent.board_id] == "Sandbox · Hiking Shirts"
     assert _test(world, pin).status == "made"
-    assert world.store.own_boards() == {HIKING: "Hiking Shirts"}
+    assert world.identity.own_board_names() == {HIKING: "Hiking Shirts"}
 
 
 def test_a_board_is_on_record_even_when_its_pin_is_refused(
@@ -244,7 +241,8 @@ def test_a_board_is_on_record_even_when_its_pin_is_refused(
     world.run(at=T0)
 
     assert _test(world, pin).status == "failed"
-    assert world.store.sandbox_board_ids() == {b.id for b in world.sandbox.boards()} != set()
+    on_record = set(world.identity.sandbox_boards().values())
+    assert on_record == {b.id for b in world.sandbox.boards()} != set()
 
 
 # What isn't made
@@ -364,7 +362,7 @@ def test_a_copy_made_as_the_seller_disconnects_is_kept_out_by_its_id_alone(
     world.run(at=T0)
 
     [made] = world.sandbox.own_pins()
-    assert made.id in world.store.sandbox_pin_ids()
+    assert made.id in world.identity.sandbox_pin_ids()
     assert _tests(world, pin) == []
     # Found again, not made twice, once the sandbox is signed in to.
     monkeypatch.setattr(world.sandbox, "create_pin", make)
@@ -396,7 +394,7 @@ def test_a_board_made_without_an_answer_is_used_not_made_again(world: PinWorld) 
     [board] = world.sandbox.own_boards()
     assert _test(world, pin).status == "made"
     assert world.sandbox.creates == ["create_board", "create_pin"]
-    assert world.store.sandbox_board_ids() == {board.id}
+    assert set(world.identity.sandbox_boards().values()) == {board.id}
 
 
 def test_a_copy_that_was_never_made_is_tried_again_once_that_is_known(world: PinWorld) -> None:
@@ -855,7 +853,7 @@ def test_a_shadow_pin_in_the_account_s_own_list_is_never_taken_for_the_real_one(
     assert world.week.readback is not None
     assert world.week.readback.on == monday.date()
     assert (world.pin(lost.id).status, world.pin(lost.id).pinterest_id) == ("scheduled", None)
-    assert {board.id for board in world.store.boards()} == {HIKING, TRAIL}
+    assert {board.id for board in world.boards} == {HIKING, TRAIL}
 
     services = world.client.app.state.services  # type: ignore[attr-defined]  # -- TestClient types app as ASGIApp
     live = LiveStats(world.workspace, services.pinterest_connection, now=lambda: monday)
@@ -871,7 +869,7 @@ def test_a_copy_made_while_the_account_is_listed_isn_t_taken_for_the_real_one(
     pin = _pin(world)
 
     def listed(*, since: datetime | None = None) -> list[ApiPin]:
-        world.store.put_sandbox_board("Sandbox · Hiking Shirts", "sb-1", now=T0)
+        world.identity.made_sandbox_board("Sandbox · Hiking Shirts", "sb-1", now=T0)
         world.sandbox.put_board(ApiBoard(id="sb-1", name="Sandbox · Hiking Shirts"))
         return [published(pin, "901", "sb-1")]
 

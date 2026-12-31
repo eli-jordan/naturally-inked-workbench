@@ -22,7 +22,7 @@ from uuid import uuid4
 from etsy_listings.core.application.pinterest.config import read_pinterest
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.inventory import (
-    BoardCheck,
+    sign_ins,
     without_sandbox_boards_locked,
 )
 from etsy_listings.core.application.pinterest.locks import lock_reason
@@ -51,6 +51,7 @@ from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import PinterestSettings
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest.bulk_csv import bulk_csv, pages_path
+from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
 from etsy_listings.core.pinterest.model import (
     Pin,
@@ -307,10 +308,10 @@ def _send_turn(workspace: Workspace, sending: Sending, week: PinWeek, *, now: da
         if not _may_send(week, now):
             return
         claimed = {claim.pin.id for claim in ledger.claims(Environment.PRODUCTION)}
-        boards = BoardCheck(workspace, sending.connection)
+        boards = AccountIdentity(workspace).upload_check(sign_ins(sending.connection))
         pins = store.pins(week.id)
-        free = [pin for pin in pins if pin.id not in claimed and not boards.holds(pin)]
-        pins = without_sandbox_boards_locked(store, _postable(week, free, now))
+        free = [pin for pin in pins if pin.id not in claimed and not boards.why_held(pin)]
+        pins = without_sandbox_boards_locked(workspace, _postable(week, free, now))
         if not pins:
             return
         upload, brief = _post_brief(workspace, sending, week, pins, now=now)
