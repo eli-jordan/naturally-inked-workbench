@@ -1,8 +1,9 @@
 # Workspace references
 
-A command selects the data workspace through `--root`, `ETSY_LISTINGS_ROOT`
-or upward discovery of `shop.yaml`. This is separate from the application's
-checkout. Auth and setup accept an explicit root before `shop.yaml` exists.
+A command selects the data workspace through `--root`, `NATURALLY_INKED_WORKBENCH_ROOT`
+(or its old name, `ETSY_LISTINGS_ROOT`) or upward discovery of `shop.yaml`.
+This is separate from the application's checkout. Auth and setup accept an
+explicit root before `shop.yaml` exists.
 
 Within a listing, an unprefixed file reference starts at the workspace root;
 `./` starts at the listing directory. Subdirectories are allowed, `..` is

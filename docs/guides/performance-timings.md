@@ -8,7 +8,7 @@ runs; open it read-only.
 ## Looking at charts
 
 ```bash
-uv run etsy-listings perf-dashboard
+uv run naturally-inked-workbench perf-dashboard
 ```
 
 It opens Grafana in the browser, in dark mode, and runs until Ctrl-C. The first run downloads
@@ -155,5 +155,5 @@ the work stays part of its request or run.
 
 ## Turning it off
 
-Set `ETSY_LISTINGS_TELEMETRY=off` in the server's environment and restart it. Deleting
+Set `NATURALLY_INKED_WORKBENCH_TELEMETRY=off` in the server's environment and restart it. Deleting
 `.cache/telemetry/` while the server is stopped is always safe.

@@ -18,8 +18,8 @@ $backups = "C:\Users\Admin\naturally-inked-studio-backups"
 
 ## 1. Stop the app
 
-Close the terminal that runs `etsy-listings ui`, or press Ctrl+C in it. Make
-sure no other `etsy-listings` command is running.
+Close the terminal that runs `naturally-inked-workbench ui`, or press Ctrl+C in it. Make
+sure no other `naturally-inked-workbench` command is running.
 
 ## 2. Copy the workspace and check the copy
 
@@ -59,11 +59,11 @@ Measure-Folder $new
 
 ## 3. Point the app at the new folder and add the backup settings
 
-Set `ETSY_LISTINGS_ROOT` for your user, then open a new PowerShell window so it
+Set `NATURALLY_INKED_WORKBENCH_ROOT` for your user, then open a new PowerShell window so it
 takes effect, and set the three paths again:
 
 ```powershell
-[Environment]::SetEnvironmentVariable("ETSY_LISTINGS_ROOT", $new, "User")
+[Environment]::SetEnvironmentVariable("NATURALLY_INKED_WORKBENCH_ROOT", $new, "User")
 ```
 
 Add this block to `settings.yaml` in the new workspace:
@@ -98,9 +98,9 @@ backup into `$backups`, and prints `Connected to the backup in <folder>: N
 snapshots`. The `run` that follows adds to it.
 
 ```powershell
-uv run etsy-listings backup init
-uv run etsy-listings backup run
-uv run etsy-listings backup status
+uv run naturally-inked-workbench backup init
+uv run naturally-inked-workbench backup run
+uv run naturally-inked-workbench backup status
 ```
 
 `init` downloads the pinned restic the first time. `run` backs up the whole
@@ -111,7 +111,7 @@ no `Not copied` line. `status` must then show `Reachable: 1 snapshots`.
 ## 5. Start the app and check the workspace
 
 ```powershell
-uv run etsy-listings ui
+uv run naturally-inked-workbench ui
 ```
 
 Check that:
@@ -122,7 +122,7 @@ Check that:
 - **Admin › Settings › Backup** says it backed up a few minutes ago, with no
   warning.
 
-If something is wrong, stop the app, point `ETSY_LISTINGS_ROOT` back at `$old`,
+If something is wrong, stop the app, point `NATURALLY_INKED_WORKBENCH_ROOT` back at `$old`,
 and start it again. The old folder is untouched until step 6.
 
 ## 6. Retire the old folder

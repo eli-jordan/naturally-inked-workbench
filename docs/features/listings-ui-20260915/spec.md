@@ -204,7 +204,7 @@ The four bugs:
   existed, then the route replaces itself with the real editor. Until then
   there is no autosave, because there is nothing to autosave *to*.
 
-Also in this pass: `etsy-listings ui` binds `0.0.0.0` rather than loopback, so
+Also in this pass: `naturally-inked-workbench ui` binds `0.0.0.0` rather than loopback, so
 the workspace is reachable from a phone or another machine. Pass
 `--host 127.0.0.1` to keep it on loopback.
 
@@ -472,7 +472,7 @@ shown as inline field errors, not the issues list):
 **Explicitly deferred** (not built): price-below-Printify-cost and
 shop-section-validity — both need a live `plan()`. The issues banner should
 not claim to check these; if useful, a static note can point at
-`etsy-listings plan` for shop-side checks.
+`naturally-inked-workbench plan` for shop-side checks.
 
 Tests: `tests/core/unit/test_listing_validation.py`, table-driven, no workspace
 needed for the pure parts — mirrors the "pure passes" testing philosophy
@@ -711,7 +711,7 @@ hooks/
   components.
 - `npm run gen:api` after any endpoint change (`export_openapi.py` →
   `openapi-typescript`), per the README's existing manual step.
-- Manual pass via `etsy-listings ui` against the fixture/dev workspace:
+- Manual pass via `naturally-inked-workbench ui` against the fixture/dev workspace:
   create a listing, edit each tab, confirm autosave lands in `listing.yaml`
   (`cat` it between edits), confirm the issues banner matches hand-broken
   states (empty media, GENERATE title, a colour missing from the swatch

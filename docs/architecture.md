@@ -258,7 +258,7 @@ sequenceDiagram
     participant Render as core.render
     participant Lock as state.lock.json
 
-    User->>CLI: etsy-listings plan take-a-hike
+    User->>CLI: naturally-inked-workbench plan take-a-hike
     CLI->>WS: discover(--root / env / walk up)
     CLI->>Engine: plan_listings(ctx, names, STAGES)
 
@@ -285,7 +285,7 @@ sequenceDiagram
     CLI->>User: exit 1 if report.failed
 
     Note over User,Lock: apply is the same walk, then the writes
-    User->>CLI: etsy-listings apply take-a-hike
+    User->>CLI: naturally-inked-workbench apply take-a-hike
     CLI->>Engine: apply_listings(ctx, names, STAGES)
     Engine->>Engine: build_plan(...), then execute(ctx, planned, lock)
     Engine->>Stage: apply(...) — one write at a time (ADR-0009)
@@ -583,7 +583,7 @@ Two consequences worth knowing:
 
 ## Server lifecycle, runs, AI and batch creation
 
-`etsy-listings ui` runs `cli/ui.py`, which opens the workspace and calls
+`naturally-inked-workbench ui` runs `cli/ui.py`, which opens the workspace and calls
 `server.hosting.serve`; that runs `create_app(workspace)` under uvicorn on the
 main thread, which owns Ctrl-C. `create_app` constructs one
 `ProposalStore`, staging and batch store, `AiCoordinator`
@@ -1059,7 +1059,7 @@ app opens such a workspace. The copies the migrations kept in `.state/migrations
 lifespan after the other services and stopped right after the job gate
 (ADR-0067). `create_app` takes a `timed_jobs` factory, called with the
 workspace and the app's `ClientFactories`, and none by default, so an app built
-in a test starts no thread; `etsy-listings ui` passes `server_jobs`
+in a test starts no thread; `naturally-inked-workbench ui` passes `server_jobs`
 (`core/application/follow_up_jobs.py`): custom orders' seven
 (`core/application/custom_design_jobs.py`: receipt intake, Printify order
 status and tracking, deadlines, the design-run queue, print files, blocked-run
@@ -1122,7 +1122,7 @@ run whose order moved on (cancelled on Etsy) is dropped or its watch stopped,
 an order in `photo_check` or `generating` with no run in hand gets one, and
 queued runs are sent on their own threads while fewer than
 `design_runs.max_concurrent` run. Each of those threads polls `thread show`
-until the run ends: the agent ends its turn with `etsy-listings design finish`,
+until the run ends: the agent ends its turn with `naturally-inked-workbench design finish`,
 and only `timeout_minutes` ends a run whose turn never finishes: a thread idle for
 a minute with the run still `running` just notes that the run stays open, since the
 agent may be waiting on a render. A finished run appends an `agent_run` event (thread, link,
@@ -1147,7 +1147,7 @@ generation in the run's `ledger.jsonl` and refuses one past `budget.json`'s
 generations, spend or models, and the run reports the ledger's spend when it
 finishes. The agent changes
 an order only through `core/application/orders/agent_api.py`, which
-`etsy-listings design context|check|add-version|log|print-file|photo-crop|finish|session`
+`naturally-inked-workbench design context|check|add-version|log|print-file|photo-crop|finish|session`
 (`cli/design.py`, an HTTP client opening no workspace) reaches over
 `/api/design-runs/{run}/…` (`server/api/design_runs.py`), so the server stays
 the only writer; nothing there sends a message or touches Printify. Each
@@ -1188,7 +1188,7 @@ is checked instead of the version. The upscaler's binary is provisioned like res
 xinntao's v0.2.5.0 release pinned by SHA-256 for Windows, macOS and Linux, each
 model file checked against its own digest, installed under
 `<home>/.etsy-listings/realesrgan-ncnn-vulkan/` on first use, or named by
-`ETSY_LISTINGS_REALESRGAN_BINARY` with its `models/` beside it. It runs through
+`NATURALLY_INKED_WORKBENCH_REALESRGAN_BINARY` with its `models/` beside it. It runs through
 the `CliHost` and needs a Vulkan GPU: it has no CPU path
 (`docs/features/customizable-designs-20261201/upscaler-spike.md`).
 
@@ -1437,7 +1437,7 @@ message marked sent, a custom message through `orders/proofs.py`, the seller's o
 recorded). `readings.py` is the one reading job (`follow_up_replies`, every minute): each
 unread buyer reply, and each seller message the classifier couldn't place, goes as a turn
 into the order's one T3 Code thread, started for an order that has none, and the agent
-answers with `etsy-listings design reading <receipt> <message> <value>`.
+answers with `naturally-inked-workbench design reading <receipt> <message> <value>`.
 `vocabularies.py` holds the
 three vocabularies: the custom one before shipping, the follow-up's after, and the
 message kinds for a seller message. Each says which captured messages it claims and which
@@ -1502,12 +1502,14 @@ inside it find it through a context variable. `Deployments`' worker and the sche
 each run and job. `src/ui/src/telemetry/` times page views, resources, waits inside a page
 and slow presses, and posts them to `/api/telemetry`. The [guide](guides/performance-timings.md) has the schema and queries.
 `core/performance_dashboard` installs Grafana and runs it on that file for
-`etsy-listings perf-dashboard` (ADR-0077).
+`naturally-inked-workbench perf-dashboard` (ADR-0077).
 
 ## Workspace references and media ownership
 
-`Workspace.discover()` honors an explicit root, then `ETSY_LISTINGS_ROOT`, then
+`Workspace.discover()` honors an explicit root, then `NATURALLY_INKED_WORKBENCH_ROOT`, then
 walks upward for `shop.yaml`; user data belongs outside the application checkout.
+Every `NATURALLY_INKED_WORKBENCH_*` variable is read through `core/environment.py`, which
+falls back to its old `ETSY_LISTINGS_*` name; when both are set, the new one wins.
 
 ### SQLite workspace storage (`core/workspace/sqlite.py`)
 
@@ -2001,7 +2003,7 @@ sheet closed by Cancel.
 `src/ui` is a self-contained npm project: React source and colocated Vitest
 tests under `src/ui/src/`, its lockfile, design resources and Vite
 configuration. `npm run build` writes `src/ui/dist/`, which is gitignored. The
-Vite dev server proxies `/api` to a running `etsy-listings ui`. The typed
+Vite dev server proxies `/api` to a running `naturally-inked-workbench ui`. The typed
 client is generated: `scripts/export_openapi.py` writes `docs/openapi.json`
 from the FastAPI app and `npm run gen:api` turns it into
 `src/ui/src/api/schema.ts`; neither is hand-edited (ADR-0011), and `poe check`
@@ -2097,7 +2099,7 @@ the check-only tasks, so local and hosted gates cannot drift. A per-edit hook,
 `scripts/agent_lint.py`, gives coding agents the file-level subset of these
 checks after every edit (static-analysis spec, S06).
 Both coverage gates use an 85% floor with branch measurement. Browser tests
-skip when prerequisites are missing unless `ETSY_LISTINGS_REQUIRE_EVERY_LAYER=1`;
+skip when prerequisites are missing unless `NATURALLY_INKED_WORKBENCH_REQUIRE_EVERY_LAYER=1`;
 E2E tests have credential guards and default pytest options exclude them.
 
 CI runs a `quality` job (`poe lint`: format check, ruff, mypy, Import Linter,
@@ -2208,7 +2210,7 @@ separate modules and never start inference implicitly.
 
 The [workspace-backup spec](features/workspace-backup-20261123/spec.md) backs
 the workspace up with restic, run as a subprocess (ADR-0060). Which restic runs
-is `core/backup/binary.py`'s `ResticBinaries`: `ETSY_LISTINGS_RESTIC_BINARY`,
+is `core/backup/binary.py`'s `ResticBinaries`: `NATURALLY_INKED_WORKBENCH_RESTIC_BINARY`,
 then the `backup.restic_binary` setting, then restic 0.19.1 pinned by the
 SHA-256 of its Windows amd64, Linux amd64 and macOS release files. Only `backup init`
 installs the pinned release. It downloads into a staging directory beside
@@ -2262,7 +2264,9 @@ are dropped, and any echo of the password in an error is redacted. Exit codes
 Cancel, or abandoning the stream, interrupts restic's process group so it can
 drop its lock, then kills the group after five seconds.
 
-The password is `ETSY_LISTINGS_BACKUP_PASSWORD` in the workspace `.env`.
+The password is `ETSY_LISTINGS_BACKUP_PASSWORD` in the workspace `.env`, the name
+workspaces already hold; `NATURALLY_INKED_WORKBENCH_BACKUP_PASSWORD` there wins over it,
+and a new password replaces whichever is in use.
 `scaffold.write_env_value` replaces `.env` atomically and durably, because the
 file holds this machine's only copy of the password.
 `core/application/backup_repository.py` stores a new password before
@@ -2470,8 +2474,8 @@ Node with the same shared core the browser uses (*The Node renderer*). Three pie
   that Node's `npm ci --omit=dev` of the renderer lockfile into
   `<home>/.etsy-listings/layer-renderer/<lockfile hash>/` and copies the bundle beside it as
   `render-<bundle hash>.mjs`, so Node resolves the packages from the bundle's folder and a new bundle
-  needs no reinstall. `etsy-listings setup` installs both; `ensure()` installs lazily. A failure
-  names `etsy-listings setup`.
+  needs no reinstall. `naturally-inked-workbench setup` installs both; `ensure()` installs lazily. A failure
+  names `naturally-inked-workbench setup`.
 - `core/layers/renderer.py`'s `LayerRenderer` keeps one warm worker per render run, started on
   first use. Pillow encodes the PNG from the raw pixels (napi-rs's own PNG encoding was ~870 ms
   of a ~900 ms render). A refused request leaves the worker up. A crash or a timeout stops it with a
@@ -2523,7 +2527,7 @@ the lookup is a path-safety boundary: it answers only a bundled sticker, or a pi
 resolved path is inside the workspace and in no hidden folder.
 
 Tests marked `layers_node` run the real renderer installed under
-`ETSY_LISTINGS_LAYER_RENDERER_HOME` (`scripts/install_layer_renderer.py <home>`, which CI runs on
+`NATURALLY_INKED_WORKBENCH_LAYER_RENDERER_HOME` (`scripts/install_layer_renderer.py <home>`, which CI runs on
 every python leg and the browser job, cached on Node's version and the lockfile). Locally they skip
 when it is unset. The parity test (browser layer) holds the browser and Node to identical Konva trees
 and edge-only pixel differences. Its Chromium runs with `--font-render-hinting=none`: Linux

@@ -19,7 +19,7 @@ keystring and shared secret. The app must register the exact OAuth callback
 `shops_w` allows inline Etsy section creation and the processing profile
 custom listings use; the transaction scopes read custom orders and post their
 tracking. A consent granted before a scope was added keeps working for
-everything else, and needs another sign-in with `etsy-listings auth etsy`
+everything else, and needs another sign-in with `naturally-inked-workbench auth etsy`
 before using the action that scope allows.
 
 The Etsy shop needs the production partner and shipping profile appropriate
@@ -33,8 +33,8 @@ Run from the installed application or this checkout, choosing a data directory
 outside the repository:
 
 ```bash
-uv run etsy-listings auth --root ~/etsy-listings
-uv run etsy-listings setup --root ~/etsy-listings
+uv run naturally-inked-workbench auth --root ~/etsy-listings
+uv run naturally-inked-workbench setup --root ~/etsy-listings
 ```
 
 Auth writes credentials into the workspace's `.env` and rotating Etsy tokens
@@ -47,8 +47,8 @@ customisation and pre-fills configuration from the workspace.
 You can manage one credential independently:
 
 ```bash
-uv run etsy-listings auth printify --root ~/etsy-listings
-uv run etsy-listings auth etsy --root ~/etsy-listings
+uv run naturally-inked-workbench auth printify --root ~/etsy-listings
+uv run naturally-inked-workbench auth etsy --root ~/etsy-listings
 ```
 
 Local AI Mode uses the provider CLIs you have signed in to; `auth` does not
@@ -77,7 +77,10 @@ production partner. Retail prices carry the shop currency explicitly. See
 [remote field ownership](../reference/field-ownership.md) for the values
 Printify and Etsy each write.
 
-Pass `--root` to commands or set `ETSY_LISTINGS_ROOT` to select this workspace.
+Pass `--root` to commands or set `NATURALLY_INKED_WORKBENCH_ROOT` to select this workspace.
+Every `NATURALLY_INKED_WORKBENCH_*` environment variable also works under its old name,
+`ETSY_LISTINGS_*` (so `ETSY_LISTINGS_ROOT` still selects a workspace); when both are
+set, the new name wins.
 Commands that use an existing workspace can also discover `shop.yaml` by walking
 up from the current directory. File references follow the
 [workspace and owner roots](../reference/workspace-references.md).
@@ -85,12 +88,12 @@ up from the current directory. File references follow the
 ## Review the first deployment
 
 Add a design at print-area resolution and calibrate its mockup template with
-`etsy-listings ui`. Create a listing, fill the deployment issues the editor
+`naturally-inked-workbench ui`. Create a listing, fill the deployment issues the editor
 reports, and review its plan before applying:
 
 ```bash
-uv run etsy-listings plan <listing> --root ~/etsy-listings
-uv run etsy-listings apply <listing> --root ~/etsy-listings
+uv run naturally-inked-workbench plan <listing> --root ~/etsy-listings
+uv run naturally-inked-workbench apply <listing> --root ~/etsy-listings
 ```
 
 Confirm the resulting Etsy listing is a draft and review its copy, prices,

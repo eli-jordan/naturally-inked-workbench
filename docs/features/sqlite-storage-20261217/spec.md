@@ -81,7 +81,7 @@ In Phase 2, structured app records move into `.state/state.db`:
 - **Push and watermarks:** VAPID keys, subscribed devices, notification state and the six tiny
   state files (`schedule.json`, `receipts-sync.json`, `intake-health.json`,
   `follow-ups-sync.json`, `extension-health.json`, `send-watch.json`) live in `.state/state.db`.
-- **Concurrency:** Concurrent server requests, background jobs and CLI runs (`etsy-listings
+- **Concurrency:** Concurrent server requests, background jobs and CLI runs (`naturally-inked-workbench
   plan`, `apply`, `design`, `backup`) share both databases safely via WAL mode,
   `busy_timeout`, and `BEGIN IMMEDIATE` write transactions without `database is locked` errors.
 
@@ -91,7 +91,7 @@ In Phase 2, structured app records move into `.state/state.db`:
   `state.db-wal`, `state.db-shm`) are excluded from `restic`. Immediately before `restic
   backup`, the backup runner creates a consistent single-file snapshot at
   `.state/state.snapshot.db` via `sqlite3.backup()`.
-- **Seamless restore:** Both `etsy-listings backup restore` (in-app and CLI) and manual
+- **Seamless restore:** Both `naturally-inked-workbench backup restore` (in-app and CLI) and manual
   `restic restore` restore `.state/state.snapshot.db` with no `.state/state.db`. Opening
   `state.db` on a restored workspace automatically promotes `.state/state.snapshot.db` to
   `.state/state.db`.
@@ -104,7 +104,7 @@ In Phase 2, structured app records move into `.state/state.db`:
 
 ## Simulator workspace copy
 
-- `etsy-listings simulator` copies `.cache/cache.db` cleanly via `sqlite3.backup()` (never
+- `naturally-inked-workbench simulator` copies `.cache/cache.db` cleanly via `sqlite3.backup()` (never
   copying live `-wal`/`-shm` files) so the simulator starts warm.
 - From `.state/state.db`, the simulator copies only `batches`, `batch_rows`, and `proposals`
   (alongside `.state/batches/<id>/` asset folders), leaving out real orders, conversations,

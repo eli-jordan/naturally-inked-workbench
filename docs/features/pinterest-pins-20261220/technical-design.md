@@ -49,7 +49,7 @@ From [spikes.md](spikes.md):
 
 ```mermaid
 flowchart LR
-  subgraph App[etsy-listings server]
+  subgraph App[naturally-inked-workbench server]
     J1[pinterest_build job] --> SL[shortlist]
     SL --> W[(state.db: pinterest_weeks, pinterest_pins, ...)]
     J2[pinterest_turns job] --> T[T3Client]
@@ -62,7 +62,7 @@ flowchart LR
     PUSH[core/push deliver]
   end
   T -->|t3 thread start / send| TH[T3 thread per pin week]
-  TH -->|etsy-listings pinterest ...| API
+  TH -->|naturally-inked-workbench pinterest ...| API
   TH -->|Kittl MCP| K[Kittl]
   TH -->|Claude in Chrome| P[pinterest.com]
   TH -->|git push| GH[GitHub Pages: naturallyinkedstudio-pins]
@@ -89,7 +89,7 @@ flowchart LR
 | `core/application/pinterest/weeks.py` | Building a week, turns into its thread, the review actions |
 | `core/application/pinterest/jobs.py` | The timed jobs |
 | `server/api/pinterest.py` | Routes for the UI and for the CLI |
-| `cli/pinterest.py` | The `etsy-listings pinterest` Typer group (a thin HTTP client, like `cli/design.py`) |
+| `cli/pinterest.py` | The `naturally-inked-workbench pinterest` Typer group (a thin HTTP client, like `cli/design.py`) |
 | `src/ui/src/pages/pinterest/` | The Pinterest page |
 | `.claude/skills/pinterest-week/` | The agent's skill: one section per turn kind |
 | `.claude/skills/pinterest-seo/` | The SEO variants skill |
@@ -329,8 +329,8 @@ When the month's scenes are used up, `mix.json` gives the AI-scene slots to app-
 
 ### The CLI
 
-`etsy-listings pinterest` is a thin HTTP client to the running server
-(`ETSY_LISTINGS_SERVER`, default `http://localhost:8000`), like `cli/design.py`. Every command
+`naturally-inked-workbench pinterest` is a thin HTTP client to the running server
+(`NATURALLY_INKED_WORKBENCH_SERVER`, default `http://localhost:8000`), like `cli/design.py`. Every command
 prints JSON: `{ok, pin?, errors[], render_errors[]}`.
 
 | Command | Does |
@@ -418,7 +418,7 @@ The post turn tells the agent, through the `pinterest-week` skill, to:
    credentials (the app never holds a GitHub token);
 2. wait until every Media URL returns 200 (Pages takes about 2 minutes);
 3. upload the CSV on Bulk create Pins in Chrome;
-4. run `etsy-listings pinterest week uploaded`.
+4. run `naturally-inked-workbench pinterest week uploaded`.
 
 After `uploaded`, the job sends **verify** turns with backoff (`VERIFY_BACKOFF`: 20 s, then
 1, 10, 30, 60 and 120 minutes between checks; the turns job's minute tick sets the floor): the
@@ -510,7 +510,7 @@ Retention of old week folders joins the existing daily `retention` job.
 **`pinterest-seo`** writes 3–5 variants for a listing: start from its Etsy title and tags, type
 the main phrases into Pinterest's search box in Chrome and keep the suggestions that fit, write
 titles of up to 100 characters and descriptions of up to 500 that lead with the phrase, then
-`etsy-listings pinterest seo set`.
+`naturally-inked-workbench pinterest seo set`.
 
 ## Simulator and tests
 
@@ -545,7 +545,7 @@ Pinterest approved the app ("Naturally Inked Workbench", App ID 1662703) for Tri
 now own everything about the API. Where this document's *Posting*, *Read-back and stats* and
 *Security and privacy* disagree with them, they win. In short:
 
-- **Only the app calls Pinterest.** `etsy-listings pinterest auth` signs in on the PC, for
+- **Only the app calls Pinterest.** `naturally-inked-workbench pinterest auth` signs in on the PC, for
   production and for the sandbox. The tokens are stored outside git, persisted before use and
   **not backed up**. Agents and the pin-media repo never see them.
 - **Posting during Trial** stays the CSV that the agent uploads in Chrome; its report of the pins
@@ -561,5 +561,5 @@ now own everything about the API. Where this document's *Posting*, *Read-back an
   stats snapshots on pins are deleted, and stats views stop at 90 days back.
 - **The agent gets a ranking, not stats**: strong, average or weak per listing and per pin type,
   and board names.
-- **Deletion.** `etsy-listings pinterest disconnect` deletes both tokens, the stats cache and the
+- **Deletion.** `naturally-inked-workbench pinterest disconnect` deletes both tokens, the stats cache and the
   sandbox records, and clears the Pinterest ids and links on pins (board names stay).

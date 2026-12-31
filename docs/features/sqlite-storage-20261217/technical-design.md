@@ -74,7 +74,7 @@ migration, backup and close operation. No other module calls `sqlite3.connect` d
   `sqlite3.DatabaseError` (corrupt or truncated file after a hard power loss under
   `synchronous = OFF`), `cache_db(workspace)` closes handles, removes `.cache/cache.db*`, and
   recreates a fresh schema automatically. `.state/state.db` never auto-deletes on corruption;
-  it raises a clear error pointing to `etsy-listings backup restore`.
+  it raises a clear error pointing to `naturally-inked-workbench backup restore`.
 - **Snapshot promotion on open:** Before opening `.state/state.db`, if `.state/state.db` does
   not exist and `.state/state.snapshot.db` does, `state_db(workspace)` atomically replaces
   `.state/state.snapshot.db` into `.state/state.db` (removing any stale `-wal`/`-shm` beside

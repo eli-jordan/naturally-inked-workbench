@@ -402,7 +402,7 @@ deploys.
 ### 12. Publishing new listings is opt-in (amendment, 2026-11-25)
 
 Non-goal 1 stays the default: an apply leaves a new listing as an Etsy draft.
-The seller can opt in, per run, to publish instead: `etsy-listings plan|apply
+The seller can opt in, per run, to publish instead: `naturally-inked-workbench plan|apply
 --publish` on the CLI, or **Publish new listings on Etsy** on the deploy
 review (single listing, workspace and batch). Off unless chosen.
 

@@ -26,7 +26,7 @@ Screen app:
 
 ```mermaid
 flowchart LR
-  subgraph PC[The PC: etsy-listings server]
+  subgraph PC[The PC: naturally-inked-workbench server]
     J[push job, every minute] --> N[Notifier.check]
     N -->|reads| R[receipts.listed]
     N -->|reads| A[open_alerts]
@@ -94,10 +94,10 @@ Screen, or the subscription expired).
   A push without one has no `extras`. No push has action buttons: Chrome on a Mac adds its
   own Settings action and macOS folds two behind **More**. Network errors return `ok=False` and never raise into the job.
 - `RecordingSender`: the test fake; keeps every `(device, push)` and can be told to answer 410.
-- `NoSender`: sends nothing. The simulator's app is built with it (`etsy-listings simulator`
+- `NoSender`: sends nothing. The simulator's app is built with it (`naturally-inked-workbench simulator`
   and any other non-live hosting path), so a simulator never reaches a phone unless asked. Its
   workspace copy leaves out `.state/` except batches and proposals, so it has its own VAPID key
-  and no devices. `etsy-listings simulator --push` opts in to `WebPushSender`, for testing on
+  and no devices. `naturally-inked-workbench simulator --push` opts in to `WebPushSender`, for testing on
   the phone: the phone subscribes again from the simulator's own HTTPS port.
 
 `create_app` takes the sender as a dependency next to `timed_jobs`; `hosting.serve` passes

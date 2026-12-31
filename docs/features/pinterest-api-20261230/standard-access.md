@@ -9,7 +9,7 @@ video. The seller applies once shadow posting has run **3 clean days** ([spec](s
 
 Before applying:
 
-- [ ] PR 8's check is recorded: `etsy-listings pinterest auth` connected both production and the
+- [ ] PR 8's check is recorded: `naturally-inked-workbench pinterest auth` connected both production and the
       sandbox on the live workspace.
 - [ ] Settings show **Clean days** "3 of 3" under Pinterest connection. A late copy starts the
       count again; **Shadow test history** there says which.
@@ -18,7 +18,7 @@ Before applying:
 - [ ] **Post now** made a sandbox pin from the desktop week and from the phone.
 - [ ] Stats loaded after a restart ("Loading Pinterest stats…", then numbers), and the cache file
       was gone the next day before the new read.
-- [ ] `etsy-listings pinterest disconnect` deleted both tokens and the stats, emptied the sandbox
+- [ ] `naturally-inked-workbench pinterest disconnect` deleted both tokens and the stats, emptied the sandbox
       records down to their ids, cleared the pins' Pinterest ids and links, and `auth` connected
       again; afterwards no sandbox copy was taken for a live pin.
 - [ ] Every live pin of those days went Posted through the publish check, and no sandbox pin was
@@ -47,7 +47,7 @@ No narration needed; captions name each step. Use the live workspace on the day,
 that has an approved pin. During Trial, **Post now** makes the pin in the sandbox, so the profile
 shown is the sandbox view while signed in; say so in a caption.
 
-1. **Connect.** In the terminal, run `etsy-listings pinterest auth`. The browser opens
+1. **Connect.** In the terminal, run `naturally-inked-workbench pinterest auth`. The browser opens
    Pinterest's consent screen for "Naturally Inked Workbench" with the scopes listed. Accept it. The terminal prints "Connected to Pinterest as …". (Caption: "The seller
    connects their own Pinterest business account. The sign-in stays on their PC.") Repeat for
    the sandbox half when the command opens the page again.
@@ -68,7 +68,7 @@ shown is the sandbox view while signed in; say so in a caption.
 7. **Pin stats.** Back in the app, open **Pin stats**: last 30 days, the four tiles, daily bars,
    the pending days, clicks per pin. (Caption: "Stats for the seller's own pins, read daily and
    kept for at most a day.")
-8. **Disconnect** (optional). Run `etsy-listings pinterest disconnect`; the Pinterest page shows
+8. **Disconnect** (optional). Run `naturally-inked-workbench pinterest disconnect`; the Pinterest page shows
    "Pinterest needs you". (Caption: "Disconnecting deletes the sign-in, the stats and the saved pin links.")
 
 ## After approval

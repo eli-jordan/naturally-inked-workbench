@@ -27,9 +27,9 @@ Never paste a token or the app secret into this file (P5).
 
 ## The seven steps
 
-### 1. `etsy-listings pinterest auth` connects production and the sandbox
+### 1. `naturally-inked-workbench pinterest auth` connects production and the sandbox
 
-Run `etsy-listings pinterest auth` on the PC in a terminal. Enter `PINTEREST_APP_ID` and
+Run `naturally-inked-workbench pinterest auth` on the PC in a terminal. Enter `PINTEREST_APP_ID` and
 `PINTEREST_APP_SECRET` when prompted, then approve Pinterest's consent page twice: first for the
 real account, then for the sandbox.
 

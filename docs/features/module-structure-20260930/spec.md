@@ -101,7 +101,7 @@ behaviour remain unchanged except for native-host removal. Old Python import
 paths are intentionally removed without compatibility shims; repository
 callers and tests move to the new paths.
 
-`etsy-listings ui` serves HTTP in the foreground without opening a native
+`naturally-inked-workbench ui` serves HTTP in the foreground without opening a native
 window or automatically launching a browser. Remove `--browser`, `--debug`,
 pywebview and native-only code and tests. Retain the command, workspace
 selection, host/port options and defaults, HTTP app lifecycle and orderly

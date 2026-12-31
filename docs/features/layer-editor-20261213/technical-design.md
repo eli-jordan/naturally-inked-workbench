@@ -211,8 +211,8 @@ draws the same file the mockups and the print use.
 - The renderer package: `src/ui/renderer/package.json` + lockfile pinning `konva` and
   `@napi-rs/canvas`, installed with that Node's `npm ci --omit=dev` into
   `~/.etsy-listings/layer-renderer/<lockfile hash>/`, plus the built bundle.
-- `etsy-listings setup` installs both; `ensure()` installs lazily if missing; a failed install is a
-  clear error naming `etsy-listings setup`.
+- `naturally-inked-workbench setup` installs both; `ensure()` installs lazily if missing; a failed install is a
+  clear error naming `naturally-inked-workbench setup`.
 
 **Bundle.** `src/ui/renderer/main.ts` imports the shared core and `konva/napi-backend`. Vite builds it
 (library mode, Node target) to `src/ui/dist-renderer/render.mjs` during `npm run build`; the build
