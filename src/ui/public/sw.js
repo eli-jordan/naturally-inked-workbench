@@ -14,7 +14,7 @@ function readPush(event) {
   try {
     return event.data ? event.data.json() : {};
   } catch {
-    return { title: "Listings", body: event.data ? event.data.text() : "" };
+    return { title: "Workbench", body: event.data ? event.data.text() : "" };
   }
 }
 
@@ -35,7 +35,7 @@ self.addEventListener("push", (event) => {
   const webkit = !/Chrome|Chromium|Android|Firefox/.test(self.navigator.userAgent);
   if (webkit && data.web_push === DECLARATIVE) return;
   const work = [
-    self.registration.showNotification(note.title || "Listings", {
+    self.registration.showNotification(note.title || "Workbench", {
       body: note.body || "",
       icon: extras.icon || "/icon-192.png",
       badge: "/icon-192.png",

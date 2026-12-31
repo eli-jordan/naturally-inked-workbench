@@ -14,7 +14,7 @@ The app shell frames every page: the sidebar names the shop and links each area,
 
 - Open the app's root URL (`/`).
 - Choose any sidebar link: Dashboard `/`, Listings `/listings`, Orders `/orders`, Batches `/batches`, Listing Templates `/listing-templates`, Mockup Templates `/templates`, Graphic components `/graphic-components`, Admin `/admin` (in the footer).
-- Choose the browser tab: its title reads `<page> · Listings` (`Dashboard · Listings` on the root).
+- Choose the browser tab: its title reads `<page> · Workbench` (`Dashboard · Workbench` on the root).
 
 ## Driving it with verify.py
 
@@ -22,9 +22,9 @@ Preconditions:
 
 - A fresh launch: 10 of the 16 seeded orders need the seller (Needs a clearer photo, Pick a proof, Review revision, Buyer asked a question, Extra revision requested, Approve in Printify, Blocked, Kim's and Lou's orders blocked on their print file, and Mei's Shipped order, whose shipped note is due).
 
-- **Dashboard.** Open the root. Run `verify.py browser goto /`, `verify.py browser wait --role heading --name Dashboard` and `verify.py browser text --role main`. Four stat cards read `DRAFT 2 not applied yet`, `DEPLOYED 0 applied — publish on Etsy`, `LIVE 0 published on Etsy` and `DIRTY 0 live, but edited since`; both seeded listings are drafts. The tab title is `Dashboard · Listings`.
+- **Dashboard.** Open the root. Run `verify.py browser goto /`, `verify.py browser wait --role heading --name Dashboard` and `verify.py browser text --role main`. Four stat cards read `DRAFT 2 not applied yet`, `DEPLOYED 0 applied — publish on Etsy`, `LIVE 0 published on Etsy` and `DIRTY 0 live, but edited since`; both seeded listings are drafts. The tab title is `Dashboard · Workbench`.
 - **Badge.** Wait for the badge, then read the Orders link. Run `verify.py browser wait --label "10 orders need you"` and `verify.py browser text --role link --name Orders`. The text reads `Orders` then `10`.
-- **Nav.** Choose each link. Run `verify.py browser click --role link --name "Listing Templates" --exact`. The URL becomes `/listing-templates` and the heading `Listing templates` appears. `verify.py browser click --role link --name "Graphic components" --exact` opens `/graphic-components`, title `Graphic components · Listings`.
+- **Nav.** Choose each link. Run `verify.py browser click --role link --name "Listing Templates" --exact`. The URL becomes `/listing-templates` and the heading `Listing templates` appears. `verify.py browser click --role link --name "Graphic components" --exact` opens `/graphic-components`, title `Graphic components · Workbench`.
 - **New listing.** Run `verify.py browser goto /`, then `verify.py browser click --role button --name "+ New listing"`. The URL becomes `/listings/new` with an unnamed draft editor.
 - **Proof.** Run `verify.py browser snapshot shell` and `verify.py browser screenshot shell`.
 

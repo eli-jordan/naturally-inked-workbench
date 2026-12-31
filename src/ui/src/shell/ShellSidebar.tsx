@@ -18,29 +18,22 @@ export function ShellSidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">
-        <div className="flex-none size-[34px] rounded-sm bg-accent flex items-center justify-center">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="var(--color-bg)"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M8 3 L6 6 L4 8 L5 11 L8 10 L8 20 L16 20 L16 10 L19 11 L20 8 L18 6 L16 3 Q14 5 12 5 Q10 5 8 3 Z" />
-          </svg>
+        <div className="flex items-center gap-[11px]">
+          <span className="sidebar__shirt" aria-hidden="true" />
+          <div className="font-heading">
+            <div className="text-[14px] leading-[1.1] text-accent-100">Naturally Inked</div>
+            <div className="text-[27px] leading-[1.02]">Workbench</div>
+          </div>
         </div>
-        <div>
-          <div className="font-heading text-lg leading-[1.1]">Listings</div>
-          {shopName !== null && (
-            <div className="flex items-center gap-[5px] mt-[2px] text-xs text-ink-soft">
-              <span className="size-[6px] flex-none rounded-pill bg-accent-2" aria-hidden="true" />
-              {shopName}
-            </div>
-          )}
-        </div>
+        {shopName !== null && (
+          <div className="flex items-center gap-[5px] mt-[10px] text-xs text-accent-100">
+            <span
+              className="size-[6px] flex-none rounded-pill bg-accent-2-200"
+              aria-hidden="true"
+            />
+            <span className="truncate">{shopName}</span>
+          </div>
+        )}
       </div>
 
       {children}

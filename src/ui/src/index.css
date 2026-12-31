@@ -660,11 +660,27 @@ fieldset label {
   border-right: 1px solid var(--color-divider);
 }
 
+/* A pull of ink from the window's edge. The picture is the paper it left bare, in the sidebar's
+   own colour, over a plain block, so the name can be read before the picture arrives.
+   The block's ragged foot stops a pixel short, or a zoomed window shows it past the paper. */
 .sidebar__brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-4);
+  flex: none;
+  height: 140px;
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-3)) 0;
+  padding: 20px 14px 0 18px;
+  background:
+    url("./shell/brand/ink-edge.webp") 0 0 / 100% 100% no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) 0 0 / 100% 110px no-repeat,
+    linear-gradient(var(--color-accent), var(--color-accent)) 0 0 / calc(100% - 1px) 125px no-repeat;
+  color: var(--color-bg);
+}
+
+.sidebar__shirt {
+  flex: none;
+  width: 52px;
+  height: 47px;
+  background: currentColor;
+  mask: url("./shell/brand/shirt.webp") 0 0 / 100% 100% no-repeat;
 }
 
 .sidebar__nav {

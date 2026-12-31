@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Listings",
-  "short_name": "Listings",
+  "name": "Naturally Inked Workbench",
+  "short_name": "Workbench",
   "description": "Naturally Inked Studio's listings, orders and proofs.",
   "start_url": "/",
   "scope": "/",

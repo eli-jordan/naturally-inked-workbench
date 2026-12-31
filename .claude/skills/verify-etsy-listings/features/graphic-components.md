@@ -11,7 +11,7 @@ Graphic components are reusable pieces for listing images, such as a badge, a ca
 
 ## How to get to it (user POV)
 
-- Choose `Graphic components` in the sidebar (`/graphic-components`, tab title `Graphic components · Listings`).
+- Choose `Graphic components` in the sidebar (`/graphic-components`, tab title `Graphic components · Workbench`).
 - On a component's card, choose `Edit` or the thumbnail link `Open <name>` (`/graphic-components/<id>`).
 - In a listing's image editor, choose `Add component (L)` in the dock; on a selected copy, link `Edit component` opens the component editor.
 

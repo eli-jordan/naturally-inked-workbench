@@ -77,7 +77,7 @@ type Badged = Navigator & {
   clearAppBadge?: () => Promise<void>;
 };
 
-/** The count on the Listings icon; skipped where the browser has no badge. */
+/** The count on the Workbench icon; skipped where the browser has no badge. */
 export function showBadge(count: number): void {
   const badged = navigator as Badged;
   const done = count > 0 ? badged.setAppBadge?.(count) : badged.clearAppBadge?.();
