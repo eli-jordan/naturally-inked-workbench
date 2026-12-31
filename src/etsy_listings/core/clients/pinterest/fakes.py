@@ -161,8 +161,11 @@ class FakePinterest(PinterestClient):
         return made
 
     def _new_id(self) -> str:
-        ids = (str(number) for number in self._ids)
-        return next(new for new in ids if new not in self._boards and new not in self._pins)
+        """One that neither this nor the sandbox it lists has."""
+        there = [self] if self._sandbox is None else [self, self._sandbox]
+        used = {board.id for api in there for board in api.own_boards()}
+        used |= {pin.id for api in there for pin in api.own_pins()}
+        return next(new for number in self._ids if (new := str(number)) not in used)
 
     def _called(self, name: str) -> Exception | None:
         """Raises the failure waiting for this call, or returns the one to raise once it's

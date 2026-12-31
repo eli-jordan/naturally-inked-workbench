@@ -84,12 +84,14 @@ returns a new refresh token.
 | `core/application/pinterest/inventory.py` | `read_sandbox`, `Production` (the account's own boards and pins), and changing pins to match what `identity.py` says |
 | `core/pinterest/identity.py` | `AccountIdentity`: whose a board or pin is, which board name holds a pin, and the tables behind both |
 | `core/pinterest/forgetting.py` | `forget_pinterest`: everything a disconnect drops, in one transaction |
-| `core/application/pinterest/creating.py` | What making a pin shares: the claimed attempt, the body, finding an unanswered one |
-| `core/application/pinterest/sandbox.py` | Copies in the sandbox and their records |
+| `core/application/pinterest/creating.py` | `create()` and `settle()`: making a pin and finding an unanswered one, for either `CreateRoute` |
+| `core/application/pinterest/locks.py` | `MAKING_LOCK`, `WEEK_LOCK`, the order of the locks, and why a pin is locked |
+| `core/application/pinterest/sandbox.py` | `SandboxCreate`: copies in the sandbox and their records |
 | `core/application/pinterest/shadow.py` | Shadow posting: what is owed, and catching up |
 | `core/application/pinterest/trial.py` | What the shadow trial has shown: its copies and clean days |
-| `core/application/pinterest/post_now.py` | Post now, in the sandbox and for real |
-| `core/pinterest/ledger.py` | `PostingLedger`: the claims and the shadow copies |
+| `core/application/pinterest/post_now.py` | Post now, in the sandbox and for real (`ProductionCreate`) |
+| `core/pinterest/ledger.py` | `PostingLedger`: every posting attempt, from before it is sent until its outcome is saved ([ADR-0083](../../adr/0083-keep-every-pinterest-posting-attempt-in-one-ledger.md)) |
+| `core/pinterest/shadow_copies.py` | `ShadowCopies`: the copies shadow posting owes and has made |
 | `cli/pinterest.py` | New `auth` and `disconnect` commands, which run locally like `etsy-listings auth` |
 | `server/api/pinterest*.py` | `POST /api/pinterest/pins/{id}/post-now`, `POST /api/pinterest/pins/{id}/posted`, `POST /api/pinterest/pins/{id}/check`, `GET /api/pinterest/shadow-history`, `GET /api/pinterest/connection`, the stats route changed |
 | `src/ui/src/pages/pinterest/` | Post now, the connection banner and section, the stats changes |
@@ -424,8 +426,8 @@ Both move from agent turns to `core/application/pinterest/checks.py`, run from t
 ### The upload
 
 The CSV is written from the pins as they are when the post turn is sent, and Pinterest publishes
-what the CSV says. So the week's `Upload`, its turn and a production claim on every pin in it are
-saved in one transaction before the turn goes to T3 Code. A claimed pin is locked: no edit, image,
+what the CSV says. So the week's `Upload`, its turn and a production posting attempt for every pin in it are
+saved in one transaction before the turn goes to T3 Code. A pin with an open attempt is locked: no edit, image,
 move, swap, remake, Undo or Remove, for the seller or the agent. Pin details say "It's being
 uploaded to Pinterest".
 
@@ -433,7 +435,7 @@ How the upload ends:
 
 | What happened | The pins |
 |---|---|
-| `week uploaded` | Those named go `approved → scheduled` as the claims have them; the rest are free again, with an error and a push |
+| `week uploaded` | Those named go `approved → scheduled` as they were sent, without any earlier error; the rest are free again, with an error and a push |
 | `turn failed`, or T3 Code refused the turn | All free again: nothing was uploaded, and the job tries again in 30 minutes |
 | T3 Code didn't answer | The turn may be running, so it is treated as sent |
 | The turn's time ran out | Nobody knows (below) |
@@ -449,14 +451,14 @@ a late `week uploaded` or `turn failed` still settles the upload, and a pin whos
 to `scheduled`, so that the publish check finds out.
 
 A second upload can be under way by the time the first is heard of, so each has an id. The brief
-and `upload-<id>.json` name it, both answers carry it as `--upload`, and each claim holds it: an
-answer ends that upload and gives up its claims, and touches no other. The id is a UUID, so that
+and `upload-<id>.json` name it, both answers carry it as `--upload`, and each attempt holds it: an
+answer ends that upload and its attempts, and touches no other. The id is a UUID, so that
 word of an upload the seller gave up can't be taken for a later one, even once its files are gone. An answer without the id is
 refused, but for an upload sent before uploads had one.
 
 The minute job ends an overdue turn before it looks at the pins' times, and a week isn't done while
-one of its pins has a production claim. So a restart after the last slot still settles the upload,
-and a week that ended with a claimed pin goes on.
+one of its pins has an open attempt in production. So a restart after the last slot still settles the upload,
+and a week that ended with a pin still being posted goes on.
 
 ### The publish check
 
@@ -681,13 +683,14 @@ again without looking.
 
 `pinterest_claims` (`environment`, `pin_id`, `payload_json`) has at most one row for a pin in each
 environment: who is posting it (`shadow`, `post_now` or `csv`), the pin exactly as sent, and, once
-a create is about to leave, when and to which board. It is written before the request and deleted
-in the same transaction that records the outcome. A second poster finds the row and is refused.
+a create is about to leave, when and to which board. That is a **posting attempt**. It has an id of
+its own, and only that id ends it. It is written before the request and deleted in the same
+transaction that records the outcome, which changes the pin as it is by then. A second poster finds the row and is refused.
 
 Just before a pin's create leaves, the environment is listed, and the pins like it that are there
-already are saved in the claim (`before`).
+already are saved in the attempt (`before`).
 
-A claim is unanswered when its create was, or when it is 5 minutes old because the app stopped
+An attempt is unanswered when its create was, or when it is 5 minutes old because the app stopped
 halfway. Then the list is read again. A **candidate** is a pin on that board with that title and
 link that isn't in `before`, isn't on record for another pin, and was created from 10 seconds before
 the create was sent (the two clocks may differ) to 5 minutes after:
@@ -701,15 +704,16 @@ the create was sent (the two clocks may differ) to 5 minutes after:
 - If only the board had been sent, the listing has put it on record and the next try uses it.
 
 **A live post is never sent again by the app.** With several candidates, or none in the **first**
-listing, the claim gets a `review` reason and the pin stays locked. Pin details ask the seller to
+listing, the attempt gets a `review` reason and the pin stays locked. Pin details ask the seller to
 look on Pinterest and to say **It's on Pinterest** or **It isn't there**
 (`POST /api/pinterest/pins/{id}/posted`). The second gives the pin back. The first makes the pin
 `posted`, with the address when the seller picks one of the candidates or pastes it. Without an
-address, what the claim knew (when the create left, its board, and `before`) stays on the pin as
+address, what the attempt knew (when the create left, its board, and `before`) stays on the pin as
 `Pin.dispatch` until the id is known, and the next read-back looks by the same rules for a
 candidate, not for the pin closest to the slot. Several then are the seller's to pick from again.
-A pasted address is refused when that pin was there before, is on record for another, or is the
-sandbox's.
+With an address, `Pin.dispatch` stays too, with the id as `chosen`, until Pinterest lists the pin
+under that id: no pin like it is taken instead. A pasted address is refused when that pin was there
+before, is on record for another, or is the sandbox's.
 
 ### Post now
 
@@ -719,9 +723,9 @@ sandbox's.
   text when the sandbox token is missing or `KV_PINTEREST_AUTH` is set for it.
 - **Trial:** makes the pin in the sandbox now and writes a `post_now` row. The pin itself is not
   changed. Answers the row.
-- **After Standard** (behind `STANDARD_ACCESS`): claims the pin in production, makes it, and in one
+- **After Standard** (behind `STANDARD_ACCESS`): opens an attempt in production, makes the pin, and in one
   transaction moves it `approved → posted` with `posted_early`, `published_at`, `pinterest_id` and
-  `url`, and gives up the claim. The slot keeps its time and the CSV leaves the pin out; stats,
+  `url`, and ends the attempt. The slot keeps its time and the CSV leaves the pin out; stats,
   auto-adjust and the rankings count it from `published_at`. The board is looked up in the
   account's own boards each time, never by a saved id. Pressing Post now on a pin whose last try
   had no answer looks for that one first.
@@ -829,7 +833,7 @@ state tells the seller to run `etsy-listings pinterest auth`.
 
 ## After Standard (a follow-up PR, not in this plan)
 
-- Real posting: the same claims and `creating.py` on production at each approved pin's slot time; video through
+- Real posting: the same ledger and `create()` on production at each approved pin's slot time; video through
   `POST /v5/media` first.
 - **Post now** with the confirm step publishes and skips the slot.
 - Remove `core/pinterest/bulk_csv.py`, the post turn, the publish check, the Pages push and the

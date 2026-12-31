@@ -1,76 +1,172 @@
-"""What making a pin through Pinterest's API takes, in the sandbox or for real (technical design,
-*Making a pin*; ADR-0082)."""
+"""Making a pin through Pinterest's API, in the sandbox or for real, and finding out what became of
+one that had no answer (technical design, *Making a pin*; ADR-0083)."""
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Final
+from typing import Final, Protocol
 
 from etsy_listings.core.application.pinterest.config import shop_listings
-from etsy_listings.core.clients.pinterest import ApiPin, NewPin
+from etsy_listings.core.application.pinterest.locks import MAKING_LOCK, WEEK_LOCK
+from etsy_listings.core.clients.pinterest import (
+    ApiPin,
+    Environment,
+    NewPin,
+    PinterestAuthError,
+    PinterestError,
+    PinterestSignedOutError,
+)
 from etsy_listings.core.errors import MissingError, RefusedError
-from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
-from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, same_words
+from etsy_listings.core.pinterest.ledger import (
+    CLOCKS_APART,
+    Attempt,
+    AttemptKind,
+    Listed,
+    Made,
+    PostingLedger,
+    Verdict,
+)
+from etsy_listings.core.pinterest.model import Pin
 from etsy_listings.core.pinterest.pin_payload import new_pin
 from etsy_listings.core.workspace.workspace import Workspace
 
-MAKING: Final = threading.Lock()
-"""One pin at a time, so two on the same new board don't both make it."""
-SETTLE: Final = timedelta(minutes=5)
-"""How long after a create left its pin may have been made. A claim older than this without an
-outcome is one the app stopped in the middle of."""
-CLOCKS_APART: Final = timedelta(seconds=10)
-"""How far Pinterest's clock may be behind this PC's."""
-LOOKS_APART: Final = timedelta(seconds=30)
-"""Pinterest lists a new pin within about 2 seconds, but one listing without it proves little."""
+_LOOK_BACK: Final = timedelta(hours=1)
+"""Pins like the one about to be posted that are older can't be taken for it."""
 
 type Clock = Callable[[], datetime]
+type Body = Callable[[str], NewPin]
 
 
-class ClaimedError(RefusedError):
-    """Another poster has the pin, or nobody knows yet whether the last one posted it."""
+@dataclass(frozen=True)
+class Failed:
+    """It wasn't made, for a reason that lasts."""
 
-    def __init__(self, pin_id: str) -> None:
-        super().__init__(
-            f"The app is still finding out whether Pinterest already has pin {pin_id}. "
-            "Try again in a few minutes."
-        )
+    why: str
 
 
-class Attempt:
-    """A pin claimed for posting. What is about to be sent is on record before it goes."""
+type Outcome = Verdict | Failed
 
-    def __init__(self, ledger: PostingLedger, claim: Claim, clock: Clock) -> None:
-        if not ledger.claim(claim):
-            raise ClaimedError(claim.pin.id)
+
+class CreateRoute(Protocol):
+    """Where a pin is created: what differs between the sandbox and the account."""
+
+    @property
+    def workspace(self) -> Workspace: ...
+    @property
+    def environment(self) -> Environment: ...
+    @property
+    def kind(self) -> AttemptKind: ...
+    @property
+    def may_repeat(self) -> bool:
+        """The app may decide by itself that a create made nothing."""
+        ...
+
+    def body(self, pin: Pin) -> Body:
+        """The pin as it is sent once its board's id is known, or raises when it can't be."""
+        ...
+
+    def list_pins(self, *, since: datetime) -> list[ApiPin]: ...
+    def taken(self) -> frozenset[str]: ...
+    def board_id(self, name: str, *, sending: Callable[[], None]) -> str:
+        """The board's id, made first when there is none. ``sending`` is called before that."""
+        ...
+
+    def create(self, new: NewPin) -> ApiPin: ...
+    def committing(self) -> AbstractContextManager[None]: ...
+    def is_recorded(self, attempt: Attempt, exc: Exception) -> bool:
+        """Whether a failure that made nothing is the pin's outcome. Otherwise the pin is free
+        again and the caller hears of it."""
+        ...
+
+    def record_locked(self, ledger: PostingLedger, attempt: Attempt, outcome: Outcome) -> None:
+        """Saves the outcome through ``ledger.finish``."""
+        ...
+
+
+def create(
+    route: CreateRoute, current: Callable[[], Pin | None], *, clock: Clock
+) -> Outcome | None:
+    """One pin: attempt, list, board, create, record. ``None`` when ``current`` has no pin once no
+    other is being made. Raises when no answer came, with the attempt left for :func:`settle`, and
+    when it failed without an outcome to record."""
+    ledger = PostingLedger(route.workspace)
+    with MAKING_LOCK:
+        with WEEK_LOCK:
+            if (pin := current()) is None:
+                return None
+            attempt = ledger.attempt(route.kind, route.environment, pin, now=clock())
+        making = _Making(route, ledger, attempt, clock)
+        outcome = making.run()
+        try:
+            with WEEK_LOCK, route.committing():
+                route.record_locked(ledger, making.attempt, outcome)
+        except PinterestSignedOutError as exc:
+            ledger.unanswered(making.attempt, str(exc))
+            raise
+    return outcome
+
+
+class _Making:
+    def __init__(
+        self, route: CreateRoute, ledger: PostingLedger, attempt: Attempt, clock: Clock
+    ) -> None:
+        self._route = route
         self._ledger = ledger
         self._clock = clock
-        self.claim = claim
+        self.attempt = attempt
 
-    def listed(self, pins: Iterable[ApiPin]) -> None:
-        """What is on Pinterest before anything is sent."""
-        self._update(before=tuple(pin.id for pin in pins if _alike(self.claim, pin)))
+    def run(self) -> Made | Failed:
+        try:
+            return Made(self._sent())
+        except (PinterestError, PinterestAuthError, MissingError, RefusedError) as exc:
+            if self._may_have_worked(exc):
+                self._ledger.unanswered(self.attempt, str(exc))
+                raise
+            if not self._route.is_recorded(self.attempt, exc):
+                self._ledger.release(self.attempt)
+                raise
+            return Failed(str(exc))
 
-    def sending(self, board_id: str | None = None) -> None:
-        """Called before each create: the board's, then with ``board_id`` the pin's."""
-        self._update(sent_at=self._clock(), board_id=board_id)
+    def _sent(self) -> ApiPin:
+        pin, route = self.attempt.pin, self._route
+        body = route.body(pin)
+        listed = route.list_pins(since=self._clock() - _LOOK_BACK)
+        self.attempt = self._ledger.listed(self.attempt, listed)
+        board_id = route.board_id(pin.board, sending=self._sending)
+        new = body(board_id)
+        self._sending(board_id)
+        return route.create(new)
 
-    def unanswered(self, why: str) -> None:
-        self._update(unanswered=why)
+    def _sending(self, board_id: str | None = None) -> None:
+        self.attempt = self._ledger.sending(self.attempt, now=self._clock(), board_id=board_id)
 
-    def release(self) -> None:
-        self._ledger.release(self.claim)
-
-    def _update(self, **changes: object) -> None:
-        # A disconnect meanwhile may have changed what becomes of it.
-        held = self._ledger.claim_on(self.claim.environment, self.claim.pin.id) or self.claim
-        self.claim = held.model_copy(update=changes)
-        self._ledger.update(self.claim)
+    def _may_have_worked(self, exc: Exception) -> bool:
+        sent = self.attempt.sent_at is not None
+        return sent and isinstance(exc, PinterestError) and exc.may_have_worked
 
 
-def pin_body(workspace: Workspace, pin: Pin) -> Callable[[str], NewPin]:
+def settle(route: CreateRoute, *, clock: Clock) -> None:
+    """What became of each create in the route's environment that had no answer, from one new
+    listing."""
+    ledger = PostingLedger(route.workspace)
+    with MAKING_LOCK:
+        now = clock()
+        waiting = [each for each in ledger.open(route.environment) if each.is_unsettled(now)]
+        if not waiting:
+            return
+        since = min(attempt.dispatch.sent_at for attempt in waiting) - CLOCKS_APART
+        pins = route.list_pins(since=since)
+        with WEEK_LOCK, route.committing():
+            for attempt in waiting:
+                listing = Listed(pins, looked_at=now, taken=route.taken())
+                verdict = ledger.judge(attempt, listing, may_repeat=route.may_repeat)
+                route.record_locked(ledger, attempt, verdict)
+
+
+def pin_body(workspace: Workspace, pin: Pin) -> Body:
     """The pin as Pinterest takes it, once its board's id is known."""
     try:
         jpeg = workspace.resolve(pin.media.file or "", workspace.root).read_bytes()
@@ -79,56 +175,3 @@ def pin_body(workspace: Workspace, pin: Pin) -> Callable[[str], NewPin]:
     titles = (each.title for each in shop_listings(workspace) if each.name == pin.listing_name)
     etsy_title = next(titles, "") or pin.title
     return lambda board_id: new_pin(pin, board_id=board_id, etsy_title=etsy_title, jpeg=jpeg)
-
-
-def made_by(claim: Claim, listed: Iterable[ApiPin], taken: frozenset[str]) -> list[ApiPin]:
-    """The pins that the claim's unanswered create may have made: on its board, with its title and
-    link, made just after it left, and neither there before nor ``taken``. None when only its
-    board was sent. With several, nothing tells which it is."""
-    if claim.board_id is None or claim.sent_at is None:
-        return []
-    sent = dispatch_of(claim)
-    return [
-        pin
-        for pin in listed
-        if pin.id not in taken and may_have_made(sent, pin) and _alike(claim, pin)
-    ]
-
-
-def dispatch_of(claim: Claim) -> Dispatch:
-    return Dispatch(
-        sent_at=claim.sent_at or claim.claimed_at, board_id=claim.board_id, before=claim.before
-    )
-
-
-def may_have_made(sent: Dispatch, pin: ApiPin) -> bool:
-    """Whether ``pin``, if it has the same words, may be what a create without an answer made."""
-    if pin.created_at is None or pin.id in sent.before:
-        return False
-    if sent.board_id is not None and pin.board_id != sent.board_id:
-        return False
-    return sent.sent_at - CLOCKS_APART <= pin.created_at <= sent.sent_at + SETTLE
-
-
-def candidates_of(pins: Iterable[ApiPin]) -> tuple[Candidate, ...]:
-    return tuple(Candidate(id=pin.id, created_at=pin.created_at) for pin in pins)
-
-
-def _alike(claim: Claim, pin: ApiPin) -> bool:
-    return pin.link == claim.pin.link and same_words(pin.title or "", claim.pin.title)
-
-
-def is_unanswered(claim: Claim, now: datetime) -> bool:
-    """Its poster has gone, whether it heard no answer or the app stopped before one came."""
-    if claim.unanswered is not None:
-        return True
-    return now >= (claim.sent_at or claim.claimed_at) + SETTLE
-
-
-def is_absent(ledger: PostingLedger, claim: Claim, looked_at: datetime) -> bool:
-    """Whether a sandbox create made nothing, now that a listing asked for at ``looked_at`` doesn't
-    have its pin: only a second one, :data:`LOOKS_APART` after the first, says so."""
-    if claim.absent_at is None:
-        ledger.update(claim.model_copy(update={"absent_at": looked_at}))
-        return False
-    return looked_at >= claim.absent_at + LOOKS_APART

@@ -2,7 +2,7 @@
 ``pinterest.yaml`` gives, the app also makes each approved pin in Pinterest's sandbox at its slot
 time, which shows whether it could post by itself.
 
-Each copy is owed from the pin's approval, in ``pinterest_shadow``, until it is made or refused:
+Each copy is owed from the pin's approval, in :class:`ShadowCopies`, until it is made or refused:
 a slot the app missed is caught up on, and stays on record as late."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Final
 
 from etsy_listings.core.application.pinterest.config import read_shadow
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
-from etsy_listings.core.application.pinterest.creating import ClaimedError, Clock
+from etsy_listings.core.application.pinterest.creating import Clock
 from etsy_listings.core.application.pinterest.inventory import refresh_sandbox
 from etsy_listings.core.application.pinterest.posting import TOO_LATE
 from etsy_listings.core.application.pinterest.sandbox import make_copy, settle_copies
@@ -24,8 +24,9 @@ from etsy_listings.core.clients.pinterest import (
     PinterestError,
 )
 from etsy_listings.core.config.pinterest import ShadowSettings
-from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.ledger import ClaimedError
 from etsy_listings.core.pinterest.model import Pin, PinStatus, SandboxTest, ShadowCopy
+from etsy_listings.core.pinterest.shadow_copies import ShadowCopies
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
@@ -69,21 +70,21 @@ def _keep_owed(workspace: Workspace, shadow: ShadowSettings) -> None:
     nothing is forgotten."""
     if shadow.start is None:
         return
-    store, ledger = PinterestStore(workspace), PostingLedger(workspace)
-    copies = ledger.copies()
-    settled = {copy.pin.id for copy in copies if copy.state != "waiting" and not copy.by_hand}
-    held = {copy.pin.id: copy for copy in copies if copy.pin.id not in settled}
+    store, copies = PinterestStore(workspace), ShadowCopies(workspace)
+    known = copies.all()
+    settled = {copy.pin.id for copy in known if copy.state != "waiting" and not copy.by_hand}
+    held = {copy.pin.id: copy for copy in known if copy.pin.id not in settled}
     owed = {pin.id: pin for pin in store.pins_with(_OWED) if _is_owed(pin, shadow)}
     for pin_id in held.keys() - owed.keys():
-        ledger.cancel_copy(pin_id)
+        copies.cancel(pin_id)
     for pin_id in owed.keys() - settled:
-        _owe(store, ledger, owed[pin_id], held.get(pin_id))
+        _owe(store, copies, owed[pin_id], held.get(pin_id))
 
 
-def _owe(store: PinterestStore, ledger: PostingLedger, pin: Pin, held: ShadowCopy | None) -> None:
+def _owe(store: PinterestStore, copies: ShadowCopies, pin: Pin, held: ShadowCopy | None) -> None:
     copy = _current(store, pin, held)
     if copy != held:
-        ledger.put_copy(copy)
+        copies.put(copy)
 
 
 def _is_owed(pin: Pin, shadow: ShadowSettings) -> bool:
@@ -125,14 +126,14 @@ def _finished(copy: ShadowCopy, test: SandboxTest) -> ShadowCopy:
 
 def _note_missed(workspace: Workspace, now: datetime, why: str) -> None:
     """Every slot that has come, whose copy the app couldn't make at the first try."""
-    ledger = PostingLedger(workspace)
-    for copy in _waiting(ledger):
+    copies = ShadowCopies(workspace)
+    for copy in _waiting(copies):
         if copy.missed is None and copy.slot_at <= now:
-            ledger.put_copy(copy.model_copy(update={"missed": why}))
+            copies.put(copy.model_copy(update={"missed": why}))
 
 
-def _waiting(ledger: PostingLedger) -> list[ShadowCopy]:
-    return [copy for copy in ledger.copies() if copy.state == "waiting"]
+def _waiting(copies: ShadowCopies) -> list[ShadowCopy]:
+    return [copy for copy in copies.all() if copy.state == "waiting"]
 
 
 def _still_owed(
@@ -140,7 +141,7 @@ def _still_owed(
 ) -> Pin | None:
     """The pin as it is now, unless its copy was made by hand, moved or cancelled meanwhile."""
     _keep_owed(workspace, shadow)
-    owed = (copy for copy in _waiting(PostingLedger(workspace)) if copy.pin.id == pin_id)
+    owed = (copy for copy in _waiting(ShadowCopies(workspace)) if copy.pin.id == pin_id)
     return next((copy.pin for copy in owed if copy.slot_at <= now), None)
 
 
@@ -149,8 +150,8 @@ def _make_due(
 ) -> None:
     """The slots just come, then those missed, the oldest first. A failure that may pass leaves
     the rest for a later run."""
-    ledger, now = PostingLedger(workspace), clock()
-    due = [copy for copy in _waiting(ledger) if copy.slot_at <= now]
+    copies, now = ShadowCopies(workspace), clock()
+    due = [copy for copy in _waiting(copies) if copy.slot_at <= now]
     due.sort(key=lambda copy: (now > copy.is_due_by, copy.slot_at))
     client = connection.client(Environment.SANDBOX)
     for copy in due[:BATCH]:
@@ -160,9 +161,9 @@ def _make_due(
         except ClaimedError:
             continue
         if made is not None:
-            ledger.put_copy(_finished(_held(ledger, copy), made))
+            copies.put(_finished(_held(copies, copy), made))
 
 
-def _held(ledger: PostingLedger, copy: ShadowCopy) -> ShadowCopy:
+def _held(copies: ShadowCopies, copy: ShadowCopy) -> ShadowCopy:
     """``copy`` as it is on record now."""
-    return next((each for each in ledger.copies() if each.pin.id == copy.pin.id), copy)
+    return next((each for each in copies.all() if each.pin.id == copy.pin.id), copy)

@@ -524,6 +524,12 @@ STATE_MIGRATIONS: tuple[str, ...] = (
         seen_at TEXT NOT NULL
     );
     """,
+    # Only the attempt itself ends it (ADR-0083).
+    """
+    UPDATE pinterest_claims
+    SET payload_json = json_set(payload_json, '$.id', lower(hex(randomblob(16))))
+    WHERE json_extract(payload_json, '$.id') IS NULL;
+    """,
 )
 
 

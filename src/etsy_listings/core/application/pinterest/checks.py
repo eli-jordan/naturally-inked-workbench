@@ -14,17 +14,16 @@ from datetime import datetime, time, timedelta
 from typing import Final, Literal
 
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
-from etsy_listings.core.application.pinterest.creating import candidates_of, may_have_made
 from etsy_listings.core.application.pinterest.inventory import (
     Production,
     refresh_sandbox,
     repair_locked,
     save_boards_locked,
-    settle_new_boards,
+    settle_new_boards_locked,
 )
+from etsy_listings.core.application.pinterest.locks import WEEK_LOCK
 from etsy_listings.core.application.pinterest.weeks import (
     DIDNT_POST,
-    WEEK_LOCK,
     PinterestPushes,
     existing_pin,
     existing_week,
@@ -41,6 +40,7 @@ from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.pinterest import auth_state, inventory_state
 from etsy_listings.core.pinterest.identity import AccountBoards, AccountIdentity
 from etsy_listings.core.pinterest.inventory_state import LinkLook, LinkReason
+from etsy_listings.core.pinterest.ledger import candidates_of, may_have_made
 from etsy_listings.core.pinterest.model import (
     Pin,
     Readback,
@@ -117,7 +117,7 @@ class _Listing:
             return False
         if found.id == pin.pinterest_id:
             return True
-        if found.board_id is None:
+        if found.board_id is None or _chosen(pin) is not None:
             return False
         board = self.unsure.get(found.board_id, pin.board)
         return same_words(board, pin.board) and _same_words(pin, found) and _in_time(pin, found)
@@ -155,7 +155,7 @@ def check_published(
     try:
         listing = _listing(workspace, production, due)
         with WEEK_LOCK, production.committing():
-            missing = _post_found(workspace, listing, due, now)
+            missing = _post_found_locked(workspace, listing, due, now)
             look = _Look(listing, now, sandbox=connection.can_read(Environment.SANDBOX))
             missed = [_missed(store, pin, look) for pin in missing]
     except _UNREAD as exc:
@@ -257,7 +257,7 @@ def check_again(
         listing = _listing(workspace, production, [pin])
         with WEEK_LOCK, production.committing():
             look = _Look(listing, now, sandbox=connection.can_read(Environment.SANDBOX))
-            for missing in _post_found(workspace, listing, [pin], now):
+            for missing in _post_found_locked(workspace, listing, [pin], now):
                 over = missing.error is not None or missing.unsure is not None
                 update = look.outcome(missing) if over else {}
                 store.put_pin(missing.model_copy(update={**update, "checked_again_at": now}))
@@ -290,7 +290,7 @@ def read_back(workspace: Workspace, connection: PinterestConnection, *, now: dat
         with WEEK_LOCK, production.committing():
             save_boards_locked(workspace, boards, now=now)
             if listing is not None:
-                _post_found(workspace, listing, wanted, now)
+                _post_found_locked(workspace, listing, wanted, now)
             done = Readback(on=on, sent_at=now, done_at=now)
             week = existing_week(store, weeks[0].id)
             store.put_week(week.model_copy(update={"readback": done}))
@@ -328,7 +328,7 @@ def recover_links(workspace: Workspace, connection: PinterestConnection, *, now:
     with WEEK_LOCK, production.committing():
         looks = links.others(due)
         if listing is not None:
-            missing = _post_found(workspace, listing, due, now)
+            missing = _post_found_locked(workspace, listing, due, now)
             signed_in = connection.can_read(Environment.SANDBOX)
             for pin in _as_now(store, missing):
                 looks.append(links.missed(pin, listing, now, sandbox=signed_in))
@@ -480,7 +480,7 @@ def _in_time(pin: Pin, found: ApiPin) -> bool:
     return pin.went_up_at - _EARLY <= found.created_at <= pin.went_up_at + _LATEST
 
 
-def _post_found(
+def _post_found_locked(
     workspace: Workspace, listing: _Listing, sought: Sequence[Pin], now: datetime
 ) -> list[Pin]:
     """Records each of the ``sought`` pins that is in the listing, and its board; the others, as
@@ -499,7 +499,7 @@ def _post_found(
             store.put_pin(_posted(pin, matches[pin.id]))
     if matches:
         _record_boards(identity, listing, matches.values(), now)
-        settle_new_boards(workspace)
+        settle_new_boards_locked(workspace)
     return missing
 
 
@@ -556,9 +556,16 @@ def _matches(pins: Sequence[Pin], listing: _Listing, recorded: frozenset[str]) -
 
 
 def _is_same(pin: Pin, found: ApiPin, listing: _Listing, recorded: frozenset[str]) -> bool:
+    if (chosen := _chosen(pin)) is not None:
+        return found.id == chosen and found.board_id in listing.boards
     if found.id in recorded:
         return found.id == pin.pinterest_id and found.board_id in listing.boards
     return _in_time(pin, found) and listing.is_alike(pin, found)
+
+
+def _chosen(pin: Pin) -> str | None:
+    """The one id the seller said it has, whatever else looks like it."""
+    return None if pin.dispatch is None else pin.dispatch.chosen
 
 
 def _apart(pin: Pin, found: ApiPin) -> timedelta:

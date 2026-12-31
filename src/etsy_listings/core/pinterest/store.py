@@ -35,19 +35,7 @@ class PinterestStore:
         self._db = state_db(workspace)
 
     def put_week(self, week: PinWeek) -> None:
-        self._db.execute(
-            "INSERT INTO pinterest_weeks (id, status, thread_id, created_at, payload_json) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-            "status = excluded.status, thread_id = excluded.thread_id, "
-            "payload_json = excluded.payload_json",
-            (
-                week.id.isoformat(),
-                week.status,
-                week.thread_id,
-                week.created_at.isoformat(),
-                week.model_dump_json(),
-            ),
-        )
+        self._db.change(lambda conn: write_week(conn, week))
 
     def delete_week(self, week_id: date) -> None:
         """The week and its pins: a build whose thread didn't start, so the next run retries."""
@@ -65,21 +53,7 @@ class PinterestStore:
         return self._db.records(PinWeek, sql)
 
     def put_pin(self, pin: Pin) -> None:
-        self._db.execute(
-            "INSERT INTO pinterest_pins "
-            "(id, week_id, slot_at, listing_name, status, payload_json) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
-            "slot_at = excluded.slot_at, listing_name = excluded.listing_name, "
-            "status = excluded.status, payload_json = excluded.payload_json",
-            (
-                pin.id,
-                pin.week_id.isoformat(),
-                None if pin.slot_at is None else pin.slot_at.isoformat(),
-                pin.listing_name,
-                pin.status,
-                pin.model_dump_json(),
-            ),
-        )
+        self._db.change(lambda conn: write_pin(conn, pin))
 
     def pin(self, pin_id: str) -> Pin | None:
         return self._db.record(Pin, f"{_PINS_WHERE} id = ?", pin_id)
@@ -166,23 +140,58 @@ class PinterestStore:
         return next((v for v in self.seo(listing_name) if v.id == variant_id), None)
 
 
+def write_week(conn: sqlite3.Connection, week: PinWeek) -> None:
+    conn.execute(
+        "INSERT INTO pinterest_weeks (id, status, thread_id, created_at, payload_json) "
+        "VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+        "status = excluded.status, thread_id = excluded.thread_id, "
+        "payload_json = excluded.payload_json",
+        (
+            week.id.isoformat(),
+            week.status,
+            week.thread_id,
+            week.created_at.isoformat(),
+            week.model_dump_json(),
+        ),
+    )
+
+
+def pin_in(conn: sqlite3.Connection, pin_id: str) -> Pin | None:
+    row = conn.execute(f"{_PINS_WHERE} id = ?", (pin_id,)).fetchone()
+    return None if row is None else Pin.model_validate_json(row[0])
+
+
+def write_pin(conn: sqlite3.Connection, pin: Pin) -> None:
+    conn.execute(
+        "INSERT INTO pinterest_pins "
+        "(id, week_id, slot_at, listing_name, status, payload_json) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+        "slot_at = excluded.slot_at, listing_name = excluded.listing_name, "
+        "status = excluded.status, payload_json = excluded.payload_json",
+        (
+            pin.id,
+            pin.week_id.isoformat(),
+            None if pin.slot_at is None else pin.slot_at.isoformat(),
+            pin.listing_name,
+            pin.status,
+            pin.model_dump_json(),
+        ),
+    )
+
+
 def forget_in(conn: sqlite3.Connection) -> None:
     """What a disconnect drops of the pins and their sandbox copies: each pin's id and address,
     and all of a sandbox test but its pin's id. Pins keep their board, status and every other
-    field. The copies shadow posting still owes stay, without what Pinterest said of them."""
+    field."""
     conn.execute(
         "UPDATE pinterest_pins SET payload_json = "
         "json_remove(payload_json, '$.pinterest_id', '$.id_verified', '$.url', "
-        "'$.dispatch.board_id', '$.dispatch.before', '$.dispatch.candidates')"
+        "'$.dispatch.board_id', '$.dispatch.before', '$.dispatch.candidates', "
+        "'$.dispatch.chosen')"
     )
     conn.execute(
         "UPDATE pinterest_sandbox SET payload_json = json_object("
         "'sandbox_pin_id', json_extract(payload_json, '$.sandbox_pin_id'))"
-    )
-    conn.execute(
-        "UPDATE pinterest_shadow SET payload_json = "
-        "json_set(payload_json, '$.missed', 'Pinterest was disconnected') "
-        "WHERE json_extract(payload_json, '$.missed') IS NOT NULL"
     )
 
 

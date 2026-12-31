@@ -8,7 +8,8 @@ import uuid
 from datetime import datetime
 from typing import Final
 
-from etsy_listings.core.application.pinterest.weeks import WEEK_LOCK, FieldError, wording_refusals
+from etsy_listings.core.application.pinterest.locks import WEEK_LOCK
+from etsy_listings.core.application.pinterest.weeks import FieldError, wording_refusals
 from etsy_listings.core.errors import ConflictError
 from etsy_listings.core.pinterest.model import PinModel, PinStatus, SeoVariant
 from etsy_listings.core.pinterest.store import PinterestStore

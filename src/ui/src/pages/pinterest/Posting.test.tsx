@@ -83,6 +83,16 @@ describe("Posting states on the desktop week", () => {
     expect(panel.queryByRole("button", { name: "Edit text" })).not.toBeInTheDocument();
   });
 
+  it("doesn't say a refused pin didn't post once it has been sent again", async () => {
+    const sent = { locked: true, locked_reason: "It may be on Pinterest already" };
+    const pins = posting().map((p) => (p.id === "p4" ? { ...p, ...sent } : p));
+    expect(pins.find((p) => p.id === "p4")?.error).toBeTruthy();
+    serveWeek(pinWeek(pins, { status: "running" }));
+    renderWeek();
+
+    expect(within(await card("Thursday Dec 31")).queryByText(/Didn't post/)).toBeNull();
+  });
+
   async function details(over: Partial<ReturnType<typeof posting>[number]>) {
     const pins = posting().map((p) => (p.id === "p1" ? { ...p, ...over } : p));
     serveWeek(pinWeek(pins, { status: "running" }));

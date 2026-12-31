@@ -29,7 +29,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 _log = logging.getLogger(__name__)
 
-_READING = threading.Lock()
+_READING_LOCK = threading.Lock()
 
 
 def read_sandbox(workspace: Workspace, client: PinterestClient, *, now: datetime) -> list[ApiPin]:
@@ -37,7 +37,7 @@ def read_sandbox(workspace: Workspace, client: PinterestClient, *, now: datetime
     from now on."""
     if client.environment is not Environment.SANDBOX:
         raise ValueError("only the sandbox lists nothing but its own")
-    with _READING:
+    with _READING_LOCK:
         writes = inventory_state.read(workspace).writes
         boards = {board.id: board.name for board in client.boards()}
         pins = client.pins()
@@ -121,13 +121,15 @@ def repair_locked(workspace: Workspace) -> None:
         _log.warning("a board of Pinterest's sandbox was saved as the account's")
     for pin in store.pins_linked_to(identity.sandbox_pin_ids()):
         _log.warning("pin %s was linked to a copy in Pinterest's sandbox", pin.id)
-        unlinked = {
+        unlinked: dict[str, object] = {
             "status": "scheduled",
             "pinterest_id": None,
             "id_verified": False,
             "url": None,
             "checks": 0,
         }
+        if pin.dispatch is not None:  # the seller chose the copy
+            unlinked["dispatch"] = pin.dispatch.model_copy(update={"chosen": None})
         store.put_pin(pin.model_copy(update=unlinked))
         week = store.week(pin.week_id)
         if week is not None and week.status == "done":
@@ -142,17 +144,17 @@ def save_boards_locked(workspace: Workspace, listed: AccountBoards, *, now: date
     proposing its board as a new one, or not, to match."""
     store = PinterestStore(workspace)
     AccountIdentity(workspace).keep_boards(listed, now=now)
-    settle_new_boards(workspace)
+    settle_new_boards_locked(workspace)
     names = {board.name for board in (*listed.own, *listed.unplaced)}
-    claims = PostingLedger(workspace).claims(Environment.PRODUCTION)
-    sent = {claim.pin.id for claim in claims}
+    attempts = PostingLedger(workspace).open(Environment.PRODUCTION)
+    sent = {attempt.pin.id for attempt in attempts}
     free = [pin for pin in store.pins_with(_OPEN) if pin.id not in sent]
     for pin in without_sandbox_boards_locked(workspace, free):
         if not pin.new_board and pin.board not in names:
             store.put_pin(pin.model_copy(update={"new_board": True}))
 
 
-def settle_new_boards(workspace: Workspace) -> None:
+def settle_new_boards_locked(workspace: Workspace) -> None:
     """Pins proposing a board that the account has now no longer propose it."""
     store = PinterestStore(workspace)
     names = {board.name for board in AccountIdentity(workspace).offerable()}

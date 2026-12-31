@@ -134,6 +134,17 @@ def saved_by_an_earlier_version(workspace: Workspace, *boards: Board) -> None:
         )
 
 
+def sent_before_uploads_had_ids(workspace: Workspace) -> None:
+    """Every upload and its pins' attempts as they were when the app told the agent no id."""
+    with state_db(workspace).write() as conn:
+        conn.execute(
+            "UPDATE pinterest_claims SET payload_json = json_remove(payload_json, '$.upload')"
+        )
+        conn.execute(
+            "UPDATE pinterest_weeks SET payload_json = json_remove(payload_json, '$.uploads[0].id')"
+        )
+
+
 def boards_on_record(workspace: Workspace) -> list[Board]:
     """Every row, by name, whoever may see it."""
     sql = "SELECT payload_json FROM pinterest_boards ORDER BY name"

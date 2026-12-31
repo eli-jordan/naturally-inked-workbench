@@ -20,7 +20,7 @@ import pytest
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
 from etsy_listings.core.clients.pinterest import ApiBoard, Environment, PinterestError
 from etsy_listings.core.pinterest import inventory_state
-from etsy_listings.core.pinterest.ledger import Claim, PostingLedger
+from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import (
     Board,
     PinMedia,
@@ -41,6 +41,7 @@ from tests.support.pinterest import (
     pin_world,
     published,
     saved_by_an_earlier_version,
+    sent_before_uploads_had_ids,
     variant,
 )
 from tests.support.pinterest_stats import sign_in
@@ -243,6 +244,37 @@ def test_a_refused_pin_goes_up_again_after_a_wait_with_no_second_push(world: Pin
     assert len(world.pushes) == 1
 
 
+def _refused_then_unanswered(world: PinWorld) -> None:
+    """Pinterest refuses pin 2 from the first upload, and nobody answers for its second."""
+    _approved(world)
+    world.run()
+    _uploaded(world, 1)
+    world.run(at=T0 + 32 * MINUTE)
+    assert world.run_file(_upload_file(world, 2))["pins"] == [pin_id(2)]
+    world.run(at=T0 + 2 * HOUR)
+
+
+def test_a_refused_pin_that_is_sent_again_counts_once(world: PinWorld) -> None:
+    _refused_then_unanswered(world)
+
+    week = world.get(f"weeks/{WEEK}")
+
+    assert (week["uncertain"], week["didnt_post"]) == (1, 0)
+
+
+@pytest.mark.parametrize("by", ["the seller", "its slot"])
+def test_a_confirmed_upload_clears_an_earlier_refusal(world: PinWorld, by: str) -> None:
+    _refused_then_unanswered(world)
+
+    if by == "the seller":
+        assert _answer(world, uploaded=True) == 200
+    else:
+        world.run(at=T0 + 2 * DAY)
+
+    pin = world.pin(pin_id(2))
+    assert (pin.status, pin.error) == ("scheduled", None)
+
+
 def test_a_pin_left_uploading_by_an_older_version_is_scheduled(world: PinWorld) -> None:
     _week(world, T0 + DAY)
     _pin(world, 1, T0 + DAY, "uploading")
@@ -429,8 +461,8 @@ def test_an_upload_s_id_is_never_used_again(world: PinWorld) -> None:
     _signed_out(world, upload=1, ok=False)
 
     assert world.week.turn is not None
-    claims = PostingLedger(world.workspace).claims(Environment.PRODUCTION)
-    assert [claim.upload for claim in claims] == [_upload_id(world, 2)]
+    attempts = PostingLedger(world.workspace).open(Environment.PRODUCTION)
+    assert [attempt.upload for attempt in attempts] == [_upload_id(world, 2)]
 
 
 def test_an_upload_told_of_late_still_schedules_its_pins(world: PinWorld) -> None:
@@ -473,8 +505,8 @@ def test_a_late_failure_leaves_a_later_upload_alone(world: PinWorld) -> None:
 
     assert world.week.turn == turn
     assert [upload.id for upload in world.week.uploads] == [_upload_id(world, 2)]
-    claims = PostingLedger(world.workspace).claims(Environment.PRODUCTION)
-    assert [claim.pin.id for claim in claims] == [pin_id(2)]
+    attempts = PostingLedger(world.workspace).open(Environment.PRODUCTION)
+    assert [attempt.pin.id for attempt in attempts] == [pin_id(2)]
     _uploaded(world, 2, upload=2)
     assert world.pin(pin_id(2)).status == "scheduled"
 
@@ -490,8 +522,8 @@ def test_a_late_upload_leaves_a_later_one_alone(world: PinWorld) -> None:
 
     assert _statuses(world) == ["scheduled", "approved"]
     assert world.week.turn is not None
-    claims = PostingLedger(world.workspace).claims(Environment.PRODUCTION)
-    assert [claim.pin.id for claim in claims] == [pin_id(2)]
+    attempts = PostingLedger(world.workspace).open(Environment.PRODUCTION)
+    assert [attempt.pin.id for attempt in attempts] == [pin_id(2)]
 
 
 def test_an_answer_names_an_upload_that_waits_for_one(world: PinWorld) -> None:
@@ -537,34 +569,30 @@ def test_a_week_that_ended_with_a_pin_still_claimed_goes_on(world: PinWorld) -> 
     slot = MONDAY + 20 * HOUR
     _week(world, slot)
     _pin(world, 1, slot)
-    pin = world.pin(pin_id(1))
-    claim = Claim(environment=Environment.PRODUCTION, kind="csv", pin=pin, claimed_at=slot)
-    assert PostingLedger(world.workspace).claim(claim)
+    ledger = PostingLedger(world.workspace)
+    assert ledger.attempt_together(
+        "gone", [world.pin(pin_id(1))], now=slot, also=lambda _conn: None
+    )
     world.store.put_week(world.week.model_copy(update={"status": "done"}))
 
     world.run(at=slot + HOUR)
 
     assert (world.week.status, _statuses(world)) == ("running", ["scheduled"])
-    assert PostingLedger(world.workspace).claims(Environment.PRODUCTION) == []
+    assert ledger.open(Environment.PRODUCTION) == []
 
 
 def test_an_upload_from_before_uploads_had_ids_is_still_answered(world: PinWorld) -> None:
     """Its pins were claimed when the database was upgraded, and its brief names no upload."""
     _approved(world, 1)
     world.run()
-    [upload] = world.week.uploads
-    old = upload.model_copy(update={"id": None})
-    world.store.put_week(world.week.model_copy(update={"uploads": (old,)}))
-    ledger = PostingLedger(world.workspace)
-    [claim] = ledger.claims(Environment.PRODUCTION)
-    ledger.update(claim.model_copy(update={"upload": None}))
+    sent_before_uploads_had_ids(world.workspace)
 
     world.run(at=T0 + 30 * MINUTE)
     assert _statuses(world) == ["approved"]
     world.ends("week", "uploaded", "--pins", pin_id(1))
 
     assert _statuses(world) == ["scheduled"]
-    assert ledger.claims(Environment.PRODUCTION) == []
+    assert PostingLedger(world.workspace).open(Environment.PRODUCTION) == []
 
 
 # Boards that may be the sandbox's

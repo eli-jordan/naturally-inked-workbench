@@ -7559,6 +7559,8 @@ export interface components {
        * @default []
        */
       candidates: components["schemas"]["Candidate"][];
+      /** Chosen */
+      chosen?: string | null;
       /**
        * Sent At
        * Format: date-time

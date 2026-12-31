@@ -200,6 +200,8 @@ class Dispatch(PinModel):
     """The pins like it that were there already, by Pinterest's id."""
     candidates: tuple[Candidate, ...] = ()
     """Those it may have become, when there are several: the seller picks."""
+    chosen: str | None = None
+    """The one the seller picked or pasted, by Pinterest's id. No other is taken for the pin."""
 
 
 class Pin(PinModel):
@@ -276,6 +278,11 @@ _SENT: Final = {
     "board",
     "link",
 }
+
+
+def as_sent(live: Pin, sent: Pin) -> Pin:
+    """``live`` with what Pinterest was sent of ``sent``, an earlier copy of it."""
+    return live.model_copy(update={field: getattr(sent, field) for field in _SENT})
 
 
 def moved(pin: Pin, status: PinStatus) -> Pin:

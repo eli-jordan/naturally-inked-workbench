@@ -7,8 +7,8 @@ from datetime import date, datetime
 
 from etsy_listings.core.application.pinterest.config import read_shadow
 from etsy_listings.core.pinterest.clean_days import CleanDays, clean_days
-from etsy_listings.core.pinterest.ledger import PostingLedger
 from etsy_listings.core.pinterest.model import ShadowCopy
+from etsy_listings.core.pinterest.shadow_copies import ShadowCopies
 from etsy_listings.core.pinterest.slots import eastern_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
@@ -17,7 +17,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 def trial_copies(workspace: Workspace) -> list[ShadowCopy]:
     """Every copy owed or done, the earliest slot first."""
     shadow = read_shadow(workspace)
-    copies = PostingLedger(workspace).copies()
+    copies = ShadowCopies(workspace).all()
     return [copy for copy in copies if shadow.covers(eastern_day(copy.slot_at))]
 
 

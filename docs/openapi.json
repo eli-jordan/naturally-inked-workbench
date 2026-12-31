@@ -5795,6 +5795,17 @@
             "title": "Candidates",
             "type": "array"
           },
+          "chosen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen"
+          },
           "sent_at": {
             "format": "date-time",
             "title": "Sent At",
