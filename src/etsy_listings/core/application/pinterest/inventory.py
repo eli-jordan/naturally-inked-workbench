@@ -20,10 +20,10 @@ from etsy_listings.core.clients.pinterest import (
     PinterestClient,
     PinterestError,
 )
-from etsy_listings.core.pinterest import inventory_state
+from etsy_listings.core.pinterest import inventory_state, lifecycle
 from etsy_listings.core.pinterest.identity import AccountBoards, AccountIdentity, SignIns
 from etsy_listings.core.pinterest.ledger import PostingLedger
-from etsy_listings.core.pinterest.model import Pin, PinStatus, moved
+from etsy_listings.core.pinterest.model import Pin, PinStatus
 from etsy_listings.core.pinterest.store import PINNED, PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
@@ -121,16 +121,7 @@ def repair_locked(workspace: Workspace) -> None:
         _log.warning("a board of Pinterest's sandbox was saved as the account's")
     for pin in store.pins_linked_to(identity.sandbox_pin_ids()):
         _log.warning("pin %s was linked to a copy in Pinterest's sandbox", pin.id)
-        unlinked: dict[str, object] = {
-            "status": "scheduled",
-            "pinterest_id": None,
-            "id_verified": False,
-            "url": None,
-            "checks": 0,
-        }
-        if pin.dispatch is not None:  # the seller chose the copy
-            unlinked["dispatch"] = pin.dispatch.model_copy(update={"chosen": None})
-        store.put_pin(pin.model_copy(update=unlinked))
+        store.put_pin(lifecycle.unlinked(pin))
         week = store.week(pin.week_id)
         if week is not None and week.status == "done":
             store.put_week(week.model_copy(update={"status": "running"}))
@@ -173,5 +164,5 @@ def without_sandbox_boards_locked(workspace: Workspace, pins: Sequence[Pin]) -> 
         if pin.status != "approved" or pin.new_board or pin.board not in astray:
             kept.append(pin)
         else:
-            store.put_pin(moved(pin, "pending").model_copy(update={"new_board": True}))
+            store.put_pin(lifecycle.back_to_review(pin, proposing_board=True))
     return kept

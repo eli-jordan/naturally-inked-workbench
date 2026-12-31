@@ -7,11 +7,12 @@ import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from datetime import date, datetime
-from typing import Final
+from typing import Final, get_args
 
 from pydantic import TypeAdapter
 
 from etsy_listings.core.pinterest import identity
+from etsy_listings.core.pinterest.lifecycle import counts_as_pinned
 from etsy_listings.core.pinterest.model import (
     Pin,
     PinStatus,
@@ -22,9 +23,9 @@ from etsy_listings.core.pinterest.model import (
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
 
-PINNED: Final[tuple[PinStatus, ...]] = ("scheduled", "posted")
-"""The statuses that keep a listing from another pin for 4 weeks (spec, *Which listings get
-pinned*)."""
+PINNED: Final[tuple[PinStatus, ...]] = tuple(
+    status for status in get_args(PinStatus) if counts_as_pinned(status)
+)
 
 _PINS_WHERE = "SELECT payload_json FROM pinterest_pins WHERE"
 _VARIANTS = TypeAdapter(tuple[SeoVariant, ...])

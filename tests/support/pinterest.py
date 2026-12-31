@@ -140,6 +140,12 @@ def saved_by_an_earlier_version(workspace: Workspace, *boards: Board) -> None:
         )
 
 
+def left_uploading(workspace: Workspace, pin: Pin) -> None:
+    """``pin`` at the status a version from before Pinterest's API left it at while the agent
+    uploaded it."""
+    PinterestStore(workspace).put_pin(pin.model_copy(update={"status": "uploading"}))
+
+
 def saved_in_the_csv_days(
     workspace: Workspace, week: PinWeek, pins: Sequence[Pin], *, uploads: Sequence[dict[str, Any]]
 ) -> None:

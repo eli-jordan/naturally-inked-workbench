@@ -12,14 +12,14 @@ import {
   type WeekSlot,
   weeksQuery,
 } from "./week";
-import { didntPost, type WeekView, weekView } from "./weekPage";
+import { type WeekView, weekView } from "./weekPage";
 
 /** `week` with `slots`, and its counts of them as the server makes them. */
 const withSlots = (week: PinWeek, slots: WeekSlot[]): PinWeek => ({
   ...week,
   slots,
   empty: slots.filter((s) => s.pin === null).length,
-  didnt_post: slots.filter((s) => s.pin && didntPost(s.pin)).length,
+  didnt_post: slots.filter((s) => s.pin?.state === "didnt_post").length,
 });
 
 /** `week` with `pin` where its `slot_at` puts it now (nowhere once removed). */

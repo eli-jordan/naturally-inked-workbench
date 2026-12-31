@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from etsy_listings.core.application.pinterest.locks import UNANSWERED, UPLOADING, lock_reason
+from etsy_listings.core.application.pinterest.locks import lock_reason
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.pinterest.csv_upload import (
     NOT_TAKEN,
@@ -18,6 +18,7 @@ from etsy_listings.core.pinterest.csv_upload import (
     UploadRefusal,
 )
 from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.lifecycle import UNANSWERED, UPLOADING
 from etsy_listings.core.pinterest.model import Pin, PinWeek, Turn
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace

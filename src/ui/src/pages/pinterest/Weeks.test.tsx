@@ -234,9 +234,9 @@ describe("Two weeks on a desktop", () => {
 
   it("keeps a pin on show until it is found on Pinterest", async () => {
     vi.setSystemTime(new Date("2026-12-26T21:00:00-05:00"));
-    const error = "Didn't post: not on Pinterest 2 hours after its time";
+    const why = "Didn't post: not on Pinterest 2 hours after its time";
     serveWeek([
-      runningWeek({ r5: { status: "scheduled", error } }, { didnt_post: 1 }),
+      runningWeek({ r5: { status: "scheduled", state: "didnt_post", why } }, { didnt_post: 1 }),
       pinWeek([]),
     ]);
     renderWeeks();
@@ -278,7 +278,8 @@ describe("Two weeks on a phone", () => {
   });
 
   it("opens a push's pin in the running week, counted among that week's", async () => {
-    const failed = { status: "approved" as const, locked: false, error: "No image at the URL" };
+    const why = "No image at the URL";
+    const failed = { status: "approved", state: "didnt_post", why, locked: false } as const;
     serveWeek([runningWeek({ r7: failed }), pinWeek(sevenPins())]);
     renderWeeks("/pinterest/pin/r7");
 

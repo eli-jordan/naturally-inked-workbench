@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from etsy_listings.core.application.pinterest.jobs import BUILD_JOB
-from etsy_listings.core.pinterest.model import PinMedia, PinWeek, moved
+from etsy_listings.core.pinterest.model import PinMedia, PinWeek
 
 from tests.support.builders import FIXTURE_LISTING, edit_listing
 from tests.support.pinterest import (
@@ -26,6 +26,7 @@ from tests.support.pinterest import (
     WEEK,
     PinWorld,
     fields,
+    left_uploading,
     photo,
     pin_id,
     pin_shop,
@@ -195,7 +196,7 @@ def test_move_to_an_empty_slot_and_swap(pinned: PinWorld) -> None:
 
 def test_an_uploading_pin_doesn_t_move_and_can_t_be_swapped_with(pinned: PinWorld) -> None:
     pinned.add(slot=2)
-    pinned.store.put_pin(moved(moved(pinned.pin(FIRST), "approved"), "uploading"))
+    left_uploading(pinned.workspace, pinned.pin(FIRST))
 
     own = pinned.post(f"pins/{FIRST}/move", {"slot": 3})
     onto = pinned.post(f"pins/{SECOND}/move", {"slot": 1})

@@ -133,7 +133,7 @@ def test_a_pin_on_a_seeded_board_isn_t_held_when_approved(
         [later] = [p for p in _seeded(client)[1] if p["id"] == pin["id"]]
 
     for shown in (approved, later):
-        assert (shown["status"], shown["posting"]) == ("approved", None)
+        assert shown["state"] == "approved"
 
 
 def _shows_label(jpeg: bytes) -> bool:

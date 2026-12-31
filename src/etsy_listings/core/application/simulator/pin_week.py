@@ -13,7 +13,6 @@ from typing import Any, Final, override
 from PIL import ImageOps
 
 from etsy_listings.core.ai.host import LOCAL_CLI_HOST
-from etsy_listings.core.application.pinterest.checks import NOT_POSTED, PUBLISH_CHECKS
 from etsy_listings.core.application.pinterest.config import edit_pinterest_settings, read_pinterest
 from etsy_listings.core.application.pinterest.sandbox import NO_VIDEO
 from etsy_listings.core.application.pinterest.weeks import (
@@ -35,6 +34,7 @@ from etsy_listings.core.clients.t3 import Activity, T3Client, ThreadRun, ThreadS
 from etsy_listings.core.clock import utc_now
 from etsy_listings.core.engine.status import remote_ids
 from etsy_listings.core.pinterest.identity import AccountIdentity, is_reserved
+from etsy_listings.core.pinterest.lifecycle import NOT_POSTED, PUBLISH_CHECKS
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
     MockupSource,

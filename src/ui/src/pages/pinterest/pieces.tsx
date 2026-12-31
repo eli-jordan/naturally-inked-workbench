@@ -24,12 +24,12 @@ import { useNow } from "../../hooks/useNow";
 import { queryClient, useData } from "../../shell/query";
 import { AskPosted } from "./AskPosted";
 import {
-  checking,
   CHECKING_POLL_MS,
   imageBusy,
+  isBeingLookedFor,
   type Pattern,
   type Pin,
-  type PinStatus,
+  type PinState,
   type ScenePrompt,
 } from "./week";
 import {
@@ -37,10 +37,9 @@ import {
   dayOfMonth,
   clockTime,
   connectionQuery,
-  didntPost,
+  isMissing,
   lookedAt,
   monthDay,
-  notFound,
   optionsQuery,
   parsePrompt,
   type PinType,
@@ -120,35 +119,35 @@ export function PatternLabel({ pin }: { pin: Pin }) {
 
 const check = <CheckIcon key="i" weight="bold" aria-hidden="true" />;
 
-/** Each status's words, chip and icon; text, not colour alone (interactions, *Accessibility*). */
-const STATUS: Record<PinStatus, [string, PillTone, ReactNode]> = {
+type Chip = [string, PillTone, ReactNode];
+const APPROVED: Chip = ["Approved", "ok", check];
+
+/** Each state's words, chip and icon; text, not colour alone (interactions, *Accessibility*). */
+const STATE: Record<PinState, Chip> = {
   pending: ["To review", "warn", null],
-  approved: ["Approved", "ok", check],
-  skipped: ["Skipped", "neutral", null],
-  uploading: ["Uploading", "neutral", <Spinner key="i" size={11} />],
+  approved: APPROVED,
+  held: ["Approved, waiting", "warn", <ClockIcon key="i" weight="bold" aria-hidden="true" />],
+  sending: APPROVED,
+  uncertain: ["Not sure", "warn", <QuestionIcon key="i" weight="bold" aria-hidden="true" />],
+  didnt_post: [
+    "Didn't post",
+    "warn",
+    <WarningCircleIcon key="i" weight="bold" aria-hidden="true" />,
+  ],
   scheduled: ["Scheduled", "neutral", <ClockIcon key="i" weight="bold" aria-hidden="true" />],
   posted: ["Posted", "ok", check],
-  dropped: ["Missed", "neutral", null],
+  skipped: ["Skipped", "neutral", null],
+  missed: ["Missed", "neutral", null],
   removed: ["Removed", "neutral", null],
 };
 
-const DIDNT_POST: [string, PillTone, ReactNode] = [
-  "Didn't post",
-  "warn",
-  <WarningCircleIcon key="i" weight="bold" aria-hidden="true" />,
-];
+/** Left so by a version from before Pinterest's API, until the app's next run. */
+const UPLOADING: Chip = ["Uploading", "neutral", <Spinner key="i" size={11} />];
 
-const NOT_KNOWN: Record<"held" | "uncertain", [string, PillTone, ReactNode]> = {
-  held: ["Approved, waiting", "warn", <ClockIcon key="i" weight="bold" aria-hidden="true" />],
-  uncertain: ["Not sure", "warn", <QuestionIcon key="i" weight="bold" aria-hidden="true" />],
-};
-
-/** The pin's status chip; with its slot, its day too: "To review · Mon Dec 28". An approved
- * pin Pinterest refused, or a scheduled one it doesn't have, says "Didn't post"; one the app can't
- * tell of never does. */
+/** The pin's status chip; with its slot, its day too: "To review · Mon Dec 28". */
 export function PinStatusTag({ pin, dated = false }: { pin: Pin; dated?: boolean }) {
-  const plain = didntPost(pin) ? DIDNT_POST : STATUS[pin.status];
-  const [text, tone, icon] = pin.posting ? NOT_KNOWN[pin.posting.state] : plain;
+  const uploading = pin.state === "sending" && pin.status === "uploading";
+  const [text, tone, icon] = uploading ? UPLOADING : STATE[pin.state];
   const at = dated ? pin.slot_at : null;
   return (
     <Pill tone={tone} className="pp-status">
@@ -178,6 +177,7 @@ export function PinChips({ pin }: { pin: Pin }) {
 function NotFound({ pin, now }: { pin: Pin; now: number }) {
   const { actions } = useWeek();
   const [looking, setLooking] = useState(false);
+  const unsure = pin.state === "uncertain";
   const until = pausedUntil(useData(connectionQuery).data?.production, now);
   const check = async () => {
     setLooking(true);
@@ -188,12 +188,10 @@ function NotFound({ pin, now }: { pin: Pin; now: number }) {
   return (
     <div className="pp-posting">
       <div>
-        <p className="hint m-0 text-warning-ink">
-          {pin.unsure ? `${pin.unsure.text}.` : whyNotFound(pin)}
-        </p>
+        <p className="hint m-0 text-warning-ink">{unsure ? `${pin.why}.` : whyNotFound(pin)}</p>
         {pin.checked_again_at && (
           <p className="hint m-0">
-            {pin.unsure ? "Still not sure at " : "Still not on Pinterest at "}
+            {unsure ? "Still not sure at " : "Still not on Pinterest at "}
             {lookedAt(pin.checked_again_at, now)}.
           </p>
         )}
@@ -233,15 +231,14 @@ export function PostingNote({ pin }: { pin: Pin }) {
   if (pin.ask_posted) return <AskPosted key={pin.id} pin={pin} />;
   if (pin.locked_reason)
     return <p className="hint m-0">{pin.locked_reason}, so it can&apos;t change now.</p>;
-  if (pin.unsure) return <NotFound key={pin.id} pin={pin} now={now} />;
-  if (pin.posting?.state === "held")
-    return <p className="hint m-0 text-warning-ink">{pin.posting.why}.</p>;
-  if (checking(pin, now)) return <Checking />;
-  if (notFound(pin)) return <NotFound key={pin.id} pin={pin} now={now} />;
-  if (didntPost(pin))
+  if (pin.state === "held") return <p className="hint m-0 text-warning-ink">{pin.why}.</p>;
+  if (isBeingLookedFor(pin, now)) return <Checking />;
+  if (pin.state === "uncertain" || isMissing(pin))
+    return <NotFound key={pin.id} pin={pin} now={now} />;
+  if (pin.state === "didnt_post")
     return (
       <div className="pp-posting">
-        <p className="hint m-0 text-warning-ink">{pin.error}</p>
+        <p className="hint m-0 text-warning-ink">{pin.why}</p>
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -251,7 +248,7 @@ export function PostingNote({ pin }: { pin: Pin }) {
         </button>
       </div>
     );
-  if (pin.status === "dropped" && pin.error) return <p className="hint m-0">{pin.error}</p>;
+  if (pin.state === "missed" && pin.why) return <p className="hint m-0">{pin.why}</p>;
   return null;
 }
 

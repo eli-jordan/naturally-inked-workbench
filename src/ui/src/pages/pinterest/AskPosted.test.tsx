@@ -10,7 +10,11 @@ const field = () => screen.getByLabelText("The pin's address on Pinterest");
 const confirm = () => screen.getByRole("button", { name: "It's on Pinterest" });
 
 it("needs the address of a posted pin before it can be confirmed", () => {
-  render(<AskPosted pin={reviewPin({ id: "p1", status: "posted", ask_posted: why })} />);
+  render(
+    <AskPosted
+      pin={reviewPin({ id: "p1", status: "posted", state: "uncertain", ask_posted: why })}
+    />,
+  );
 
   expect(field()).toHaveAttribute("placeholder", "https://www.pinterest.com/pin/…/");
   expect(confirm()).toBeDisabled();
@@ -21,7 +25,11 @@ it("needs the address of a posted pin before it can be confirmed", () => {
 });
 
 it("takes an approved pin's confirmation without its address", () => {
-  render(<AskPosted pin={reviewPin({ id: "p1", status: "approved", ask_posted: why })} />);
+  render(
+    <AskPosted
+      pin={reviewPin({ id: "p1", status: "approved", state: "uncertain", ask_posted: why })}
+    />,
+  );
 
   expect(field()).toHaveAttribute("placeholder", "https://www.pinterest.com/pin/…/ (optional)");
   expect(confirm()).toBeEnabled();

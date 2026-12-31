@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { renderAt } from "../../test/router";
-import { pinWeek, runningWeek, serveWeek, sevenPins } from "../../test/pinterest";
+import { atStatus, pinWeek, runningWeek, serveWeek, sevenPins } from "../../test/pinterest";
 import { PinterestDashboardCard } from "./DashboardCard";
 
 function renderCard() {
@@ -10,9 +10,7 @@ function renderCard() {
 
 describe("PinterestDashboardCard", () => {
   it("says next week's pins are ready with how many wait, and opens the week", async () => {
-    const pins = sevenPins().map((p) =>
-      p.id === "p1" ? { ...p, status: "approved" as const } : p,
-    );
+    const pins = sevenPins().map((p) => (p.id === "p1" ? { ...p, ...atStatus("approved") } : p));
     serveWeek(pinWeek(pins));
     const { router } = renderCard();
 
@@ -38,7 +36,7 @@ describe("PinterestDashboardCard", () => {
   });
 
   it("shows nothing once every pin is decided", async () => {
-    const pins = sevenPins().map((p) => ({ ...p, status: "approved" as const }));
+    const pins = sevenPins().map((p) => ({ ...p, ...atStatus("approved") }));
     const server = serveWeek(pinWeek(pins));
     renderCard();
     await waitFor(() => expect(server.sent("GET", "/api/pinterest/weeks")).toHaveLength(1));

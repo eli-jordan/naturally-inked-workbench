@@ -12,6 +12,7 @@ from typing import Final, Literal
 
 from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.ledger import Attempt, PostingLedger
 from etsy_listings.core.pinterest.model import (
     NeedsYou,
@@ -20,7 +21,6 @@ from etsy_listings.core.pinterest.model import (
     PinWeek,
     Turn,
     as_sent,
-    moved,
 )
 from etsy_listings.core.pinterest.store import PinterestStore, pin_in, write_pin, write_week
 from etsy_listings.core.workspace.sqlite import state_db
@@ -311,12 +311,11 @@ def _update(conn: sqlite3.Connection, upload: Upload) -> None:
 
 
 def _schedule(conn: sqlite3.Connection, pin_id: str, sent: Pin | None) -> list[Pin]:
-    """The pin as the CSV had it, or none when it is already past its time. It is there, so an
-    earlier refusal doesn't stand."""
+    """The pin as the CSV had it, or none when it is already past its time."""
     live = pin_in(conn, pin_id)
     if live is None or live.status != "approved":
         return []
-    pin = moved(as_sent(live, sent or live), "scheduled").model_copy(update={"error": None})
+    pin = lifecycle.scheduled(as_sent(live, sent or live))
     write_pin(conn, pin)
     return [pin]
 
@@ -326,5 +325,5 @@ def _leave_out(conn: sqlite3.Connection, pin_id: str) -> list[Pin]:
     pin = pin_in(conn, pin_id)
     if pin is None or pin.status != "approved":
         return []
-    write_pin(conn, pin.model_copy(update={"error": NOT_TAKEN}))
+    write_pin(conn, lifecycle.refused(pin, NOT_TAKEN))
     return [pin]

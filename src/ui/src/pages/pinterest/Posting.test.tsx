@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { must } from "../../test/helpers";
-import { pinWeek, reviewPin, serveWeek, sevenPins, slotAt } from "../../test/pinterest";
+import { atStatus, pinWeek, reviewPin, serveWeek, sevenPins, slotAt } from "../../test/pinterest";
 import { renderAt } from "../../test/router";
 import { onPhone } from "../../test/touch";
 import { PinterestPage } from "./PinterestPage";
@@ -20,11 +20,11 @@ function renderWeek(path = "/pinterest") {
 const posting = () =>
   sevenPins().map((p) => {
     const states: Record<string, Partial<typeof p>> = {
-      p1: { status: "posted", locked: true },
-      p2: { status: "scheduled", locked: true },
-      p3: { status: "uploading", locked: true },
-      p4: { status: "approved", error: "Pinterest couldn't fetch the image" },
-      p5: { status: "dropped", locked: true, error: "Its time passed before it was approved" },
+      p1: { ...atStatus("posted"), locked: true },
+      p2: { ...atStatus("scheduled", p.slot_at), locked: true },
+      p3: { ...atStatus("uploading"), locked: true },
+      p4: { status: "approved", state: "didnt_post", why: "Pinterest couldn't fetch the image" },
+      p5: { ...atStatus("dropped"), locked: true, why: "Its time passed before it was approved" },
     };
     return { ...p, ...states[p.id] };
   });
@@ -70,7 +70,7 @@ describe("Posting states on the desktop week", () => {
 
   it("says why a pin on its way to Pinterest can't change", async () => {
     const reason = "It's being uploaded to Pinterest";
-    const sent = { status: "approved", locked: true, locked_reason: reason, error: null } as const;
+    const sent = { state: "sending", why: reason, locked: true, locked_reason: reason } as const;
     const pins = posting().map((p) => (p.id === "p4" ? { ...p, ...sent } : p));
     serveWeek(pinWeek(pins, { status: "running" }));
     renderWeek();
@@ -84,9 +84,16 @@ describe("Posting states on the desktop week", () => {
   });
 
   it("doesn't say a refused pin didn't post once it has been sent again", async () => {
-    const sent = { locked: true, locked_reason: "It may be on Pinterest already" };
+    const reason = "It may be on Pinterest already";
+    const error = "Pinterest couldn't fetch the image";
+    const sent = {
+      state: "uncertain",
+      why: reason,
+      error,
+      locked: true,
+      locked_reason: reason,
+    } as const;
     const pins = posting().map((p) => (p.id === "p4" ? { ...p, ...sent } : p));
-    expect(pins.find((p) => p.id === "p4")?.error).toBeTruthy();
     serveWeek(pinWeek(pins, { status: "running" }));
     renderWeek();
 
@@ -182,7 +189,7 @@ describe("Posting that waits for the seller", () => {
   const why = "The app can't tell whether the board Trail Shirts is yours or the sandbox's";
 
   it("says which approved pins can't go up, why, and by when", async () => {
-    const held = { status: "approved", posting: { state: "held", why } } as const;
+    const held = { status: "approved", state: "held", why } as const;
     const pins = sevenPins().map((p) => (p.id === "p4" ? { ...p, ...held } : p));
     serveWeek(pinWeek(pins, { held: [{ why, pins: 1, upload_by: slotAt(4, "17:00") }] }));
     renderWeek();
@@ -237,11 +244,17 @@ describe("Looking for a pin on Pinterest", () => {
   );
   afterEach(() => vi.useRealTimers());
 
-  const missing = { p2: { error: "Didn't post: not on Pinterest 2 hours after its time" } };
+  const missing = {
+    p2: {
+      state: "didnt_post",
+      why: "Didn't post: not on Pinterest 2 hours after its time",
+      due_at: null,
+    },
+  } as const;
   const week = (over: Record<string, Partial<ReturnType<typeof posting>[number]>> = {}) =>
     pinWeek(
       posting().map((p) => ({ ...p, ...over[p.id] })),
-      { status: "running", didnt_post: over.p2?.error ? 2 : 1 },
+      { status: "running", didnt_post: over.p2?.state === "didnt_post" ? 2 : 1 },
     );
   const panel = () => within(screen.getByRole("complementary"));
 
@@ -273,14 +286,14 @@ describe("Looking for a pin on Pinterest", () => {
   it("reads an idle page again at the pin's time, and shows it posted", async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-29T19:50:00-05:00") });
-    const done = { p4: { status: "posted" as const, error: null } };
+    const done = { p4: { ...atStatus("posted"), why: null } };
     let shown = week(done);
     const server = serveWeek(shown);
     server.on("GET", "/api/pinterest/weeks", () => [shown]);
     const reads = () => server.taken.filter((t) => t.path === "/api/pinterest/weeks").length;
     renderWeek();
     fireEvent.click(await card("Tuesday Dec 29"));
-    shown = week({ ...done, p2: { status: "posted" } });
+    shown = week({ ...done, p2: atStatus("posted") });
     await act(() => vi.advanceTimersByTimeAsync(9 * 60_000));
     expect(reads()).toBe(1);
 
@@ -362,9 +375,8 @@ describe("Looking for a pin on Pinterest", () => {
 
   const unsure = "The app can't tell whether it posted: Pinterest lists a pin like it";
   const uncertain = {
-    unsure: { reason: "sandbox_unread", text: unsure, looks: 1, sandbox_signed_in: false },
-    posting: { state: "uncertain", why: unsure },
-    error: null,
+    state: "uncertain",
+    why: unsure,
   } as const;
 
   it("never says that a pin it can't tell of didn't post", async () => {

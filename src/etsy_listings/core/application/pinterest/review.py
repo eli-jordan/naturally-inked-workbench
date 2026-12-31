@@ -34,6 +34,7 @@ from etsy_listings.core.application.pinterest.weeks import (
 from etsy_listings.core.config.errors import ConfigLoadError
 from etsy_listings.core.config.listing import Listing
 from etsy_listings.core.errors import MissingError, RefusedError
+from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.identity import KEPT_NAME, AccountIdentity, is_reserved
 from etsy_listings.core.pinterest.model import (
     ArtworkSource,
@@ -42,21 +43,16 @@ from etsy_listings.core.pinterest.model import (
     Pin,
     PinModel,
     PinSource,
-    PinStatus,
     PinWeek,
     SeoVariant,
     ShortlistReasons,
     WeekStatus,
-    moved,
 )
 from etsy_listings.core.pinterest.shortlist import Candidate, eligible
 from etsy_listings.core.pinterest.slots import EASTERN
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.workspace import Workspace
 
-EDITABLE: Final[frozenset[PinStatus]] = frozenset({"pending", "approved", "skipped"})
-"""A pin the seller can still change: its wording, board, image and day. One uploading,
-scheduled or posted has gone to Pinterest; a missed or removed one has no time left."""
 _ACTIVE: Final[frozenset[WeekStatus]] = frozenset({"building", "ready", "running"})
 """The weeks the page shows: next week's is built while this week's last pins still post."""
 _PLAIN: Final = (("Black", "#000000"), ("White", "#ffffff"), ("Cream", "#f3ead8"))
@@ -67,10 +63,13 @@ _PRODUCT_WORDS: Final = frozenset({"shirt", "shirts", "tee", "tees", "t", "tshir
 """Words every board and listing of the shop share, so they never make a board match."""
 
 
+Decision = Literal["approved", "skipped", "pending", "removed"]
+
+
 class PinChanges(PinModel):
     """What the review changes on a pin; each field left out stays as it is."""
 
-    status: Literal["approved", "skipped", "pending", "removed"] | None = None
+    status: Decision | None = None
     """Approve, Skip, Undo (``pending``) or Remove, which empties the slot."""
     title: str | None = None
     description: str | None = None
@@ -298,13 +297,20 @@ def _hand_wording(changes: PinChanges) -> dict[str, object]:
     return {**text, "variant_id": None} if text else {}
 
 
-def _moved(pin: Pin, status: PinStatus, now: datetime) -> Pin:
-    if status == "approved" and pin.media.render != "done":
+def _moved(pin: Pin, status: Decision, now: datetime) -> Pin:
+    if status == "approved":
+        return lifecycle.approved(_approvable(pin), now=now)
+    if status == "removed":
+        return lifecycle.removed(pin).model_copy(update={"slot_at": None})
+    return lifecycle.skipped(pin) if status == "skipped" else lifecycle.back_to_review(pin)
+
+
+def _approvable(pin: Pin) -> Pin:
+    if pin.media.render != "done":
         raise PinRefusedError(f"pin {pin.id} has no image to approve yet: change its image")
-    if status == "approved" and pin.remaking is not None:
+    if pin.remaking is not None:
         raise PinRefusedError(f"pin {pin.id} is being remade: approve its new scene")
-    found = approved(pin, now) if status == "approved" else moved(pin, status)
-    return found.model_copy(update={"slot_at": None}) if status == "removed" else found
+    return pin
 
 
 def move_pin(workspace: Workspace, pin_id: str, slot: int) -> PinWeek:
@@ -440,13 +446,8 @@ def _names(boards: Iterable[Board]) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def approved(pin: Pin, now: datetime) -> Pin:
-    """Approved now: the post turn waits 10 minutes after the week's last approval."""
-    return moved(pin, "approved").model_copy(update={"approved_at": now})
-
-
 def editable(workspace: Workspace, pin: Pin) -> Pin:
-    if pin.status not in EDITABLE:
+    if not lifecycle.may_edit(pin, locked=None):
         raise PinRefusedError(f"pin {pin.id} is {pin.status}: it can't change now")
     return unlocked(workspace, pin)
 

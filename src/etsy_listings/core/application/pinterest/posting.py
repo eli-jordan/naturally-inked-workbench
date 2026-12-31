@@ -27,7 +27,6 @@ from etsy_listings.core.application.pinterest.inventory import (
 )
 from etsy_listings.core.application.pinterest.locks import WEEK_LOCK, lock_reason
 from etsy_listings.core.application.pinterest.weeks import (
-    DIDNT_POST,
     FAILED_TITLES,
     AgentAnswer,
     FieldError,
@@ -45,6 +44,7 @@ from etsy_listings.core.clients.pinterest import Environment
 from etsy_listings.core.clients.t3 import T3Client
 from etsy_listings.core.config.pinterest import PinterestSettings
 from etsy_listings.core.errors import RefusedError
+from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.bulk_csv import bulk_csv, pages_path
 from etsy_listings.core.pinterest.csv_upload import (
     NOT_TAKEN,
@@ -55,12 +55,12 @@ from etsy_listings.core.pinterest.csv_upload import (
 )
 from etsy_listings.core.pinterest.identity import AccountIdentity
 from etsy_listings.core.pinterest.ledger import PostingLedger
+from etsy_listings.core.pinterest.lifecycle import DIDNT_POST, LEAD
 from etsy_listings.core.pinterest.model import (
     Pin,
     PinModel,
     PinStatus,
     PinWeek,
-    moved,
 )
 from etsy_listings.core.pinterest.slots import EASTERN
 from etsy_listings.core.pinterest.store import PinterestStore
@@ -68,17 +68,12 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 _log = logging.getLogger(__name__)
 
-LEAD: Final = timedelta(hours=3)
-"""Pinterest can take about 2 hours to process a bulk CSV (spikes, S3), so a pin goes in an
-upload only while its slot is more than 3 hours away."""
 DEBOUNCE: Final = timedelta(minutes=10)
 """A run of approvals goes in one upload: the post turn waits this long after the last."""
 RETRY_AFTER: Final = timedelta(minutes=30)
 """How long a failed post turn, or a pin Pinterest refused, waits before the job tries again by
 itself, so an agent facing a signed-out Chrome isn't sent a turn every minute. Try again skips the
 wait."""
-SHOWN_AFTER: Final = timedelta(days=7)
-"""How long after its slot a pin not found on Pinterest keeps its week on the page."""
 _POSTING: Final = ("ready", "running")
 TOO_LATE: Final = (
     "Less than 3 hours before its time: too late for Pinterest to schedule it from a CSV"
@@ -182,11 +177,11 @@ def _timed(pin: Pin, now: datetime) -> Pin:
     if pin.slot_at is None:
         return pin
     if pin.status == "uploading":  # saved while an agent's turn still confirmed uploads
-        return moved(pin, "scheduled")
+        return lifecycle.scheduled(pin)
     if pin.status == "pending" and now >= pin.slot_at:
-        return moved(pin, "dropped").model_copy(update={"error": _NOT_APPROVED})
+        return lifecycle.missed(pin, _NOT_APPROVED)
     if pin.status == "approved" and pin.slot_at - now < LEAD:
-        return moved(pin, "dropped").model_copy(update={"error": TOO_LATE})
+        return lifecycle.missed(pin, TOO_LATE)
     return pin
 
 
@@ -197,17 +192,11 @@ def _week_status(week: PinWeek, pins: Sequence[Pin], now: datetime, *, waiting: 
     monday = datetime.combine(week.id, time(), tzinfo=EASTERN)
     if week.status == "ready" and now >= monday:
         return "running"
-    if waiting or any(_may_turn_up(pin, now) for pin in pins):
+    if waiting or any(lifecycle.may_turn_up(pin, now=now) for pin in pins):
         return "running" if week.status == "done" else week.status
     if week.status == "running" and all(now >= slot for slot in week.slots):
         return "done"
     return week.status
-
-
-def _may_turn_up(pin: Pin, now: datetime) -> bool:
-    if pin.status != "scheduled" or pin.slot_at is None:
-        return False
-    return now < pin.slot_at + SHOWN_AFTER
 
 
 def _may_send(uploads: CsvUploads, week: PinWeek, now: datetime) -> bool:
@@ -445,6 +434,6 @@ def retry_pin(workspace: Workspace, pin_id: str) -> Pin:
         pin = existing_pin(store, pin_id)
         if pin.status != "approved" or pin.error is None or lock_reason(workspace, pin_id):
             raise RefusedError(f"pin {pin_id} didn't fail to post")
-        pin = pin.model_copy(update={"error": None})
+        pin = lifecycle.retried(pin)
         store.put_pin(pin)
     return pin

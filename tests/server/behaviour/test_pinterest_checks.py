@@ -258,7 +258,7 @@ def test_the_same_words_pinned_weeks_later_are_the_seller_s_to_look_at(world: Pi
     answer = world.post(f"pins/{pin.id}/check").json()
 
     assert (answer["status"], answer["pinterest_id"]) == ("scheduled", None)
-    assert "a similar pin went up on Feb 5" in answer["posting"]["why"]
+    assert "a similar pin went up on Feb 5" in answer["why"]
     [week] = world.get("weeks")
     assert (answer["error"], week["didnt_post"], week["uncertain"]) == (None, 0, 1)
 
@@ -1024,7 +1024,7 @@ def test_a_match_only_the_sandbox_could_settle_waits_for_it(world: PinWorld) -> 
     assert "can't tell whether it posted" in waiting.unsure.text
     [week] = world.get("weeks")
     assert (week["didnt_post"], week["uncertain"]) == (0, 1)
-    assert week["slots"][0]["pin"]["posting"]["state"] == "uncertain"
+    assert week["slots"][0]["pin"]["state"] == "uncertain"
     assert (world.pushes, len(world.boards)) == ([], 1)
 
     sign_in(world.workspace, Environment.SANDBOX)

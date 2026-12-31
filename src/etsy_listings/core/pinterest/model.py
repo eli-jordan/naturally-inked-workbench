@@ -1,7 +1,7 @@
 """Pin weeks, pins, boards, SEO variants and the shortlist they're built from (technical design,
 *Data model*). Code and records say "pin week", never "batch" (plan, P8).
 
-A pin's status changes only through :func:`moved`, which follows the status diagram."""
+A pin's status, and what links it to the real pin, change only through ``lifecycle.py``."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from datetime import date, datetime, timedelta
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-
-from etsy_listings.core.errors import RefusedError
 
 PinStatus = Literal[
     "pending", "approved", "skipped", "uploading", "scheduled", "posted", "dropped", "removed"
@@ -26,23 +24,6 @@ REASON_ORDER: Final[tuple[ReasonKind, ...]] = ("seasonal", "best", "new")
 TurnKind = Literal["build", "remake", "post"]
 ScenePattern = Literal["model", "flatlay"]
 """The AI scenes: a model shot and a flat lay, each made in Kittl from the budget."""
-
-_MOVES: Final[dict[PinStatus, frozenset[PinStatus]]] = {
-    "pending": frozenset({"approved", "skipped", "dropped", "removed"}),
-    "approved": frozenset({"pending", "uploading", "scheduled", "posted", "dropped", "removed"}),
-    "skipped": frozenset({"pending"}),
-    "uploading": frozenset({"scheduled", "approved"}),
-    "scheduled": frozenset({"posted"}),
-    "posted": frozenset(),
-    "dropped": frozenset(),
-    "removed": frozenset(),
-}
-"""The technical design's status diagram, from each status to where it may go."""
-
-
-class IllegalPinMoveError(RefusedError):
-    def __init__(self, pin_id: str, start: PinStatus, end: PinStatus) -> None:
-        super().__init__(f"pin {pin_id} can't move from {start} to {end}")
 
 
 class PinModel(BaseModel, extra="forbid", frozen=True):
@@ -283,13 +264,6 @@ _SENT: Final = {
 def as_sent(live: Pin, sent: Pin) -> Pin:
     """``live`` with what Pinterest was sent of ``sent``, an earlier copy of it."""
     return live.model_copy(update={field: getattr(sent, field) for field in _SENT})
-
-
-def moved(pin: Pin, status: PinStatus) -> Pin:
-    """``pin`` at ``status``, or :class:`IllegalPinMoveError` off the status diagram."""
-    if status not in _MOVES[pin.status]:
-        raise IllegalPinMoveError(pin.id, pin.status, status)
-    return pin.model_copy(update={"status": status})
 
 
 class Turn(PinModel):
