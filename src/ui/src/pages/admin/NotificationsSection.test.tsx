@@ -53,7 +53,7 @@ describe("the top of the section, by device", () => {
     const panel = await section();
     expect(
       within(panel).getByText(
-        "Notifications go to the installed Listings app. Install it from your browser (the install icon in Chrome's address bar), or add it to an iPhone's Home Screen, then turn them on from there.",
+        "Notifications go to the installed Workbench app. Install it from your browser (the install icon in Chrome's address bar), or add it to an iPhone's Home Screen, then turn them on from there.",
       ),
     ).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: /Turn on|Send a test/ })).toBeNull();
@@ -64,7 +64,7 @@ describe("the top of the section, by device", () => {
     const panel = await section();
     expect(
       within(panel).getByText(
-        "Add Listings to your Home Screen to get notifications: Share → Add to Home Screen, then open it from there.",
+        "Add Workbench to your Home Screen to get notifications: Share → Add to Home Screen, then open it from there.",
       ),
     ).toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: /Turn on/ })).toBeNull();
@@ -87,10 +87,10 @@ describe("the top of the section, by device", () => {
     fireEvent.click(await within(panel).findByRole("button", { name: "Turn on notifications" }));
     expect(
       await within(panel).findByText(
-        "Notifications are blocked for Listings on this iPhone, and only Settings can allow them now.",
+        "Notifications are blocked for Workbench on this iPhone, and only Settings can allow them now.",
       ),
     ).toBeInTheDocument();
-    expect(within(panel).getByText("Tap Notifications, then Listings")).toBeInTheDocument();
+    expect(within(panel).getByText("Tap Notifications, then Workbench")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Check again" })).toBeInTheDocument();
   });
 
@@ -115,13 +115,13 @@ describe("the top of the section, by device", () => {
     const panel = await section();
     expect(
       await within(panel).findByText(
-        "Notifications are blocked for Listings in this browser, and only its settings can allow them now.",
+        "Notifications are blocked for Workbench in this browser, and only its settings can allow them now.",
       ),
     ).toBeInTheDocument();
     expect(
       within(panel).getByText("Under Not allowed, find this site and change it to Allow"),
     ).toBeInTheDocument();
-    expect(within(panel).queryByText("Tap Notifications, then Listings")).toBeNull();
+    expect(within(panel).queryByText("Tap Notifications, then Workbench")).toBeNull();
   });
 
   it("a failed save says why above the button, which stays", async () => {
@@ -288,7 +288,7 @@ describe("the devices", () => {
     const panel = await section();
     fireEvent.click(await within(panel).findByRole("button", { name: "Remove" }));
     const dialog = screen.getByRole("dialog", { name: "Stop notifications on this iPhone?" });
-    expect(dialog).toHaveTextContent("It can turn them on again from its Listings app.");
+    expect(dialog).toHaveTextContent("It can turn them on again from its Workbench app.");
     expect(pushServer().removeDevice).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(pushServer().removeDevice).toHaveBeenCalledWith("old"));

@@ -1,7 +1,8 @@
 import type { Params } from "react-router-dom";
 
-/** The app's name, as the sidebar's wordmark says it. */
-export const APP_NAME = "Listings";
+/** The app's short name, for a tab or a Home Screen label. In full it is Naturally Inked
+ * Workbench, as the sidebar says. */
+export const APP_NAME = "Workbench";
 
 /** A route's `handle`: its page's name, worked out from the address when it names a thing. */
 export type PageTitle = string | ((params: Params) => string);
@@ -15,5 +16,5 @@ export function pageTitle(matches: readonly { params: Params; handle: unknown }[
   const match = matches.at(-1);
   if (match === undefined || !isPageTitle(match.handle)) return APP_NAME;
   const page = typeof match.handle === "string" ? match.handle : match.handle(match.params);
-  return page === APP_NAME ? APP_NAME : `${page} · ${APP_NAME}`;
+  return `${page} · ${APP_NAME}`;
 }

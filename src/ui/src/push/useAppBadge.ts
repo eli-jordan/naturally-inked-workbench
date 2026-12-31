@@ -36,7 +36,7 @@ function usePushIsOn(): boolean {
   return on;
 }
 
-/** Keeps the Listings icon's badge equal to the needs-you count while the app is open on a
+/** Keeps the Workbench icon's badge equal to the needs-you count while the app is open on a
  * subscribed device. Only the shell calls it (interactions, *The badge in the app*). */
 export function useAppBadge(): void {
   const on = usePushIsOn();

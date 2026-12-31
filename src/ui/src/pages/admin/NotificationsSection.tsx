@@ -34,7 +34,7 @@ export function NotificationsSection({
     <Panel
       id="pn-title"
       title="Notifications"
-      lede="A notification when an order or follow-up needs you, and the count on the Listings icon. Each device turns them on for itself."
+      lede="A notification when an order or follow-up needs you, and the count on the Workbench icon. Each device turns them on for itself."
     >
       <ThisDevice push={push} />
       <Kinds settings={settings} locked={locked} onSave={onSave} />
@@ -125,7 +125,7 @@ function ThisDevice({ push }: { push: Push }) {
     case "unsupported":
       return (
         <p className={NOTE}>
-          Notifications go to the installed Listings app. Install it from your browser (the install
+          Notifications go to the installed Workbench app. Install it from your browser (the install
           icon in Chrome's address bar), or add it to an iPhone's Home Screen, then turn them on
           from there.
         </p>
@@ -133,7 +133,7 @@ function ThisDevice({ push }: { push: Push }) {
     case "browser":
       return (
         <p className={NOTE}>
-          Add Listings to your Home Screen to get notifications: Share → Add to Home Screen, then
+          Add Workbench to your Home Screen to get notifications: Share → Add to Home Screen, then
           open it from there.
         </p>
       );
@@ -279,7 +279,7 @@ function Samples({ push }: { push: Push }) {
  * default for a browser that has never notified. */
 function MacHint() {
   if (deviceName() !== "Mac") return null;
-  const app = /Chrome/.test(navigator.userAgent) ? "Google Chrome" : "Listings";
+  const app = /Chrome/.test(navigator.userAgent) ? "Google Chrome" : "Workbench";
   return (
     <p className="hint mb-3">
       {`Nothing showing up? Turn on ${app} in System Settings → Notifications, and check Focus is off.`}
@@ -293,14 +293,14 @@ function Blocked({ push }: { push: Push }) {
     <>
       <Warn>
         {apple
-          ? `Notifications are blocked for Listings on ${thisDevice()}, and only Settings can allow them now.`
-          : "Notifications are blocked for Listings in this browser, and only its settings can allow them now."}
+          ? `Notifications are blocked for Workbench on ${thisDevice()}, and only Settings can allow them now.`
+          : "Notifications are blocked for Workbench in this browser, and only its settings can allow them now."}
       </Warn>
       <ol className="my-3 pl-[1.3em] text-md leading-[1.6]">
         {apple ? (
           <>
             <li>Open the Settings app</li>
-            <li>Tap Notifications, then Listings</li>
+            <li>Tap Notifications, then Workbench</li>
             <li>Turn on Allow Notifications and Badges</li>
           </>
         ) : (
@@ -466,7 +466,7 @@ function Devices({ push }: { push: Push }) {
           onConfirm={() => void remove(removing)}
           onCancel={() => setRemoving(null)}
         >
-          <p>It can turn them on again from its Listings app.</p>
+          <p>It can turn them on again from its Workbench app.</p>
         </ConfirmDialog>
       )}
     </>

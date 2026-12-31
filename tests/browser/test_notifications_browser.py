@@ -21,7 +21,7 @@ from tests.support.clients import FakeClients
 pytestmark = pytest.mark.browser
 
 DESKTOP_STATE = (
-    "Notifications go to the installed Listings app. Install it from your browser (the install"
+    "Notifications go to the installed Workbench app. Install it from your browser (the install"
     " icon in Chrome's address bar), or add it to an iPhone's Home Screen, then turn them on"
     " from there."
 )
