@@ -293,3 +293,71 @@ _Avoid_: stage (the order page's stepper), mode
 A new proof made after the buyer asked for changes. The shop includes a set
 number free (`custom_designs.free_revisions`); the seller decides about more.
 _Avoid_: retry, redo (a retry within a run is not a revision)
+
+### Pinterest
+
+**Pin week**:
+The pins for one Monday to Sunday, picked by an agent in one T3 thread, reviewed by the
+seller and posted at their slots.
+_Avoid_: batch (a listing batch), schedule
+
+**The account's own**:
+What a board or pin is once the app knows that it isn't the sandbox's. Pinterest lists both
+together with nothing to tell them apart, so until then a board is *unplaced* and nothing is
+taken from it.
+_Avoid_: verified board, real board, production board (production lists the sandbox's too)
+
+**Vouched board**:
+A board known to be the account's own by its name alone, from before the app read the API or
+from before a disconnect.
+_Avoid_: trusted, legacy board
+
+**Kept name**:
+A board name that starts with `Sandbox ·`, however it is spaced or capitalised. Only the
+sandbox's boards may have one.
+_Avoid_: reserved prefix, test name
+
+**Posting attempt**:
+One try at putting one pin on Pinterest, from before it is sent until its outcome is saved. A
+pin has at most one at a time in the sandbox and one on the account.
+_Avoid_: claim (the row that holds it), job, post
+
+**Settle**:
+Find out what became of a posting attempt that had no answer, by looking on Pinterest or by
+asking the seller. For the listing editor's saves, see *Settled*.
+_Avoid_: retry, reconcile
+
+**CSV upload**:
+One bulk CSV that the agent uploads in Chrome for a group of approved pins, known for good by
+its own id. It is *unanswered* once its time is up and nobody has said how it went.
+_Avoid_: post turn (the message that asks for it), batch
+
+**Pin lifecycle state**:
+The one word for where a pin is, from *pending* to *posted*. The app works it out, and the
+page shows it without working it out again.
+_Avoid_: status (one of the saved fields it comes from), posting state
+
+**Held pin**:
+An approved pin that waits because the app can't tell yet whose its board is. The page says
+"Approved, waiting".
+_Avoid_: blocked, locked (a pin that is being posted)
+
+**Look**:
+One search of Pinterest's lists for a pin. A look that can't tell isn't proof that the pin is
+missing, and the app looks again later.
+_Avoid_: check (the publish check is a series of looks), poll
+
+**Lookup snapshot**:
+What Pinterest listed for one environment at one moment. Every look of a run reads the same
+one.
+_Avoid_: cache, inventory
+
+**Shadow copy**:
+The private copy of an approved pin that the app makes in the sandbox by itself at the pin's
+slot during Trial. A copy the seller makes with *Post now* isn't one.
+_Avoid_: test pin, dry run
+
+**Clean day**:
+A posting day on which every shadow copy was made on time at the first try. Three in a row
+are the evidence for Standard access.
+_Avoid_: good day, streak
