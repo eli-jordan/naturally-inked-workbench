@@ -3,6 +3,7 @@ and in one cache file; Pinterest's rules on keeping its data mean neither outliv
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,10 +18,11 @@ from etsy_listings.core.application.pinterest.checks import (
     recover_links,
 )
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
-from etsy_listings.core.application.pinterest.inventory import Production
+from etsy_listings.core.application.pinterest.lookup import Lookup
 from etsy_listings.core.clients.pinterest import (
     Environment,
     PinDay,
+    PinterestAuthError,
     PinterestClient,
     PinterestError,
     PinterestSignedOutError,
@@ -34,6 +36,8 @@ from etsy_listings.core.pinterest.stats import first_day, posted_on, stats_day
 from etsy_listings.core.pinterest.store import PinterestStore
 from etsy_listings.core.workspace.atomic import write_bytes_atomic
 from etsy_listings.core.workspace.workspace import Workspace
+
+_log = logging.getLogger(__name__)
 
 KEEP: Final = timedelta(days=1)
 READ_AGAIN: Final = timedelta(hours=23)
@@ -224,13 +228,13 @@ class LiveStats:
         )
 
     def _read(self, client: PinterestClient, base: StatsRead) -> StatsRead:
-        now = self._now()
         # Pinterest refuses a day before the first, which the numbers held may start on.
         start = max(base.start, first_day(self.today()))
         pins = dict(base.pins)
         try:
-            recover_links(self._workspace, self._connection, now=now)
-            Production(self._workspace, self._connection, now=now).refresh_exclusions()
+            lookup = Lookup(self._workspace, self._connection, clock=self._now)
+            recover_links(lookup)
+            _refresh_exclusions(lookup)
             for pin_id in self._unread(base):
                 self._check_wanted(base.sign_in)
                 pins[pin_id] = _days(client, pin_id, start, base.end)
@@ -293,6 +297,15 @@ class LiveStats:
 
     def _delete_file_locked(self) -> None:
         delete_stats(self._workspace)
+
+
+def _refresh_exclusions(lookup: Lookup) -> None:
+    """Before the numbers are read. They are asked for verified ids alone, so a sandbox that can't
+    be listed is no reason to go without."""
+    try:
+        lookup.fresh_sandbox()
+    except (PinterestError, PinterestAuthError) as exc:
+        _log.warning("couldn't list the sandbox before reading the numbers: %s", exc)
 
 
 def _days(client: PinterestClient, pin_id: str, start: date, end: date) -> tuple[PinDay, ...]:

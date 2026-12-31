@@ -11,6 +11,7 @@ from typing import Final, Protocol
 
 from etsy_listings.core.application.pinterest.config import shop_listings
 from etsy_listings.core.application.pinterest.locks import MAKING_LOCK, WEEK_LOCK
+from etsy_listings.core.application.pinterest.lookup import Clock, Snapshot
 from etsy_listings.core.clients.pinterest import (
     ApiPin,
     Environment,
@@ -21,14 +22,13 @@ from etsy_listings.core.clients.pinterest import (
 )
 from etsy_listings.core.errors import MissingError, RefusedError
 from etsy_listings.core.pinterest.ledger import (
-    CLOCKS_APART,
     Attempt,
     AttemptKind,
-    Listed,
     Made,
     PostingLedger,
     Verdict,
 )
+from etsy_listings.core.pinterest.matching import CLOCKS_APART, Sought
 from etsy_listings.core.pinterest.model import Pin
 from etsy_listings.core.pinterest.pin_payload import new_pin
 from etsy_listings.core.workspace.workspace import Workspace
@@ -36,7 +36,6 @@ from etsy_listings.core.workspace.workspace import Workspace
 _LOOK_BACK: Final = timedelta(hours=1)
 """Pins like the one about to be posted that are older can't be taken for it."""
 
-type Clock = Callable[[], datetime]
 type Body = Callable[[str], NewPin]
 
 
@@ -68,8 +67,10 @@ class CreateRoute(Protocol):
         """The pin as it is sent once its board's id is known, or raises when it can't be."""
         ...
 
-    def list_pins(self, *, since: datetime) -> list[ApiPin]: ...
-    def taken(self) -> frozenset[str]: ...
+    def look(self, *, since: datetime) -> Snapshot:
+        """The run's one listing of the environment's pins."""
+        ...
+
     def board_id(self, name: str, *, sending: Callable[[], None]) -> str:
         """The board's id, made first when there is none. ``sending`` is called before that."""
         ...
@@ -133,8 +134,8 @@ class _Making:
     def _sent(self) -> ApiPin:
         pin, route = self.attempt.pin, self._route
         body = route.body(pin)
-        listed = route.list_pins(since=self._clock() - _LOOK_BACK)
-        self.attempt = self._ledger.listed(self.attempt, listed)
+        there = route.look(since=self._clock() - _LOOK_BACK)
+        self.attempt = self._ledger.listed(self.attempt, there.like(pin))
         board_id = route.board_id(pin.board, sending=self._sending)
         new = body(board_id)
         self._sending(board_id)
@@ -149,8 +150,8 @@ class _Making:
 
 
 def settle(route: CreateRoute, *, clock: Clock) -> None:
-    """What became of each create in the route's environment that had no answer, from one new
-    listing."""
+    """What became of each create in the route's environment that had no answer, from one listing
+    begun after it left."""
     ledger = PostingLedger(route.workspace)
     with MAKING_LOCK:
         now = clock()
@@ -158,11 +159,18 @@ def settle(route: CreateRoute, *, clock: Clock) -> None:
         if not waiting:
             return
         since = min(attempt.dispatch.sent_at for attempt in waiting) - CLOCKS_APART
-        pins = route.list_pins(since=since)
-        with WEEK_LOCK, route.committing():
+        look = route.look(since=since)
+        with WEEK_LOCK, look.committing():
+            answers = look.match_locked([Sought(each.pin, each.dispatch) for each in waiting])
             for attempt in waiting:
-                listing = Listed(pins, looked_at=now, taken=route.taken())
-                verdict = ledger.judge(attempt, listing, may_repeat=route.may_repeat)
+                if attempt.dispatch.sent_at > look.looked_at:
+                    continue
+                verdict = ledger.judge(
+                    attempt,
+                    answers[attempt.pin.id],
+                    looked_at=look.looked_at,
+                    may_repeat=route.may_repeat,
+                )
                 route.record_locked(ledger, attempt, verdict)
 
 

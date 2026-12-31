@@ -18,7 +18,9 @@ from etsy_listings.core.pinterest.lifecycle import (
     Look,
     PinState,
     Shown,
+    SignedIn,
 )
+from etsy_listings.core.pinterest.matching import Absent, Missing, Several, Unsure
 from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, PinStatus
 
 from tests.support.pinterest import WEEK, evening, make_pin
@@ -33,6 +35,11 @@ REFUSED = "Pinterest couldn't fetch the image"
 NOT_THERE = "Didn't post: not on Pinterest 2 hours after its time"
 
 type Move = Callable[[Pin], Pin]
+
+
+def _missed(answer: Missing | None = None, *, at: datetime = NOW, sign_in: int = 1) -> Look:
+    return Look(at=at, sign_in=sign_in, sandbox_signed_in=False, answer=answer or Absent())
+
 
 MOVES: dict[str, tuple[Move, dict[PinStatus, PinStatus]]] = {
     "approved": (lambda pin: lifecycle.approved(pin, now=NOW), {"pending": "approved"}),
@@ -70,8 +77,12 @@ MOVES: dict[str, tuple[Move, dict[PinStatus, PinStatus]]] = {
         {"scheduled": "posted", "posted": "posted"},
     ),
     "not_found": (
-        lambda pin: lifecycle.not_found(pin, Look(at=NOW, sandbox_signed_in=False)),
+        lambda pin: lifecycle.not_found(pin, _missed()),
         {"scheduled": "scheduled"},
+    ),
+    "not_linked": (
+        lambda pin: lifecycle.not_linked(pin, _missed()),
+        {"scheduled": "scheduled", "posted": "posted"},
     ),
     "unlinked": (
         lifecycle.unlinked,
@@ -156,14 +167,12 @@ def test_the_seller_s_word_keeps_what_was_known_of_the_post_until_the_pin_is_fou
 
 
 def test_a_found_pin_loses_what_was_said_while_it_was_missing() -> None:
-    unsure = _look(_checked(5), reason="board_unknown")
-    asked_again = lifecycle.not_found(
-        unsure, Look(at=NOW, sandbox_signed_in=False, reason="board_unknown", by_seller=True)
-    )
+    unsure = _look(_checked(5), UNKNOWN)
+    asked_again = _look(unsure, UNKNOWN, by_seller=True)
 
     found = lifecycle.found(asked_again.model_copy(update={"new_board": True}), MADE)
 
-    assert (found.unsure, found.error, found.checked_again_at) == (None, None, None)
+    assert (found.look_again, found.error, found.checked_again_at) == (None, None, None)
     assert (found.verified_id, found.new_board, found.posted_early) == ("101", False, False)
 
 
@@ -185,8 +194,17 @@ def _checked(times: int, **changes: Any) -> Pin:
     return make_pin(status="scheduled", checks=times, **changes)
 
 
-def _look(pin: Pin, *, at: datetime = NOW, **found: Any) -> Pin:
-    return lifecycle.not_found(pin, Look(at=at, sandbox_signed_in=False, **found))
+UNREAD, UNKNOWN = Unsure("sandbox_unread", MADE), Unsure("board_unknown", MADE)
+
+
+def _late(at: datetime) -> Unsure:
+    return Unsure("went_up_late", MADE.model_copy(update={"created_at": at}))
+
+
+def _look(
+    pin: Pin, answer: Missing | None = None, *, at: datetime = NOW, by_seller: bool = False
+) -> Pin:
+    return lifecycle.not_found(pin, _missed(answer, at=at), by_seller=by_seller)
 
 
 def test_a_pin_is_missing_only_after_its_last_publish_check() -> None:
@@ -203,52 +221,154 @@ def test_a_seller_s_look_doesn_t_use_up_a_check() -> None:
     early = _look(_checked(2), by_seller=True)
     assert (early.checks, early.error, early.checked_again_at) == (2, None, NOW)
 
-    late = _look(_checked(6, error=NOT_THERE), by_seller=True, reason="sandbox_unread")
+    late = _look(_checked(6, error=NOT_THERE), UNREAD, by_seller=True)
     assert (late.checks, late.error, late.checked_again_at) == (6, None, NOW)
-    assert late.unsure is not None
+    assert late.look_again is not None
 
 
 @pytest.mark.parametrize(
     ("found", "words"),
     [
-        ({"reason": "sandbox_unread"}, "may be a test copy, and the sandbox can't be read"),
-        ({"reason": "board_unknown"}, "but not the board it is on"),
-        ({"late_twin_at": evening(WEEK) + timedelta(days=2)}, "similar pin went up on Dec 30"),
+        (UNREAD, "may be a test copy, and the sandbox can't be read"),
+        (UNKNOWN, "but not the board it is on"),
+        (_late(evening(WEEK) + timedelta(days=2)), "similar pin went up on Dec 30"),
     ],
 )
-def test_a_pin_like_it_is_no_proof_that_it_didn_t_post(found: dict[str, Any], words: str) -> None:
-    unsure = _look(_checked(5), **found)
+def test_a_pin_like_it_is_no_proof_that_it_didn_t_post(found: Unsure, words: str) -> None:
+    unsure = _look(_checked(5), found)
 
     assert unsure.error is None
-    assert unsure.unsure is not None
-    assert words in unsure.unsure.text
+    shown = _shown(unsure)
+    assert (shown.state, words in (shown.why or "")) == ("uncertain", True)
 
 
 def test_each_look_that_can_t_tell_waits_twice_as_long_until_a_week_after_the_slot() -> None:
     pin, at, waits = _checked(5), NOW, []
-    while (pin := _look(pin, at=at, reason="board_unknown")).unsure is not None:
-        if pin.unsure.retry_at is None:
-            break
-        waits.append((pin.unsure.retry_at - at) // MINUTE)
-        at = pin.unsure.retry_at
+    while (again := lifecycle.next_check_at(pin := _look(pin, UNKNOWN, at=at))) is not None:
+        waits.append((again - at) // MINUTE)
+        at = again
 
     assert waits[:9] == [10, 20, 40, 80, 160, 320, 640, 1280, 1440]
     assert at + timedelta(days=1) > SLOT + timedelta(days=7)
 
 
 def test_a_pin_that_went_up_late_is_the_seller_s_to_look_at() -> None:
-    late = _look(_checked(5), late_twin_at=SLOT + timedelta(days=2))
+    late = _look(_checked(5), _late(SLOT + timedelta(days=2)))
 
-    assert late.unsure is not None
-    assert (late.unsure.reason, late.unsure.retry_at) == ("went_up_late", None)
+    assert late.look_again is not None
+    assert (late.look_again.reason, late.look_again.retry_at) == ("went_up_late", None)
+    assert lifecycle.next_check_at(late) is None
+
+
+# -- one record, whichever job looks
+
+LATER = SignedIn(production=2, sandbox=True)
+SAME = SignedIn(production=1, sandbox=False)
+
+
+def _is_check_due(pin: Pin, at: datetime, signed_in: SignedIn = SAME) -> bool:
+    return lifecycle.is_check_due(pin, at=at, signed_in=signed_in)
+
+
+def _is_link_due(pin: Pin, at: datetime, signed_in: SignedIn = SAME, *, new: bool = False) -> bool:
+    return lifecycle.is_link_due(pin, at=at, signed_in=signed_in, new_sign_in=new)
+
+
+def test_the_look_for_links_takes_over_when_the_publish_check_gives_up() -> None:
+    early, late = _look(_checked(5), UNKNOWN), SLOT + timedelta(days=7)
+    given_up = _look(_checked(5), UNKNOWN, at=late)
+
+    assert _is_check_due(early, NOW + 10 * MINUTE)
+    assert not _is_link_due(early, NOW + 10 * MINUTE)
+    assert not _is_check_due(given_up, late + timedelta(days=1))
+    assert _is_link_due(given_up, late + 10 * MINUTE)
+    # Gone by then, which is no news to the seller of a week that is over.
+    gone = lifecycle.not_linked(given_up, _missed(at=late + 10 * MINUTE))
+    assert (gone.error, gone.look_again) == (NOT_THERE, None)
+
+
+def test_a_sign_in_since_the_last_look_is_worth_one_at_once() -> None:
+    unread, unknown = _look(_checked(5), UNREAD), _look(_checked(5), UNKNOWN)
+    sandbox = SignedIn(production=1, sandbox=True)
+
+    assert not _is_check_due(unread, NOW)
+    assert [_is_check_due(pin, NOW, sandbox) for pin in (unread, unknown)] == [True, False]
+    assert [_is_check_due(pin, NOW, LATER) for pin in (unread, unknown)] == [True, True]
+    posted = lifecycle.not_linked(make_pin(status="posted"), _missed(UNREAD))
+    assert _is_link_due(posted, NOW, sandbox)
+    # Not twice, when the publish check has just looked under the new one.
+    assert _is_link_due(unknown, NOW, LATER, new=True)
+    assert not _is_link_due(unknown, NOW, SAME, new=True)
+
+
+def test_a_look_for_links_leaves_a_pin_s_state_to_the_publish_check() -> None:
+    fresh, unsure = _checked(2), _look(_checked(5), UNKNOWN)
+
+    for answer in (Absent(), UNREAD):
+        assert lifecycle.not_linked(fresh, _missed(answer)) == fresh
+    # Only the publish check tells the seller that it isn't there.
+    assert lifecycle.not_linked(unsure, _missed()) == unsure
+    assert lifecycle.not_linked(unsure, _missed(_late(NOW))) == unsure
+    put_off = lifecycle.not_linked(unsure, _missed(UNKNOWN))
+    assert lifecycle.next_check_at(put_off) == NOW + 20 * MINUTE
+
+
+def test_what_the_look_for_links_found_of_a_missed_pin_isn_t_shown() -> None:
+    missed = _look(_checked(5))
+
+    unsure = lifecycle.not_linked(missed, _missed(UNKNOWN))
+
+    assert _shown(unsure) == Shown("didnt_post", NOT_THERE, None)
+    assert lifecycle.may_have_link(unsure)
+    assert not _is_check_due(unsure, NOW + timedelta(days=1))
+    assert _is_link_due(unsure, NOW + 10 * MINUTE)
+
+
+@pytest.mark.parametrize(
+    ("changes", "answer", "reason", "waits"),
+    [
+        ({}, Absent(), "absent", False),
+        ({"dispatch": SENT}, Absent(), "unlisted", True),
+        ({"dispatch": ASKED}, Absent(), "asked", True),
+        ({"dispatch": ASKED}, Several((MADE, MADE)), "asked", True),
+        ({}, UNREAD, "sandbox_unread", True),
+    ],
+)
+def test_a_posted_pin_without_a_link_keeps_the_numbers_waiting_unless_it_is_gone(
+    changes: dict[str, Any], answer: Missing, reason: str, *, waits: bool
+) -> None:
+    pin = lifecycle.not_linked(make_pin(status="posted", **changes), _missed(answer))
+
+    assert pin.look_again is not None
+    assert pin.look_again.reason == reason
+    assert lifecycle.may_have_link(pin) is waits
+    assert _shown(pin) == Shown("posted")
+
+
+def test_the_record_of_a_look_goes_with_the_pin_s_id() -> None:
+    pin = lifecycle.not_linked(make_pin(status="posted", dispatch=ASKED), _missed(UNKNOWN))
+    assert pin.look_again is not None
+
+    after = (lifecycle.found(pin, MADE), lifecycle.chosen(pin, "102"), lifecycle.unlinked(pin))
+
+    assert [each.look_again for each in after] == [None] * 3
+
+
+def test_a_pin_the_seller_chose_after_the_last_check_is_looked_for() -> None:
+    asked = _look(_checked(5, dispatch=ASKED), Several((MADE, MADE)))
+    assert not _is_check_due(asked, NOW + timedelta(days=1))
+
+    assert _is_check_due(lifecycle.chosen(asked, "102"), NOW + timedelta(days=1))
 
 
 # -- the one word for where it is
 
 HELD = "The app can't tell whether the board is yours"
-UNSURE = _look(_checked(5), reason="board_unknown")
-assert UNSURE.unsure is not None
-UNSURE_TEXT = UNSURE.unsure.text
+UNSURE = _look(_checked(5), UNKNOWN)
+UNSURE_TEXT = (
+    "The app can't tell whether it posted: Pinterest lists a pin like it, but not the board it "
+    "is on. The app keeps looking"
+)
 UPLOAD_BY = SLOT - timedelta(hours=3)
 
 

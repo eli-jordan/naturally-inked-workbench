@@ -279,15 +279,15 @@ Technical design: *PR 5: one lookup*.
 
 Scope:
 
-- `core/application/pinterest/lookup.py`: `Lookup`, `Snapshot`, `Sought` and the match types.
+- `core/application/pinterest/lookup.py`: `Lookup` and `Snapshot`. `core/pinterest/matching.py`:
+  `Sought`, the match types and the one matcher.
 - `Pin.look_again` replaces `Pin.unsure` and `inventory_state`'s `looks`, with its migration.
 - Each job run and each request makes one `Lookup` and hands it on. The routes of PR 2 take it.
 - `checks.py` and the ledger lose their matchers, and `Production` goes.
 
-Files: new `lookup.py`; changed `model.py`, `inventory_state.py`, `lifecycle.py`, `ledger.py`,
-`creating.py`, `inventory.py`, `checks.py`, `sandbox.py`, `shadow.py`, `post_now.py`, `live_stats.py`,
-`jobs.py`, `sqlite.py`, `server/api/pinterest_review.py`, `docs/openapi.json`, `schema.ts`,
-`pieces.tsx`.
+Files: new `lookup.py` and `matching.py`; changed `model.py`, `inventory_state.py`,
+`lifecycle.py`, `ledger.py`, `creating.py`, `inventory.py`, `checks.py`, `sandbox.py`, `shadow.py`, `post_now.py`, `live_stats.py`,
+`jobs.py`, `sqlite.py`, `server/api/pinterest_review.py`, `docs/openapi.json`, `schema.ts`.
 
 Exit when:
 
@@ -342,6 +342,10 @@ Three more came up while this plan was written:
 
 ## Follow-ups
 
-- The Standard adapter, with the change that switches live posting on. `csv_upload.py`, its table and
-  the publish check go in the same PR.
+- Going live after Standard ([#715](https://github.com/eli-jordan/naturally-inked-workbench/issues/715)):
+  one PR switches live posting to the production API, and removes the sandbox token, shadow posting
+  and the CSV path, as ADR-0082 says. `csv_upload.py`, its table and the publish check go with the CSV
+  path. The issue also lists the ids in `pinterest_excluded`. ADR-0082 keeps them after Standard, as
+  the production lists go on having the sandbox's boards and pins, so that PR keeps them or amends
+  the ADR.
 - Candidate 4 of the review, if the seller wants it after findings 3 and 7.

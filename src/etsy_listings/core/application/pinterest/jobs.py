@@ -12,10 +12,16 @@ from typing import Final
 
 from etsy_listings.core.application.dependencies import ClientFactories
 from etsy_listings.core.application.pinterest.auto_adjust import adjust_if_due
-from etsy_listings.core.application.pinterest.checks import check_published, keep_to_own, read_back
+from etsy_listings.core.application.pinterest.checks import (
+    check_published,
+    keep_to_own,
+    listed_back_to,
+    read_back,
+)
 from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
-from etsy_listings.core.application.pinterest.post_now import settle_posts_if_due
+from etsy_listings.core.application.pinterest.lookup import Lookup
+from etsy_listings.core.application.pinterest.post_now import settle_posts_if_due, unsettled_since
 from etsy_listings.core.application.pinterest.posting import run_turns
 from etsy_listings.core.application.pinterest.remakes import end_overdue_remakes
 from etsy_listings.core.application.pinterest.shadow import run_shadow
@@ -87,20 +93,23 @@ def pin_week_jobs(  # noqa: PLR0913 -- the app's services, then two test seams w
         """The build and remake timeouts, posting, what is on Pinterest by now, then what follows
         from the stats."""
         now = clock()
+        days = (unsettled_since(workspace, now=now), listed_back_to(workspace, connection, now=now))
+        back_to = min((day for day in days if day is not None), default=None)
+        lookup = Lookup(workspace, connection, clock=clock, back_to=back_to)
         _run_each(
             lambda: end_timed_out_builds(workspace, pushes, now=now),
             lambda: end_overdue_remakes(workspace, pushes, now=now),
-            lambda: keep_to_own(workspace, connection, now=now),
-            lambda: settle_posts_if_due(workspace, connection, clock=clock),
+            lambda: keep_to_own(lookup),
+            lambda: settle_posts_if_due(lookup),
             lambda: run_turns(workspace, connection, agent, pushes, now=now),
-            lambda: check_published(workspace, connection, pushes, now=now),
-            lambda: read_back(workspace, connection, now=now),
+            lambda: check_published(lookup, pushes),
+            lambda: read_back(lookup),
             live.expire,
             lambda: adjust_if_due(workspace, live),
         )
 
     def shadow() -> None:
-        run_shadow(workspace, connection, clock=clock)
+        run_shadow(Lookup(workspace, connection, clock=clock))
 
     return (
         TimedJob(BUILD_JOB, timedelta(minutes=5), build, label="Building next week's pins"),

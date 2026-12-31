@@ -22,7 +22,7 @@ ITS_FIELDS = {
     "posted_early",
     "published_at",
     "dispatch",
-    "unsure",
+    "look_again",
 }
 NOT_THE_LIVE_PIN = {("model.py", "_seller_s_own")}
 """Where a dict with those keys is no change to a pin: a shadow copy's own record of what the

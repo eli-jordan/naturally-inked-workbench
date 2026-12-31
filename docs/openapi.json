@@ -10365,6 +10365,67 @@
         "title": "LiveVideoSnapshot",
         "type": "object"
       },
+      "LookAgain": {
+        "additionalProperties": false,
+        "description": "The last look among the account's pins that didn't settle where this one is, and when the\nnext one comes: the only record of it, whichever job looks. It never has an id of\nPinterest's.",
+        "properties": {
+          "looks": {
+            "default": 1,
+            "title": "Looks",
+            "type": "integer"
+          },
+          "reason": {
+            "enum": [
+              "sandbox_unread",
+              "board_unknown",
+              "went_up_late",
+              "unlisted",
+              "asked",
+              "absent"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "sandbox_signed_in": {
+            "default": false,
+            "title": "Sandbox Signed In",
+            "type": "boolean"
+          },
+          "sign_in": {
+            "title": "Sign In",
+            "type": "integer"
+          },
+          "went_up_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Went Up On"
+          }
+        },
+        "required": [
+          "reason",
+          "sign_in"
+        ],
+        "title": "LookAgain",
+        "type": "object"
+      },
       "MapReadinessResponse": {
         "properties": {
           "can_render": {
@@ -14433,6 +14494,16 @@
             "title": "Listing Name",
             "type": "string"
           },
+          "look_again": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LookAgain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "media": {
             "$ref": "#/components/schemas/PinMedia",
             "default": {
@@ -14551,16 +14622,6 @@
           "title": {
             "title": "Title",
             "type": "string"
-          },
-          "unsure": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Unsure"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "url": {
             "anyOf": [
@@ -18383,6 +18444,16 @@
             ],
             "title": "Locked Reason"
           },
+          "look_again": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LookAgain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "media": {
             "$ref": "#/components/schemas/PinMedia",
             "default": {
@@ -18560,16 +18631,6 @@
           "title": {
             "title": "Title",
             "type": "string"
-          },
-          "unsure": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Unsure"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "url": {
             "anyOf": [
@@ -23252,53 +23313,6 @@
           "type"
         ],
         "title": "Undo",
-        "type": "object"
-      },
-      "Unsure": {
-        "additionalProperties": false,
-        "description": "Pinterest has a pin like this one, but the app can't tell whether it is this one: neither\nposted nor known to be missing.",
-        "properties": {
-          "looks": {
-            "default": 1,
-            "title": "Looks",
-            "type": "integer"
-          },
-          "reason": {
-            "enum": [
-              "sandbox_unread",
-              "board_unknown",
-              "went_up_late"
-            ],
-            "title": "Reason",
-            "type": "string"
-          },
-          "retry_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Retry At"
-          },
-          "sandbox_signed_in": {
-            "default": false,
-            "title": "Sandbox Signed In",
-            "type": "boolean"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "reason",
-          "text"
-        ],
-        "title": "Unsure",
         "type": "object"
       },
       "UploadAnswer": {

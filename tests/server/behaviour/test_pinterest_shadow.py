@@ -15,8 +15,9 @@ from typing import Any
 
 import pytest
 
-from etsy_listings.core.application.pinterest import sandbox, shadow
+from etsy_listings.core.application.pinterest import shadow
 from etsy_listings.core.application.pinterest.connection import disconnect_workspace
+from etsy_listings.core.application.pinterest.inventory import read_sandbox
 from etsy_listings.core.application.pinterest.live_stats import LiveStats
 from etsy_listings.core.application.pinterest.trial import trial_clean_days
 from etsy_listings.core.clients.pinterest import (
@@ -534,7 +535,7 @@ def test_an_approval_withdrawn_before_a_late_copy_cancels_it(world: PinWorld) ->
 def test_a_copy_the_seller_already_made_isn_t_made_twice(world: PinWorld) -> None:
     same, changed = _pin(world, 1), _pin(world, 2, title="Before")
     for pin in (same, changed):
-        sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0 - HOUR)
+        world.copy_by_hand(pin, at=T0 - HOUR)
     world.store.put_pin(changed.model_copy(update={"title": "After"}))
 
     world.run(at=T0)
@@ -547,7 +548,7 @@ def test_a_copy_the_seller_already_made_isn_t_made_twice(world: PinWorld) -> Non
 def _posted_by_hand(world: PinWorld) -> Pin:
     """A pin whose copy the seller made, on the trial's record before its time."""
     pin = _pin(world, slot_at=T0 + HOUR, title="Before")
-    sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0 - HOUR)
+    world.copy_by_hand(pin, at=T0 - HOUR)
     world.run(at=T0)
     assert _copy(world, pin).by_hand
     return pin
@@ -592,7 +593,7 @@ def test_a_copy_by_hand_that_may_have_been_made_isn_t_made_again(world: PinWorld
     world.sandbox.fail(UNKNOWN[2], on="create_pin", after=True)
     before = world.now = T0 - 20 * MINUTE
     with pytest.raises(PinterestError):
-        sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: before)
+        world.copy_by_hand(pin, at=before)
     world.sandbox.put_pin(published(pin, "901", "sb-9", created_at=before + MINUTE))
 
     for minutes in (-10, 0, 1):
@@ -622,7 +623,7 @@ def test_a_copy_made_by_hand_meanwhile_isn_t_made_again(
     pin = _pin(world)
 
     def by_hand() -> None:
-        sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0)
+        world.copy_by_hand(pin, at=T0)
 
     _change_first(monkeypatch, by_hand)
     world.run(at=T0)
@@ -706,7 +707,7 @@ def test_a_day_of_only_the_seller_s_copies_neither_counts_nor_breaks(world: PinW
     _shadow(world, WEEK - timedelta(days=1))
     world.run(at=T0 - timedelta(days=1))
     by_hand = _pin(world, 2)
-    sandbox.make_copy(world.workspace, world.sandbox, by_hand, "post_now", clock=lambda: T0 - HOUR)
+    world.copy_by_hand(by_hand, at=T0 - HOUR)
 
     world.run(at=T0)
 
@@ -729,10 +730,12 @@ def test_three_posting_days_in_a_row_on_time_are_counted(world: PinWorld) -> Non
 def test_production_is_never_asked_to_make_a_test_copy(world: PinWorld) -> None:
     pin = _pin(world)
 
-    with pytest.raises(ValueError, match="sandbox only"):
-        sandbox.make_copy(world.workspace, world.api, pin, "post_now", clock=lambda: T0)
+    world.copy_by_hand(pin, at=T0)
 
-    assert (world.api.calls, _tests(world, pin)) == ([], [])
+    assert _test(world, pin).status == "made"
+    assert world.api.calls == []
+    with pytest.raises(ValueError, match="only the sandbox"):
+        read_sandbox(world.workspace, world.api, now=T0)
 
 
 # Signing out and in again
@@ -767,7 +770,7 @@ def test_a_pin_shows_nothing_of_a_copy_from_before_a_disconnect(world: PinWorld)
 
     world.run(at=T0)
     assert world.sandbox.creates == []
-    sandbox.make_copy(world.workspace, world.sandbox, pin, "post_now", clock=lambda: T0)
+    world.copy_by_hand(pin, at=T0)
     assert _shown(world)["status"] == "made"
 
 

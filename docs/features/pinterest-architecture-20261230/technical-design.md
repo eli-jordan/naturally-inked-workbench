@@ -849,6 +849,23 @@ production pin id into this record or into any other new place.
 An appended migration turns `unsure` into `look_again` on each pin, with `sign_in` 0, drops `looks` from the
 `pinterest_inventory` record, and leaves `linked` alone. Pins that had a record get one extra look.
 
+### As built
+
+The interface above is the plan. The code differs in these ways:
+
+- **The matcher is `core/pinterest/matching.py`.** The ledger judges by a `Match` and can't import the
+  application layer, so `Sought`, the match types and the matching rules are there.
+- **`Lookup.look_for(pins)`** lists the account's pins and, when one like them is on a board the app
+  doesn't know, its boards too. It runs before any lock is taken, as no call to Pinterest is made
+  under `WEEK_LOCK` or the commit lock.
+- **`Lookup.made_in_sandbox()`** counts the run's own answered creates, a board's as well as a pin's.
+- **`Several.candidates`** has the ids and times to pick from, not whole pins.
+- **`LookAgain.went_up_on`** keeps the day that the words for `went_up_late` name.
+- **The link pass on a scheduled pin.** While its publish checks go on, the link pass looks for it only
+  after a new sign-in, and may only put the next look off. What became of the pin is the publish
+  check's to say, as that also tells the seller.
+- **Two attempts that one listed pin could answer:** the nearest in time gets it, not the first asked.
+
 ### Runs and their snapshots
 
 | Run | One `Lookup` for |
@@ -869,7 +886,7 @@ job of its own because the turns' reads could make a copy late.
 | `checks.py`: `_Listing`, `_listing`, `_Look`, `_matches`, `_is_same`, `_in_time`, `_apart`, `_same_words`, `_late_twin`, `_ask_which`, `_wait` | Deleted. `Lookup` and `Snapshot` |
 | `checks.py`: `_Links`, `_why_unlinked`, `LinkLook`, `set_linked` | `look_again` on the pin; `linked` stays |
 | `ledger.py`: `may_have_made`, the matching half of `judge()` | `judge()` takes a `Match` |
-| `inventory.py`: `Production`, `refresh_sandbox` | Into `Lookup`. `read_sandbox` and the functions that change pins stay |
+| `inventory.py`: `Production`, `refresh_sandbox` | Into `Lookup`; `refresh_exclusions` into `live_stats.py`. `read_sandbox` and the functions that change pins stay |
 | `sandbox.py`, `post_now.py`: `list_pins` of each route | A `Lookup` given to the route |
 | `jobs.py`: `turns`, `shadow` | Make the run's `Lookup` |
 | `live_stats.py`: the calls to `recover_links` and `Production` | Take the run's `Lookup`. The sign-in checks stay |

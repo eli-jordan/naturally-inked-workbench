@@ -9,24 +9,21 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Final
 
-from etsy_listings.core.application.pinterest.connection import PinterestConnection
 from etsy_listings.core.application.pinterest.creating import (
     Body,
-    Clock,
     Failed,
     Outcome,
     create,
     pin_body,
     settle,
 )
-from etsy_listings.core.application.pinterest.inventory import read_sandbox
+from etsy_listings.core.application.pinterest.lookup import Lookup, Snapshot
 from etsy_listings.core.clients.pinterest import (
     ApiPin,
     Environment,
     NewBoard,
     NewPin,
     PinterestAuthError,
-    PinterestClient,
     PinterestError,
     PinterestRateLimitedError,
     sandbox_board_name,
@@ -40,11 +37,10 @@ from etsy_listings.core.pinterest.ledger import (
     NotMade,
     NotYet,
     PostingLedger,
-    Several,
 )
+from etsy_listings.core.pinterest.matching import Several
 from etsy_listings.core.pinterest.model import Pin, SandboxKind, SandboxTest
 from etsy_listings.core.pinterest.store import PinterestStore, write_sandbox_test
-from etsy_listings.core.workspace.workspace import Workspace
 
 _log = logging.getLogger(__name__)
 
@@ -59,22 +55,14 @@ class SandboxCreate:
     environment: Final = Environment.SANDBOX
     may_repeat: Final = True
 
-    def __init__(
-        self,
-        workspace: Workspace,
-        client: PinterestClient,
-        kind: SandboxKind = "shadow",
-        *,
-        clock: Clock,
-    ) -> None:
-        if client.environment is not Environment.SANDBOX:
-            raise ValueError("test copies are made in the sandbox only")
-        self.workspace = workspace
+    def __init__(self, lookup: Lookup, kind: SandboxKind = "shadow") -> None:
+        self.workspace = lookup.workspace
         self.kind = kind
         self.recorded: SandboxTest | None = None
         """The copy, once its outcome is saved."""
-        self._client = client
-        self._clock = clock
+        self._lookup = lookup
+        self._client = lookup.client(Environment.SANDBOX)
+        self._clock = lookup.clock
         self._sent: dict[str, Any] | None = None
 
     def body(self, pin: Pin) -> Body:
@@ -82,11 +70,8 @@ class SandboxCreate:
             raise RefusedError(NO_VIDEO)
         return pin_body(self.workspace, pin)
 
-    def list_pins(self, *, since: datetime) -> list[ApiPin]:  # noqa: ARG002 -- it is listed whole
-        return read_sandbox(self.workspace, self._client, now=self._clock())
-
-    def taken(self) -> frozenset[str]:
-        return PinterestStore(self.workspace).sandbox_copy_ids()
+    def look(self, *, since: datetime) -> Snapshot:  # noqa: ARG002 -- it is listed whole
+        return self._lookup.sandbox()
 
     def board_id(self, name: str, *, sending: Callable[[], None]) -> str:
         """Its sandbox twin's."""
@@ -97,13 +82,16 @@ class SandboxCreate:
         inventory_state.sandbox_written(self.workspace)
         named = sandbox_board_name(name)
         made = self._client.create_board(NewBoard(name=named))
+        self._lookup.made_in_sandbox()
         identity.made_sandbox_board(named, made.id, now=self._clock())
         return made.id
 
     def create(self, new: NewPin) -> ApiPin:
         self._sent = new.model_dump(exclude={"media_source"})
         inventory_state.sandbox_written(self.workspace)
-        return self._client.create_pin(new)
+        made = self._client.create_pin(new)
+        self._lookup.made_in_sandbox(made)
+        return made
 
     def committing(self) -> AbstractContextManager[None]:
         return self._client.committing()
@@ -165,13 +153,11 @@ class SandboxCreate:
         )
 
 
-def make_copy(  # noqa: PLR0913 -- the copy, the clock and what may have changed
-    workspace: Workspace,
-    client: PinterestClient,
+def make_copy(
+    lookup: Lookup,
     pin: Pin,
     kind: SandboxKind,
     *,
-    clock: Clock,
     current: Callable[[], Pin | None] | None = None,
 ) -> SandboxTest | None:
     """Makes ``pin``, its board's sandbox twin first when there is none, and records how it
@@ -180,18 +166,17 @@ def make_copy(  # noqa: PLR0913 -- the copy, the clock and what may have changed
     raised with nothing recorded, and so are a shadow copy's failure that may pass and any before
     something was sent. When no answer came, the attempt stays for :func:`settle_copies` and it is
     raised too."""
-    route = SandboxCreate(workspace, client, kind, clock=clock)
-    create(route, current or (lambda: pin), clock=clock)
+    route = SandboxCreate(lookup, kind)
+    create(route, current or (lambda: pin), clock=lookup.clock)
     return route.recorded
 
 
-def settle_copies(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
-    """Finds out, from a new listing of the sandbox, what became of each create that had no
+def settle_copies(lookup: Lookup) -> None:
+    """Finds out, from the run's listing of the sandbox, what became of each create that had no
     answer. Once one is known to have made nothing it is given up, so a shadow copy is tried
     again."""
-    if PostingLedger(workspace).open(Environment.SANDBOX):
-        client = connection.client(Environment.SANDBOX)
-        settle(SandboxCreate(workspace, client, clock=clock), clock=clock)
+    if PostingLedger(lookup.workspace).open(Environment.SANDBOX):
+        settle(SandboxCreate(lookup), clock=lookup.clock)
 
 
 def shown_test(tests: Iterable[SandboxTest], *, shadowing: bool) -> SandboxTest | None:

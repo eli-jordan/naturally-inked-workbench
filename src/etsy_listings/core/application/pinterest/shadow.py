@@ -13,9 +13,7 @@ from functools import partial
 from typing import Final
 
 from etsy_listings.core.application.pinterest.config import read_shadow
-from etsy_listings.core.application.pinterest.connection import PinterestConnection
-from etsy_listings.core.application.pinterest.creating import Clock
-from etsy_listings.core.application.pinterest.inventory import refresh_sandbox
+from etsy_listings.core.application.pinterest.lookup import Lookup
 from etsy_listings.core.application.pinterest.posting import TOO_LATE
 from etsy_listings.core.application.pinterest.sandbox import make_copy, settle_copies
 from etsy_listings.core.clients.pinterest import (
@@ -40,8 +38,11 @@ _BEFORE_DISCONNECT: Final = "Pinterest was disconnected"
 _OWED: Final[tuple[PinStatus, ...]] = ("approved", "uploading", "scheduled", "posted", "dropped")
 
 
-def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: Clock) -> None:
-    """Settles the creates that had no answer, then makes the copies whose time has come."""
+def run_shadow(lookup: Lookup) -> None:
+    """Settles the creates that had no answer, then makes the copies whose time has come, all from
+    one listing of the sandbox. The listing that ADR-0082 asks for after a create starts the next
+    run, a minute later."""
+    workspace, connection, clock = lookup.workspace, lookup.connection, lookup.clock
     shadow = read_shadow(workspace)
     if not connection.may_check(Environment.SANDBOX, now=clock()):
         _keep_owed(workspace, shadow)
@@ -49,12 +50,11 @@ def run_shadow(workspace: Workspace, connection: PinterestConnection, *, clock: 
             _note_missed(workspace, clock(), _NO_SIGN_IN)
         return
     try:
-        settle_copies(workspace, connection, clock=clock)
-        refresh_sandbox(workspace, connection, now=clock())
+        settle_copies(lookup)
+        lookup.fresh_sandbox()
         _keep_owed(workspace, shadow)
         if shadow.start is not None:
-            _make_due(workspace, connection, shadow, clock)
-            refresh_sandbox(workspace, connection, now=clock())
+            _make_due(lookup, shadow)
     except (PinterestError, PinterestAuthError) as exc:
         why = _NO_SIGN_IN if isinstance(exc, PinterestAuthError) else str(exc)
         _log.warning("shadow posting waits: %s", exc)
@@ -145,19 +145,17 @@ def _still_owed(
     return next((copy.pin for copy in owed if copy.slot_at <= now), None)
 
 
-def _make_due(
-    workspace: Workspace, connection: PinterestConnection, shadow: ShadowSettings, clock: Clock
-) -> None:
+def _make_due(lookup: Lookup, shadow: ShadowSettings) -> None:
     """The slots just come, then those missed, the oldest first. A failure that may pass leaves
     the rest for a later run."""
-    copies, now = ShadowCopies(workspace), clock()
+    workspace, now = lookup.workspace, lookup.clock()
+    copies = ShadowCopies(workspace)
     due = [copy for copy in _waiting(copies) if copy.slot_at <= now]
     due.sort(key=lambda copy: (now > copy.is_due_by, copy.slot_at))
-    client = connection.client(Environment.SANDBOX)
     for copy in due[:BATCH]:
         current = partial(_still_owed, workspace, shadow, copy.pin.id, now)
         try:
-            made = make_copy(workspace, client, copy.pin, "shadow", clock=clock, current=current)
+            made = make_copy(lookup, copy.pin, "shadow", current=current)
         except ClaimedError:
             continue
         if made is not None:

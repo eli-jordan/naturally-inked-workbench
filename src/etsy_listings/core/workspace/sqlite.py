@@ -586,6 +586,35 @@ STATE_MIGRATIONS: tuple[str, ...] = (
     WHERE json_extract(payload_json, '$.turn.kind') = 'post';
     UPDATE pinterest_weeks SET payload_json = json_remove(payload_json, '$.uploads');
     """,
+    # One record of the last look for a pin, on the pin. Sign-in 0 is none there has been, so each
+    # pin with a time to look again is looked for once more. The day was only in the words.
+    """
+    UPDATE pinterest_pins
+    SET payload_json = json_set(payload_json, '$.look_again', json_object(
+        'reason', json_extract(payload_json, '$.unsure.reason'),
+        'looks', coalesce(json_extract(payload_json, '$.unsure.looks'), 1),
+        'retry_at', json_extract(payload_json, '$.unsure.retry_at'),
+        'sandbox_signed_in',
+        json(iif(json_extract(payload_json, '$.unsure.sandbox_signed_in'), 'true', 'false')),
+        'sign_in', 0,
+        'went_up_on', iif(
+            json_extract(payload_json, '$.unsure.reason') = 'went_up_late',
+            substr(
+                json_extract(payload_json, '$.unsure.text'),
+                instr(json_extract(payload_json, '$.unsure.text'), ' went up on ') + 12,
+                instr(json_extract(payload_json, '$.unsure.text'), ', more than a day')
+                    - instr(json_extract(payload_json, '$.unsure.text'), ' went up on ') - 12
+            ),
+            NULL
+        )
+    ))
+    WHERE json_type(payload_json, '$.unsure') = 'object';
+    UPDATE pinterest_pins SET payload_json = json_remove(payload_json, '$.unsure');
+    UPDATE pinterest_claims SET payload_json = json_remove(payload_json, '$.pin.unsure');
+    UPDATE pinterest_shadow SET payload_json = json_remove(payload_json, '$.pin.unsure');
+    UPDATE kv_state SET payload_json = json_remove(payload_json, '$.looks')
+    WHERE key = 'pinterest_inventory';
+    """,
 )
 
 

@@ -14,14 +14,8 @@ from uuid import uuid4
 
 from etsy_listings.core.clients.pinterest import ApiPin, Environment
 from etsy_listings.core.errors import RefusedError
-from etsy_listings.core.pinterest.model import (
-    Candidate,
-    Dispatch,
-    Pin,
-    PinModel,
-    as_sent,
-    same_words,
-)
+from etsy_listings.core.pinterest.matching import SETTLE, Found, Match, Several
+from etsy_listings.core.pinterest.model import Candidate, Dispatch, Pin, PinModel, as_sent
 from etsy_listings.core.pinterest.store import pin_in, write_pin
 from etsy_listings.core.workspace.sqlite import state_db
 from etsy_listings.core.workspace.workspace import Workspace
@@ -29,11 +23,6 @@ from etsy_listings.core.workspace.workspace import Workspace
 AttemptKind = Literal["shadow", "post_now", "csv"]
 type InTransaction = Callable[[sqlite3.Connection], None]
 
-SETTLE: Final = timedelta(minutes=5)
-"""How long after a create left its pin may have been made. An attempt older than this without an
-outcome is one the app stopped in the middle of."""
-CLOCKS_APART: Final = timedelta(seconds=10)
-"""How far Pinterest's clock may be behind this PC's."""
 LOOKS_APART: Final = timedelta(seconds=30)
 """Pinterest lists a new pin within about 2 seconds, but one listing without it proves little."""
 LOST_TRACK: Final = (
@@ -97,26 +86,8 @@ class Attempt(PinModel):
 
 
 @dataclass(frozen=True)
-class Listed:
-    """What Pinterest has, to judge an attempt by."""
-
-    pins: Sequence[ApiPin]
-    looked_at: datetime
-    """Before the listing was asked for."""
-    taken: frozenset[str]
-    """Ids that some other pin of this environment is already known by."""
-
-
-@dataclass(frozen=True)
 class Made:
     pin: ApiPin
-
-
-@dataclass(frozen=True)
-class Several:
-    """Nothing tells which of ``pins`` it made."""
-
-    pins: tuple[ApiPin, ...]
 
 
 @dataclass(frozen=True)
@@ -176,11 +147,9 @@ class PostingLedger:
 
     # -- what is known of it, saved before and after each call
 
-    def listed(self, attempt: Attempt, pins: Iterable[ApiPin]) -> Attempt:
-        """What is on Pinterest before anything is sent."""
-        return self._update(
-            attempt, before=tuple(pin.id for pin in pins if _is_alike(attempt, pin))
-        )
+    def listed(self, attempt: Attempt, like_it: Iterable[str]) -> Attempt:
+        """The pins like it, by Pinterest's id, that are there before anything is sent."""
+        return self._update(attempt, before=tuple(like_it))
 
     def sending(self, attempt: Attempt, *, now: datetime, board_id: str | None = None) -> Attempt:
         """Called before each create: the board's, then with ``board_id`` the pin's."""
@@ -189,26 +158,38 @@ class PostingLedger:
     def unanswered(self, attempt: Attempt, why: str) -> Attempt:
         return self._update(attempt, unanswered=why)
 
-    def ask_seller(self, attempt: Attempt, why: str, pins: Iterable[ApiPin] = ()) -> Attempt:
-        """The app looks no more: the seller says what became of it, and which of ``pins`` it is."""
-        return self._update(attempt, review=why, candidates=candidates_of(pins))
+    def ask_seller(
+        self, attempt: Attempt, why: str, candidates: tuple[Candidate, ...] = ()
+    ) -> Attempt:
+        """The app looks no more: the seller says what became of it, and which of ``candidates`` it
+        is."""
+        return self._update(attempt, review=why, candidates=candidates)
 
-    def judge(self, attempt: Attempt, listing: Listed, *, may_repeat: bool) -> Verdict:
+    def judge(
+        self,
+        attempt: Attempt,
+        match: Match,
+        *,
+        looked_at: datetime,
+        may_repeat: bool,
+    ) -> Verdict:
         """What became of a create without an answer. Only with ``may_repeat`` may the app decide
         by itself that a pin that was sent wasn't made: after a second listing without it,
-        :data:`LOOKS_APART` after the first."""
+        :data:`LOOKS_APART` after the first. ``looked_at``: when the listing that ``match``
+        comes from was begun."""
         if attempt.sent_at is None:
             return NotMade()
-        found = _made_by(attempt, listing)
-        if found:
-            return Made(found[0]) if len(found) == 1 else Several(found)
+        if isinstance(match, Found):
+            return Made(match.pin)
+        if isinstance(match, Several):
+            return match
         if not may_repeat:
             # The pin itself never left while its board had no answer.
             return NotMade() if attempt.board_id is None else AskSeller()
         if attempt.absent_at is None:
-            self._update(attempt, absent_at=listing.looked_at)
+            self._update(attempt, absent_at=looked_at)
             return NotYet()
-        return NotMade() if listing.looked_at >= attempt.absent_at + LOOKS_APART else NotYet()
+        return NotMade() if looked_at >= attempt.absent_at + LOOKS_APART else NotYet()
 
     def _update(self, attempt: Attempt, **changes: object) -> Attempt:
         """``attempt`` as it is on record, changed: a disconnect meanwhile may have altered what
@@ -266,38 +247,6 @@ def save_outcome(conn: sqlite3.Connection, attempt: Attempt, change: Callable[[P
     ids or its new board since the attempt began."""
     if (live := pin_in(conn, attempt.pin.id)) is not None:
         write_pin(conn, change(as_sent(live, attempt.pin)))
-
-
-def candidates_of(pins: Iterable[ApiPin]) -> tuple[Candidate, ...]:
-    return tuple(Candidate(id=pin.id, created_at=pin.created_at) for pin in pins)
-
-
-def may_have_made(sent: Dispatch, pin: ApiPin) -> bool:
-    """Whether ``pin``, if it has the same words, may be what a create without an answer made."""
-    if pin.created_at is None or pin.id in sent.before:
-        return False
-    if sent.board_id is not None and pin.board_id != sent.board_id:
-        return False
-    return sent.sent_at - CLOCKS_APART <= pin.created_at <= sent.sent_at + SETTLE
-
-
-def _made_by(attempt: Attempt, listing: Listed) -> tuple[ApiPin, ...]:
-    """The pins it may have made: on its board, with its title and link, made just after it left,
-    and neither there before nor another's. None when only its board was sent."""
-    if attempt.board_id is None:
-        return ()
-    return tuple(
-        pin
-        for pin in listing.pins
-        if pin.id not in listing.taken
-        and may_have_made(attempt.dispatch, pin)
-        and _is_alike(attempt, pin)
-    )
-
-
-def _is_alike(attempt: Attempt, pin: ApiPin) -> bool:
-    sent = attempt.pin
-    return pin.link == sent.link and same_words(pin.title or "", sent.title)
 
 
 def forget_in(conn: sqlite3.Connection) -> None:
