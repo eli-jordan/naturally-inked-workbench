@@ -48,7 +48,10 @@ def test_an_unconfigured_shop_refuses_in_the_callers_terms(workspace_root: Path)
     head, *remedy = str(refused.value).splitlines()
     assert head.startswith("this listing's images will not be uploaded to Etsy")
     assert "no Etsy shop is configured" in head
-    assert remedy == ["Run `etsy-listings setup`, then `etsy-listings auth`, to connect one."]
+    assert remedy == [
+        "Run `naturally-inked-workbench setup`, then `naturally-inked-workbench auth`, to "
+        "connect one."
+    ]
 
 
 # --------------------------------------------------------------- the listing

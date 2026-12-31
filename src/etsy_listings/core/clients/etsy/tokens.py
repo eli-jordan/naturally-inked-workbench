@@ -34,7 +34,9 @@ class EtsyAuthError(UserFacingError, RuntimeError):
     missing where a token is needed, or rejected with a 401."""
 
     def __init__(self, detail: str) -> None:
-        super().__init__(f"{detail}\n  Run `etsy-listings auth` to sign in to Etsy again.")
+        super().__init__(
+            f"{detail}\n  Run `naturally-inked-workbench auth` to sign in to Etsy again."
+        )
 
 
 class EtsyRefreshBusyError(UserFacingError, RuntimeError):

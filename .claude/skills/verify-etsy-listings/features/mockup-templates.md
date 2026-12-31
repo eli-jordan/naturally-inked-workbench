@@ -36,7 +36,7 @@ Preconditions:
 - Renaming a template rewrites every listing that uses it. `flat-lay-01` is in both seeded listings' galleries, so rename `colour-chart-01` in recipes.
 - The `Renderer` select's option labels are capitalised (`Marigold`); `--option` matches the label.
 - `calibrate-kind` and `Calibrate next →` need a template folder with photos and no `template.yaml`. The seed's templates are all set up, so copy synthetic PNGs into `mockup-templates/<new>/` first and say so; without that both are `verified-unreachable`.
-- Real preparation needs the worker installed by `etsy-listings marigold setup` in the seller's home; a real run reads it from there. Without it, Prepare reports `Run etsy-listings marigold setup to install the native worker.` and stays disabled until the runtime is available.
+- Real preparation needs the worker installed by `naturally-inked-workbench marigold setup` in the seller's home; a real run reads it from there. Without it, Prepare reports `Run naturally-inked-workbench marigold setup to install the native worker.` and stays disabled until the runtime is available.
 - The rail shows at most five rows per group, then `+ <n> more`.
 - Once any template uses Marigold, the rail swaps its `Needs calibration` / `Done` chips and groups for `Needs maps` / `Ready` and one `Templates` group, so run the Marigold step last.
 - The colour select (`.app__bar-field select`) fills in asynchronously.

@@ -51,7 +51,7 @@ def unready_reason(
         return "the listing has no usable garment profile"
     prompt_file = missing_prompt(workspace, draft_brief=drafting)
     if prompt_file is not None:
-        return f"{prompt_file} is missing; run `etsy-listings setup` to seed it"
+        return f"{prompt_file} is missing; run `naturally-inked-workbench setup` to seed it"
     unready = provider_problem(providers)
     if unready is not None:
         return f"no AI provider is ready ({unready})"
@@ -97,7 +97,8 @@ def batch_blocked(workspace: Workspace, providers: Sequence[AiProvider]) -> AiRe
         shown = prompt_file.relative_to(workspace.root).as_posix()
         return AiReadinessBlock(
             message=f"{shown} is missing.",
-            remedy="Run `etsy-listings setup` to seed it, then come back. Your staging is kept.",
+            remedy="Run `naturally-inked-workbench setup` to seed it, then come back. Your "
+            "staging is kept.",
         )
     if provider_problem(providers) is not None:
         return AiReadinessBlock(message="No AI provider is ready.", remedy=SETUP_REMEDY)

@@ -43,7 +43,7 @@ flowchart LR
   S --> I --> R
   I --> O
   O --> D --> A
-  A -- "etsy-listings design … (HTTP)" --> O
+  A -- "naturally-inked-workbench design … (HTTP)" --> O
   A -- "Kie, Kittl MCP" --> A
   X <-- "/api/extension/*" --> O
   X <--> M
@@ -284,18 +284,18 @@ read the order folder directly; it writes only through the app.
 ### The T3 project's setup
 
 A run in the workspace's T3 project needs four things the workspace doesn't
-have by itself (the local real-T3 run, PR #304): the skill, the etsy-listings
-checkout (the skill's helper runs `uv run --project REPO`), `etsy-listings` and
+have by itself (the local real-T3 run, PR #304): the skill, the naturally-inked-workbench
+checkout (the skill's helper runs `uv run --project REPO`), `naturally-inked-workbench` and
 `t3`, and the app's address for the design CLI, which otherwise calls
 `localhost:8000`.
 
 The checkout and the address belong to the run, not the workspace: a seller
 working on a branch runs that branch's server, often on another port, against
 the same workspace. So each run's thread gets, after its brief, the checkout of
-the server that started it as REPO, `uv run --project "REPO" etsy-listings` as
-the way to run the CLI, and `--server <that server>` for each `etsy-listings
-design` command (`run_host_words`). `etsy-listings ui` sets
-`ETSY_LISTINGS_SERVER` in its own process to its own address for this. A run
+the server that started it as REPO, `uv run --project "REPO" naturally-inked-workbench` as
+the way to run the CLI, and `--server <that server>` for each `naturally-inked-workbench
+design` command (`run_host_words`). `naturally-inked-workbench ui` sets
+`NATURALLY_INKED_WORKBENCH_SERVER` in its own process to its own address for this. A run
 the main server starts uses the main checkout; one a worktree's server starts
 uses the worktree's code.
 
@@ -307,10 +307,10 @@ T3 project field whether the project is ready, lists what is missing, and
 |---|---|
 | The skill | `.claude/skills/custom-order-design`, a directory junction to the repo's skill. Sessions read the skill from the workspace, whichever server started them |
 | The design runs note | A marked block in the workspace's `AGENTS.md`, saying the brief names REPO and the server; `CLAUDE.md` gets an `@AGENTS.md` import |
-| `PATH` | `.claude/settings.json` `env.PATH`: the folder holding `t3`, then the app's own `PATH` without its checkout's folders or any folder holding `etsy-listings` |
+| `PATH` | `.claude/settings.json` `env.PATH`: the folder holding `t3`, then the app's own `PATH` without its checkout's folders or any folder holding `naturally-inked-workbench` or the older `etsy-listings` |
 
-A `settings.json` that still pins one checkout's `etsy-listings` on `PATH`, or
-`ETSY_LISTINGS_SERVER`, is a gap Set up removes. A session the seller opens
+A `settings.json` that still pins one checkout's `naturally-inked-workbench` on `PATH`, or
+`NATURALLY_INKED_WORKBENCH_SERVER` (under either name), is a gap Set up removes. A session the seller opens
 without a brief uses the checkout the skill link points to, and the CLI's
 default address.
 
@@ -460,7 +460,7 @@ Design work runs as T3 Code agent sessions of one skill,
 | `samples` | *Generate* on the Customisation tab | Versions for each sample on the listing |
 
 A buyer's reply is not a job. Since ADR-0070 the one reading job sends it as a
-reading turn into the order's thread, and the agent answers with `etsy-listings
+reading turn into the order's thread, and the agent answers with `naturally-inked-workbench
 design reading <receipt> <message> <value>`: approval, changes, question or note
 before shipping (with the change notes in `--note`), the follow-up's four after.
 A seller message the classifier couldn't place gets a turn the same way. The app
@@ -508,11 +508,11 @@ agent's answer, and keeps its `RunRecord` (`core/orders/runs.py`): its caps,
 its timeline entry and its end handling. The brief is short: the order (or
 listing), the job, the run id, the notes the seller typed, and the REPO and
 server lines after it (`t3_project.run_host_words`), on every turn alike.
-Everything else the skill reads from `etsy-listings design context`, which it
+Everything else the skill reads from `naturally-inked-workbench design context`, which it
 reads again at the start of every turn, the seller's included, so a brief or
 sample edited in the app needs no message to the thread.
 
-The agent ends each app turn with `etsy-listings design finish <run>
+The agent ends each app turn with `naturally-inked-workbench design finish <run>
 --summary …`, which carries what the run's output used to: `--spend`, and
 `--photo-problem` for the photo check. The server ends the run there, under the
 owner's lock: it records the end, appends the timeline entry and moves the
@@ -526,7 +526,7 @@ also what ends a turn whose agent never comes back; `t3` still cannot stop a
 thread, so the turn is left to finish in T3 Code.
 
 **Asking.** When the agent needs the seller, it ends the turn with
-`etsy-listings design finish <run> --asking "<question>"`. The run goes to
+`naturally-inked-workbench design finish <run> --asking "<question>"`. The run goes to
 `asking` and the order's timeline shows the question. The seller answers in the
 thread, and the agent carries on in the same run, with the same budget and
 version cap, until it calls `finish` again (or `--asking` again with the next
@@ -539,7 +539,7 @@ finished.
 
 **Seller sessions.** When the seller writes in the thread directly and the
 agent needs to change something (add a version, a log line, a print file) with
-no run open for it, the agent opens a session with `etsy-listings design session
+no run open for it, the agent opens a session with `naturally-inked-workbench design session
 <receipt|listing>`, which prints the new run's id. A session is a run in the
 `interactive` state, job `session` (`samples` for a listing's), spanning as
 many turns as it needs:
@@ -582,20 +582,20 @@ running server, so the server stays the only writer (locks are per process):
 
 | Command | Does |
 |---|---|
-| `etsy-listings design context <run>` | Prints the order or listing, answers, the buyer's messages (the checkout note first), notes, brief, style reference, allowed models, budget and the paths to read |
-| `etsy-listings design check <run> <image>` | Runs the app's mechanical checks (key colour left, print area, resolution) so the app and the agent agree on them |
-| `etsy-listings design add-version <run> <image> --model … --verdict … [--warning …]` | Re-runs the checks server-side, then upscales the design, cuts it out and saves only that (*One picture per proof*). Refuses past the version cap, a model the listing doesn't allow, or a design it can't cut out |
-| `etsy-listings design log <run> <text>` | Adds a line to the run's timeline step |
-| `etsy-listings design print-file <run> <image>` | Override: supplies a hand-made print file instead of the app's; from a seller session on an order blocked on its print file, for the approved version, checked at once |
-| `etsy-listings design finish <run> --summary … [--spend …] [--photo-problem …]` | Ends the app's turn: the run's end, its timeline entry and the order's next step |
-| `etsy-listings design finish <run> --asking "<question>"` | Ends the turn to ask the seller; the run waits in `asking` and the seller's answer continues it |
-| `etsy-listings design session <receipt\|listing>` | Opens a seller session (or answers the open one) and prints its run id |
-| `etsy-listings design generate <session run> [--notes …]` | From a seller session, queues a generate run as the order page's Generate anyway does (such as past a failed photo check); the transition table decides |
-| `etsy-listings design edit <session run> [--notes …]` | From a seller session, queues an edit run on the current version; with no notes on an extra revision request, Make it anyway |
-| `etsy-listings design pick <session run> <version>` | From a seller session, picks the version the next proof sends, as the version strip does |
-| `etsy-listings design reclassify <session run> <message id> <classification>` | From a seller session, the order page's Not right? on a misread buyer message |
-| `etsy-listings design reading <receipt> <message> <value> [--note …]` | Ends a reading turn: how a buyer's reply reads, or what a seller message was |
-| `etsy-listings design photo-crop <session run> …` | From a seller session on an order that needs a photo: a crop accepts the photo and queues the generate run; `--problem` rewrites the photo request |
+| `naturally-inked-workbench design context <run>` | Prints the order or listing, answers, the buyer's messages (the checkout note first), notes, brief, style reference, allowed models, budget and the paths to read |
+| `naturally-inked-workbench design check <run> <image>` | Runs the app's mechanical checks (key colour left, print area, resolution) so the app and the agent agree on them |
+| `naturally-inked-workbench design add-version <run> <image> --model … --verdict … [--warning …]` | Re-runs the checks server-side, then upscales the design, cuts it out and saves only that (*One picture per proof*). Refuses past the version cap, a model the listing doesn't allow, or a design it can't cut out |
+| `naturally-inked-workbench design log <run> <text>` | Adds a line to the run's timeline step |
+| `naturally-inked-workbench design print-file <run> <image>` | Override: supplies a hand-made print file instead of the app's; from a seller session on an order blocked on its print file, for the approved version, checked at once |
+| `naturally-inked-workbench design finish <run> --summary … [--spend …] [--photo-problem …]` | Ends the app's turn: the run's end, its timeline entry and the order's next step |
+| `naturally-inked-workbench design finish <run> --asking "<question>"` | Ends the turn to ask the seller; the run waits in `asking` and the seller's answer continues it |
+| `naturally-inked-workbench design session <receipt\|listing>` | Opens a seller session (or answers the open one) and prints its run id |
+| `naturally-inked-workbench design generate <session run> [--notes …]` | From a seller session, queues a generate run as the order page's Generate anyway does (such as past a failed photo check); the transition table decides |
+| `naturally-inked-workbench design edit <session run> [--notes …]` | From a seller session, queues an edit run on the current version; with no notes on an extra revision request, Make it anyway |
+| `naturally-inked-workbench design pick <session run> <version>` | From a seller session, picks the version the next proof sends, as the version strip does |
+| `naturally-inked-workbench design reclassify <session run> <message id> <classification>` | From a seller session, the order page's Not right? on a misread buyer message |
+| `naturally-inked-workbench design reading <receipt> <message> <value> [--note …]` | Ends a reading turn: how a buyer's reply reads, or what a seller message was |
+| `naturally-inked-workbench design photo-crop <session run> …` | From a seller session on an order that needs a photo: a crop accepts the photo and queues the generate run; `--problem` rewrites the photo request |
 
 They map to `/api/design-runs/{run}/…` endpoints, and `session` to
 `POST /api/design-runs/sessions`. There is no command to change status, send a
@@ -824,7 +824,7 @@ leaves the backups within one retention cycle. See
 | `core/imaging/` | Key-colour cutout, despill, print checks, the upscaler wrapper |
 | `core/engine/stages/etsy_draft.py`, `etsy_inventory.py`, `etsy_properties.py`, `etsy_personalization.py` | The custom stage set |
 | `server/api/orders.py`, `design_runs.py`, `extension.py` | Routers |
-| `cli/design.py` | The agent's `etsy-listings design` commands |
+| `cli/design.py` | The agent's `naturally-inked-workbench design` commands |
 | `src/browser-extension/chrome/` | The extension |
 | `.claude/skills/custom-order-design/` | The design skill and its Kie helper |
 

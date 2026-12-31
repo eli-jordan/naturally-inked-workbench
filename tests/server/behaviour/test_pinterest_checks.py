@@ -437,7 +437,7 @@ def test_check_again_is_refused_when_it_can_t_look(world: PinWorld) -> None:
 
     assert (down.status_code, down.json()["detail"]) == (422, "Pinterest is down")
     assert signed_out.status_code == 422
-    assert "etsy-listings pinterest auth" in signed_out.json()["detail"]
+    assert "naturally-inked-workbench pinterest auth" in signed_out.json()["detail"]
     assert world.pin(missed.id).checked_again_at is None
 
 

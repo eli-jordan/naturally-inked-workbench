@@ -1,6 +1,6 @@
 """A custom order's design steps through real T3 Code, on the machine that runs the app:
 the photo check, the design and the buyer's approval as real agent runs of the real
-custom-order-design skill, calling the real ``etsy-listings design`` CLI against the app
+custom-order-design skill, calling the real ``naturally-inked-workbench design`` CLI against the app
 served on a free port, then the print file through the real Real-ESRGAN upscaler.
 
 Opt-in with ``E2E_REAL_T3=1``; never on CI, which has neither T3 Code nor a Vulkan GPU.
@@ -36,8 +36,10 @@ from etsy_listings.core.clients.etsy.models import ProductionPartner, ReturnPoli
 from etsy_listings.core.clients.printify.fakes import FakePrintifyClient, FakePrintifyOrderClient
 from etsy_listings.core.clients.printify.models import Shop
 from etsy_listings.core.conversations import ConversationStore
+from etsy_listings.core.environment import env_names, read_env
 from etsy_listings.core.imaging.realesrgan import REALESRGAN_BINARY_ENV_VAR, RealEsrganBinaries
 from etsy_listings.core.orders.runs import order_runs
+from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
 
 from tests.conftest import FIXTURE_WORKSPACE
@@ -114,7 +116,7 @@ def _project_settings(root: Path, kie: str) -> None:
     path = root / ".claude" / "settings.json"
     settings = json.loads(path.read_bytes())
     settings["env"] |= {
-        "ETSY_LISTINGS_ROOT": str(root),
+        **dict.fromkeys(env_names(layout.ROOT_ENV_VAR), str(root)),
         "KIE_BASE_URL": kie,
         "KIE_API_KEY": "fake-e2e-key",
         "ETSY_API_WORKSPACE": str(root),
@@ -173,7 +175,7 @@ class RealT3:
 
 @pytest.fixture
 def real_t3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RealT3]:
-    assert "ETSY_LISTINGS_ROOT" not in os.environ, "unset it: it names the live workspace"
+    assert not read_env(layout.ROOT_ENV_VAR), "unset it: it names the live workspace"
     assert T3_CMD.is_file(), f"no T3 Code launcher at {T3_CMD}"
     monkeypatch.setenv("PATH", os.pathsep.join([str(T3_BIN), os.environ["PATH"]]))
     # The served app's backup, Marigold and extension state live in ~/.etsy-listings, which
@@ -199,7 +201,8 @@ def real_t3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RealT3]
                 workspace, clients, etsy, receipt=RECEIPT, extension_dir=extension_folder(tmp_path)
             )
             with serve(app.app, name="real-T3 app") as server:
-                # As `etsy-listings ui` does: the briefs name the server that starts the runs.
+                # As `naturally-inked-workbench ui` does: the briefs name the server that starts the
+                # runs.
                 monkeypatch.setenv(SERVER_VAR, server)
                 _project_settings(root, kie_url)
                 yield RealT3(app, record, {})

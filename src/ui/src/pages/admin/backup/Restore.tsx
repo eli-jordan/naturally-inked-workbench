@@ -255,8 +255,8 @@ function RestoredDialog({ restore, onDone }: { restore: RestoreStatus; onDone: (
           </li>
           <li>
             Or switch the app to it: set{" "}
-            <code className="font-mono text-md">ETSY_LISTINGS_ROOT</code> to this folder and restart
-            the app.
+            <code className="font-mono text-md">NATURALLY_INKED_WORKBENCH_ROOT</code> to this folder
+            and restart the app.
           </li>
         </ol>
       </div>

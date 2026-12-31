@@ -56,7 +56,7 @@ class Services:
     scheduler: Scheduler
     extension_dir: Path
     simulator: SimulatorMode | None
-    """Set only on a server ``etsy-listings simulator`` started."""
+    """Set only on a server ``naturally-inked-workbench simulator`` started."""
     push_devices: DeviceStore
     push_sender: PushSender
     unclaimed_requests: UnclaimedRequests

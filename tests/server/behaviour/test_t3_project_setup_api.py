@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from etsy_listings.core.application.orders.t3_project import SERVER_VAR
 from etsy_listings.core.clients.t3 import forget_found_projects
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
@@ -51,7 +53,7 @@ def test_set_up_writes_the_project_and_answers_ready(
     assert (body["ready"], body["gaps"]) == (True, [])
     assert projects.added == [(str(workspace_root), body["title"])]
     env = json.loads((workspace_root / ".claude" / "settings.json").read_bytes())["env"]
-    assert "ETSY_LISTINGS_SERVER" not in env
+    assert not set(env_names(SERVER_VAR)) & env.keys()
     assert str(tmp_path) in env["PATH"]
     assert client.get(STATUS).json()["ready"] is True
 

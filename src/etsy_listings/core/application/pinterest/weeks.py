@@ -32,6 +32,7 @@ from etsy_listings.core.config.media import media_kind
 from etsy_listings.core.config.pinterest import PinterestSettings
 from etsy_listings.core.engine.lock import to_workspace_relative_posix
 from etsy_listings.core.engine.stages.render import entry_image
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.errors import MissingError
 from etsy_listings.core.pinterest import lifecycle
 from etsy_listings.core.pinterest.adjust import effective, read_auto
@@ -371,8 +372,8 @@ def _write_run(workspace: Workspace, week: PinWeek, left: int, rankings: Ranking
         "build",
         week.id,
         "Read shortlist.json, boards.json and mix.json in the run folder.\n"
-        f"Add each pin with `etsy-listings pinterest pin add --week {week.id} ...`.\n"
-        f"End this turn with `etsy-listings pinterest week ready --week {week.id}`",
+        f"Add each pin with `naturally-inked-workbench pinterest pin add --week {week.id} ...`.\n"
+        f"End this turn with `naturally-inked-workbench pinterest week ready --week {week.id}`",
     )
     (run / "brief.txt").write_bytes(brief.encode("utf-8"))
     return brief
@@ -396,7 +397,7 @@ def turn_brief(
     return (
         f"Use the {SKILL} skill.\nTurn: {kind}\nWeek: {week}\n"
         f"Run folder: {run_folder(workspace, week)}\n"
-        f"{words}, or with `etsy-listings pinterest turn failed --week {week}{of_pin} "
+        f"{words}, or with `naturally-inked-workbench pinterest turn failed --week {week}{of_pin} "
         '--reason "..."` if you can\'t.\n'
     )
 
@@ -417,17 +418,22 @@ def run_folder(workspace: Workspace, week: date) -> Path:
 
 def host_words() -> str:
     """The checkout and the server that started the thread, as a design run's brief has."""
-    repo, server = own_checkout(), os.environ.get(SERVER_VAR)
+    repo, server = own_checkout(), read_env(SERVER_VAR)
     lines = []
     if repo is not None:
-        lines.append(f'Run etsy-listings as `uv run --project "{repo}" etsy-listings`.')
+        lines.append(
+            f'Run naturally-inked-workbench as `uv run --project "{repo}" '
+            f"naturally-inked-workbench`."
+        )
         # The workspace's T3 project links only the custom-order-design skill (t3_project);
         # pinterest-week calls pinterest-seo for a listing with no unused variant (PR 12).
         for name in (SKILL, SEO_SKILL):
             skill = repo / ".claude" / "skills" / name / "SKILL.md"
             lines.append(f"The {name} skill is `{skill}`.")
     if server:
-        lines.append(f"Give each `etsy-listings pinterest` command `--server {server}`.")
+        lines.append(
+            f"Give each `naturally-inked-workbench pinterest` command `--server {server}`."
+        )
     return "".join(f"{line}\n" for line in lines)
 
 

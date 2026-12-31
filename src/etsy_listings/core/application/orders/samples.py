@@ -333,7 +333,7 @@ def add_proof(  # noqa: PLR0913 -- the proof's fields
     if found.saved_at > (record.context_read_at or record.started_at or record.queued_at):
         raise ConflictError(
             f"sample {found.id} was saved again after samples run {record.id} last read it, "
-            f"so a proof would show its old inputs; read `etsy-listings design context "
+            f"so a proof would show its old inputs; read `naturally-inked-workbench design context "
             f"{record.id}` again first"
         )
     folder = workspace.listing_samples_dir(listing) / found.id

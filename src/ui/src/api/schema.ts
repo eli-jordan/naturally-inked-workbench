@@ -79,10 +79,10 @@ export interface paths {
     put?: never;
     /**
      * Set Up T3 Project
-     * @description Write what the T3 project lacks and can be written: the project itself (``t3 project
-     *     add`` with the shop's name), the skill link, the design runs note in
-     *     ``AGENTS.md`` (imported by ``CLAUDE.md``), and ``.claude/settings.json``'s ``PATH``, with
-     *     no checkout's ``etsy-listings`` or server address pinned. Answers what is still missing.
+     * @description Write what the T3 project lacks and can be written: the project itself (``t3 project add``
+     *     with the shop's name), the skill link, the design runs note in ``AGENTS.md`` (imported by
+     *     ``CLAUDE.md``), and ``.claude/settings.json``'s ``PATH``, with no checkout's
+     *     ``naturally-inked-workbench`` or server address pinned. Answers what is still missing.
      */
     post: operations["set_up_t3_project_api_admin_settings_t3_project_set_up_post"];
     delete?: never;
@@ -2797,8 +2797,8 @@ export interface paths {
     put?: never;
     /**
      * Record Reading
-     * @description ``etsy-listings design reading``: a T3 Code turn's reading of the reply it named, in the
-     *     vocabulary the order's phase gave the reply (ADR-0070).
+     * @description ``naturally-inked-workbench design reading``: a T3 Code turn's reading of the reply it named,
+     *     in the vocabulary the order's phase gave the reply (ADR-0070).
      */
     post: operations["record_reading_api_orders__receipt__messages__message__reading_post"];
     delete?: never;
@@ -3113,7 +3113,8 @@ export interface paths {
     put?: never;
     /**
      * Forget Connection
-     * @description Called by ``etsy-listings pinterest disconnect`` to drop needs-you state and cached stats.
+     * @description Called by ``naturally-inked-workbench pinterest disconnect`` to drop needs-you state and
+     *     cached stats.
      */
     post: operations["forget_connection_api_pinterest_connection_forget_post"];
     delete?: never;
@@ -3133,7 +3134,7 @@ export interface paths {
     put?: never;
     /**
      * Refresh Connection
-     * @description Called by ``etsy-listings pinterest auth`` after writing fresh tokens.
+     * @description Called by ``naturally-inked-workbench pinterest auth`` after writing fresh tokens.
      */
     post: operations["refresh_connection_api_pinterest_connection_refresh_post"];
     delete?: never;
@@ -13294,7 +13295,7 @@ export interface components {
     };
     /**
      * RunLogLine
-     * @description A line ``etsy-listings design log`` added to the run's timeline step.
+     * @description A line ``naturally-inked-workbench design log`` added to the run's timeline step.
      */
     RunLogLine: {
       /**
@@ -15123,8 +15124,8 @@ export interface components {
     };
     /**
      * TurnEnd
-     * @description What ``etsy-listings design finish`` says: the turn's summary and what the job's end
-     *     applies, or the question it stops to ask.
+     * @description What ``naturally-inked-workbench design finish`` says: the turn's summary and what the job's
+     *     end applies, or the question it stops to ask.
      */
     TurnEnd: {
       /** Asking */

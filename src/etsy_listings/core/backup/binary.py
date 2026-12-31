@@ -1,17 +1,17 @@
 from __future__ import annotations
 
-import os
 import platform
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from etsy_listings.core.backup import installation
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.pinned_release import Fetch, InstallationError, download
 from etsy_listings.core.user_directory import user_directory
 
-RESTIC_BINARY_ENV_VAR = "ETSY_LISTINGS_RESTIC_BINARY"
+RESTIC_BINARY_ENV_VAR = "NATURALLY_INKED_WORKBENCH_RESTIC_BINARY"
 """Overrides the ``restic_binary`` setting, as the process environment
 overrides the workspace's ``.env`` for credentials. Tests and CI find the
 pinned binary through it."""
@@ -90,7 +90,7 @@ class ResticBinaries:
         return self.pinned if self.pinned.is_file() else None
 
     def locate(self, configured: Path | None) -> Path | None:
-        from_env = os.environ.get(RESTIC_BINARY_ENV_VAR)
+        from_env = read_env(RESTIC_BINARY_ENV_VAR)
         if from_env:
             return Path(from_env)
         if configured is not None:

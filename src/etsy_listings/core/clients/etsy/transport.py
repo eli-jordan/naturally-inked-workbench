@@ -221,7 +221,7 @@ def _rejected_message(status_code: int, *, bearer: BearerSource | None, detail: 
         )
     return (
         f"Etsy rejected the request ({status_code}): {detail}. If this names a missing "
-        f"scope, `etsy-listings auth` grants it on the next sign-in; otherwise the app "
+        f"scope, `naturally-inked-workbench auth` grants it on the next sign-in; otherwise the app "
         f"key pair or the stored access token is no longer valid."
     )
 

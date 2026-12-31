@@ -66,7 +66,7 @@ class ProductSnapshot(BaseModel, frozen=True):
 NO_SHOP_BLOCKED = (
     "this listing will not be uploaded to Printify: no Printify "
     "shop is configured for this workspace.\n"
-    "Run `etsy-listings setup` to point it at one."
+    "Run `naturally-inked-workbench setup` to point it at one."
 )
 """A workspace no ``setup`` has pointed at a Printify shop, which still renders
 mockups: reported as a blocked stage, not an error, and the gates below fire

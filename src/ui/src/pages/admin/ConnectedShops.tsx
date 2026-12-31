@@ -126,7 +126,7 @@ function SignInWarning({ etsy }: { etsy: ConnectionRow }) {
       <span>
         Your Etsy sign-in ends on {day(etsy.sign_in_ends_at)},{" "}
         {daysLeft(etsy.sign_in_ending_in_days)}. Orders stop syncing after that. Sign in again on
-        the computer with <code>etsy-listings auth</code>.
+        the computer with <code>naturally-inked-workbench auth</code>.
       </span>
     </Alert>
   );
@@ -176,7 +176,8 @@ function currencyLabel(currency: string | undefined, name: string | undefined | 
 }
 
 function notConnectedHint(commands: string[], missing: string): string {
-  if (!commands.includes("etsy-listings setup")) return "Sign in again to use this shop.";
+  if (!commands.includes("naturally-inked-workbench setup"))
+    return "Sign in again to use this shop.";
   return commands.length > 1 ? missing : "Configure this workspace.";
 }
 

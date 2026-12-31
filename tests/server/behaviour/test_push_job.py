@@ -22,6 +22,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 from etsy_listings.server.api.app import create_app
 
 from tests.support.backups import configure_backups
+from tests.support.environment import clear_env
 from tests.support.gates import GATE_TIMEOUT
 from tests.support.push import Orders, push_workspace
 from tests.support.restic import InMemoryRestic
@@ -84,7 +85,7 @@ def test_an_app_without_a_push_sender_has_no_push_job(workspace_root: Path) -> N
 def test_the_servers_push_job_watches_its_backups(
     workspace_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     monkeypatch.setenv(RESTIC_BINARY_ENV_VAR, str(tmp_path / "restic"))
     now = datetime.now(UTC)
     workspace = push_workspace(workspace_root)

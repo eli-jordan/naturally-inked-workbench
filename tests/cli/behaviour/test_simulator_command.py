@@ -1,5 +1,5 @@
-"""``etsy-listings simulator`` copies the live workspace once and serves a buyer simulator on
-it, on this machine only and never on the live app's port."""
+"""``naturally-inked-workbench simulator`` copies the live workspace once and serves a buyer
+simulator on it, on this machine only and never on the live app's port."""
 
 from __future__ import annotations
 

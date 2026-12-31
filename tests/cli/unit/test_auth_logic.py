@@ -41,7 +41,7 @@ TOKENS = StoredTokens.from_response(
 # Only the refresh token's death costs a browser trip, so only that one is
 # worth a user's attention; an expired access token refreshes on the next use.
 WARNING = (
-    "Etsy consent expires in {} days. Run `etsy-listings auth` before then to renew it "
+    "Etsy consent expires in {} days. Run `naturally-inked-workbench auth` before then to renew it "
     "without interrupting a run."
 )
 SIGNED_IN = "Etsy sign-in: user 12345678, access token {}, consent good for {} more days"

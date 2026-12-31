@@ -82,13 +82,15 @@ describe("ConnectionAlert", () => {
     const banner = await screen.findByRole("status");
     expect(banner).toHaveClass("alert-info");
     expect(banner).toHaveTextContent("Pinterest needs you:");
-    expect(banner).toHaveTextContent("etsy-listings pinterest auth");
+    expect(banner).toHaveTextContent("naturally-inked-workbench pinterest auth");
     expect(banner).toHaveTextContent(
       "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check that pins posted, read Monday's links or load stats, or make test copies.",
     );
 
     fireEvent.click(within(banner).getByRole("button", { name: "Copy the command" }));
-    await waitFor(() => expect(copy).toHaveBeenCalledWith("etsy-listings pinterest auth"));
+    await waitFor(() =>
+      expect(copy).toHaveBeenCalledWith("naturally-inked-workbench pinterest auth"),
+    );
     expect(await within(banner).findByRole("button", { name: "Copied" })).toBeInTheDocument();
   });
 
@@ -108,7 +110,7 @@ describe("ConnectionAlert", () => {
       const alert = await screen.findByRole("alert");
       expect(alert).toHaveClass("alert-danger");
       expect(alert).toHaveTextContent("Pinterest needs you:");
-      expect(alert).toHaveTextContent("etsy-listings pinterest auth");
+      expect(alert).toHaveTextContent("naturally-inked-workbench pinterest auth");
     }
   });
 });
@@ -119,13 +121,15 @@ describe("ConnectionAlert for the sandbox alone", () => {
     renderTab("/pinterest", connection({ state: "needs_auth", sandbox: { state: "refused" } }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("run etsy-listings pinterest auth --sandbox-only on the PC.");
+    expect(alert).toHaveTextContent(
+      "run naturally-inked-workbench pinterest auth --sandbox-only on the PC.",
+    );
     expect(alert).toHaveTextContent(
       "Until then the app can't make test copies in Pinterest's sandbox, and an approved pin waits if the app hasn't confirmed its board. Checks and stats still work.",
     );
     fireEvent.click(within(alert).getByRole("button", { name: "Copy the command" }));
     await waitFor(() =>
-      expect(copy).toHaveBeenCalledWith("etsy-listings pinterest auth --sandbox-only"),
+      expect(copy).toHaveBeenCalledWith("naturally-inked-workbench pinterest auth --sandbox-only"),
     );
   });
 });
@@ -164,7 +168,7 @@ describe("Settings: ConnectionSection", () => {
     expect(within(section).getByText("Read today at 6:02 am · 87 pins")).toBeInTheDocument();
     expect(within(section).getByText("2 of 3")).toBeInTheDocument();
     expect(section).toHaveTextContent(
-      "Disconnect with etsy-listings pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
+      "Disconnect with naturally-inked-workbench pinterest disconnect. It deletes the sign-in, the stats and the pins' Pinterest links.",
     );
   });
 
@@ -239,7 +243,9 @@ describe("Settings: ConnectionSection", () => {
 
     const section = await screen.findByRole("region", { name: "Pinterest connection" });
     expect(within(section).getByText("Needs you")).toBeInTheDocument();
-    expect(within(section).getByText("etsy-listings pinterest auth")).toBeInTheDocument();
+    expect(
+      within(section).getByText("naturally-inked-workbench pinterest auth"),
+    ).toBeInTheDocument();
     expect(within(section).getByText("Standard")).toBeInTheDocument();
     expect(within(section).getByText("Loading…")).toBeInTheDocument();
   });

@@ -47,7 +47,7 @@ uv run python .claude/skills/etsy-research/etsy_api.py PATH [k=v ...] [--auth] [
 - **--auth**: adds the shop owner's bearer. Required for private data (draft or inactive listings, receipts, shipping profiles); public endpoints run without it, which also leaves the token file untouched.
 - **--all**: follows `limit`/`offset` until `count` is reached and returns `{count, results}`.
 
-Output is the JSON body on stdout; pipe it into `python -c` or a file for analysis. An Etsy refusal exits 1 with Etsy's own message on stderr. A 403 naming a missing scope means the stored sign-in lacks it, and the user grants it by running `etsy-listings auth` in the workspace.
+Output is the JSON body on stdout; pipe it into `python -c` or a file for analysis. An Etsy refusal exits 1 with Etsy's own message on stderr. A 403 naming a missing scope means the stored sign-in lacks it, and the user grants it by running `naturally-inked-workbench auth` in the workspace.
 
 The script sends GET only, and the browser workflow only reads search pages. The shop is the user's live store, so research stays read-only.
 
@@ -78,4 +78,4 @@ For any endpoint, parameter or response field this file leaves out, look it up i
 
 ### Other workspaces
 
-`ETSY_API_WORKSPACE=<path>` points the script at another `etsy-listings` workspace. The default is `C:\Users\Admin\naturally-inked-studio-workspace`.
+`ETSY_API_WORKSPACE=<path>` points the script at another `naturally-inked-workbench` workspace. The default is `C:\Users\Admin\naturally-inked-studio-workspace`.

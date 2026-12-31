@@ -19,6 +19,7 @@ from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 
 from tests.support.builders import offline_context
 from tests.support.deploy_runs import route_run
+from tests.support.environment import clear_env
 from tests.support.mobile import assert_mobile_page_fits, swipe
 
 pytestmark = pytest.mark.browser
@@ -31,7 +32,7 @@ RESTIC_TIMEOUT_MS = 120_000
 def app_options(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Fake vendors for plans, and backup state under ``tmp_path``. The
     restic test finds restic through ``ETSY_LISTINGS_RESTIC_BINARY``."""
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     return {
         "context_factory": offline_context,
         "backup": BackupEnvironment(home=tmp_path / "home"),

@@ -180,7 +180,7 @@ or opens the app at that path.
 
 Admin → Connected shops gains a warning while the Etsy refresh token ends within 14 days, the
 `adm-warn` above the shops table: "Your Etsy sign-in ends on <date>, in <n> days. Orders stop
-syncing after that. Sign in again on the computer with `etsy-listings auth`." The Etsy row's
+syncing after that. Sign in again on the computer with `naturally-inked-workbench auth`." The Etsy row's
 sub-line says "Sign-in ends <date>". On phone Admin, the Connected shops chip shows the warning
 dot while it lasts. The fix is a terminal command, so the phone can only say what to do.
 

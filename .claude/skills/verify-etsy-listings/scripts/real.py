@@ -50,6 +50,7 @@ from etsy_listings.core.engine.context import RunContext
 from etsy_listings.core.engine.lock import Lockfile
 from etsy_listings.core.engine.stages.etsy_target import ETSY_LISTING_ID_KEY
 from etsy_listings.core.engine.stages.printify_product import PRODUCT_ID_KEY
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.workspace import Workspace
@@ -170,7 +171,7 @@ def pre_write_agent_settings(root: Path) -> None:
     these when it adds its own keys."""
     path = root / ".claude" / "settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    env = {"ETSY_LISTINGS_ROOT": str(root), "ETSY_API_WORKSPACE": str(root)}
+    env = dict.fromkeys([*env_names(layout.ROOT_ENV_VAR), "ETSY_API_WORKSPACE"], str(root))
     path.write_bytes(json.dumps({"env": env}, indent=2).encode())
 
 

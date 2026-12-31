@@ -18,7 +18,12 @@ from typing import Final
 import yaml
 from pydantic import BaseModel
 
-from etsy_listings.core.config.secrets import PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR
+from etsy_listings.core.config.secrets import (
+    BACKUP_PASSWORD_VAR,
+    PINTEREST_APP_ID_VAR,
+    PINTEREST_APP_SECRET_VAR,
+)
+from etsy_listings.core.environment import env_names
 from etsy_listings.core.errors import RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, write_json_atomic
@@ -37,7 +42,7 @@ _LIVE_CACHE: Final = (
 )
 """Patterns in ``.cache``."""
 _DROPPED_SECRETS: Final = frozenset(
-    {"ETSY_LISTINGS_BACKUP_PASSWORD", PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR}
+    {*env_names(BACKUP_PASSWORD_VAR), PINTEREST_APP_ID_VAR, PINTEREST_APP_SECRET_VAR}
 )
 _KEPT_STATE_TABLES: Final = ("batches", "batch_rows", "proposals")
 

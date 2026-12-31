@@ -183,7 +183,9 @@ describe("Post now on desktop (Trial)", () => {
     const { server, panel } = await openDesktopPin(pin);
     server.on("POST", "/api/pinterest/pins/{pin}/post-now", () =>
       Response.json(
-        { detail: "Pinterest needs you: run `etsy-listings pinterest auth` on the PC." },
+        {
+          detail: "Pinterest needs you: run `naturally-inked-workbench pinterest auth` on the PC.",
+        },
         { status: 422 },
       ),
     );
@@ -191,7 +193,7 @@ describe("Post now on desktop (Trial)", () => {
     fireEvent.click(await panel().findByRole("button", { name: "Post now" }));
 
     const alert = await panel().findByRole("alert");
-    expect(alert).toHaveTextContent("etsy-listings pinterest auth");
+    expect(alert).toHaveTextContent("naturally-inked-workbench pinterest auth");
     expect(panel().getByRole("button", { name: "Post now" })).toBeEnabled();
   });
 
@@ -215,7 +217,7 @@ describe("Post now on desktop (Trial)", () => {
     const button = await panel().findByRole("button", { name: "Post now" });
     expect(button).toBeDisabled();
     expect(panel().getByText(/Connect Pinterest first: run/)).toHaveTextContent(
-      "Connect Pinterest first: run etsy-listings pinterest auth.",
+      "Connect Pinterest first: run naturally-inked-workbench pinterest auth.",
     );
   });
 
@@ -229,7 +231,7 @@ describe("Post now on desktop (Trial)", () => {
     const button = await panel().findByRole("button", { name: "Post now" });
     expect(button).toBeDisabled();
     expect(panel().getByText(/Sign in to Pinterest's sandbox first: run/)).toHaveTextContent(
-      "Sign in to Pinterest's sandbox first: run etsy-listings pinterest auth --sandbox-only.",
+      "Sign in to Pinterest's sandbox first: run naturally-inked-workbench pinterest auth --sandbox-only.",
     );
   });
 });

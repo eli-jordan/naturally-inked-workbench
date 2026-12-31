@@ -75,7 +75,7 @@ def test_a_fresh_directory_becomes_a_workspace(
         assert template.read_bytes() == BUYER_MESSAGES.default_text(kind).encode("utf-8")
     # The Etsy half is skipped rather than failed: a workspace is usable for
     # rendering and Printify long before Etsy is reachable.
-    assert "Run `etsy-listings auth` first" in capsys.readouterr().out
+    assert "Run `naturally-inked-workbench auth` first" in capsys.readouterr().out
 
 
 def test_a_re_run_fills_gaps_and_does_not_correct_answers(wizard: SetupWizard) -> None:
@@ -190,7 +190,7 @@ def test_the_etsy_shop_is_found_without_its_number(
     assert said in out
     assert "Etsy shop      TakeAHikeTees (12345678)" in out
     assert f"Printify shop  {wizard.defaults.printify.shop_name} (28819281)" in out
-    assert "run `etsy-listings new`" in out
+    assert "run `naturally-inked-workbench new`" in out
 
 
 @pytest.mark.parametrize(("name", "said"), [("", ""), ("NoSuchShop", "no shop called")])

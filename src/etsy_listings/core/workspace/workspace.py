@@ -30,6 +30,7 @@ from etsy_listings.core.config.media import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from etsy_listings.core.config.pricing_plan import PricingPlan
 from etsy_listings.core.config.settings import Settings, SettingsProblem
 from etsy_listings.core.config.slug import ColourExceptions
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.render.config import AnyTemplate, PlacementId
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.atomic import read_bytes_retrying, write_yaml_atomic
@@ -277,7 +278,7 @@ class Workspace:
             return candidate
 
         # A raw string, so it may still be in Cygwin form.
-        env_root = os.environ.get(layout.ROOT_ENV_VAR)
+        env_root = read_env(layout.ROOT_ENV_VAR)
         if env_root:
             candidate = to_native_path(env_root).resolve()
             if not (candidate / layout.SHOP_FILE).is_file():

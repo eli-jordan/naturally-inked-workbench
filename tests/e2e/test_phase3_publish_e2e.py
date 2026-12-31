@@ -12,7 +12,7 @@ this is what re-takes it once the code exists to take it with.
 
 **Needs two things the offline suite never does**: a Printify token (shared
 with the rest of the e2e layer, see ``conftest.py``) and a workspace that has
-already run `etsy-listings setup` and `etsy-listings auth etsy` for real --
+already run `naturally-inked-workbench setup` and `naturally-inked-workbench auth etsy` for real --
 read from ``ETSY_LISTINGS_ROOT``, the same variable a contributor's own
 working setup already points at. Neither is fabricated here; a workspace
 without both skips cleanly.

@@ -89,7 +89,7 @@ class DashboardServer:
         if not self.database.is_file():
             raise DashboardError(
                 f"No timings are recorded yet ({self.database} is missing). Start "
-                "`etsy-listings ui`, open a few pages, then try again."
+                "`naturally-inked-workbench ui`, open a few pages, then try again."
             )
         if not _port_is_free(self.port):
             raise DashboardError(

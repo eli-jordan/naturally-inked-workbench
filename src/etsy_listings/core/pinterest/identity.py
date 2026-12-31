@@ -31,7 +31,7 @@ from etsy_listings.core.workspace.workspace import Workspace
 
 NOT_TOLD_APART: Final = (
     "The app can't tell whether the board {name} is yours or the sandbox's. "
-    "Run etsy-listings pinterest auth --sandbox-only on the PC"
+    "Run naturally-inked-workbench pinterest auth --sandbox-only on the PC"
 )
 KEPT_NAME: Final = (
     "{name} can't be used: names that start with Sandbox · are for the app's test boards. "
@@ -43,7 +43,7 @@ _TWO_OF_A_NAME: Final = (
 )
 _NOT_READ: Final = (
     "The app must find the board {name} on Pinterest first. "
-    "Run etsy-listings pinterest auth on the PC"
+    "Run naturally-inked-workbench pinterest auth on the PC"
 )
 _READING_BOARDS: Final = "The app is checking the board {name} on Pinterest first"
 

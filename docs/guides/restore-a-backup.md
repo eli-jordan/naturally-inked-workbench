@@ -16,7 +16,7 @@ writes over the live workspace. See the
    the progress stays in the status panel.
 
 When it finishes, either copy the files you need back into the workspace, or
-set `ETSY_LISTINGS_ROOT` to the restored folder and restart the app.
+set `NATURALLY_INKED_WORKBENCH_ROOT` to the restored folder and restart the app.
 
 **Stop restore**, or closing the app, leaves the files restored so far in the
 folder. Delete that folder before restoring into it again.
@@ -24,8 +24,8 @@ folder. Delete that folder before restoring into it again.
 ## From a terminal
 
 ```sh
-etsy-listings backup snapshots
-etsy-listings backup restore latest D:/restored-workspace
+naturally-inked-workbench backup snapshots
+naturally-inked-workbench backup restore latest D:/restored-workspace
 ```
 
 `restore` takes a snapshot id, the start of one, or `latest`. It refuses the
@@ -43,7 +43,7 @@ restic -r <destination> restore latest --target <folder>
 restic asks for the backup password, which is in your password manager. It
 writes the backed-up folder under its full original path inside `<folder>`,
 for example `<folder>/C/Users/Admin/naturally-inked-studio-workspace`. Set
-`ETSY_LISTINGS_ROOT` to that inner folder.
+`NATURALLY_INKED_WORKBENCH_ROOT` to that inner folder.
 
 On Windows, restic 0.19.1 then ends with `Fatal: There were 1 errors`: it
 cannot set the timestamp of the restored `C\Users` folder. The files are all

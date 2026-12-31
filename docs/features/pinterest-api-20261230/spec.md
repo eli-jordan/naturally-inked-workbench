@@ -31,7 +31,7 @@ Redirect URI: `http://localhost:8518/pinterest/callback`. The account is a busin
 
 ## Connecting
 
-- The seller connects once, on the PC, with **`etsy-listings pinterest auth`**. There is no
+- The seller connects once, on the PC, with **`naturally-inked-workbench pinterest auth`**. There is no
   connect button in the web app.
 - The command opens Pinterest's consent page in the browser **twice** during Trial: once for the
   real account, once for the sandbox. Pinterest keeps the two sign-ins apart.
@@ -39,13 +39,13 @@ Redirect URI: `http://localhost:8518/pinterest/callback`. The account is a busin
 - The sign-ins renew themselves. A sign-in lasts 30 days and renews for up to 60 days after each
   use, so a running app never needs the command again unless Pinterest refuses a renewal.
 - When a renewal fails, or before the first sign-in, the Pinterest page shows **"Pinterest needs
-  you: run `etsy-listings pinterest auth`"**, and a push says the same once. The push waits
+  you: run `naturally-inked-workbench pinterest auth`"**, and a push says the same once. The push waits
   until Pinterest is set up (its app key is stored, or there was a sign-in), so a shop that never
   uses Pinterest gets none. The two sign-ins are separate: the banner says which one it is and what
   waits for it.
 - The sign-ins are stored in the workspace like the Etsy one, never in git, and **are not in
-  backups**. After restoring a backup the seller runs `etsy-listings pinterest auth` again.
-- **`etsy-listings pinterest disconnect`** deletes both sign-ins, the stats the app holds, the
+  backups**. After restoring a backup the seller runs `naturally-inked-workbench pinterest auth` again.
+- **`naturally-inked-workbench pinterest disconnect`** deletes both sign-ins, the stats the app holds, the
   Pinterest pin ids and **On Pinterest** links saved on pins, and the sandbox test records,
   keeping only the ids that tell its test pins apart. Pins keep their boards. After signing in
   again, the app looks for the last 90 days of pins and fills their links back in before it reads
@@ -153,7 +153,7 @@ rests for 4 weeks. A pin type needs 3 pins in the last 8 weeks.
   count again. Copies made with **Post now** neither count nor start it again. Settings show the
   count, and a history of every copy.
 - The request includes a demo video, scripted in [standard-access.md](standard-access.md):
-  `etsy-listings pinterest auth` showing Pinterest's consent screen, the week page, approving a
+  `naturally-inked-workbench pinterest auth` showing Pinterest's consent screen, the week page, approving a
   pin, **Post now**, the pin on the profile, and Pin stats.
 - Going live after approval is a **code change in a later PR**, not a setting: posting moves to
   the production API at each pin's time, **Post now** publishes for real with a confirm step,

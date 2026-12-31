@@ -96,7 +96,7 @@ returns a new refresh token.
 | `core/pinterest/lifecycle.py` | Every change to a pin's status and to what links it to the real pin, and the one state the page shows |
 | `core/pinterest/csv_upload.py` | `CsvUploads`: what became of each CSV upload, with its pins' attempts and the week's post turn |
 | `core/pinterest/shadow_copies.py` | `ShadowCopies`: the copies shadow posting owes and has made |
-| `cli/pinterest.py` | New `auth` and `disconnect` commands, which run locally like `etsy-listings auth` |
+| `cli/pinterest.py` | New `auth` and `disconnect` commands, which run locally like `naturally-inked-workbench auth` |
 | `server/api/pinterest*.py` | `POST /api/pinterest/pins/{id}/post-now`, `POST /api/pinterest/pins/{id}/posted`, `POST /api/pinterest/pins/{id}/check`, `GET /api/pinterest/shadow-history`, `GET /api/pinterest/connection`, the stats route changed |
 | `src/ui/src/pages/pinterest/` | Post now, the connection banner and section, the stats changes |
 
@@ -107,7 +107,7 @@ the only callers of `PinterestClient`. Add the package to the Import Linter laye
 ## Credentials
 
 **App key.** `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` in the workspace's `.env`, resolved
-like the Etsy app key pair (`core/config/secrets.py`). `etsy-listings pinterest auth` asks for
+like the Etsy app key pair (`core/config/secrets.py`). `naturally-inked-workbench pinterest auth` asks for
 them the first time, through `cli/prompts.py`, and stores them before opening the browser. The
 secret isn't shown as it is typed: `questionary` masks it, and under a cygwin terminal the app
 turns that terminal's echo off. A terminal that can't hide it isn't asked, and the message says to
@@ -152,7 +152,7 @@ run (they don't fail pins). It clears on the next call that works, or when that 
 signed in to again; the other's is left alone.
 
 **Telling the seller.** A refusal, or a sign-in that was never made, pushes "Pinterest needs you"
-to `/pinterest` once: "Run etsy-listings pinterest auth on the PC.", or with `--sandbox-only` when
+to `/pinterest` once: "Run naturally-inked-workbench pinterest auth on the PC.", or with `--sandbox-only` when
 only the sandbox needs it. A missing sign-in pushes only where Pinterest was set up: the app key is
 stored, or there has been a sign-in. A shop that doesn't use Pinterest hears nothing. The sandbox
 adds no push of its own while production's is unanswered, since one command signs in to both.
@@ -161,7 +161,7 @@ Nothing is pushed after `disconnect`, which the seller chose.
 **Unused sign-ins.** `pinterest_sign_in` runs daily and renews any token with 2 days or less left.
 The sandbox is idle once its 14 days are over, and would otherwise pass its 60 days unnoticed.
 
-## `etsy-listings pinterest auth`
+## `naturally-inked-workbench pinterest auth`
 
 Runs in the CLI process, not through the server, because it opens a browser and listens on the
 loopback port (`cli/auth.py`'s shape):
@@ -191,7 +191,7 @@ server is told of it.
 
 `--production-only` and `--sandbox-only` redo one half. After Standard the sandbox half goes.
 
-## `etsy-listings pinterest disconnect`
+## `naturally-inked-workbench pinterest disconnect`
 
 Waits for a refresh under way, then deletes both token files and `.cache/pinterest-stats.json`,
 raises both generations in `KV_PINTEREST_AUTH`, and calls
@@ -594,7 +594,7 @@ share one (`core/clients/pinterest/board_names.py`):
 `read_sandbox` in `application/pinterest/inventory.py` lists every sandbox board and pin and
 saves their ids. It runs:
 
-- in `etsy-listings pinterest auth`, as the check that the sandbox sign-in works;
+- in `naturally-inked-workbench pinterest auth`, as the check that the sandbox sign-in works;
 - after a sign-in, when a day has passed since the last listing, and when a create has been sent
   to the sandbox since then, answered or not (`KV_PINTEREST_INVENTORY` counts the creates before
   they leave);
@@ -820,7 +820,7 @@ Add to `EXCLUDES` in `core/application/backup_run.py`, each pinned to its writer
 
 (`*.tmp` already covers the atomic-write temporaries.) The Etsy token stays backed up; the
 Pinterest tokens don't, which matches the published privacy page. After a restore, the needs-you
-state tells the seller to run `etsy-listings pinterest auth`.
+state tells the seller to run `naturally-inked-workbench pinterest auth`.
 
 ## Simulator and tests
 

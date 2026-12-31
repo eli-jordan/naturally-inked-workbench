@@ -40,7 +40,7 @@ def _help(*args: str) -> str:
     return ANSI.sub("", result.output)
 
 
-ROOT = ["--root", "ETSY_LISTINGS_ROOT"]
+ROOT = ["--root", "NATURALLY_INKED_WORKBENCH_ROOT"]
 BACKUP_COMMANDS = ["init", "run", "check", "snapshots", "status", "restore"]
 
 
@@ -50,8 +50,16 @@ BACKUP_COMMANDS = ["init", "run", "check", "snapshots", "status", "restore"]
         (
             "",
             [
-                *("ETSY_LISTINGS_ROOT", "PRINTIFY_API_TOKEN", "ETSY_LISTINGS_BACKUP_PASSWORD"),
-                *("ETSY_LISTINGS_RESTIC_BINARY", "ETSY_LISTINGS_SERVER", "NO_COLOR", "FORCE_COLOR"),
+                *(
+                    "NATURALLY_INKED_WORKBENCH_ROOT",
+                    "NATURALLY_INKED_WORKBENCH_BACKUP_PASSWORD",
+                    "NATURALLY_INKED_WORKBENCH_RESTIC_BINARY",
+                    "NATURALLY_INKED_WORKBENCH_SERVER",
+                    "ETSY_LISTINGS_*",
+                    "PRINTIFY_API_TOKEN",
+                    "NO_COLOR",
+                    "FORCE_COLOR",
+                ),
                 *("setup", "plan", "apply", "new", "ui"),
                 *("perf-dashboard", "marigold", "backup", "design"),
             ],

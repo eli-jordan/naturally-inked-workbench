@@ -20,11 +20,11 @@ the README's [Windows notes](../../README.md#windows-notes) for why other Window
 uv sync
 ```
 
-This creates `.venv/` and installs the `etsy-listings` CLI in editable mode.
+This creates `.venv/` and installs the `naturally-inked-workbench` CLI in editable mode.
 Confirm it's on your PATH:
 
 ```bash
-uv run etsy-listings --help
+uv run naturally-inked-workbench --help
 ```
 
 This guide uses `setup`, `new`, `plan`, `apply` and `ui`; `--help` lists the
@@ -43,7 +43,7 @@ separate data workspace:
 
 ```bash
 cp -R tests/fixtures/workspace ~/etsy-listings-demo
-uv run etsy-listings plan take-a-hike --root ~/etsy-listings-demo
+uv run naturally-inked-workbench plan take-a-hike --root ~/etsy-listings-demo
 ```
 
 ```
@@ -67,7 +67,7 @@ per scene, the files each reads, the file each writes. Nothing is created until
 you apply it:
 
 ```bash
-uv run etsy-listings apply take-a-hike --root ~/etsy-listings-demo
+uv run naturally-inked-workbench apply take-a-hike --root ~/etsy-listings-demo
 ```
 
 ```
@@ -113,7 +113,7 @@ directory elsewhere first:
 
 ```bash
 cp -r tests/fixtures/workspace /tmp/try-workspace
-uv run etsy-listings apply take-a-hike --root /tmp/try-workspace
+uv run naturally-inked-workbench apply take-a-hike --root /tmp/try-workspace
 ```
 
 ## 3. Set up your own workspace
@@ -122,7 +122,7 @@ The workspace is a directory **you** own, entirely separate from this repo —
 never point `--root` at the repo itself for real work. One command creates it:
 
 ```bash
-uv run etsy-listings setup --root ~/etsy-listings
+uv run naturally-inked-workbench setup --root ~/etsy-listings
 ```
 
 `setup` makes the directory skeleton, asks for your Printify token and
@@ -160,10 +160,10 @@ must be in the currency you set here (`349 NOK`, never a bare `349` — see
 Point the tool at this workspace one of two ways:
 
 ```bash
-uv run etsy-listings plan <listing> --root ~/etsy-listings
+uv run naturally-inked-workbench plan <listing> --root ~/etsy-listings
 # or, once per shell:
-export ETSY_LISTINGS_ROOT=~/etsy-listings
-uv run etsy-listings plan <listing>
+export NATURALLY_INKED_WORKBENCH_ROOT=~/etsy-listings
+uv run naturally-inked-workbench plan <listing>
 ```
 
 Without either, the CLI walks up from your current directory looking for
@@ -204,7 +204,7 @@ frontend once, then run both halves:
 
 ```bash
 cd src/ui && npm install && npm run build && cd -
-uv run etsy-listings ui --root ~/etsy-listings --port 8000
+uv run naturally-inked-workbench ui --root ~/etsy-listings --port 8000
 ```
 
 A template is a folder you create yourself — `mockup-templates/<name>/` with
@@ -296,7 +296,7 @@ photos, Etsy copy.
 ### The easy way: `new`
 
 ```bash
-uv run etsy-listings new --root ~/etsy-listings
+uv run naturally-inked-workbench new --root ~/etsy-listings
 ```
 
 It asks which design first — `designs/*.png`, newest first, since the artwork
@@ -501,8 +501,8 @@ Empty/absent is the common case — leave it out until you hit a collision.
 ## 7. Run `plan` and `apply`
 
 ```bash
-uv run etsy-listings plan take-a-hike # or --all for every listing
-uv run etsy-listings apply take-a-hike # runs whatever plan identified
+uv run naturally-inked-workbench plan take-a-hike # or --all for every listing
+uv run naturally-inked-workbench apply take-a-hike # runs whatever plan identified
 ```
 
 `plan` does a three-way diff (desired config, last applied, live Printify and
@@ -530,7 +530,7 @@ single bad one (reporting failures at the end) rather than stopping the batch
 ## 8. AI Mode: local SEO suggestions
 
 AI Mode is a small drawer-based editing aid inside a **saved** listing's
-Details tab (`etsy-listings ui`) — see
+Details tab (`naturally-inked-workbench ui`) — see
 [docs/features/ai-seo-20260922/interactions.md](../features/ai-seo-20260922/interactions.md) for the
 full interaction contract. It asks a locally authenticated coding-agent CLI
 for one title/tags/description-lead proposal, then lets you accept whichever

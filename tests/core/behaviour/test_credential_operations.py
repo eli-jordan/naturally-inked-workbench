@@ -29,6 +29,8 @@ from etsy_listings.core.config.secrets import (
 )
 from etsy_listings.core.workspace import layout
 
+from tests.support.environment import clear_env
+
 T0 = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
 PRE_ORDERS_SCOPES = "listings_r listings_w shops_r shops_w"
@@ -71,7 +73,7 @@ def _token_store(root: Path) -> TokenStore:
 def test_the_backup_password_round_trips_literally(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, password: str
 ) -> None:
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     monkeypatch.setenv("BACKUP_FIXTURE_PART", "expanded")
 
     credentials.store(tmp_path, credentials.BACKUP_PASSWORD, (password,))

@@ -28,6 +28,8 @@ from etsy_listings.core.backup.binary import (
 )
 from etsy_listings.core.user_directory import user_directory
 
+from tests.support.environment import clear_env
+
 BINARY = b"#!restic 0.19.1 stand-in\n"
 MEMBER = f"restic_{RESTIC_VERSION}_test.exe"
 
@@ -37,7 +39,7 @@ def real_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]
     """What ``Path.home()`` answers; every test must leave it uncreated."""
     home = tmp_path / "real-home"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    monkeypatch.delenv(RESTIC_BINARY_ENV_VAR, raising=False)
+    clear_env(monkeypatch, RESTIC_BINARY_ENV_VAR)
     yield home
     assert not home.exists()
 

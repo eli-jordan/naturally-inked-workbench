@@ -208,7 +208,7 @@ and records the conversation's id. The one reading job, `follow_up_replies` (eve
 sends each open reply as a turn into the order's one T3 Code thread, the same thread a custom
 order's design work runs in, started with the order's first turn when it has none. The turn
 quotes the check-in and the buyer's words and asks for one of *happy*, *unhappy*, *question*
-or *unclear*, leaning away from *happy*; the agent records it with `etsy-listings design
+or *unclear*, leaning away from *happy*; the agent records it with `naturally-inked-workbench design
 reading <receipt> <message> <reading> --note "<why>"`. A turn that records nothing in 20 minutes, or that T3 Code
 doesn't take, is sent again, three times at most; then the reply waits on the seller. The
 order page's timeline links the reply to the order's thread. The seller's reading always
@@ -221,7 +221,7 @@ card asks *What was this message?*.
 
 ## Testing in the simulator
 
-`etsy-listings simulator` drives every order through these states without the real shop. A
+`naturally-inked-workbench simulator` drives every order through these states without the real shop. A
 purchase can be a stock listing (Printify imports the order on hold for manual approval)
 or a custom one, whose design can be skipped: a stand-in proof is approved at once, so
 the real print-file job and the fake Printify take it on with no design run or credits. The

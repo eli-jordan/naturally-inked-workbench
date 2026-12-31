@@ -1,6 +1,6 @@
 ---
 name: verify-etsy-listings
-description: Drive the etsy-listings app the way the seller does (web UI, the `etsy-listings` CLI, the Listings Chrome extension) in a throwaway workspace against the real shop, T3 Code, Kittl, Kie and Marigold behind guards (or every service faked with --fake), and capture evidence. The seller starts it with /verify-etsy-listings to prove a change works in the real app, or to verify or screenshot a user-facing feature.
+description: Drive the naturally-inked-workbench app the way the seller does (web UI, the `naturally-inked-workbench` CLI, the Listings Chrome extension) in a throwaway workspace against the real shop, T3 Code, Kittl, Kie and Marigold behind guards (or every service faked with --fake), and capture evidence. The seller starts it with /verify-etsy-listings to prove a change works in the real app, or to verify or screenshot a user-facing feature.
 disable-model-invocation: true
 ---
 
@@ -18,7 +18,7 @@ env -u ETSY_LISTINGS_ROOT uv run python .claude/skills/verify-etsy-listings/scri
 
 These hold for every command, and the scripts enforce them:
 
-- **Never the live workspace.** Agent shells export `ETSY_LISTINGS_ROOT` pointing at the seller's live workspace (`C:\Users\Admin\naturally-inked-studio-workspace`). `verify.py` refuses to run while it is set, so every command starts with `env -u ETSY_LISTINGS_ROOT`. The app and the CLI get an explicit throwaway root, and a root outside the runs folder, or equal to the live workspace, is refused. A real run only *reads* the live workspace: it copies `shop.yaml`, `.env`, `garment-profiles/`, `pricing-plans/` and the Etsy sign-in into the throwaway copy.
+- **Never the live workspace.** Agent shells export `ETSY_LISTINGS_ROOT` pointing at the seller's live workspace (`C:\Users\Admin\naturally-inked-studio-workspace`). `verify.py` refuses to run while it, or its newer name `NATURALLY_INKED_WORKBENCH_ROOT`, is set, so every command starts with `env -u ETSY_LISTINGS_ROOT` (add `-u NATURALLY_INKED_WORKBENCH_ROOT` if the shell exports that). The app and the CLI get an explicit throwaway root, and a root outside the runs folder, or equal to the live workspace, is refused. A real run only *reads* the live workspace: it copies `shop.yaml`, `.env`, `garment-profiles/`, `pricing-plans/` and the Etsy sign-in into the throwaway copy.
 - **The live Etsy sign-in is never refreshed or rewritten.** Etsy rotates the refresh token on every use, so a refresh would log the live app out. When the copied access token goes stale, the run copies the live file again, picking up the live app's own refresh. If that is stale too, Etsy calls fail with a message to open the live app's Admin page (which refreshes it). Doctor shows the token's expiry.
 - **Etsy drafts only, no buyers, no messages, no orders.** `scripts/real.py` wraps every real client:
   - refused: setting an Etsy listing active (so `Publish on Etsy` and `apply --publish` fail), any write to an Etsy receipt, reading a real buyer's receipt (Sync takes in nothing; a seeded order's receipt is made up with a test recipient), creating a Printify order (refused like a Printify 403, so the order shows blocked with the reason), and deleting anything the run did not create;
@@ -133,7 +133,7 @@ verify.py journey .claude/skills/verify-etsy-listings/journeys/order_pick_a_proo
 
 A failing journey writes `failure.png` and `failure.txt` and exits 1. The journeys in `journeys/` are worked examples: `order_pick_a_proof.py` (actions), `order_statuses.py` (a read-only sweep of every order) and `extension_panel.py` (needs `--extension`) run in either mode; the `real_*.py` journeys need a real run and are listed in the table above. They share one browser page, so run them one at a time.
 
-**The CLI** runs `etsy-listings` in the run's workspace, with a transcript:
+**The CLI** runs `naturally-inked-workbench` in the run's workspace, with a transcript:
 
 ```
 verify.py cli plan-all --run NAME -- plan --all
@@ -141,9 +141,9 @@ verify.py cli design-context --run NAME -- design context 4271093384-1
 verify.py cli backup-init --stdin answers.txt --run NAME -- backup init
 ```
 
-Everything after `--` goes to `etsy-listings`. `verify.py`'s own options (`--run`, `--stdin`) go before `--`; after it they would be passed to `etsy-listings`.
+Everything after `--` goes to `naturally-inked-workbench`. `verify.py`'s own options (`--run`, `--stdin`) go before `--`; after it they would be passed to `naturally-inked-workbench`.
 
-The child gets `ETSY_LISTINGS_ROOT` set to the throwaway workspace, `ETSY_LISTINGS_SERVER` set to the run's app, the run's home and a stripped PATH. In a real run it reads the copied `.env`, runs behind the same guards and sign-in rule as the server (`scripts/cli_entry.py`), and refuses `--publish` and `ui`. The transcript (`evidence/cli/<name>.txt`) records the command, environment, exit code, stdout and stderr.
+The child gets `NATURALLY_INKED_WORKBENCH_ROOT` set to the throwaway workspace, `NATURALLY_INKED_WORKBENCH_SERVER` set to the run's app, the run's home and a stripped PATH. In a real run it reads the copied `.env`, runs behind the same guards and sign-in rule as the server (`scripts/cli_entry.py`), and refuses `--publish` and `ui`. The transcript (`evidence/cli/<name>.txt`) records the command, environment, exit code, stdout and stderr.
 
 ## Evidence
 

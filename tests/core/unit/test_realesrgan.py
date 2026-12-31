@@ -29,6 +29,7 @@ from etsy_listings.core.imaging.realesrgan import (
 )
 
 from tests.support.cli_host import ScriptedCliHost, finished
+from tests.support.environment import clear_env
 
 BINARY = b"realesrgan-ncnn-vulkan stand-in"
 MODEL = b"x4plus weights stand-in"
@@ -39,7 +40,7 @@ RELEASE = f"https://github.com/xinntao/Real-ESRGAN/releases/download/{RELEASE_TA
 def real_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "real-home"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    monkeypatch.delenv(REALESRGAN_BINARY_ENV_VAR, raising=False)
+    clear_env(monkeypatch, REALESRGAN_BINARY_ENV_VAR)
     return home
 
 

@@ -874,7 +874,7 @@ The interface above is the plan. The code differs in these ways:
 | `pinterest_shadow` | `settle_copies`, the refresh, and every copy it makes (`BATCH` of 5) |
 | `pinterest_stats` | `recover_links`, `refresh_exclusions` |
 | `POST …/check` and `POST …/post-now` | The request |
-| `etsy-listings pinterest auth` | Not used: it keeps calling `read_sandbox` |
+| `naturally-inked-workbench pinterest auth` | Not used: it keeps calling `read_sandbox` |
 
 The jobs run beside each other, so a `Lookup` is never shared between them. Shadow posting stays a
 job of its own because the turns' reads could make a copy late.

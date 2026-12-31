@@ -102,7 +102,9 @@ class Worker:
                 or set(capabilities.roles) != {"normals", "lighting", "depth"}
                 or not capabilities.has_gpu
             ):
-                _protocol_error("Worker capability mismatch; run etsy-listings marigold update.")
+                _protocol_error(
+                    "Worker capability mismatch; run naturally-inked-workbench marigold update."
+                )
             self.capabilities = capabilities
         except BaseException:
             self.close(force=True)

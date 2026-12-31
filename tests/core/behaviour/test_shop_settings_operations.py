@@ -355,7 +355,7 @@ def test_etsy_lists_wait_for_a_configured_shop(workspace_root: Path) -> None:
     lookups = shop_settings.shop_lookups(workspace, etsy=etsy, catalog=CATALOG)
 
     assert not lookups.etsy.available
-    assert "etsy-listings setup" in (lookups.etsy.problem or "")
+    assert "naturally-inked-workbench setup" in (lookups.etsy.problem or "")
     assert etsy.shipping_profile_calls == 0
 
 
@@ -407,9 +407,9 @@ def test_a_workspace_not_connected_says_what_to_run(
     )
 
     for row, vendor in ((rows.etsy, "etsy"), (rows.printify, "printify")):
-        auth = () if signed_in else (f"etsy-listings auth {vendor}",)
+        auth = () if signed_in else (f"naturally-inked-workbench auth {vendor}",)
         assert row.state == "not_connected"
-        assert row.commands == (*auth, "etsy-listings setup")
+        assert row.commands == (*auth, "naturally-inked-workbench setup")
 
 
 def test_connected_shops_show_their_configured_identity(connected: Workspace) -> None:

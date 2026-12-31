@@ -67,7 +67,7 @@ SAMPLES_RUNS_DIR: Final = "runs"
 
 
 class RunLogLine(BaseModel, extra="forbid", frozen=True):
-    """A line ``etsy-listings design log`` added to the run's timeline step."""
+    """A line ``naturally-inked-workbench design log`` added to the run's timeline step."""
 
     at: datetime
     text: str

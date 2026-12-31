@@ -9,5 +9,5 @@ def test_marigold_status_reports_setup_without_creating_installation(tmp_path, m
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     result = CliRunner().invoke(app, ["marigold", "status"])
     assert result.exit_code == 0
-    assert "etsy-listings marigold setup" in result.output
+    assert "naturally-inked-workbench marigold setup" in result.output
     assert not (tmp_path / ".etsy-listings").exists()

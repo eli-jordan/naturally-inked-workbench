@@ -233,7 +233,10 @@ def test_the_reasons_come_in_order(identity: AccountIdentity) -> None:
 @pytest.mark.parametrize(
     ("on", "words"),
     [
-        (SignIns(production=False, sandbox=True), "Run etsy-listings pinterest auth on the PC"),
+        (
+            SignIns(production=False, sandbox=True),
+            "Run naturally-inked-workbench pinterest auth on the PC",
+        ),
         (SignIns(production=True, sandbox=True), "The app is checking the board"),
         (ONLY_PRODUCTION, "auth --sandbox-only"),
     ],

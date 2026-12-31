@@ -104,7 +104,7 @@ Everything below is in the prototype and is in scope for v1.
 - **New component** creates an empty 800 × 600 "New component N" and opens it.
 - **Delete** (on the library card) asks first. Copies on images are detached into grouped plain
   elements, so no image changes.
-- `etsy-listings setup` gives a workspace with no `graphic-components/` folder the Polaroid, so one the
+- `naturally-inked-workbench setup` gives a workspace with no `graphic-components/` folder the Polaroid, so one the
   seller deleted doesn't come back. The migration script gives today's workspaces all six seed
   components, which match the prototype's `src/core/seeds.js`:
   Polaroid (photo, caption "your photo", card colour; photo defaults to the sample's first photo),
@@ -196,7 +196,7 @@ its layers draw on, such as a card showing several buyers' pets with their proof
 - The editor draws layers live in the browser with Konva. Deploy-time renders draw the **same
   description** of the layers in Node with Konva and `@napi-rs/canvas` (Skia), which matched Chrome on
   every scene in the spike (README of the prototype, *Node backend comparison*).
-- `etsy-listings setup` downloads a **pinned Node** for the renderer; the renderer's own packages are
+- `naturally-inked-workbench setup` downloads a **pinned Node** for the renderer; the renderer's own packages are
   installed with it. Renders refuse with a clear message if the renderer isn't installed.
 - A layered image re-renders when anything it shows changes: the base mockup, the layer file, a
   component it uses, a picture, a font file, a field or reference value.
@@ -250,7 +250,7 @@ nothing on Etsy has changed.
 2. **Back up.**
 
    ```powershell
-   uv run etsy-listings backup run --root $workspace
+   uv run naturally-inked-workbench backup run --root $workspace
    ```
 
    It ends with `Backed up … as snapshot <id>.` Write the id down; the undo below needs it. Don't go on
@@ -344,7 +344,7 @@ since the backup. In the same window, with the id from step 2 in place of `<id>`
 ```powershell
 sc.exe stop etsy-listings-server
 (Get-Service etsy-listings-server).WaitForStatus('Stopped', '00:01:00')
-uv run etsy-listings backup restore <id> "$workspace-restored" --root $workspace
+uv run naturally-inked-workbench backup restore <id> "$workspace-restored" --root $workspace
 Rename-Item $workspace "$(Split-Path $workspace -Leaf)-migrated"
 Rename-Item "$workspace-restored" (Split-Path $workspace -Leaf)
 git switch --detach $before

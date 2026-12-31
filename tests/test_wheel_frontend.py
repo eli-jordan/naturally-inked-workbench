@@ -26,6 +26,9 @@ from pathlib import Path
 
 import pytest
 
+from etsy_listings.core.environment import env_names
+from etsy_listings.core.workspace import layout
+
 ROOT = Path(__file__).resolve().parents[1]
 
 # Where the wheel carries the built SPA, relative to its root.
@@ -256,7 +259,8 @@ def test_installed_wheel_serves_the_spa_without_node_or_the_checkout(
         "PYTHONPATH": str(install),
         "PATH": str(Path(sys.executable).parent),
     }
-    env.pop("ETSY_LISTINGS_ROOT", None)
+    for name in env_names(layout.ROOT_ENV_VAR):
+        env.pop(name, None)
     served = subprocess.run(
         [sys.executable, "-c", SERVE_SCRIPT, str(install), str(workspace_root)],
         cwd=elsewhere,

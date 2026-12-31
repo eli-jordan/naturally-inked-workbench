@@ -44,6 +44,7 @@ from etsy_listings.core.backup.repository import (
 )
 from etsy_listings.core.config.secrets import BACKUP_PASSWORD_VAR
 from etsy_listings.core.config.settings import BackupSettings, RetentionSettings
+from etsy_listings.core.environment import env_name_set
 from etsy_listings.core.errors import ConflictError, RefusedError
 from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.atomic import write_bytes_atomic
@@ -313,10 +314,10 @@ def _password(workspace: Workspace, source: Source, supply: PasswordSource) -> _
 
 
 def _refuse_override(password: str) -> None:
-    override = os.environ.get(BACKUP_PASSWORD_VAR)
-    if override and override != password:
+    name = env_name_set(BACKUP_PASSWORD_VAR)
+    if name and os.environ[name] != password:
         raise RefusedError(
-            f"{BACKUP_PASSWORD_VAR} in the server environment overrides the saved password. "
+            f"{name} in the server environment overrides the saved password. "
             "Use the same password here or remove the override and restart the server."
         )
 

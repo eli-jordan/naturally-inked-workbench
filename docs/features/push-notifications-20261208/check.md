@@ -18,7 +18,7 @@ table at the end. A failed step goes back to the PR that owns it (plan, *Deliver
    Pass: "Notifications are on" arrives, its body gives the needs-you count, and the Listings
    icon's badge shows that count. This iPhone is in the device list.
 3. **A real push.** Wait for the next real order or follow-up that joins Needs you. Or use the
-   buyer simulator: `etsy-listings simulator --push --port 8100` and
+   buyer simulator: `naturally-inked-workbench simulator --push --port 8100` and
    `tailscale serve --bg --https=8443 8100`, add `https://<machine>.<tailnet>.ts.net:8443` to
    the Home Screen as a second app, turn notifications on there, then buy a stock (not custom)
    listing as a fake buyer in the simulator. The purchase makes a Printify order on hold and

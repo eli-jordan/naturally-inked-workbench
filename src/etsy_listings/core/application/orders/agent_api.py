@@ -1,4 +1,4 @@
-"""What the design agent may do to an order, behind ``etsy-listings design …`` and
+"""What the design agent may do to an order, behind ``naturally-inked-workbench design …`` and
 ``/api/design-runs/{run}/…`` (technical design, *What the agent can call*;
 ADR-0065, P7).
 
@@ -71,14 +71,14 @@ def run_not_running(record: RunRecord) -> ConflictError:
     return ConflictError(
         f"design run {record.id} is {record.state}: a run takes writes only while it runs, "
         "after it stopped to ask, or while it is an open seller session; for the seller's "
-        "own changes, open one with `etsy-listings design session`"
+        "own changes, open one with `naturally-inked-workbench design session`"
     )
 
 
 def session_closed(record: RunRecord, why: str) -> ConflictError:
     return ConflictError(
         f"seller session {record.id} is closed ({why}); open a new one with "
-        "`etsy-listings design session` if the seller wants more changes"
+        "`naturally-inked-workbench design session` if the seller wants more changes"
     )
 
 
@@ -271,7 +271,7 @@ def add_version(  # noqa: PLR0913 -- the version, and the sample a samples run n
             raise ConflictError(
                 f"order {record.order_receipt}'s design is settled, so run {record.id} adds no "
                 "versions; for a failed print file, supply one with "
-                "`etsy-listings design print-file`"
+                "`naturally-inked-workbench design print-file`"
             )
         warning = _within_budget(record, said, problems)
         version = Version(
@@ -543,7 +543,7 @@ def _session(store: OrderStore, run: str, at: datetime) -> RunRecord:
     if record.job != "session":
         raise ConflictError(
             f"run {record.id} is a {record.job} run: only a seller session takes the seller's "
-            "own actions; open one with `etsy-listings design session`"
+            "own actions; open one with `naturally-inked-workbench design session`"
         )
     return record
 

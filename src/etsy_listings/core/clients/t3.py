@@ -13,7 +13,7 @@ no T3 Code server either fails at once, exit 1, with :data:`NOT_RUNNING_MESSAGE`
 thread's ``link``, its ``status`` (``completed`` once a turn ended) and ``activeRunId``,
 set while a turn runs and ``null`` once the thread is idle (checked against T3 Code
 nightly on 2026-12-04). The design-run queue reads :meth:`T3Client.activity` from it to
-tell a turn that ended without ``etsy-listings design finish``. ``t3 thread`` has no
+tell a turn that ended without ``naturally-inked-workbench design finish``. ``t3 thread`` has no
 command that interrupts or stops a thread (only ``list``, ``start``, ``send`` and
 ``show``), so a run stopped here leaves its turn to finish in T3 Code.
 

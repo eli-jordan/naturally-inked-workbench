@@ -15,7 +15,7 @@ You need:
 - T3 Code, with the T3 project custom designs use set up (Admin → Custom designs → **T3
   project setup** reads Ready);
 - Pinterest app credentials (`PINTEREST_APP_ID` and `PINTEREST_APP_SECRET` from
-  `developers.pinterest.com/apps`), connected on the PC with `etsy-listings pinterest auth`;
+  `developers.pinterest.com/apps`), connected on the PC with `naturally-inked-workbench pinterest auth`;
 - Chrome with Claude in Chrome, signed in to the shop's Pinterest account;
 - the Kittl connector in T3 Code, for AI scenes;
 - a local clone of the GitHub Pages repo `eli-jordan/naturallyinkedstudio-pins`, with git
@@ -55,12 +55,12 @@ points). Each pin gets it 120 × 120 px, 40 px from the top-left corner, fitted 
 square, so a square PNG with a transparent background works best. Without the file, pins go
 out with no logo.
 
-### 3. Connect Pinterest with `etsy-listings pinterest auth`
+### 3. Connect Pinterest with `naturally-inked-workbench pinterest auth`
 
 Connecting is CLI only. There is no connect button in the web app. On the PC, run:
 
 ```sh
-etsy-listings pinterest auth
+naturally-inked-workbench pinterest auth
 ```
 
 The first time you run it, the command asks for `PINTEREST_APP_ID` and `PINTEREST_APP_SECRET`
@@ -86,13 +86,13 @@ app counts as connected only when both halves are signed in.
 
 If Pinterest has limited the app's calls, the command says when to run it again and doesn't open
 the consent page. If the first half worked and the second didn't, the first is kept: run
-`etsy-listings pinterest auth --sandbox-only`.
+`naturally-inked-workbench pinterest auth --sandbox-only`.
 
 The sign-ins renew themselves. Each lasts 30 days and can be renewed for 60 days after its last
 renewal, so a server that keeps running never needs the command again unless Pinterest refuses.
 
 Until both halves are signed in, and whenever Pinterest refuses a renewal, the Pinterest page
-shows the banner "Pinterest needs you: run `etsy-listings pinterest auth` on the PC", with a
+shows the banner "Pinterest needs you: run `naturally-inked-workbench pinterest auth` on the PC", with a
 copy button. Settings → **Pinterest connection** shows **Needs you**. A refused renewal also
 sends one push, and no more until you sign in again. Meanwhile, the jobs that need that sign-in
 wait. A pin never fails because you were signed out.
@@ -134,7 +134,7 @@ has notifications on (see [Notifications on the iPhone](iphone-notifications.md)
 The agent uses two skills from the repo: `pinterest-week` for each turn and `pinterest-seo`
 for a listing with no unused wording. You don't link them into the T3 project. Each turn's
 message names both `SKILL.md` files in the checkout that runs the server, and how to run
-`etsy-listings` from it.
+`naturally-inked-workbench` from it.
 
 ## Each week
 
@@ -175,15 +175,15 @@ their ids and ignores them, so a copy never passes for the real pin. A pin on a 
 hasn't seen before is confirmed only while the sandbox is signed in too, because the app has to
 check that the board isn't a sandbox one. A pin the app can't tell shows **Not sure**, and Pin
 details say why. When it's the sandbox that can't be read, run
-`etsy-listings pinterest auth --sandbox-only`; the app then looks again.
+`naturally-inked-workbench pinterest auth --sandbox-only`; the app then looks again.
 
 ### Pins that wait for their board
 
 The app puts a pin only on a board it knows is yours, or on a new one you named. Boards from before
 you signed in to the API are confirmed by the first read of your account, a minute or so after
-`etsy-listings pinterest auth`. Until then their approved pins show **Approved, waiting**, and the
+`naturally-inked-workbench pinterest auth`. Until then their approved pins show **Approved, waiting**, and the
 week's banner says what to do and by when. The usual reason is a sandbox that isn't signed in: run
-`etsy-listings pinterest auth --sandbox-only`.
+`naturally-inked-workbench pinterest auth --sandbox-only`.
 
 **Never name a board of your own "Sandbox · …".** The app gives that name to the test boards it
 makes, and it ignores every board that has it. A pin also waits when the sandbox has a board with
@@ -254,7 +254,7 @@ in the last 90 days have numbers.
 ## Disconnecting
 
 ```sh
-etsy-listings pinterest disconnect
+naturally-inked-workbench pinterest disconnect
 ```
 
 This deletes:
@@ -269,7 +269,7 @@ That is why the app keeps the sandbox ids: after you sign in again, they still t
 from a real pin. Pins in the app keep their status, board name, image and wording. The app key
 stays in `.env`.
 
-To reconnect, run `etsy-listings pinterest auth`. The app then looks for the last
+To reconnect, run `naturally-inked-workbench pinterest auth`. The app then looks for the last
 90 days of pins, fills in their ids and links, and reads their stats. Until that is done, a minute
 or two, Pin stats says "Loading Pinterest stats…".
 
@@ -277,7 +277,7 @@ or two, Pin stats says "Loading Pinterest stats…".
 
 Backups leave out both sign-ins and the stats file. They include `.env`, so the app key comes
 back. After you switch to a [restored workspace](restore-a-backup.md), run
-`etsy-listings pinterest auth` again, both halves. The app then reads the last 90 days of stats
+`naturally-inked-workbench pinterest auth` again, both halves. The app then reads the last 90 days of stats
 from Pinterest.
 
 Backups made before the app read stats from Pinterest's API still hold the click numbers of those
@@ -292,7 +292,7 @@ A push about one pin opens that pin's page; the others open the Pinterest page.
 | Pinterest | Next week's 7 pins are ready | The agent finished the build. Review the week. |
 | Pinterest | 5 of 7 pins ready, 2 days to fill | The build ran past `agent.timeout_minutes`. Review what's there and fill the empty days. It says "slots" instead of "days" when some days have two pins. |
 | Pinterest | 3 Pinterest pins still to review | Sunday 6 pm on the PC's clock, once, while any pin still waits for you. |
-| Pinterest needs you | Run etsy-listings pinterest auth on the PC. | Pinterest refused a token refresh in production or the sandbox. Sent once, until you sign in again. |
+| Pinterest needs you | Run naturally-inked-workbench pinterest auth on the PC. | Pinterest refused a token refresh in production or the sandbox. Sent once, until you sign in again. |
 | Didn't post | *Pin title*: Pinterest didn't take it from the upload | The agent's upload left this pin out. It is still Approved, and a later upload tries it again while its slot is more than 3 hours away. |
 | Didn't post | *Pin title*: not on Pinterest 2 hours after its time | The app looked for this pin six times and didn't find it. If it turns up later, **Check again** on the pin, or Monday's read of Pinterest, marks it Posted. |
 | Check a Pinterest pin | *Pin title*: The app can't tell whether it posted: a similar pin went up on … | A pin with the same words went up more than a day after this one's time. Look whether it's this one. |

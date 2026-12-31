@@ -1,5 +1,5 @@
-"""``etsy-listings pinterest auth`` and ``disconnect``, driven with fake backends and scripted
-prompts (D1, ADR-0082)."""
+"""``naturally-inked-workbench pinterest auth`` and ``disconnect``, driven with fake backends and
+scripted prompts (D1, ADR-0082)."""
 
 from __future__ import annotations
 

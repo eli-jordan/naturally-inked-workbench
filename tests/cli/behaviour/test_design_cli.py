@@ -1,4 +1,4 @@
-"""``etsy-listings design …``: the design agent's thin HTTP client to the running server
+"""``naturally-inked-workbench design …``: the design agent's thin HTTP client to the running server
 (technical design, *What the agent can call*; ADR-0065, P7). Driven through the real API
 in a ``TestClient``, and through a recording transport for the request shapes."""
 
@@ -28,6 +28,7 @@ from etsy_listings.server.api.app import create_app
 from tests.support.builders import FIXTURE_LISTING as LISTING
 from tests.support.builders import edit_listing
 from tests.support.clients import FakeClients
+from tests.support.environment import clear_env
 from tests.support.follow_ups import FollowUps
 from tests.support.http import Recorder
 from tests.support.orders import order_run
@@ -159,7 +160,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     monkeypatch.setattr(
         design, "connect", lambda url: httpx.Client(base_url=url, transport=transport)
     )
-    monkeypatch.delenv(design.SERVER_ENV_VAR, raising=False)
+    clear_env(monkeypatch, design.SERVER_ENV_VAR)
     return recorder
 
 
@@ -193,7 +194,7 @@ def test_an_unreachable_server_says_how_to_start_it(recorder: Recorder) -> None:
     result = _design("context", "1-1")
 
     assert result.exit_code == 1
-    assert "etsy-listings ui" in result.stderr
+    assert "naturally-inked-workbench ui" in result.stderr
 
 
 def test_add_version_names_a_samples_proofs_sample(recorder: Recorder, image: Path) -> None:

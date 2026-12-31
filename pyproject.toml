@@ -43,7 +43,8 @@ dependencies = [
 ]
 
 [project.scripts]
-etsy-listings = "etsy_listings.cli.app:main"
+naturally-inked-workbench = "etsy_listings.cli.app:main"
+workbench = "etsy_listings.cli.app:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/etsy_listings"]
@@ -82,15 +83,16 @@ dev = [
 # run before committing: it fixes and formats in place, then runs every gate.
 # CI calls the check-only tasks (`lint`, `test-ci`, `test-browser`).
 [tool.poe]
-# A developer who works on a real workspace exports ETSY_LISTINGS_ROOT, and
-# `Workspace.discover()` consults it before walking up from cwd. The workspace
-# tests would then discover *that* workspace instead of their fixture copy,
-# and fail for a reason unrelated to the change being checked. The checks
-# should not depend on any workspace, so every task clears it: poe cannot
+# A developer who works on a real workspace exports NATURALLY_INKED_WORKBENCH_ROOT
+# or its old name, ETSY_LISTINGS_ROOT, and `Workspace.discover()` consults both
+# before walking up from cwd. The workspace tests would then discover *that*
+# workspace instead of their fixture copy, and fail for a reason unrelated to
+# the change being checked. The checks should not depend on any workspace, so
+# every task clears both: poe cannot
 # unset a variable, and both `discover()` and Typer's envvar treat an empty
 # value as absent. Tests that want it set it themselves; the only layer that
 # reads it from the environment is `-m e2e`, which no task here runs.
-env = { ETSY_LISTINGS_ROOT = "" }
+env = { NATURALLY_INKED_WORKBENCH_ROOT = "", ETSY_LISTINGS_ROOT = "" }
 
 [tool.poe.tasks]
 format = "ruff format ."
@@ -162,8 +164,8 @@ markers = [
     "capture: opt-in computed-style snapshot for proving a stylesheet change; run only when -m names capture",
     "speed: opt-in timing of the built app in a real browser, for one machine with nothing else running; run only when -m names speed",
     "custom_listing: the core workspace fixture's listing is a custom listing proofed with one model",
-    "restic: runs the pinned restic binary (ETSY_LISTINGS_RESTIC_BINARY or backup.restic_binary); skipped when it is absent",
-    "layers_node: runs the real Node layer renderer installed under ETSY_LISTINGS_LAYER_RENDERER_HOME (scripts/install_layer_renderer.py); skipped when it is absent",
+    "restic: runs the pinned restic binary (NATURALLY_INKED_WORKBENCH_RESTIC_BINARY or backup.restic_binary); skipped when it is absent",
+    "layers_node: runs the real Node layer renderer installed under NATURALLY_INKED_WORKBENCH_LAYER_RENDERER_HOME (scripts/install_layer_renderer.py); skipped when it is absent",
 ]
 addopts = "-m 'not e2e'"
 # Delete a passing test's tmp_path in its own teardown, keeping only failures'.

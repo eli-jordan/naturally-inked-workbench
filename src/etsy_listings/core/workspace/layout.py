@@ -104,7 +104,7 @@ ORDER_RUNS_DIR = "runs"
 SIMULATOR_DIR = "simulator"
 """A buyer-simulator workspace's own records: the fake buyers' conversations, the fake Etsy
 receipts and Printify orders, and the photos and files sent in those conversations. Only
-a workspace that ``etsy-listings simulator`` copied has it."""
+a workspace that ``naturally-inked-workbench simulator`` copied has it."""
 SIMULATOR_MARKER_FILE = "workspace.json"
 """Inside :data:`SIMULATOR_DIR`: which live workspace this copy came from, and when."""
 SIMULATOR_STATE_FILE = "state.json"
@@ -253,7 +253,7 @@ because Pinterest's guidelines rule out a stored history (ADR-0082)."""
 CACHE_DB_FILE = "cache.db"
 """Derived metadata and index SQLite database inside :data:`CACHE_DIR` (ADR-0078)."""
 
-ROOT_ENV_VAR = "ETSY_LISTINGS_ROOT"
+ROOT_ENV_VAR = "NATURALLY_INKED_WORKBENCH_ROOT"
 
 # Inside RENDERER_DIR: durable calibration assets, not cache (ADR-0054).
 RENDERER_SETTINGS_FILE = "renderer-settings.json"

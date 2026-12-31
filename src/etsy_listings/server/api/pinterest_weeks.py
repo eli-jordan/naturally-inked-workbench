@@ -1,6 +1,6 @@
-"""The pin-week agent's endpoints, behind ``etsy-listings pinterest …`` (technical design,
-*The CLI*; ADR-0079): the agent changes a pin week only through these, so the server stays the
-only writer. A refused pin answers 200 with ``ok: false`` and every field's refusal."""
+"""The pin-week agent's endpoints, behind ``naturally-inked-workbench pinterest …`` (technical
+design, *The CLI*; ADR-0079): the agent changes a pin week only through these, so the server stays
+the only writer. A refused pin answers 200 with ``ok: false`` and every field's refusal."""
 
 from __future__ import annotations
 

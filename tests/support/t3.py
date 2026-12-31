@@ -8,10 +8,9 @@ the next turn. ``t3 thread show <id> --json`` answers ``{"thread": {...}, "messa
 (checked 2026-12-04). With no T3 Code server each fails within a second, exit 1, with "No
 running T3 Code server … Start T3 Code, then retry."
 
-:class:`DesignAgent` plays the custom-order-design skill behind those commands: it takes
-each turn the app sent and does what the test scripted for its job, ending the turn as
-the skill does, with ``etsy-listings design finish`` (in process, through ``agent_api``).
-"""
+:class:`DesignAgent` plays the custom-order-design skill behind those commands: it takes each turn
+the app sent and does what the test scripted for its job, ending the turn as the skill does, with
+``naturally-inked-workbench design finish`` (in process, through ``agent_api``)."""
 
 from __future__ import annotations
 
@@ -133,7 +132,8 @@ class Turn:
 
 
 def turn_finished(output: Mapping[str, JsonValue]) -> Turn:
-    """``etsy-listings design finish RUN --summary … [--spend …] …`` with ``output``'s keys."""
+    """``naturally-inked-workbench design finish RUN --summary … [--spend …] …`` with ``output``'s
+    keys."""
 
     def text(key: str) -> str | None:
         value = output.get(key)
@@ -243,7 +243,7 @@ class DesignAgent:
     def _took(self, brief: str, sent: tuple[str, str]) -> None:
         self.briefs.append(brief)
         self.sent.append(sent)
-        named = re.search(r"etsy-listings design reading (\d+) (\S+) ", brief)
+        named = re.search(r"naturally-inked-workbench design reading (\d+) (\S+) ", brief)
         if named is None:
             with self._lock:
                 self._pending.append(brief)

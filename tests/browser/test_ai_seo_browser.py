@@ -231,7 +231,7 @@ SeoApp = Callable[..., AbstractContextManager[Page]]
 
 @pytest.fixture
 def seo_app(browser_type: Any, workspace_root: Path, prerequisite_missing: Any) -> SeoApp:
-    """The real app -- built SPA served by FastAPI, exactly as `etsy-listings
+    """The real app -- built SPA served by FastAPI, exactly as `naturally-inked-workbench
     ui` runs it -- over `create_app(seo_provider_factory=...,
     clients=...)`, so a test drives AI Mode's readiness and its
     AI runs against doubles instead of a real Codex or Claude CLI, and the

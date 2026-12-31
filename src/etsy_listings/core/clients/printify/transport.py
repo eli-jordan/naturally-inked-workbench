@@ -63,7 +63,7 @@ class PrintifyAuthError(UserFacingError, RuntimeError):
             f"  Reading the catalog needs `catalog.read`; writing products needs the "
             f"shop and product scopes as well.\n"
             f"  Regenerate it at printify.com/app/account/api (docs/guides/setup.md), "
-            f"or re-run `etsy-listings setup`, which verifies a token "
+            f"or re-run `naturally-inked-workbench setup`, which verifies a token "
             f"before storing it."
         )
 

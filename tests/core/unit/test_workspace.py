@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from etsy_listings.core.config.errors import ConfigLoadError
+from etsy_listings.core.workspace import layout
 from etsy_listings.core.workspace.trees import remove_tree
 from etsy_listings.core.workspace.workspace import (
     AmbiguousColourSuffixError,
@@ -18,6 +19,7 @@ from etsy_listings.core.workspace.workspace import (
     WorkspaceNotFoundError,
 )
 
+from tests.support.environment import clear_env
 from tests.support.refusals import refuse_reads
 
 
@@ -47,7 +49,7 @@ def test_discover_finds_root_from_nested_cwd(
 ) -> None:
     # Arranged, not inherited: a contributor's shell may export a workspace
     # root, which discovery deliberately prefers over walking up (T03).
-    monkeypatch.delenv("ETSY_LISTINGS_ROOT", raising=False)
+    clear_env(monkeypatch, layout.ROOT_ENV_VAR)
     nested = workspace_root / "listings" / "take-a-hike"
     ws = Workspace.discover(start=nested)
     assert ws.root == workspace_root.resolve()
@@ -62,7 +64,7 @@ def test_discover_prefers_an_override_then_the_environment_to_walking_up(
 
 
 def test_discover_raises_when_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ETSY_LISTINGS_ROOT", raising=False)
+    clear_env(monkeypatch, layout.ROOT_ENV_VAR)
     with pytest.raises(WorkspaceNotFoundError):
         Workspace.discover(start=tmp_path)
 

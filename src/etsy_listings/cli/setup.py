@@ -67,7 +67,8 @@ def _sync_prompts(root: Path, *, replace: bool) -> None:
         else:
             typer.echo(
                 f"  warning: {where} differs from the packaged default; "
-                f"`etsy-listings setup --replace-prompts` replaces it and keeps yours as {backup}"
+                f"`naturally-inked-workbench setup --replace-prompts` replaces it and keeps "
+                f"yours as {backup}"
             )
 
 
@@ -129,7 +130,9 @@ def _discover_etsy(
     if access is None:
         typer.echo("")
         typer.echo("No Etsy credentials stored yet, so the Etsy shop cannot be looked up.")
-        typer.echo("  Run `etsy-listings auth` first, then re-run `setup` to fill it in.")
+        typer.echo(
+            "  Run `naturally-inked-workbench auth` first, then re-run `setup` to fill it in."
+        )
         return EtsyFindings()
 
     try:
@@ -323,7 +326,7 @@ def _report_next_steps(root: Path, shop: Shop, findings: EtsyFindings) -> None:
     typer.echo(f"  shop.yaml      {layout.SHOP_FILE}")
     typer.echo(f"  credentials    {layout.ENV_FILE} (gitignored)")
     typer.echo("")
-    typer.echo("Next: drop a design in designs/, then run `etsy-listings new`.")
+    typer.echo("Next: drop a design in designs/, then run `naturally-inked-workbench new`.")
     typer.echo("")
     if not shop.is_connected:
         typer.echo(

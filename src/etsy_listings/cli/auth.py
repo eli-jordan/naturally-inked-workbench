@@ -87,7 +87,10 @@ def run_auth(
     _report(root, store, back)
     if tuple(parts) == ALL_PARTS:
         typer.echo("")
-        typer.echo("Next: `etsy-listings setup` writes the workspace and reads back the shop ids.")
+        typer.echo(
+            "Next: `naturally-inked-workbench setup` writes the workspace and reads back the "
+            "shop ids."
+        )
 
 
 def _printify_token(root: Path, back: Backends) -> None:
@@ -166,7 +169,7 @@ def renewal_warning(summary: TokenSummary) -> str | None:
         return None
     return (
         f"Etsy consent expires in {summary.refresh_days} days. "
-        f"Run `etsy-listings auth` before then to renew it without interrupting a run."
+        f"Run `naturally-inked-workbench auth` before then to renew it without interrupting a run."
     )
 
 

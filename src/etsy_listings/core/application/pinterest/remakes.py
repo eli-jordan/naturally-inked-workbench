@@ -125,7 +125,8 @@ def _brief(
         f"Pattern: {pattern} (AI {_PATTERN_WORDS[pattern]})\n"
         f"{reference}{asked}"
         f"Title: {pin.title}\nDescription: {pin.description}\nBoard: {pin.board}\n"
-        f"End this turn with `etsy-listings pinterest pin replace {pin.id} --pattern {pattern} "
+        f"End this turn with `naturally-inked-workbench pinterest pin replace {pin.id} "
+        f"--pattern {pattern} "
         '--image FILE --prompt "..." --title "..." --description "..." '
         f'--board "..."{new_board}` (keep the title, description and board unless the scene '
         "needs other words)",

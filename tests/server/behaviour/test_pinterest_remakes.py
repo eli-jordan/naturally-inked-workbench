@@ -192,7 +192,7 @@ def test_a_remake_sends_a_turn_with_the_pin_the_pattern_and_the_prompt(pinned: P
         "Setting: a pine forest trail at golden hour",
         "Person: a hiker in her 30s, laughing",
         "designs/take-a-hike.png",  # the print, Kittl's reference image
-        f"etsy-listings pinterest pin replace {PIN}",
+        f"naturally-inked-workbench pinterest pin replace {PIN}",
         f"turn failed --week {WEEK} --pin {PIN}",
     )
 

@@ -35,7 +35,7 @@ from tests.support.t3 import THREAD
 T0 = datetime.now(UTC).replace(microsecond=0)
 DAY, HOUR, MINUTE = timedelta(days=1), timedelta(hours=1), timedelta(minutes=1)
 API_TEST = "Workbench API test"
-SANDBOX_ONLY = "etsy-listings pinterest auth --sandbox-only"
+SANDBOX_ONLY = "naturally-inked-workbench pinterest auth --sandbox-only"
 
 
 @pytest.fixture
@@ -100,7 +100,7 @@ def test_boards_from_the_csv_days_are_confirmed_by_the_first_read(
     _approved(world)
     world.run()
     assert (world.sent(), _offered(world)) == ([], [])
-    assert "Run etsy-listings pinterest auth on the PC" in _why_held(world)
+    assert "Run naturally-inked-workbench pinterest auth on the PC" in _why_held(world)
 
     world.api.put_board(ApiBoard(id="b-1", name="Hiking Shirts"))
     world.sandbox.put_board(ApiBoard(id="sb-1", name=API_TEST))
@@ -190,7 +190,8 @@ def test_pins_go_up_once_the_sandbox_s_board_has_another_name(world: PinWorld) -
 
 
 def _signed_in(world: PinWorld, environment: Environment = Environment.PRODUCTION) -> None:
-    """As ``etsy-listings pinterest auth`` leaves it: the server reads the boards again."""
+    """As ``naturally-inked-workbench pinterest auth`` leaves it: the server reads the boards
+    again."""
     sign_in(world.workspace, environment)
     assert world.post("connection/refresh").status_code == 200
 
@@ -397,7 +398,7 @@ def test_a_disconnect_keeps_the_account_s_boards_by_name_until_the_next_read(
     kept = [(board.name, board.id, board.vouched) for board in world.boards]
     assert kept == [("Hiking Shirts", None, True), ("Trail Shirts", None, True)]
     assert (world.sent(), world.pin(pin_id(1)).status) == ([], "approved")
-    assert "Run etsy-listings pinterest auth on the PC" in _why_held(world)
+    assert "Run naturally-inked-workbench pinterest auth on the PC" in _why_held(world)
 
     sign_in(world.workspace)
     world.run(at=T0 + MINUTE)

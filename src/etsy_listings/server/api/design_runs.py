@@ -1,4 +1,4 @@
-"""The design agent's endpoints, behind ``etsy-listings design …`` (technical design,
+"""The design agent's endpoints, behind ``naturally-inked-workbench design …`` (technical design,
 *What the agent can call*; ADR-0065, P7). The agent writes to an order only through
 these, so the server stays the only writer. None changes status, sends a message or
 touches Printify: a run's end moves the order, through the transition table."""

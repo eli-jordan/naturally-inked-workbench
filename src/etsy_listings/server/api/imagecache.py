@@ -202,6 +202,6 @@ class _MemoisedMaps(DerivedMaps):
 
 
 PREVIEW_IMAGES = PreviewImages()
-"""The app's shared memo. Process-wide on purpose: ``etsy-listings ui`` is one
+"""The app's shared memo. Process-wide on purpose: ``naturally-inked-workbench ui`` is one
 uvicorn process serving one user, and the whole point is that the second
 request for a photo does not re-read it."""

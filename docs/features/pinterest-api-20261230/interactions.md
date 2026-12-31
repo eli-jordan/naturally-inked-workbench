@@ -64,8 +64,8 @@ Pins in any other status show no **Post now**.
   refused it: board name too long"). The button comes back.
 - **A video pin**: the button is disabled with the hint "Videos can't be tested in the sandbox."
 - **Not connected**: the button is disabled with the hint "Connect Pinterest first: run
-  `etsy-listings pinterest auth`.", or, when only the sandbox sign-in is missing or refused, "Sign in
-  to Pinterest's sandbox first: run `etsy-listings pinterest auth --sandbox-only`."
+  `naturally-inked-workbench pinterest auth`.", or, when only the sandbox sign-in is missing or refused, "Sign in
+  to Pinterest's sandbox first: run `naturally-inked-workbench pinterest auth --sandbox-only`."
 
 **After Standard access** (a later PR, drawn now so the component is built for it):
 
@@ -103,17 +103,17 @@ stays only for a copy that was late, failed, is uncertain or isn't made yet.
 
 ## Pinterest needs you
 
-When a refresh of either token fails, or before the first `etsy-listings pinterest auth`, every
+When a refresh of either token fails, or before the first `naturally-inked-workbench pinterest auth`, every
 tab of the Pinterest page shows one banner under the tabs (`<Alert tone="danger">`, or `info`
 before the first sign-in):
 
 ![Needs auth](mockups/desktop-05-needs-auth.png)
 
-- Text: "Pinterest needs you: run `etsy-listings pinterest auth` on the PC." and a second line:
+- Text: "Pinterest needs you: run `naturally-inked-workbench pinterest auth` on the PC." and a second line:
   "Until then an approved pin waits if the app hasn't confirmed its board, and the app can't check
   that pins posted, read Monday's links or load stats." With the sandbox missing too it ends "…, or
   make test copies."
-- When only the sandbox needs a sign-in, the command is `etsy-listings pinterest auth
+- When only the sandbox needs a sign-in, the command is `naturally-inked-workbench pinterest auth
   --sandbox-only` and the second line "Until then the app can't make test copies in Pinterest's
   sandbox, and an approved pin waits if the app hasn't confirmed its board. Checks and stats still
   work."
@@ -122,7 +122,7 @@ before the first sign-in):
 - No button to sign in from the page: connecting is CLI only.
 - The banner goes on the next page load after a successful sign-in.
 
-The same text goes out once as a push ("Pinterest needs you", body "Run etsy-listings pinterest
+The same text goes out once as a push ("Pinterest needs you", body "Run naturally-inked-workbench pinterest
 auth on the PC.", or with `--sandbox-only`), opening `/pinterest`. Before the first
 sign-in it goes out only once the app key is stored.
 
@@ -230,7 +230,7 @@ stays until the seller answers; **Try again** on another turn's failure doesn't 
 ### Pins held for their board
 
 A `warn` alert for each reason: "**1 approved pin can't go up yet**", why, what to run ("The app
-can't tell whether the board Trail Shirts is yours or the sandbox's. Run etsy-listings pinterest
+can't tell whether the board Trail Shirts is yours or the sandbox's. Run naturally-inked-workbench pinterest
 auth --sandbox-only on the PC."), and "Pinterest needs the upload by Thu Dec 31 at 5:00 pm ET."
 
 Two reasons ask for another board instead of a command:
@@ -264,7 +264,7 @@ A fourth section at the top of Settings, read only:
 - **Shadow test history**, folded away under the facts: every copy the trial has owed so far, the
   latest first, each with its pin's title, its time and how it went ("Made on time", "Made 3 h late:
   <reason>", "Uncertain: <reason>");
-- a `.hint`: "Disconnect with `etsy-listings pinterest disconnect`. It deletes the sign-in, the
+- a `.hint`: "Disconnect with `naturally-inked-workbench pinterest disconnect`. It deletes the sign-in, the
   stats and the pins' Pinterest links."
 
 ## Removed

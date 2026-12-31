@@ -24,7 +24,7 @@ uv sync
 ```
 
 This installs runtime and dev dependencies into `.venv/` and the
-`etsy-listings` CLI in editable mode.
+`naturally-inked-workbench` CLI in editable mode.
 
 Frontend development also needs Node.js 24 (Node 26's built-in `localStorage` breaks the jsdom tests):
 
@@ -46,36 +46,37 @@ assets, they support Python development and warn that the UI has no frontend.
 The tool and your data are separate. Your **workspace** — `shop.yaml`,
 `designs/`, `listings/`, `mockup-templates/` — is a directory you own, never
 this repository. Commands find it by walking up from the current directory for
-`shop.yaml`; pass `--root <path>` or set `ETSY_LISTINGS_ROOT` to point at one
-explicitly.
+`shop.yaml`; pass `--root <path>` or set `NATURALLY_INKED_WORKBENCH_ROOT`
+to point at one explicitly. Every `NATURALLY_INKED_WORKBENCH_*` variable also works
+under its old name, `ETSY_LISTINGS_*`; when both are set, the new name wins.
 
 ## Running the CLI
 
-`uv run etsy-listings --help` lists every command, and `<command> --help`
-its options.
+`uv run naturally-inked-workbench --help` lists every command, and `<command> --help`
+its options. `workbench` is a short alias for the same command.
 
 ```bash
-uv run etsy-listings auth --root ~/etsy-listings   # store the Printify and Etsy credentials
-uv run etsy-listings auth printify|etsy            # ...or one of them
-uv run etsy-listings setup --root ~/etsy-listings  # create a workspace, or fill in what it lacks
-uv run etsy-listings new [<design>]                # create a listing: design, garment, provider
-uv run etsy-listings plan <listing>|--all          # show what apply would change
-uv run etsy-listings apply <listing>|--all         # make those changes; --publish also publishes
-uv run etsy-listings unlock <listing>              # clear a Printify product stuck publishing
-uv run etsy-listings ui                            # serve the web UI (--host, --port)
-uv run etsy-listings simulator                     # fake buyers on a copy of the workspace (--reset, --port, --static)
-uv run etsy-listings perf-dashboard                # charts of how long pages, requests and deploys take
-uv run etsy-listings backup init|run|check         # set up, run or check the restic backup
-uv run etsy-listings backup snapshots|status       # list snapshots; show the configuration
-uv run etsy-listings backup restore <snapshot> <folder>  # restore into a new folder
-uv run etsy-listings marigold setup|status|update  # install or check the template-preparation worker
-uv run etsy-listings pinterest auth|disconnect     # sign in to Pinterest, or delete the sign-ins and stats
+uv run naturally-inked-workbench auth --root ~/etsy-listings   # store the Printify and Etsy credentials
+uv run naturally-inked-workbench auth printify|etsy            # ...or one of them
+uv run naturally-inked-workbench setup --root ~/etsy-listings  # create a workspace, or fill in what it lacks
+uv run naturally-inked-workbench new [<design>]                # create a listing: design, garment, provider
+uv run naturally-inked-workbench plan <listing>|--all          # show what apply would change
+uv run naturally-inked-workbench apply <listing>|--all         # make those changes; --publish also publishes
+uv run naturally-inked-workbench unlock <listing>              # clear a Printify product stuck publishing
+uv run naturally-inked-workbench ui                            # serve the web UI (--host, --port)
+uv run naturally-inked-workbench simulator                     # fake buyers on a copy of the workspace (--reset, --port, --static)
+uv run naturally-inked-workbench perf-dashboard                # charts of how long pages, requests and deploys take
+uv run naturally-inked-workbench backup init|run|check         # set up, run or check the restic backup
+uv run naturally-inked-workbench backup snapshots|status       # list snapshots; show the configuration
+uv run naturally-inked-workbench backup restore <snapshot> <folder>  # restore into a new folder
+uv run naturally-inked-workbench marigold setup|status|update  # install or check the template-preparation worker
+uv run naturally-inked-workbench pinterest auth|disconnect     # sign in to Pinterest, or delete the sign-ins and stats
 ```
 
 ### Editing the simulator UI
 
 In a source checkout, run `npm ci` in `src/ui` with Node 24. Start
-`uv run etsy-listings simulator --root <your-workspace>` at the repository root.
+`uv run naturally-inked-workbench simulator --root <your-workspace>` at the repository root.
 Open [Orders](http://localhost:8100/orders) or the [buyer inbox](http://localhost:8100/messages).
 Vite shows frontend saves on both pages. Use `--static` for the last built UI.
 The installed wheel and network bindings such as `--host 0.0.0.0` always use
@@ -86,7 +87,7 @@ Run `npm run test:simulator` in `src/ui` to check the development server's routi
 ### Keeping the server running (Windows)
 
 A [Servy](https://github.com/aelassas/servy) service, `etsy-listings-server`,
-keeps `etsy-listings ui --port 8000` running from the clone's main checkout.
+keeps `naturally-inked-workbench ui --port 8000` running from the clone's main checkout.
 It starts at boot, without anyone signing in, and Servy restarts the server
 whenever it exits. Before each start it rebuilds the SPA (`npm run build`); a
 failed build still starts the server, on the previous build.
@@ -100,7 +101,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install_server_service.ps1
 
 It asks for your Windows password, because the service runs as you (for the
 workspace, the uv cache and the AI CLIs' logins), and passes it
-`ETSY_LISTINGS_ROOT` and your user `PATH`, which services do not otherwise
+`NATURALLY_INKED_WORKBENCH_ROOT` and your user `PATH`, which services do not otherwise
 get. Re-run it to change the configuration; it reinstalls the service.
 
 To pick up a new `main`, restart the service. Servy gives your account start
@@ -123,7 +124,7 @@ server, so an apply in progress stops mid-step; re-run it afterwards. Logs are i
 
 ## Shop administration
 
-Open **Admin** in the sidebar of `etsy-listings ui` to inspect connected shops
+Open **Admin** in the sidebar of `naturally-inked-workbench ui` to inspect connected shops
 and edit the workspace's listing defaults. Selectors save on blur. Failed
 lookups retain saved choices; use **Retry lookups** or return to the window
 after creating a profile, policy or partner on Etsy to refresh the lists.
@@ -152,7 +153,7 @@ before editing again. See the [Admin requirements](docs/features/admin-page-2026
 Templates are calibrated in a browser, against the *real* renderer:
 
 ```bash
-uv run etsy-listings ui --root <workspace> --port 8000   # backend
+uv run naturally-inked-workbench ui --root <workspace> --port 8000   # backend
 cd src/ui && npm run dev            # frontend, proxies /api to :8000
 ```
 
@@ -279,13 +280,13 @@ with nothing else running. `SPEED_REPORT=<file>` also writes every run as JSON.
 Compare times only with those of the same machine.
 
 The **e2e layer** talks to the real Printify and Etsy shops and is never part of
-a default run. It needs `PRINTIFY_API_TOKEN`, or `ETSY_LISTINGS_ROOT` pointing at
+a default run. It needs `PRINTIFY_API_TOKEN`, or `NATURALLY_INKED_WORKBENCH_ROOT` pointing at
 a workspace whose `.env` carries the credentials:
 
 ```bash
-ETSY_LISTINGS_ROOT=/path/to/workspace uv run pytest -m e2e
-E2E_REAL_AI=1 ETSY_LISTINGS_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_ai_run_e2e.py   # through T3 Code
-ETSY_LISTINGS_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_phase3_publish_e2e.py::test_the_full_cycle_from_nothing_to_a_media_complete_draft   # the Phase 3 journey alone
+NATURALLY_INKED_WORKBENCH_ROOT=/path/to/workspace uv run pytest -m e2e
+E2E_REAL_AI=1 NATURALLY_INKED_WORKBENCH_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_ai_run_e2e.py   # through T3 Code
+NATURALLY_INKED_WORKBENCH_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_phase3_publish_e2e.py::test_the_full_cycle_from_nothing_to_a_media_complete_draft   # the Phase 3 journey alone
 E2E_REAL_T3=1 env -u ETSY_LISTINGS_ROOT uv run pytest -m e2e -s tests/e2e/test_custom_design_real_t3_e2e.py   # a custom order's design runs through real T3 Code (local only)
 gh workflow run e2e --ref <branch> -f k=test_custom_deploy_e2e   # one part of the layer on GitHub
 gh workflow run e2e --ref <branch> -f real_printify_order=true   # also a real Printify order, cancelled at once
@@ -334,7 +335,7 @@ exec bit), and `LF → CRLF` warnings from git are harmless.
 Marigold inference is an optional authoring dependency on native Windows x64
 with an NVIDIA GPU. macOS on Apple silicon also works, for testing; its maps
 differ slightly from Windows ones, so measure quality and speed on Windows.
-`etsy-listings marigold setup` installs a pinned Python and worker environment,
+`naturally-inked-workbench marigold setup` installs a pinned Python and worker environment,
 verifies the pinned model weights, and runs normals, lighting and depth before
 selecting the installation. No workspace is needed for these commands. Packages
 and weights live under `<home>/.etsy-listings/marigold`, separate from the

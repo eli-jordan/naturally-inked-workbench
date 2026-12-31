@@ -15,6 +15,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from etsy_listings.core.environment import env_name_set
+from etsy_listings.core.workspace import layout
+
 REPO = Path(__file__).resolve().parents[4]
 FIXTURE = REPO / "tests" / "fixtures" / "workspace"
 UI = REPO / "src" / "ui"
@@ -103,10 +106,11 @@ def _read(path: Path) -> RunState:
 
 def refuse_inherited_root() -> None:
     """Agent shells export the seller's live workspace; every command here runs without it."""
-    if os.environ.get("ETSY_LISTINGS_ROOT"):
+    name = env_name_set(layout.ROOT_ENV_VAR)
+    if name:
         raise RefusedError(
-            "ETSY_LISTINGS_ROOT is set (agent shells point it at the seller's live workspace). "
-            "Run every verify.py command as `env -u ETSY_LISTINGS_ROOT uv run python ...`."
+            f"{name} is set (agent shells point it at the seller's live workspace). "
+            f"Run every verify.py command as `env -u {name} uv run python ...`."
         )
 
 

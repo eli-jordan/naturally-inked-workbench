@@ -2,19 +2,17 @@
 custom-order-design skill, into each owner's one T3 Code thread (technical design,
 *Threads and turns*; ADR-0065).
 
-Runs wait in ``queued`` and are sent when fewer than ``design_runs.max_concurrent`` are
-running. The owner's first job starts its thread; every later one goes into it with
-``t3 thread send``, queued behind a turn that is still running. Each running run has a
-thread here that watches the owner's T3 thread until the agent ends the turn with
-``etsy-listings design finish`` (:func:`finish_turn`) or the run reaches its time limit. A
-thread that goes idle first doesn't end the run: an agent ends its turn while a render runs
-and carries on when it is done, so the run only gets a line saying it is still open.
-Each run's state lives in its folder (``core/orders/runs.py``), so the queue is the owner
-folders: a run a previous server sent is watched again, one it never sent is queued again,
-and a run whose order moved on (cancelled on Etsy) is dropped or stopped. An order waiting
-on design work with no run in hand gets one, which also covers a crash between a
-transition and its run.
-"""
+Runs wait in ``queued`` and are sent when fewer than ``design_runs.max_concurrent`` are running. The
+owner's first job starts its thread; every later one goes into it with ``t3 thread send``, queued
+behind a turn that is still running. Each running run has a thread here that watches the owner's T3
+thread until the agent ends the turn with ``naturally-inked-workbench design finish``
+(:func:`finish_turn`) or the run reaches its time limit. A thread that goes idle first doesn't end
+the run: an agent ends its turn while a render runs and carries on when it is done, so the run only
+gets a line saying it is still open. Each run's state lives in its folder (``core/orders/runs.py``),
+so the queue is the owner folders: a run a previous server sent is watched again, one it never sent
+is queued again, and a run whose order moved on (cancelled on Etsy) is dropped or stopped. An order
+waiting on design work with no run in hand gets one, which also covers a crash between a transition
+and its run."""
 
 from __future__ import annotations
 
@@ -161,7 +159,7 @@ def retry(workspace: Workspace, receipt: int, *, at: datetime) -> CustomPart:
 _PRINT_FILE_JOB: Final = (
     "The buyer approved {version}, and its print file failed: {detail}\n"
     "Make a print file from the approved design ({version}) that passes those checks, for "
-    "example by removing semi-transparency, and supply it with `etsy-listings design "
+    "example by removing semi-transparency, and supply it with `naturally-inked-workbench design "
     "print-file`. Keep the design exactly as the buyer approved it: no new versions.\n"
 )
 
@@ -185,7 +183,8 @@ IDLE_GRACE_SECONDS: Final = 60.0
 """How long the owner's thread may sit idle with a run's turn unfinished before the run says
 so: long enough for T3 to pick up a turn queued behind another."""
 STILL_OPEN: Final = (
-    "The design agent's turn ended without `etsy-listings design finish`; the run stays open"
+    "The design agent's turn ended without `naturally-inked-workbench design finish`; the run "
+    "stays open"
     " until the agent finishes it or it reaches its time limit."
 )
 
@@ -511,8 +510,8 @@ _OPEN: Final = turns.RUNNING | turns.ASKING
 @with_config(WIRE)
 @dataclass(frozen=True)
 class TurnEnd:
-    """What ``etsy-listings design finish`` says: the turn's summary and what the job's end
-    applies, or the question it stops to ask."""
+    """What ``naturally-inked-workbench design finish`` says: the turn's summary and what the job's
+    end applies, or the question it stops to ask."""
 
     summary: str | None = None
     spend: Annotated[float | None, Field(ge=0)] = None
@@ -553,10 +552,10 @@ def _check_turn_end(record: RunRecord, said: TurnEnd) -> None:
 
 
 def finish_resumed(workspace: Workspace, receipt: int, run: str, *, at: datetime) -> CustomPart:
-    """The seller finishes ``receipt``'s run that stopped to ask and then carried on in the
-    thread without ``design finish``. The run ends on what it saved through ``etsy-listings
-    design`` (its versions, or the photo check's sentence), the way a finished run's end
-    applies them."""
+    """The seller finishes ``receipt``'s run that stopped to ask and then carried on in the thread
+    without ``design finish``. The run ends on what it saved through ``naturally-inked-workbench
+    design`` (its versions, or the photo check's sentence), the way a finished run's end applies
+    them."""
     owner, store = Owner.of(workspace, run), OrderStore(workspace)
     if owner.receipt != receipt:
         raise MissingError(f"no design run {run!r}")

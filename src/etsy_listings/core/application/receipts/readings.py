@@ -1,6 +1,6 @@
 """One way to read a buyer's reply (ADR-0070): the reading job sends each unread reply as a
 turn into the order's one T3 Code thread, started for an order that has none, and the agent
-records how it reads with ``etsy-listings design reading``. The order's phase picks the
+records how it reads with ``naturally-inked-workbench design reading``. The order's phase picks the
 vocabulary (``vocabularies``): a custom order's before it ships, the follow-up's after. A
 turn that brings no reading back is sent again after :data:`READ_WAIT`, up to
 ``MAX_READ_ATTEMPTS``; then the reply waits on the seller, whose reading always wins.

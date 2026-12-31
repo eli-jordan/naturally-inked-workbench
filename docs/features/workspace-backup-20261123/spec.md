@@ -360,7 +360,7 @@ restores whole snapshots only. It does not restore single files.
 
 ## CLI
 
-`etsy-listings backup` with these subcommands: `init` (create a repository,
+`naturally-inked-workbench backup` with these subcommands: `init` (create a repository,
 or connect the one a destination already holds and print which),
 `run`, `status`, `snapshots`, `restore <snapshot> <target>`, and `check`.
 The CLI does not coordinate with a running server. `run` is meant for when the

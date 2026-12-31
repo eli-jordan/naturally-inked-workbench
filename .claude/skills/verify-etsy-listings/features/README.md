@@ -1,6 +1,6 @@
-# etsy-listings verification map
+# naturally-inked-workbench verification map
 
-This directory is the maintained source for verifying the user-facing behaviour of the etsy-listings app: the web UI, the `etsy-listings` CLI and the Listings Chrome extension. Read this index before driving the app, then use the matching feature file as the recipe. `verify.py` is the command [SKILL.md](../SKILL.md) defines.
+This directory is the maintained source for verifying the user-facing behaviour of the naturally-inked-workbench app: the web UI, the `naturally-inked-workbench` CLI and the Listings Chrome extension. Read this index before driving the app, then use the matching feature file as the recipe. `verify.py` is the command [SKILL.md](../SKILL.md) defines.
 
 ## Baseline preconditions
 

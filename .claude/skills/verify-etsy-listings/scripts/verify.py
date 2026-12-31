@@ -1,4 +1,4 @@
-"""Launch, check, drive and clean up a verification run of the etsy-listings app.
+"""Launch, check, drive and clean up a verification run of the naturally-inked-workbench app.
 
     verify.py launch [--run NAME] [--extension]
     verify.py doctor
@@ -23,7 +23,9 @@ from runs import RefusedError
 
 
 def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(description="Verify the etsy-listings app in a throwaway run.")
+    top = argparse.ArgumentParser(
+        description="Verify the naturally-inked-workbench app in a throwaway run."
+    )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--run", help="the run's name (default: $VERIFY_RUN, else the newest)")
     sub = top.add_subparsers(dest="command", required=True)
@@ -58,7 +60,9 @@ def parser() -> argparse.ArgumentParser:
     journey.add_argument("file")
 
     cli = sub.add_parser(
-        "cli", parents=[common], help="run etsy-listings in the run's workspace, with a transcript"
+        "cli",
+        parents=[common],
+        help="run naturally-inked-workbench in the run's workspace, with a transcript",
     )
     cli.add_argument("name", help="transcript name, e.g. plan-all")
     cli.add_argument("--stdin", help="a file whose lines answer the command's prompts")
@@ -74,8 +78,8 @@ def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]  # -- a TextIOWrapper at runtime
     child: list[str] | None = None
     if argv[:1] == ["cli"] and "--" in argv:
-        # Everything after `--` is etsy-listings' own; before it, verify.py's options (`--run`,
-        # `--stdin`) wherever they sit.
+        # Everything after `--` is naturally-inked-workbench's own; before it, verify.py's options
+        # (`--run`, `--stdin`) wherever they sit.
         cut = argv.index("--")
         argv, child = argv[:cut], argv[cut + 1 :]
     args = parser().parse_args(argv)

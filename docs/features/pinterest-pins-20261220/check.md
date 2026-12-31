@@ -25,7 +25,7 @@ Look at:
   names the `pinterest-week` skill and the run folder;
 - `.state/pinterest/<week>/run/` in the workspace: `brief.txt`, `shortlist.json`,
   `boards.json`, `mix.json`;
-- the agent running `etsy-listings pinterest pin add` once per slot and ending with
+- the agent running `naturally-inked-workbench pinterest pin add` once per slot and ending with
   `week ready`;
 - the push "Next week's N pins are ready" on the iPhone; tapping it opens the Pinterest page.
 
@@ -102,7 +102,7 @@ and ends with `week verified`, end to end.
 
 The `pinterest-seo` skill types each phrase into Pinterest's search box in Chrome and keeps
 the suggestions. Check the agent gets suggestions for a listing with no variants, and that
-`etsy-listings pinterest seo set` stores 3–5 variants.
+`naturally-inked-workbench pinterest seo set` stores 3–5 variants.
 
 **Result:**
 

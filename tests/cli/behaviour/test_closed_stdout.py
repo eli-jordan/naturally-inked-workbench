@@ -1,4 +1,4 @@
-"""A reader that stops early (``etsy-listings auth etsy --help | head``) ends
+"""A reader that stops early (``naturally-inked-workbench auth etsy --help | head``) ends
 the command quietly rather than with a traceback.
 
 Subject: ``cli.app.main``, the console-script entry point, run as a real

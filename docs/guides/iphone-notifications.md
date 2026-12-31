@@ -85,12 +85,12 @@ app, which needs Tailscale on to load.
 
 ## Trying it from the buyer simulator
 
-The buyer simulator (`etsy-listings simulator`) sends no notifications unless it is started
+The buyer simulator (`naturally-inked-workbench simulator`) sends no notifications unless it is started
 with `--push`. With it, you can try notifications on the iPhone with fake
 orders, without touching the live app's devices:
 
 ```sh
-etsy-listings simulator --push --port 8100
+naturally-inked-workbench simulator --push --port 8100
 tailscale serve --bg --https=8443 8100
 ```
 

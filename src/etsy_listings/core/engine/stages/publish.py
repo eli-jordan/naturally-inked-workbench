@@ -64,7 +64,7 @@ not an expectation."""
 NO_SHOP_BLOCKED = (
     "this listing will not be published to Etsy: no Printify shop is "
     "configured for this workspace.\n"
-    "Run `etsy-listings setup` to point it at one."
+    "Run `naturally-inked-workbench setup` to point it at one."
 )
 
 
@@ -73,7 +73,7 @@ class PublishTimeoutError(UserFacingError, RuntimeError):
         super().__init__(
             f"Printify's publish for product {product_id} did not finish within "
             f"{int(POLL_CEILING_SECONDS // 60)} minutes, and the product is still locked.\n"
-            f"Run `etsy-listings unlock <listing>` to clear the lock, then try again."
+            f"Run `naturally-inked-workbench unlock <listing>` to clear the lock, then try again."
         )
 
 

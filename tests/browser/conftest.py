@@ -1,4 +1,4 @@
-"""Serves the calibrator the way `etsy-listings ui` does -- FastAPI hosting the
+"""Serves the calibrator the way `naturally-inked-workbench ui` does -- FastAPI hosting the
 built SPA plus /api -- so the browser tests exercise the production shape, not
 a Vite dev server that only exists on a developer's machine.
 """

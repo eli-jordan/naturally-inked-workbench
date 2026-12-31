@@ -1,4 +1,4 @@
-"""``etsy-listings backup`` (workspace-backup spec, *CLI*; plan, PR 2).
+"""``naturally-inked-workbench backup`` (workspace-backup spec, *CLI*; plan, PR 2).
 
 Each command is checked here for its prompts, output and exit status; what
 init refuses and what a failure leaves behind are
@@ -30,6 +30,7 @@ from etsy_listings.core.workspace import layout
 
 from tests.support import scripted as scripted_prompts
 from tests.support.backups import PASSWORD, WORKSPACE_ID, configure_backups
+from tests.support.environment import clear_env
 
 Script = Callable[[scripted_prompts.Answers], scripted_prompts.Scripted]
 LIVE_WORKSPACE = "That's your live workspace. Choose a new, empty folder.\n"
@@ -40,8 +41,7 @@ def app_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Where the app keeps restic and the run history, for this test."""
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    for variable in (BACKUP_PASSWORD_VAR, layout.ROOT_ENV_VAR, RESTIC_BINARY_ENV_VAR):
-        monkeypatch.delenv(variable, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR, layout.ROOT_ENV_VAR, RESTIC_BINARY_ENV_VAR)
     return home / ".etsy-listings"
 
 

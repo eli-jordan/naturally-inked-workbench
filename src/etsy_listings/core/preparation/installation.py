@@ -188,7 +188,7 @@ class NativeInstaller:
             )
         uv = shutil.which("uv")
         if uv is None:
-            raise SetupError("Install uv, then run etsy-listings marigold setup.")
+            raise SetupError("Install uv, then run naturally-inked-workbench marigold setup.")
         distribution = Path(__file__).with_name("distribution")
         shutil.copytree(
             distribution,
@@ -317,7 +317,7 @@ class NativeInstaller:
         except (OSError, ValueError, KeyError, TypeError, AttributeError, SetupError) as exc:
             return Capability(
                 available=False,
-                problem=f"{exc}. Run etsy-listings marigold update.",
+                problem=f"{exc}. Run naturally-inked-workbench marigold update.",
                 engine_version=version,
             )
         return self.verify(target, weights, version)
@@ -346,7 +346,7 @@ class NativeInstaller:
         except (OSError, ValueError, KeyError, TypeError, SetupError) as exc:
             return Capability(
                 available=False,
-                problem=f"{exc}. Run etsy-listings marigold update.",
+                problem=f"{exc}. Run naturally-inked-workbench marigold update.",
                 engine_version=version,
             )
         else:
@@ -377,6 +377,7 @@ class NativeInstaller:
         except (OSError, ValueError, KeyError, TypeError, SetupError) as exc:
             return Capability(
                 available=False,
-                problem=f"{exc}. Run etsy-listings marigold setup/update to repair the runtime.",
+                problem=f"{exc}. Run naturally-inked-workbench marigold setup/update to repair "
+                f"the runtime.",
                 engine_version=version,
             )

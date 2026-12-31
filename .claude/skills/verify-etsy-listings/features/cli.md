@@ -1,6 +1,6 @@
 # The CLI
 
-`etsy-listings` is the seller's terminal tool: `setup` creates a workspace, `auth` stores and checks credentials, `new` creates a listing, `plan` and `apply` show and make the changes a listing needs (renders, Printify, Etsy), `unlock` clears a stuck Printify product, `ui` serves the web app, `backup` runs the workspace's restic backup, `marigold` installs the template-preparation worker, `design` is the design agent's client for a running app, `simulator` serves a buyer simulator, and `perf-dashboard` charts the app's timings.
+`naturally-inked-workbench` is the seller's terminal tool: `setup` creates a workspace, `auth` stores and checks credentials, `new` creates a listing, `plan` and `apply` show and make the changes a listing needs (renders, Printify, Etsy), `unlock` clears a stuck Printify product, `ui` serves the web app, `backup` runs the workspace's restic backup, `marigold` installs the template-preparation worker, `design` is the design agent's client for a running app, `simulator` serves a buyer simulator, and `perf-dashboard` charts the app's timings.
 
 ## Sub-features
 
@@ -19,15 +19,15 @@
 
 ## How to get to it (user POV)
 
-- Run `etsy-listings <command>` in a terminal inside the workspace, or with `--root <workspace>`.
-- Run `etsy-listings --help` or `etsy-listings <command> --help`.
+- Run `naturally-inked-workbench <command>` in a terminal inside the workspace, or with `--root <workspace>`.
+- Run `naturally-inked-workbench --help` or `naturally-inked-workbench <command> --help`.
 
 ## Driving it with verify.py
 
 Preconditions:
 
-- A launched run. `verify.py cli` runs the command in the run's workspace with `ETSY_LISTINGS_ROOT` set to it and `ETSY_LISTINGS_SERVER` set to the run's app, with no vendor secrets and the run's own home. A `--fake` run's PATH has no AI, T3 or restic CLI; a real run's PATH keeps `t3`.
-- Put `--run` and `--stdin` before `--`; everything after `--` goes to `etsy-listings`.
+- A launched run. `verify.py cli` runs the command in the run's workspace with `NATURALLY_INKED_WORKBENCH_ROOT` set to it and `NATURALLY_INKED_WORKBENCH_SERVER` set to the run's app, with no vendor secrets and the run's own home. A `--fake` run's PATH has no AI, T3 or restic CLI; a real run's PATH keeps `t3`.
+- Put `--run` and `--stdin` before `--`; everything after `--` goes to `naturally-inked-workbench`.
 - Run `setup` last: it writes into the workspace even when cancelled.
 - Run these steps before [admin-shop](./admin-shop.md)'s currency change and [admin-backup](./admin-backup.md)'s setup in the same run (see Gotchas).
 
@@ -38,7 +38,7 @@ Preconditions:
 - **Apply.** Run `verify.py cli apply-classic --run NAME -- apply take-a-hike-classic`. Exit 0; stdout reads `rendered flat-lay-01/<colour>` for black, blue-jean, ivory and moss, and `.cache/renders/take-a-hike-classic/flat-lay-01/black.png` exists in the run's workspace.
 - **Auth check.** Run `verify.py cli auth-check --run NAME -- auth --check`. Exit 0; it lists the missing credentials and writes nothing.
 - **Unlock.** Run `verify.py cli unlock --run NAME -- unlock take-a-hike-classic`. Exit 1 with `no Printify product on record -- nothing to unlock`.
-- **Backup and Marigold.** Run `verify.py cli backup-status --run NAME -- backup status`: exit 0 with `Backups are off: … has no backup: block.` (`-- backup init` exits 1 with the same reason). Run `verify.py cli marigold --run NAME -- marigold status`: exit 0 with `Run etsy-listings marigold setup to install the native worker.`
+- **Backup and Marigold.** Run `verify.py cli backup-status --run NAME -- backup status`: exit 0 with `Backups are off: … has no backup: block.` (`-- backup init` exits 1 with the same reason). Run `verify.py cli marigold --run NAME -- marigold status`: exit 0 with `Run naturally-inked-workbench marigold setup to install the native worker.`
 - **New.** Run `verify.py cli new-taken --run NAME -- new take-a-hike`. It stops with `a listing already exists at …`. A fresh name goes on to the prompts.
 - **Design.** Run `verify.py cli design-help --run NAME -- design --help`: it lists 13 commands, `context`, `check`, `add-version`, `log`, `print-file`, `photo-crop`, `finish`, `generate`, `edit`, `pick`, `reclassify`, `session` and `reading`, and `-- design context --help` shows `--server`. After a design run exists (for example after [order tools](./order-tools.md)), run `verify.py cli design-context --run NAME -- design context 4271093384-1`. It prints the run's context as JSON from the run's app.
 - **Setup (last).** In a `--fake` run only, with a blank answers file: `verify.py cli setup --stdin blank.txt --run NAME -- setup`. It prints three prompt warnings, seven lines `copied the default buyer message to common-copy/buyer_messages/default-<kind>.md`, four lines `copied the default follow-up message to common-copy/follow_up_messages/<kind>.md` (`ship-by-extended`, `shipped`, `delivered`, `review-request`) and `added the Polaroid graphic component as graphic-components\polaroid.yaml`, then `cancelled` with exit 1. The copied files are left in the workspace.
@@ -46,7 +46,7 @@ Preconditions:
 
 ## Gotchas
 
-- **`design` defaults to the live app.** Every `design` command takes `--server`, which defaults to `localhost:8000`, the seller's live app. `verify.py cli` sets `ETSY_LISTINGS_SERVER` to the run's app, and a real run's briefs pass `--server` with the run's URL; never run `etsy-listings design` any other way.
+- **`design` defaults to the live app.** Every `design` command takes `--server`, which defaults to `localhost:8000`, the seller's live app. `verify.py cli` sets `NATURALLY_INKED_WORKBENCH_SERVER` to the run's app, and a real run's briefs pass `--server` with the run's URL; never run `naturally-inked-workbench design` any other way.
 - Proven live on 2026-12-03: help, `plan --all`, `plan` (no name), `apply take-a-hike-classic`, `auth --check`, `unlock`, `backup status`, `marigold status` and `design context` (transcripts in the proof run's `evidence/cli/`).
 - In a real run `verify.py cli` refuses `setup` and `auth` (they re-authorise the live accounts; `auth --check` only reads), `ui` and `--publish`. `new` prompts and reads the real Printify catalog. In a `--fake` run, with no credentials, `new` stops at `PRINTIFY_API_TOKEN is not set…`, and `setup` copies the default buyer and follow-up messages and the Polaroid graphic component before it stops at the token prompt.
 - Admin's currency change makes `plan` and `apply` fail on every listing (`price is in NOK, but this workspace's currency is USD`), and once Admin has set up a backup in a `--fake` run, `backup status` fails with `Could not run restic at …\home\no-restic`. Run the CLI steps before both.

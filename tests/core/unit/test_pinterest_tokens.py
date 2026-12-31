@@ -75,7 +75,7 @@ def test_a_fresh_token_is_used_as_it_is(path: Path) -> None:
 def test_without_a_file_only_asking_for_a_token_fails(path: Path) -> None:
     store = PinterestTokenStore(path, Grant())
 
-    with pytest.raises(PinterestAuthError, match="etsy-listings pinterest auth"):
+    with pytest.raises(PinterestAuthError, match="naturally-inked-workbench pinterest auth"):
         store.access_token()
 
 
@@ -184,7 +184,9 @@ def test_a_refused_refresh_re_reads_the_file_once_then_asks_for_a_sign_in(path: 
     store = signed_in(path, grant, clock)
     clock.advance(NEARLY_SPENT)
 
-    with pytest.raises(PinterestAuthError, match="etsy-listings pinterest auth") as refused:
+    with pytest.raises(
+        PinterestAuthError, match="naturally-inked-workbench pinterest auth"
+    ) as refused:
         store.access_token()
 
     assert attempts == 2

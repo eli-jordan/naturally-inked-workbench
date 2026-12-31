@@ -75,7 +75,7 @@ block** you will paste into every brief.
 - A **baseline**: the full non-browser pytest and vitest on the stack base.
   Every failure there is pre-existing; record each by test id.
 - GitHub reachable: `gh auth status`, and a push dry-run.
-- Screenshots possible: the app (`etsy-listings ui`) and the mockups
+- Screenshots possible: the app (`naturally-inked-workbench ui`) and the mockups
   (`npx marver dev`) both serve, and a headless browser can capture a frame.
   Record the exact recipe that worked.
 - Delegates possible: `orchestrator_capabilities` lists all three models in

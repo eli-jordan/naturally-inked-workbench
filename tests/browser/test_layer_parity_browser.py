@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import io
 import mimetypes
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.layers.renderer import LayerRenderer, RenderJob
 
 from tests.support.layer_scenes import SCENES, jobs
@@ -29,7 +29,7 @@ PARITY_BUNDLE = Path(__file__).parents[2] / "src" / "ui" / "dist-renderer" / "pa
 ORIGIN = "http://layers.test"
 TOLERANCE = 3  # per channel
 BLOCK = 5  # a real difference (wrap, place, size, colour, a missing glyph) covers solid blocks
-ARTIFACTS_ENV_VAR = "ETSY_LISTINGS_LAYER_PARITY_ARTIFACTS"
+ARTIFACTS_ENV_VAR = "NATURALLY_INKED_WORKBENCH_LAYER_PARITY_ARTIFACTS"
 """Where a failing scene leaves its Node, Chrome and difference PNGs; CI uploads the folder."""
 
 
@@ -163,7 +163,7 @@ def _bounds(mask: np.ndarray) -> tuple[int, int, int, int]:
 
 
 def _keep(name: str, drawn: np.ndarray, browser: np.ndarray, difference: np.ndarray) -> None:
-    folder = os.environ.get(ARTIFACTS_ENV_VAR)
+    folder = read_env(ARTIFACTS_ENV_VAR)
     if not folder:
         return
     out = Path(folder)

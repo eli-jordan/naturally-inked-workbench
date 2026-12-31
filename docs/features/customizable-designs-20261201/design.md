@@ -220,7 +220,7 @@ t3 thread send <thread> - --json < brief.txt
 ```
 
 A busy thread queues the job; nothing is interrupted. Each job is one turn,
-which the agent ends with `etsy-listings design finish <run>`, carrying the
+which the agent ends with `naturally-inked-workbench design finish <run>`, carrying the
 summary, the spend and, for the photo check and a reply, what the app applies.
 It may instead finish with a question for the seller (`--asking`), and the
 seller's answer in the thread continues the same run. A turn that goes idle
@@ -236,7 +236,7 @@ skill reads again at the start of every turn.
 **One skill, two modes.** The app runs the `custom-order-design` skill headless
 for every job. The seller opens the order's thread from the order page and
 talks to the same agent there: when they ask for a change, the agent opens a
-seller session (`etsy-listings design session`), a run that lasts until the
+seller session (`naturally-inked-workbench design session`), a run that lasts until the
 app's next job, the buyer's approval or an hour without changes, with the shop's
 per-run spend cap. That is the "work on this with an agent" route for anything
 the UI doesn't cover; it needs no separate feature.

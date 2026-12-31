@@ -7,7 +7,7 @@ import { everyPageFiles } from "./everyPageFiles.ts";
 import { iconWeights } from "./iconWeights.ts";
 import { preloadLayers } from "./preloadLayers.ts";
 
-// Dev proxies /api to uvicorn (etsy-listings ui, default port 8000); the
+// Dev proxies /api to uvicorn (naturally-inked-workbench ui, default port 8000); the
 // production build's dist/ is served by that same FastAPI app with an SPA
 // fallback, so no proxy is needed there.
 export default defineConfig({

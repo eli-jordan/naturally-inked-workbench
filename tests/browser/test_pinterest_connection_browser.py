@@ -29,7 +29,7 @@ def test_needs_auth_banner_shows_on_pins_and_pin_stats_and_clears_when_connected
     page.goto(f"{calibrator_server}/pinterest")
     banner = page.get_by_role("alert")
     expect(banner).to_contain_text("Pinterest needs you:")
-    expect(banner).to_contain_text("etsy-listings pinterest auth")
+    expect(banner).to_contain_text("naturally-inked-workbench pinterest auth")
 
     page.get_by_role("tab", name="Pin stats").click()
     expect(page.get_by_role("alert")).to_contain_text("Pinterest needs you:")

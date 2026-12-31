@@ -38,6 +38,7 @@ from etsy_listings.server.api.app import create_app
 
 from tests.support.ai_runs import wait_for
 from tests.support.backups import NOW, OTHER_ID, PASSWORD, WORKSPACE_ID, Backups
+from tests.support.environment import clear_env
 from tests.support.repository_files import FakeRepository, files, identities
 
 WRONG_PASSWORD = "not the password at all"
@@ -115,7 +116,7 @@ class _App(Backups):
 @pytest.fixture
 def app(workspace: Workspace, monkeypatch: pytest.MonkeyPatch) -> Iterator[_App]:
     """Backups off, and an app that has not started yet."""
-    monkeypatch.delenv(BACKUP_PASSWORD_VAR, raising=False)
+    clear_env(monkeypatch, BACKUP_PASSWORD_VAR)
     with ExitStack() as running:
         app = _App(workspace, running=running)
         # Named, so set-up never downloads restic; the in-memory repository ignores it.

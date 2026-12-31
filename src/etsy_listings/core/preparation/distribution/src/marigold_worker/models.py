@@ -243,7 +243,7 @@ def _device() -> Device:
         return "mps"
     raise RuntimeError(
         "Native Windows with CUDA, or macOS on Apple silicon, is required. On Windows, "
-        "install a compatible NVIDIA driver, then run etsy-listings marigold setup."
+        "install a compatible NVIDIA driver, then run naturally-inked-workbench marigold setup."
     )
 
 

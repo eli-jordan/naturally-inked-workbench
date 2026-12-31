@@ -38,7 +38,7 @@ NODE_VERSION: Final = "24.24.0"
 """Node 24 LTS, the version the spike measured the renderer on (P6)."""
 NODE_URL: Final = f"https://nodejs.org/dist/v{NODE_VERSION}"
 NPM_TIMEOUT_SECONDS: Final = 600.0
-_SETUP: Final = "Run `etsy-listings setup` to try again."
+_SETUP: Final = "Run `naturally-inked-workbench setup` to try again."
 
 Npm = Callable[[Sequence[str], Path], None]
 """Runs an npm command line (the pinned Node and npm's CLI first) in a directory."""

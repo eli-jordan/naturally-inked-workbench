@@ -8,7 +8,6 @@ publishes no digests for these assets, so they were taken from downloads on 2026
 
 from __future__ import annotations
 
-import os
 import platform
 import shutil
 import sys
@@ -22,6 +21,7 @@ from etsy_listings.core.ai.host import CliHost
 from etsy_listings.core.ai.models import Deadline
 from etsy_listings.core.ai.process import CliProcessError
 from etsy_listings.core.config.custom_designs import UPSCALER_MODEL, UpscalerModel
+from etsy_listings.core.environment import read_env
 from etsy_listings.core.errors import UserFacingError
 from etsy_listings.core.pinned_release import (
     Fetch,
@@ -33,7 +33,7 @@ from etsy_listings.core.pinned_release import (
 )
 from etsy_listings.core.user_directory import user_directory
 
-REALESRGAN_BINARY_ENV_VAR: Final = "ETSY_LISTINGS_REALESRGAN_BINARY"
+REALESRGAN_BINARY_ENV_VAR: Final = "NATURALLY_INKED_WORKBENCH_REALESRGAN_BINARY"
 """Names another realesrgan-ncnn-vulkan, with its ``models/`` folder beside it as in the
 release zip."""
 
@@ -149,7 +149,7 @@ class RealEsrganBinaries:
         return self.pinned if self.pinned.is_file() else None
 
     def locate(self) -> Path | None:
-        from_env = os.environ.get(REALESRGAN_BINARY_ENV_VAR)
+        from_env = read_env(REALESRGAN_BINARY_ENV_VAR)
         return Path(from_env) if from_env else self.installed()
 
     def ensure(self) -> Path:

@@ -11,8 +11,8 @@ export const connectionQuery = queryOptions({
 });
 
 /** What the seller runs on the PC to sign in, and for the sandbox alone. */
-export const AUTH_COMMAND = "etsy-listings pinterest auth";
-export const SANDBOX_AUTH_COMMAND = "etsy-listings pinterest auth --sandbox-only";
+export const AUTH_COMMAND = "naturally-inked-workbench pinterest auth";
+export const SANDBOX_AUTH_COMMAND = "naturally-inked-workbench pinterest auth --sandbox-only";
 
 type Connection = components["schemas"]["PinterestConnectionView"];
 type SignIn = components["schemas"]["SignInStatus"];

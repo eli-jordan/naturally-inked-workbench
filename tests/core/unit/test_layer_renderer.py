@@ -131,10 +131,11 @@ def test_a_missing_runtime_refuses_with_the_setup_hint(tmp_path: Path) -> None:
 
     def missing() -> list[str]:
         raise LayerRuntimeError(
-            "Could not install the layer renderer: offline. Run `etsy-listings setup` to try again."
+            "Could not install the layer renderer: offline. Run `naturally-inked-workbench "
+            "setup` to try again."
         )
 
-    with pytest.raises(LayerRenderError, match="etsy-listings setup"):
+    with pytest.raises(LayerRenderError, match="naturally-inked-workbench setup"):
         LayerRenderer(missing).inspect(SCENE)
 
 

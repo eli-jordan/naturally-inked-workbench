@@ -213,7 +213,8 @@ class TestAiReadiness:
 
         assert reloaded["ai_blocked"] == {
             "message": "prompts/brief.md is missing.",
-            "remedy": "Run `etsy-listings setup` to seed it, then come back. Your staging is kept.",
+            "remedy": "Run `naturally-inked-workbench setup` to seed it, then come back. Your "
+            "staging is kept.",
         }
         assert response.status_code == 409
         assert response.json()["detail"] == (

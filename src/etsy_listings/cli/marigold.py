@@ -24,7 +24,8 @@ def _show(report: Capability, *, as_json: bool) -> None:
             typer.echo(f"GPU: {report.details.get('gpu', 'available')}")
         if report.update_available:
             typer.echo(
-                f"Engine {report.required_engine} is available. Run etsy-listings marigold update."
+                f"Engine {report.required_engine} is available. Run naturally-inked-workbench "
+                f"marigold update."
             )
     else:
         typer.echo(report.problem)

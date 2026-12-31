@@ -1,5 +1,5 @@
-"""Seller sessions: the run the design agent opens with ``etsy-listings design session`` when
-the seller asks for changes in the owner's thread and no run is open for them (technical
+"""Seller sessions: the run the design agent opens with ``naturally-inked-workbench design session``
+when the seller asks for changes in the owner's thread and no run is open for them (technical
 design, *Threads and turns*).
 
 A session is an ``interactive`` run (job ``session`` on an order, ``samples`` on a listing)
@@ -96,7 +96,7 @@ def require_budget(workspace: Workspace, record: RunRecord) -> None:
         raise ConflictError(
             f"seller session {record.id} has spent ${spent:.2f} of its "
             f"${record.caps.max_spend:.2f} budget: tell the seller, and open a fresh session "
-            "with `etsy-listings design session` if they say to carry on"
+            "with `naturally-inked-workbench design session` if they say to carry on"
         )
 
 

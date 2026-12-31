@@ -139,14 +139,14 @@ export const INFO: Record<string, InfoCopy> = {
     title: "Etsy shop",
     what: "The shop every listing deploys to. It is the shop owned by the Etsy account you signed in with.",
     effect:
-      "Read-only here. Sign in with `etsy-listings auth etsy` and run `etsy-listings setup` to change it.",
+      "Read-only here. Sign in with `naturally-inked-workbench auth etsy` and run `naturally-inked-workbench setup` to change it.",
     source: "etsy.shop_name, etsy.shop_id",
   },
   printifyShop: {
     title: "Printify shop",
     what: "Where products are created and published from.",
     effect:
-      "Read-only here. Connect with `etsy-listings auth printify` and run `etsy-listings setup` to change it.",
+      "Read-only here. Connect with `naturally-inked-workbench auth printify` and run `naturally-inked-workbench setup` to change it.",
     source: "printify.shop_name, printify.shop_id",
   },
   currency: {

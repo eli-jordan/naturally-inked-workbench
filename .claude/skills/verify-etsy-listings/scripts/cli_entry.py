@@ -1,5 +1,5 @@
-"""``etsy-listings`` for ``verify.py cli``: in a real run, behind the same live sign-in and
-guards as the run's server, and refusing what would leave drafts behind or reach the shop
+"""``naturally-inked-workbench`` for ``verify.py cli``: in a real run, behind the same live sign-in
+and guards as the run's server, and refusing what would leave drafts behind or reach the shop
 unguarded.
 
     cli_entry.py STATE_JSON ARGS...
@@ -42,7 +42,7 @@ def main() -> None:
         real.guard_cli_process(state)
     from etsy_listings.cli.app import main as etsy_listings  # noqa: PLC0415 -- after the guards
 
-    sys.argv = ["etsy-listings", *args]
+    sys.argv = ["naturally-inked-workbench", *args]
     etsy_listings()
 
 

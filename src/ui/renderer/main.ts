@@ -2,7 +2,7 @@
 // (technical design, *The Node renderer*). Konva draws through konva/napi-backend on
 // @napi-rs/canvas, the backend that matched Chrome on every spike scene (P6, the prototype's
 // README, *Node backend comparison*). Konva and the canvas are installed beside this bundle by
-// `etsy-listings setup`, so they stay external to it.
+// `naturally-inked-workbench setup`, so they stay external to it.
 import { readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { GlobalFonts, loadImage } from "@napi-rs/canvas";

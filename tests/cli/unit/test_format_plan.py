@@ -16,7 +16,7 @@ from tests.support.builders import FIXTURE_LISTING as LISTING
 
 NO_SHOP = (
     "this listing will not be uploaded to Printify: no Printify shop is configured.\n"
-    "Run `etsy-listings setup` to point it at one."
+    "Run `naturally-inked-workbench setup` to point it at one."
 )
 """A two-line stage message: the consequence, then the remedy."""
 EMPTY_TITLE = "etsy.title is empty, and Printify requires it"
@@ -80,7 +80,7 @@ def test_the_whole_report() -> None:
         LISTING,
         "",
         "  ! this listing will not be uploaded to Printify: no Printify shop is configured.",
-        "      Run `etsy-listings setup` to point it at one.",
+        "      Run `naturally-inked-workbench setup` to point it at one.",
         "      (printify_product will not run)",
         f"  ! {EMPTY_TITLE}",
         "      (etsy_activate will not run)",

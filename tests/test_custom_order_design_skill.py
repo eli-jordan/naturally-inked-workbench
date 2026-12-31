@@ -33,7 +33,7 @@ def finishes() -> dict[str, str]:
     found: dict[str, str] = {}
     for match in EXAMPLE.finditer(text):
         command = match.group(1).strip()
-        if not command.startswith("etsy-listings design finish"):
+        if not command.startswith("naturally-inked-workbench design finish"):
             continue
         heading = text[: match.start()].rstrip().rsplit("\n", 1)[-1]
         job = next((job for job in JOBS if f"`{job}`" in heading), None)
@@ -89,7 +89,7 @@ def test_each_example_sends_a_request_the_server_accepts(
 def test_the_reading_example_records_a_change_request_with_its_notes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    [command, _] = examples("etsy-listings design reading")
+    [command, _] = examples("naturally-inked-workbench design reading")
     path = "/api/orders/4270811257/messages/13021991552/reading"
 
     said = ReadingRequest.model_validate(sent(command, monkeypatch, path))
@@ -101,7 +101,7 @@ def test_the_reading_example_records_a_change_request_with_its_notes(
 def test_the_placing_example_names_a_kind_with_the_same_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    [_, command] = examples("etsy-listings design reading")
+    [_, command] = examples("naturally-inked-workbench design reading")
     path = "/api/orders/4270811257/messages/13021991552/reading"
 
     said = ReadingRequest.model_validate(sent(command, monkeypatch, path))
@@ -112,5 +112,5 @@ def test_the_placing_example_names_a_kind_with_the_same_command(
 def test_the_skill_names_the_session_command() -> None:
     text = SKILL.read_text(encoding="utf-8")
 
-    assert "etsy-listings design session RECEIPT" in text
+    assert "naturally-inked-workbench design session RECEIPT" in text
     assert "design context RUN` at the start of every turn" in text

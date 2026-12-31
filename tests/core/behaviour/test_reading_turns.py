@@ -84,7 +84,10 @@ def test_a_custom_reply_is_a_turn_in_the_design_thread_and_its_reading_moves_the
     assert (thread, threads.started) == ("design-7", [])
     assert_order_group(brief)
     assert "> Could his collar be red?\n" in brief
-    assert f"etsy-listings design reading {RECEIPT} m1 <approval|changes|question|note>" in brief
+    assert (
+        f"naturally-inked-workbench design reading {RECEIPT} m1 <approval|changes|question|note>"
+        in brief
+    )
     assert f"{Path('versions') / 'v1.png'}`" in brief
     assert order.turn("m1").vocabulary == "custom"
 
@@ -126,7 +129,9 @@ def test_follow_up_replies_go_into_the_one_thread_the_first_starts(order: Bought
     assert start.title == f"Order {RECEIPT}"
     assert_order_group(start.brief)
     assert "> Fits great\n" in start.brief
-    command = f"etsy-listings design reading {RECEIPT} m1 <happy|unhappy|question|unclear>"
+    command = (
+        f"naturally-inked-workbench design reading {RECEIPT} m1 <happy|unhappy|question|unclear>"
+    )
     assert command in start.brief
     assert Owner(order.workspace, RECEIPT).thread() == AgentThread(
         thread_id="thread-1", link="http://t3/thread-1", started_at=NOW

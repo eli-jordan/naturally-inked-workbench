@@ -88,7 +88,7 @@ A new T3 worktree runs `scripts/setup_worktree.py` (`uv sync`, `npm install` in 
 
 Human-facing setup, calibrator usage and contributor docs live in [README.md](README.md); this file holds only what an agent needs to act correctly. Keep the two commands lists in step.
 
-CLI surface (`etsy-listings`): registered in `cli/app.py`, with `ui` in `cli/ui.py` and the `marigold`, `backup`, `design` and `pinterest` groups in their own modules. `etsy-listings --help` is the authority; do not assume a command exists because a historical plan lists it.
+CLI surface (`naturally-inked-workbench`, short alias `workbench`): registered in `cli/app.py`, with `ui` in `cli/ui.py` and the `marigold`, `backup`, `design` and `pinterest` groups in their own modules. `naturally-inked-workbench --help` is the authority; do not assume a command exists because a historical plan lists it.
 
 ```
 auth [printify|etsy] store and check the Printify and Etsy credentials
@@ -103,7 +103,7 @@ perf-dashboard [--port --no-browser] show the recorded timings as charts in Graf
 backup init|run|check|snapshots|restore|status the workspace's restic backup
 marigold setup|status|update install or check the template-preparation worker (Windows CUDA; macOS arm64 for testing)
 pinterest auth [--production-only|--sandbox-only] | disconnect sign in to Pinterest (production, then the Trial sandbox), or delete the sign-ins and what the app holds from Pinterest; the seller runs these, on the PC
-pinterest pin|week|seo|turn ... what the pin-week agent calls in its T3 thread: a thin HTTP client to the running server (--server, else ETSY_LISTINGS_SERVER, else localhost:8000) that prints JSON; the seller never runs it
+pinterest pin|week|seo|turn ... what the pin-week agent calls in its T3 thread: a thin HTTP client to the running server (--server, else NATURALLY_INKED_WORKBENCH_SERVER, else localhost:8000) that prints JSON; the seller never runs it
 ```
 </important>
 
@@ -129,7 +129,7 @@ feature with delivery PR links. See the [documentation authority rules](docs/REA
 
 The repo is `/home/Admin/code/etsy-listing-automation` in cygwin, `C:\cygwin64\home\Admin\code\etsy-listing-automation` from Windows. `uv`, Python and `node` are Windows binaries on cygwin's PATH: the working directory translates, path *arguments* do not.
 
-- `--root` / `ETSY_LISTINGS_ROOT` accept cygwin paths and translate them (`core/workspace/userpath.py`), so `--root` is declared `str`, not `Path`. Any new CLI option taking a user path needs the same treatment.
+- `--root` / `NATURALLY_INKED_WORKBENCH_ROOT` accept cygwin paths and translate them (`core/workspace/userpath.py`), so `--root` is declared `str`, not `Path`. Any new CLI option taking a user path needs the same treatment.
 - The cygwin pty is not a Windows console. prompt_toolkit cannot prompt (`NoConsoleScreenBufferError`), so all interactive prompts go through `cli/prompts.py`'s plain-`input()` fallback — never call questionary directly. `isatty()` is False and the encoding is cp1252; `terminal.adopt_declared_encoding()` trusts `LANG`, `FORCE_COLOR` opts colour back in.
 - A cygwin-only binary (e.g. `fzf`, a shebang script) is invisible to `shutil.which`. `cli/prompts.py` falls back to cygwin's `sh.exe`; any new external-command dependency needs the same two-step lookup. Find and run commands through an injected `core/ai/host.py` `CliHost`/`CommandHost`, not `shutil`/`subprocess` directly.
 - `core.fileMode` is false in this repo. Leave it; do not commit mode-only changes. `LF → CRLF` warnings are noise.
@@ -158,25 +158,25 @@ Layers (`ADR-0010`): unit, golden (per-pass and end-to-end renders), behaviour (
 - Golden failures should name the guilty render pass. Regenerate with `--update-goldens` only after looking at the diff.
 - No real design files or photography in the repo; `scripts/generate_test_assets.py` generates deterministic synthetic assets.
 - The browser layer runs in a normal `pytest` but skips if playwright, chromium or `src/ui/dist` is missing. Assert through observable effects (decoded PNG size, the `template.yaml` Save wrote), not internal state.
-- `ETSY_LISTINGS_REQUIRE_EVERY_LAYER=1` turns those clean skips into failures; the browser and e2e jobs set it.
+- `NATURALLY_INKED_WORKBENCH_REQUIRE_EVERY_LAYER=1` turns those clean skips into failures; the browser and e2e jobs set it.
 </important>
 
 <important if="you are running or modifying the e2e tests, or the e2e workflow">
 
-E2E hits the real Printify and Etsy APIs and is excluded by default (`addopts = "-m 'not e2e'"`). Printify tests need `PRINTIFY_API_TOKEN` or `ETSY_LISTINGS_ROOT` pointing at a workspace whose `.env` has it; market research tests need that workspace's Etsy app key. Tests skip before any network call when a prerequisite is missing. No live case reads state another case wrote: Phase 3 is one journey whose named milestone steps run in order on a run-unique copy, and its cleanup deletes the locked product or, with no lockfile, the one carrying that copy.
+E2E hits the real Printify and Etsy APIs and is excluded by default (`addopts = "-m 'not e2e'"`). Printify tests need `PRINTIFY_API_TOKEN` or `NATURALLY_INKED_WORKBENCH_ROOT` pointing at a workspace whose `.env` has it; market research tests need that workspace's Etsy app key. Tests skip before any network call when a prerequisite is missing. No live case reads state another case wrote: Phase 3 is one journey whose named milestone steps run in order on a run-unique copy, and its cleanup deletes the locked product or, with no lockfile, the one carrying that copy.
 
 ```
-ETSY_LISTINGS_ROOT=/path/to/workspace uv run pytest -m e2e
-E2E_REAL_AI=1 ETSY_LISTINGS_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_ai_run_e2e.py # full market AI through T3 Code (workspace needs a T3 project)
-ETSY_LISTINGS_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_phase3_publish_e2e.py::test_the_full_cycle_from_nothing_to_a_media_complete_draft # the Phase 3 journey alone
+NATURALLY_INKED_WORKBENCH_ROOT=/path/to/workspace uv run pytest -m e2e
+E2E_REAL_AI=1 NATURALLY_INKED_WORKBENCH_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_ai_run_e2e.py # full market AI through T3 Code (workspace needs a T3 project)
+NATURALLY_INKED_WORKBENCH_ROOT=/path/to/workspace uv run pytest -m e2e tests/e2e/test_phase3_publish_e2e.py::test_the_full_cycle_from_nothing_to_a_media_complete_draft # the Phase 3 journey alone
 E2E_REAL_T3=1 env -u ETSY_LISTINGS_ROOT uv run pytest -m e2e -s tests/e2e/test_custom_design_real_t3_e2e.py # a custom order's design runs through real T3 Code, fake Kie, real Real-ESRGAN (local only)
 ```
 
-Agent shells on the seller's machine export `ETSY_LISTINGS_ROOT` naming the seller's **live** workspace, so a local `pytest -m e2e` there runs against the real shop and rotates the live Etsy token. Prefix every local test or `etsy-listings` command with `env -u ETSY_LISTINGS_ROOT`, and run real-API e2e only on GitHub.
+Agent shells on the seller's machine export `ETSY_LISTINGS_ROOT` naming the seller's **live** workspace, so a local `pytest -m e2e` there runs against the real shop and rotates the live Etsy token. Every `NATURALLY_INKED_WORKBENCH_*` variable also works under its old `ETSY_LISTINGS_*` name, and the new one wins, so prefix every local test or `naturally-inked-workbench` command with `env -u ETSY_LISTINGS_ROOT -u NATURALLY_INKED_WORKBENCH_ROOT`, and run real-API e2e only on GitHub.
 
 `e2e.yml`'s dispatch inputs: `k` passes a `-k` filter (empty runs the whole layer); `real_printify_order` makes the custom deploy e2e place a real Printify order on hold and cancel it at once. Printify can't delete an order, so use it only when the Printify order code changes and before launch.
 
-Before merging, run it on GitHub Actions, not locally: once CI is green and the branch is up to date with `main`, `gh workflow run e2e --ref <branch>`. A dispatched run is not attached to the PR, so a PR watch never sees it finish. Wait on it directly instead, which this repo allows whatever host guidance says about `gh --watch`: take the run ID from the URL the command prints, run `gh run watch <id> --exit-status` as a background command, and merge when it exits 0. Run one e2e workflow at a time: Etsy rotates the refresh token on every use, so two concurrent runs race and the loser fails with `invalid_grant`. If CI's Etsy sign-in goes stale (refresh tokens rotate on use), run `etsy-listings auth etsy` locally and update the `ETSY_TOKENS_JSON` secret.
+Before merging, run it on GitHub Actions, not locally: once CI is green and the branch is up to date with `main`, `gh workflow run e2e --ref <branch>`. A dispatched run is not attached to the PR, so a PR watch never sees it finish. Wait on it directly instead, which this repo allows whatever host guidance says about `gh --watch`: take the run ID from the URL the command prints, run `gh run watch <id> --exit-status` as a background command, and merge when it exits 0. Run one e2e workflow at a time: Etsy rotates the refresh token on every use, so two concurrent runs race and the loser fails with `invalid_grant`. If CI's Etsy sign-in goes stale (refresh tokens rotate on use), run `naturally-inked-workbench auth etsy` locally and update the `ETSY_TOKENS_JSON` secret.
 </important>
 
 <important if="you are adding code that changes test coverage, or a coverage gate fails">

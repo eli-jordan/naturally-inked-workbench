@@ -84,7 +84,7 @@ def _pick_design(workspace: Workspace) -> str:
         typer.echo(
             f"no designs under {workspace.designs_dir()}.\n"
             f"  Put the artwork there as <name>.png, or pass a name: "
-            f"`etsy-listings new <design>`.",
+            f"`naturally-inked-workbench new <design>`.",
             err=True,
         )
         raise typer.Exit(code=1)
@@ -98,7 +98,7 @@ def _pick_template(workspace: Workspace) -> str:
     if not names:
         typer.echo(
             f"no calibrated mockup templates under {workspace.templates_dir()}.\n"
-            f"  Build one with `etsy-listings ui` before creating a listing.",
+            f"  Build one with `naturally-inked-workbench ui` before creating a listing.",
             err=True,
         )
         raise typer.Exit(code=1)
@@ -112,7 +112,7 @@ def _report_starting_colours(
     `classified` is whether the garment profile marks any colour light or dark."""
     typer.echo(
         "The listing starts with every colour off: switch on the ones to sell in the "
-        "editor's Variants (`etsy-listings ui`)."
+        "editor's Variants (`naturally-inked-workbench ui`)."
     )
     if kind == "colour-matrix":
         typer.echo(

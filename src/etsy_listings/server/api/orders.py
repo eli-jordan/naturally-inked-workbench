@@ -203,8 +203,8 @@ def set_message_kind(workspace: Shop, receipt: int, message: str, body: MessageK
 def record_reading(
     workspace: Shop, receipt: int, message: str, body: ReadingRequest
 ) -> RecordedReading:
-    """``etsy-listings design reading``: a T3 Code turn's reading of the reply it named, in the
-    vocabulary the order's phase gave the reply (ADR-0070)."""
+    """``naturally-inked-workbench design reading``: a T3 Code turn's reading of the reply it named,
+    in the vocabulary the order's phase gave the reply (ADR-0070)."""
     vocabulary = readings.record_reading(
         workspace,
         receipt,

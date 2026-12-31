@@ -259,7 +259,7 @@ def test_a_corrupt_state_db_says_to_restore_a_backup_and_is_kept(workspace: Work
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"corrupt state database")
 
-    with pytest.raises(sqlite3.DatabaseError, match="etsy-listings backup restore"):
+    with pytest.raises(sqlite3.DatabaseError, match="naturally-inked-workbench backup restore"):
         state_db(workspace).rows(GET_META, ("k",))
 
     assert path.read_bytes() == b"corrupt state database"
@@ -270,7 +270,7 @@ def test_corruption_found_mid_query_never_deletes_the_state_db(workspace: Worksp
         raise _corruption()
 
     state_db(workspace).execute(ADD_META, ("k", "v"))
-    with pytest.raises(sqlite3.DatabaseError, match="etsy-listings backup restore"):
+    with pytest.raises(sqlite3.DatabaseError, match="naturally-inked-workbench backup restore"):
         state_db(workspace).change(fail)
 
     assert state_db(workspace).rows(GET_META, ("k",)) == [("v",)]
