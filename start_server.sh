@@ -1,4 +1,4 @@
 #!/bin/bash
 
 cd src/ui && npm run build; cd -
-uv run etsy-listings ui --port 8000 
+uv run naturally-inked-workbench ui --port 8000 

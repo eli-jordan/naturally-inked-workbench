@@ -1,5 +1,5 @@
 <#
-Install (or reinstall) the Servy service that keeps `etsy-listings ui` running
+Install (or reinstall) the Servy service that keeps `naturally-inked-workbench ui` running
 from the clone's main checkout: it starts at boot, and Servy restarts the
 server whenever it exits. Run from an elevated PowerShell:
 
@@ -13,7 +13,10 @@ startup type is in Servy Manager or `sc config`, both elevated.
 #>
 param(
     [int]$Port = 8000,
-    [string]$Root = [Environment]::GetEnvironmentVariable('ETSY_LISTINGS_ROOT', 'User'),
+    # The second is the variable's old name, which the app still reads.
+    [string]$Root = ('NATURALLY_INKED_WORKBENCH_ROOT', 'ETSY_LISTINGS_ROOT' |
+        ForEach-Object { [Environment]::GetEnvironmentVariable($_, 'User') } |
+        Where-Object { $_ } | Select-Object -First 1),
     [string]$PasswordFile
 )
 $ErrorActionPreference = 'Stop'
@@ -24,13 +27,13 @@ $uv = (Get-Command uv).Source
 $checkout = ((git -C $PSScriptRoot worktree list --porcelain | Select-Object -First 1) -replace '^worktree ', '') -replace '/', '\'
 $logs = Join-Path $env:LOCALAPPDATA 'etsy-listings\server'
 New-Item -ItemType Directory -Force $logs | Out-Null
-if (-not $Root) { throw 'Set ETSY_LISTINGS_ROOT or pass -Root: a service has no workspace to discover' }
+if (-not $Root) { throw 'Set NATURALLY_INKED_WORKBENCH_ROOT or pass -Root: a service has no workspace to discover' }
 
 # A service gets the machine environment only, so add the user PATH (uv, node,
 # and the Codex, Claude and Grok CLIs) the way a login shell would.
 function ConvertTo-ServyValue([string]$value) { $value -replace '\\', '\\' -replace ';', '\;' -replace '=', '\=' }
 $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User').TrimEnd(';')
-$envVars = "ETSY_LISTINGS_ROOT=$(ConvertTo-ServyValue $Root);PATH=%PATH%\;$(ConvertTo-ServyValue $userPath)"
+$envVars = "NATURALLY_INKED_WORKBENCH_ROOT=$(ConvertTo-ServyValue $Root);PATH=%PATH%\;$(ConvertTo-ServyValue $userPath)"
 
 if ($PasswordFile) {
     $env:SERVY_PASSWORD = (Get-Content -Raw $PasswordFile).TrimEnd("`r", "`n")
@@ -45,8 +48,8 @@ if ((& $servy status -n $name) -notmatch 'NotInstalled') {
     & $servy uninstall -n $name | Out-Null
 }
 & $servy install -n $name --displayName 'Etsy listings server' `
-    -d "etsy-listings ui on port $Port from $checkout" `
-    -p $uv --startupDir $checkout --params "run etsy-listings ui --port $Port" `
+    -d "naturally-inked-workbench ui on port $Port from $checkout" `
+    -p $uv --startupDir $checkout --params "run naturally-inked-workbench ui --port $Port" `
     --startupType Automatic --startTimeout 120 --stopTimeout 30 `
     --user ".\$env:USERNAME" --envVars $envVars `
     --stdout "$logs\server.log" --stderr "$logs\server.log" `
