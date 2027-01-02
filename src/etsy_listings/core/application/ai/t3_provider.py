@@ -44,6 +44,25 @@ def project_readiness(projects: T3Projects, project: str) -> ProviderReadiness:
     )
 
 
+THREAD_GROUP: Final = {
+    "id": "8bc3b377-a8af-4e8e-9293-dc788c8843e1",
+    "name": "Listings • SEO",
+    "icon": {"kind": "lucide", "name": "tags", "color": "teal"},
+}
+"""The sidebar group every AI task's thread joins. ``t3 thread start`` takes no group, so the
+agent puts its own thread there with T3's ``t3_thread_group`` tool; the id, name and icon
+must stay as they are, or T3 Code shows a second group."""
+
+
+def thread_group_words() -> str:
+    group = json.dumps(THREAD_GROUP, ensure_ascii=False)
+    return (
+        "\n\nBefore you start, put this thread in its T3 Code sidebar group: call the "
+        f't3_thread_group tool with action "group", no threadId, and group {group}. '
+        "If that tool isn't available, skip this step.\n"
+    )
+
+
 def design_image_words(task: ProviderTask) -> str:
     return (
         f"\n\nThe design image is at this absolute path: {task.design_image}\n"
@@ -74,7 +93,7 @@ class T3Provider:
         if repair is None:
             start = ThreadStart(
                 self.project,
-                task.prompt_text + design_image_words(task),
+                task.prompt_text + design_image_words(task) + thread_group_words(),
                 provider=self.entry.name,
                 model=self.entry.model,
                 options=self.entry.options,

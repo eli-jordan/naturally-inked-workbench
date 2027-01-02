@@ -116,6 +116,7 @@ def test_a_task_starts_a_titled_thread_that_is_shown_the_design(tmp_path: Path) 
     ]
     assert call.input_text.startswith("Read the design.")
     assert f"absolute path: {tmp_path / 'design.png'}\n" in call.input_text
+    assert '"name": "Listings • SEO"' in call.input_text, "the agent groups its own thread"
     assert (raw.provider, raw.raw_output, raw.thread_id) == (
         "codex",
         '{"brief": "A sunset."}',
