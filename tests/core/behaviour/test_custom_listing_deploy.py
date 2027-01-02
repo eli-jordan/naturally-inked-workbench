@@ -498,6 +498,14 @@ def test_a_draft_deleted_on_etsy_is_named_at_plan_instead_of_a_404(deleted_on_et
     assert not any(plan.will_run for plan in plans)
 
 
+def test_deleting_a_listing_already_deleted_on_etsy_wipes_it(deleted_on_etsy: Shop) -> None:
+    deleted_on_etsy.edit(lifecycle="deleted")
+
+    deleted_on_etsy.deploy()
+
+    assert not (deleted_on_etsy.root / "listings" / LISTING).exists()
+
+
 def test_create_it_again_makes_a_new_draft_on_the_next_deploy(deleted_on_etsy: Shop) -> None:
     shop, gone = deleted_on_etsy, deleted_on_etsy.listing_id
 

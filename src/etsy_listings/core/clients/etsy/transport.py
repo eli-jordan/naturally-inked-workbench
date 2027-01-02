@@ -61,6 +61,15 @@ class EtsyApiError(UserFacingError, RuntimeError):
         super().__init__(message or f"Etsy refused the request with {status_code}: {error}")
 
 
+class EtsyRejectedError(EtsyAuthError):
+    """A 401 or 403. Etsy also answers 403 for a listing whose state forbids the request, so
+    ``error`` keeps Etsy's words for a caller that can tell the two apart."""
+
+    def __init__(self, detail: str, *, error: str) -> None:
+        self.error = error
+        super().__init__(detail)
+
+
 def _error_detail(response: httpx.Response) -> str:
     detail = response.text.strip() or "no response body"
     try:
@@ -169,10 +178,10 @@ class Transport:
             call.attributes["status"] = response.status_code
 
         if response.status_code in (401, 403):
-            raise EtsyAuthError(
-                _rejected_message(
-                    response.status_code, bearer=self._bearer, detail=_error_detail(response)
-                )
+            error = _error_detail(response)
+            raise EtsyRejectedError(
+                _rejected_message(response.status_code, bearer=self._bearer, detail=error),
+                error=error,
             )
         if response.is_error:
             raise decode_error(response)

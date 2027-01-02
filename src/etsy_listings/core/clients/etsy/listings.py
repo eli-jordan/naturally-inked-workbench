@@ -23,12 +23,21 @@ from etsy_listings.core.clients.etsy.models import (
 )
 from etsy_listings.core.clients.etsy.personalization import EtsyPersonalizationClient
 from etsy_listings.core.clients.etsy.shops import ShopMetadata
-from etsy_listings.core.clients.etsy.transport import HTTP_NOT_FOUND, EtsyApiError, results_of
+from etsy_listings.core.clients.etsy.transport import (
+    HTTP_NOT_FOUND,
+    EtsyApiError,
+    EtsyRejectedError,
+    results_of,
+)
 from etsy_listings.core.config.money import Money
 from etsy_listings.core.errors import UserFacingError
 
 HTTP_BAD_REQUEST = 400
 HTTP_CONFLICT = 409
+
+ALREADY_DELETED_TEXT = "Cannot delete a listing in state: removed"
+"""Etsy's 403 for deleting a listing the seller already deleted there (measured). Reading
+the same listing is a 404."""
 
 MAX_VIDEOS_TEXT = "The listing already has the maximum number of videos allowed."
 """Etsy's words for **two** different refusals (measured): a
@@ -307,6 +316,9 @@ class EtsyListingClient(ShopMetadata, EtsyPersonalizationClient):
             self._transport.delete(f"/v3/application/listings/{listing_id}")
         except EtsyApiError as exc:
             if exc.status_code != HTTP_NOT_FOUND:
+                raise
+        except EtsyRejectedError as exc:
+            if ALREADY_DELETED_TEXT not in exc.error:
                 raise
 
     def get_listing(

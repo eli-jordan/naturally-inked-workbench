@@ -31,6 +31,7 @@ from etsy_listings.core.clients.etsy.listings import (
     ensure_processing_profile,
 )
 from etsy_listings.core.clients.etsy.models import ProcessingProfile, ProductionPartner
+from etsy_listings.core.clients.etsy.tokens import EtsyAuthError
 from etsy_listings.core.clients.etsy.transport import EtsyApiError
 from etsy_listings.core.config.money import Money
 
@@ -200,6 +201,25 @@ def test_deleting_a_listing_calls_etsy_and_a_gone_listing_is_no_error(status: in
     _client(seen).delete_listing(LISTING_ID)
 
     assert seen.sent == [("DELETE", LISTING)]
+
+
+def test_deleting_a_listing_already_deleted_on_etsy_is_no_error() -> None:
+    """Measured 2027-01-02: Etsy reads a deleted listing as a 404 but refuses to delete it
+    again with this 403."""
+    error = "Cannot delete a listing in state: removed"
+    seen = Recorder(httpx.Response(403, json={"error": error}))
+
+    _client(seen).delete_listing(LISTING_ID)
+
+    assert seen.sent == [("DELETE", LISTING)]
+
+
+@pytest.mark.parametrize(
+    "error", ["insufficient_scope: listings_d", "Cannot delete a listing in state: edit"]
+)
+def test_any_other_refused_delete_is_raised(error: str) -> None:
+    with pytest.raises(EtsyAuthError, match=error):
+        _client(Recorder(httpx.Response(403, json={"error": error}))).delete_listing(LISTING_ID)
 
 
 def test_the_listing_client_writes_personalization_through_the_same_transport() -> None:
