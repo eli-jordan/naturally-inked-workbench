@@ -12,6 +12,7 @@ import math
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -122,38 +123,76 @@ def listing_name(prefix: str, source: str, *, strip_variant: bool) -> str:
     return prefix + (VARIANT_SUFFIX.sub("", stem) if strip_variant else stem)
 
 
+def refused(error: urllib.error.HTTPError) -> str:
+    """The app's own reason for refusing a request."""
+    text = error.read().decode("utf8", "replace")
+    try:
+        return str(json.loads(text)["detail"])
+    except (ValueError, KeyError, TypeError):
+        return text or str(error)
+
+
+def stage(args: argparse.Namespace) -> tuple[Any, dict[str, str]]:
+    """The staged designs, and what a new batch's session still has to be told."""
+    if args.batch:
+        target, fields, edit = f"/api/batches/{args.batch}/staging", {}, {}
+    elif args.template and args.label:
+        fields, edit = {"listing_template": args.template}, {"label": args.label}
+        target = "/api/staging"
+    else:
+        sys.exit("A new batch needs --template and --label. To add to one, pass --batch.")
+    body, kind = multipart(fields, [Path(f) for f in args.files])
+    try:
+        staged = call(f"{args.url}{target}", "POST", raw=body, headers={"Content-Type": kind})
+    except urllib.error.HTTPError as error:
+        sys.exit(f"NOT STAGED: {refused(error)}")
+    return staged, edit
+
+
+def leave_unconfirmed(args: argparse.Namespace, session: str) -> None:
+    """A batch takes one add at a time, so an unfinished one is deleted to let the next in."""
+    if args.batch:
+        call(session, "DELETE")
+        say("nothing added to batch", args.batch)
+    else:
+        say("staging", session.rsplit("/", 1)[1], "left unconfirmed")
+
+
 def cmd_create(args: argparse.Namespace) -> None:
-    files = [Path(f) for f in args.files]
-    body, kind = multipart({"listing_template": args.template}, files)
-    staged = call(f"{args.url}/api/staging", "POST", raw=body, headers={"Content-Type": kind})
+    """Start a batch, or add to the one ``--batch`` names, which keeps its template and label."""
+    staged, edit = stage(args)
+    session = f"{args.url}/api/staging/{staged['id']}"
     names = {
         r["id"]: listing_name(args.prefix, r["sources"][0], strip_variant=args.strip_variant)
         for r in staged["rows"]
     }
-    staged = call(
-        f"{args.url}/api/staging/{staged['id']}", "PATCH", {"label": args.label, "names": names}
-    )
+    staged = call(session, "PATCH", {**edit, "names": names})
     for row in staged["rows"]:
         say(row["state"], row["name"], row.get("message") or "")
     if any(r["state"] != "ready" for r in staged["rows"]) or args.dry_run:
-        say("staging", staged["id"], "left unconfirmed")
+        leave_unconfirmed(args, session)
         return
-    batch = call(f"{args.url}/api/staging/{staged['id']}/confirm", "POST")
-    say("batch", batch["id"])
+    batch = call(f"{session}/confirm", "POST")
+    say("batch", batch["id"], batch["label"])
     say("review", f"{args.url}/batches/{batch['id']}/review")
-    for row in batch["rows"]:
+    for row in (r for r in batch["rows"] if r["id"] in names):
         say(row["creation"], row["name"], row.get("error") or "")
 
 
-def cmd_briefs(args: argparse.Namespace) -> None:
+def written_rows(url: str, batch_id: str) -> list[dict[str, Any]]:
+    """The batch's rows, once no brief is still being written or the wait runs out."""
     started = time.time()
     while True:
-        batch = call(f"{args.url}/api/batches/{args.batch}")
-        pending = [r for r in batch["rows"] if r.get("ai") not in TERMINAL_AI]
+        rows: list[dict[str, Any]] = call(f"{url}/api/batches/{batch_id}")["rows"]
+        pending = [r for r in rows if r.get("ai") not in TERMINAL_AI]
         if not pending or time.time() - started > WAIT_LIMIT_SECONDS:
-            break
+            return rows
         time.sleep(POLL_SECONDS)
-    for row in batch["rows"]:
+
+
+def cmd_briefs(args: argparse.Namespace) -> None:
+    rows = [r for r in written_rows(args.url, args.batch) if not r.get("deleted")]
+    for row in (r for r in rows if not args.names or r["name"] in args.names):
         brief = call(listing_url(args.url, row["name"])).get("brief") or ""
         say(f"## {row['name']} [{row.get('ai')}] {row.get('ai_error') or ''}")
         say(brief)
@@ -310,18 +349,19 @@ def parser() -> argparse.ArgumentParser:
     health = commands.add_parser("health", help="Confirm the app serves --root")
     health.add_argument("--root", required=True)
     create = commands.add_parser("create", help="Stage PNGs, name them and confirm the batch")
-    create.add_argument("--template", required=True)
+    create.add_argument("--batch", help="add to this batch instead of starting one")
+    create.add_argument("--template", help="the listing template a new batch uses")
     create.add_argument("--prefix", default="")
     create.add_argument(
         "--label",
-        required=True,
-        help="the batch's name on the Batches page: the collection, e.g. 'Artistic Designs'",
+        help="a new batch's name on the Batches page: the collection, e.g. 'Artistic Designs'",
     )
     create.add_argument("--strip-variant", action="store_true", help="drop a trailing -a, -b")
     create.add_argument("--dry-run", action="store_true")
     create.add_argument("files", nargs="+")
     briefs = commands.add_parser("briefs", help="Wait for the batch's briefs, then print them")
     briefs.add_argument("batch")
+    briefs.add_argument("names", nargs="*", help="print only these listings' briefs")
     gallery_cmd = commands.add_parser("gallery", help="Set colours and the gallery in one save")
     gallery_cmd.add_argument("name")
     gallery_cmd.add_argument("--colours", required=True, help="comma-separated")
